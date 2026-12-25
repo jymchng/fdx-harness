@@ -10,6 +10,9 @@
  *
  * When SQLite is unavailable the same state is kept in dependency-free
  * files under ~/.local/share/fdx/engine/ (atomic snapshot + JSONL streams).
+ * So did the releases from v4.0.36 on with SQLite, by mistake. Such a file is
+ * taken over when it is newer than what the database has, and stays where it is:
+ * an earlier release still finds it. engine_taken knows which ones were seen.
  *
  * Recovery (PRD 12.5): a snapshot restores mission, tasks (unfinished ones
  * become re-assignable READY), agent metadata, approvals history, findings,
@@ -28,6 +31,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #ifdef FDX_HAVE_SQLITE
 #include <sqlite3.h>
@@ -204,9 +209,31 @@ static JVal *engine_state_doc(Engine *e) {
     return doc;
 }
 
+/* The state may come from a database that nobody has written for weeks (see
+ * SQLite below). Then `old` is there and gets what does not come back: nothing
+ * of it works on its own or allows more than the session does now. */
+static void old_note(Sb *old, const char *before, const char *what, const char *after) {
+    char *line = xstrndup(what, strcspn(what, "\n")), *safe = utf8_visible(line), *one = ellipsize(safe, 120);
+    sb_addf(old, "%s%s%s%s", old->len ? "; " : "", before, one, after);
+    free(one);
+    free(safe);
+    free(line);
+}
+
+static int looseness(int mode) {
+    switch (mode) {
+        case AGM_PLAN: return 0;
+        case AGM_DONT_ASK: return 1;
+        case AGM_MANUAL: return 2;
+        case AGM_ACCEPT_EDITS: return 3;
+        case AGM_AUTO: return 4;
+        default: return 5;
+    }
+}
+
 /* restore engine state from a document; returns 1 when a mission snapshot
  * was restored (unfinished tasks reset to re-assignable READY). */
-static int engine_state_apply(Engine *e, JVal *doc) {
+static int engine_state_apply(Engine *e, JVal *doc, Sb *old) {
     if (!doc || doc->t != J_OBJ) return 0;
     int restored = 0;
 
@@ -215,7 +242,8 @@ static int engine_state_apply(Engine *e, JVal *doc) {
     while (*dirs) {
         size_t n = strcspn(dirs, "\n");
         char *one = xstrndup(dirs, n);
-        if (*one && workdirs_add(e->project, one, WORKDIR_SESSION, err, sizeof err) < 0)
+        if (*one && old) old_note(old, "the folder ", one, " (/add-dir)");
+        else if (*one && workdirs_add(e->project, one, WORKDIR_SESSION, err, sizeof err) < 0)
             log_msg(LOG_WARN, "a folder of this session is left out: %s", err);
         free(one);
         dirs += n + (dirs[n] != 0);
@@ -256,6 +284,10 @@ static int engine_state_apply(Engine *e, JVal *doc) {
         }
     }
     e->pause_new_work = j_as_bool(j_obj_get(doc, "paused"), 0);
+    if (old && !e->pause_new_work && (restored || e->mission.state == MS_PLANNING)) {
+        e->pause_new_work = 1;
+        old_note(old, "the work on \"", e->mission.goal, "\", which is paused");
+    }
     e->agents_spawned = (int)j_as_long(j_obj_get(doc, "agents_spawned"), 0);
 
     /* agent metadata: recreate non-primary agents */
@@ -277,6 +309,7 @@ static int engine_state_apply(Engine *e, JVal *doc) {
         if (*j_as_str(j_obj_get(o, "model"), "")) a->model = xstrdup(j_as_str(j_obj_get(o, "model"), ""));
         a->own_mode = (int)j_as_long(j_obj_get(o, "mode"), -1);
         if (a->own_mode >= AGM_COUNT) a->own_mode = AGM_PLAN;
+        if (old && a->own_mode >= 0 && looseness(a->own_mode) > looseness(mgr_mode(e->mgr))) a->own_mode = -1;
         a->mode = agent_mode_under(a->mode, a->own_mode);
         a->max_turns = (int)j_as_long(j_obj_get(o, "max_turns"), 0);
         a->effort = (int)j_as_long(j_obj_get(o, "effort"), 0);
@@ -411,7 +444,7 @@ static char *terms_for_fork(const char *json) {
     return out;
 }
 
-static void terms_apply(Engine *e, const char *json, size_t len) {
+static void terms_apply(Engine *e, const char *json, size_t len, Sb *old) {
     JVal *doc = json ? j_parse(json, len) : NULL;
     if (!doc) return;
     const char *todos = j_as_str(j_obj_get(doc, "todos"), NULL);
@@ -424,7 +457,8 @@ static void terms_apply(Engine *e, const char *json, size_t len) {
     skills_nested_set(j_as_str(j_obj_get(doc, "skill_dirs"), ""));
     if (e->sched) sched_restore(e->sched, j_obj_get(doc, "crons"), time(NULL));
     const char *goal = j_as_str(j_obj_get(doc, "goal"), "");
-    if (*goal && e->goal) goal_restore(e->goal, goal, now_ms());
+    if (*goal && old) old_note(old, "the goal \"", goal, "\" (/goal)");
+    else if (*goal && e->goal) goal_restore(e->goal, goal, now_ms());
     const char *agent = j_as_str(j_obj_get(doc, "agent"), "");
     if (*agent) {
         free(e->agent);
@@ -434,9 +468,27 @@ static void terms_apply(Engine *e, const char *json, size_t len) {
      * the permissions has to be asked for again. `fdx -p` sets its own. */
     AgentMode mode;
     if (agent_mode_from_str(j_as_str(j_obj_get(doc, "permission_mode"), ""), &mode) == 0 &&
-        mode != AGM_BYPASS)
-        mgr_set_mode(e->mgr, mode);
+        mode != AGM_BYPASS) {
+        if (!old || looseness(mode) <= looseness(mgr_mode(e->mgr))) mgr_set_mode(e->mgr, mode);
+        else old_note(old, "the permission mode ", agent_mode_str(mode), "");
+    }
     j_free(doc);
+}
+
+static void flat_path(EPersist *p, const char *what, char *out, size_t n) {
+    snprintf(out, n, "%s/%s.%s", p->dir, p->session_id, what);
+}
+
+static void flat_remove(const char *session_id) {
+    static const char *const WHAT[] = { "terms.json", "state.json", "events.jsonl", "tools.jsonl" };
+    EPersist at;
+    snprintf(at.session_id, sizeof at.session_id, "%s", session_id);
+    engine_data_dir(at.dir, sizeof at.dir);
+    for (size_t i = 0; i < sizeof WHAT / sizeof *WHAT; i++) {
+        char path[1200];
+        flat_path(&at, WHAT[i], path, sizeof path);
+        remove(path);
+    }
 }
 
 /* ---------------- SQLite backend ---------------- */
@@ -454,15 +506,22 @@ static int db_exec(sqlite3 *db, const char *sql) {
     return 0;
 }
 
-static void db_migrate(sqlite3 *db) {
+static int db_version(sqlite3 *db) {
     int version = 0;
     sqlite3_stmt *st = NULL;
     if (sqlite3_prepare_v2(db, "PRAGMA user_version", -1, &st, NULL) == SQLITE_OK) {
         if (sqlite3_step(st) == SQLITE_ROW) version = sqlite3_column_int(st, 0);
     }
     sqlite3_finalize(st);
-    if (version < 1) {
-        db_exec(db,
+    return version;
+}
+
+static int db_migrate(sqlite3 *db) {
+    if (db_version(db) >= 2) return 0;
+    if (db_exec(db, "BEGIN IMMEDIATE;") != 0) return -1;
+    int version = db_version(db), rc = 0;           /* another process may have been first */
+    if (version < 1)
+        rc = db_exec(db,
             "CREATE TABLE IF NOT EXISTS engine_snapshots("
             " session_id TEXT PRIMARY KEY, updated INTEGER, doc TEXT);"
             "CREATE TABLE IF NOT EXISTS engine_events("
@@ -471,13 +530,23 @@ static void db_migrate(sqlite3 *db) {
             "CREATE TABLE IF NOT EXISTS engine_tools("
             " session_id TEXT, inv_id TEXT, ts INTEGER, tool TEXT, agent TEXT,"
             " status INTEGER, args TEXT, out TEXT, PRIMARY KEY(session_id, inv_id));");
-        db_exec(db, "PRAGMA user_version = 1;");
-        log_msg(LOG_INFO, "engine db migrated to version 1");
+    /* old: from before the releases that did not use this database */
+    if (rc == 0 && version < 2)
+        rc = db_exec(db,
+            "ALTER TABLE engine_snapshots ADD COLUMN old INTEGER NOT NULL DEFAULT 0;"
+            "UPDATE engine_snapshots SET old = 1;"
+            "CREATE TABLE engine_taken("
+            " path TEXT PRIMARY KEY, session_id TEXT, mtime INTEGER, size INTEGER, hash INTEGER);"
+            "PRAGMA user_version = 2;");
+    if (rc != 0 || db_exec(db, "COMMIT;") != 0) {
+        db_exec(db, "ROLLBACK;");
+        return -1;
     }
+    if (version < 2) log_msg(LOG_INFO, "engine db migrated to version 2");
+    return 0;
 }
 
-EPersist *epersist_open(const char *project, const char *session_id) {
-    (void)project;
+static EPersist *db_open(const char *session_id) {
     EPersist *p = xcalloc(1, sizeof *p);
     snprintf(p->session_id, sizeof p->session_id, "%s", session_id);
     engine_data_dir(p->dir, sizeof p->dir);
@@ -487,12 +556,14 @@ EPersist *epersist_open(const char *project, const char *session_id) {
     snprintf(dbpath, sizeof dbpath, "%s/engine.db", p->dir);
     if (sqlite3_open(dbpath, &p->db) != SQLITE_OK) {
         log_msg(LOG_ERROR, "cannot open engine db %s", dbpath);
+        sqlite3_close(p->db);
         pthread_mutex_destroy(&p->mx);
         free(p);
         return NULL;
     }
     sqlite3_busy_timeout(p->db, 2000);
     db_exec(p->db, "PRAGMA journal_mode=WAL;");
+    db_exec(p->db, "PRAGMA synchronous=NORMAL;");        /* safe with WAL; no wait for the disk at each event */
     db_migrate(p->db);
     return p;
 }
@@ -506,31 +577,200 @@ void epersist_close(EPersist *p) {
     free(p);
 }
 
-static void snapshot_put(EPersist *p, const char *key, const char *json) {
+static int put_at(EPersist *p, const char *key, const char *json, int64_t when) {
     sqlite3_stmt *st = NULL;
+    int rc = -1;
     if (sqlite3_prepare_v2(p->db,
         "INSERT INTO engine_snapshots(session_id, updated, doc) VALUES(?1,?2,?3)"
-        " ON CONFLICT(session_id) DO UPDATE SET updated=?2, doc=?3;",
+        " ON CONFLICT(session_id) DO UPDATE SET updated=?2, doc=?3, old=0;",
         -1, &st, NULL) == SQLITE_OK) {
         sqlite3_bind_text(st, 1, key, -1, SQLITE_STATIC);
-        sqlite3_bind_int64(st, 2, (sqlite3_int64)time(NULL));
+        sqlite3_bind_int64(st, 2, when);
         sqlite3_bind_text(st, 3, json, -1, SQLITE_TRANSIENT);
-        sqlite3_step(st);
-        sqlite3_finalize(st);
+        rc = sqlite3_step(st) == SQLITE_DONE ? 0 : -1;
     }
+    if (rc != 0) log_msg(LOG_ERROR, "engine db: %s is not saved: %s", key, sqlite3_errmsg(p->db));
+    sqlite3_finalize(st);
+    return rc;
 }
 
-static char *snapshot_get(EPersist *p, const char *key) {
+static void snapshot_put(EPersist *p, const char *key, const char *json) { put_at(p, key, json, time(NULL)); }
+
+/* when and old may be NULL */
+static char *snapshot_read(EPersist *p, const char *key, int64_t *when, int *old) {
     sqlite3_stmt *st = NULL;
     char *json = NULL;
-    if (sqlite3_prepare_v2(p->db, "SELECT doc FROM engine_snapshots WHERE session_id=?1;",
+    if (sqlite3_prepare_v2(p->db, "SELECT doc, updated, old FROM engine_snapshots WHERE session_id=?1;",
                            -1, &st, NULL) == SQLITE_OK) {
         sqlite3_bind_text(st, 1, key, -1, SQLITE_STATIC);
-        if (sqlite3_step(st) == SQLITE_ROW && sqlite3_column_text(st, 0))
+        if (sqlite3_step(st) == SQLITE_ROW && sqlite3_column_text(st, 0)) {
             json = xstrdup((const char *)sqlite3_column_text(st, 0));
-        sqlite3_finalize(st);
+            if (when) *when = sqlite3_column_int64(st, 1);
+            if (old) *old = sqlite3_column_int(st, 2);
+        }
     }
+    sqlite3_finalize(st);
     return json;
+}
+
+static char *snapshot_get(EPersist *p, const char *key) { return snapshot_read(p, key, NULL, NULL); }
+
+/* ---- files of the releases that did not use the database ---- */
+
+static int is_document(const char *json) {
+    JVal *v = json ? j_parse(json, strlen(json)) : NULL;
+    int ok = v && v->t == J_OBJ;
+    j_free(v);
+    return ok;
+}
+
+/* The text of a file that was not seen as it is now, or NULL. The text decides,
+ * not the time: a copy of the home folder has new times. */
+static char *flat_unseen(EPersist *p, const char *path, struct stat *is) {
+    if (stat(path, is) != 0 || !S_ISREG(is->st_mode)) return NULL;
+    int64_t mtime = 0, size = -1;
+    uint64_t hash = 0;
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(p->db, "SELECT mtime, size, hash FROM engine_taken WHERE path=?1;", -1, &st, NULL) != SQLITE_OK)
+        return NULL;                                /* the database is not ready for it */
+    sqlite3_bind_text(st, 1, path, -1, SQLITE_STATIC);
+    if (sqlite3_step(st) == SQLITE_ROW) {
+        mtime = sqlite3_column_int64(st, 0);
+        size = sqlite3_column_int64(st, 1);
+        hash = (uint64_t)sqlite3_column_int64(st, 2);
+    }
+    sqlite3_finalize(st);
+    if (size == is->st_size && mtime == is->st_mtime) return NULL;
+    char *text = NULL;
+    size_t n = 0;
+    if (fs_read_file(path, &text, &n) != 0) return NULL;
+    if (size == (int64_t)n && hash == hash_str(text)) { free(text); return NULL; }
+    return text;
+}
+
+static int flat_seen(EPersist *p, const char *path, const char *text, const struct stat *is) {
+    sqlite3_stmt *st = NULL;
+    int rc = -1;
+    if (sqlite3_prepare_v2(p->db, "INSERT OR REPLACE INTO engine_taken(path, session_id, mtime, size, hash)"
+                           " VALUES(?1,?2,?3,?4,?5);", -1, &st, NULL) == SQLITE_OK) {
+        sqlite3_bind_text(st, 1, path, -1, SQLITE_STATIC);
+        sqlite3_bind_text(st, 2, p->session_id, -1, SQLITE_STATIC);
+        sqlite3_bind_int64(st, 3, is->st_mtime);
+        sqlite3_bind_int64(st, 4, (sqlite3_int64)strlen(text));
+        sqlite3_bind_int64(st, 5, (sqlite3_int64)hash_str(text));
+        rc = sqlite3_step(st) == SQLITE_DONE ? 0 : -1;
+    }
+    sqlite3_finalize(st);
+    return rc;
+}
+
+static int take_snapshot(EPersist *p, const char *what, const char *key) {
+    char path[1200];
+    struct stat is;
+    flat_path(p, what, path, sizeof path);
+    char *text = flat_unseen(p, path, &is);
+    if (!text) return 0;
+    int rc = 0;
+    if (!is_document(text)) log_msg(LOG_WARN, "%s is damaged and was left out", path);
+    else {
+        int64_t when = 0;
+        char *have = snapshot_read(p, key, &when, NULL);
+        if (!is_document(have) || is.st_mtime >= when) rc = put_at(p, key, text, is.st_mtime);
+        free(have);
+        if (rc == 0) rc = flat_seen(p, path, text, &is);
+    }
+    free(text);
+    return rc;
+}
+
+static int events_aside(EPersist *p) {
+    char before[96];
+    snprintf(before, sizeof before, "%s/before", p->session_id);
+    sqlite3_stmt *st = NULL;
+    int rc = -1;
+    if (sqlite3_prepare_v2(p->db, "UPDATE OR REPLACE engine_events SET session_id=?2 WHERE session_id=?1;", -1, &st, NULL) == SQLITE_OK) {
+        sqlite3_bind_text(st, 1, p->session_id, -1, SQLITE_STATIC);
+        sqlite3_bind_text(st, 2, before, -1, SQLITE_STATIC);
+        rc = sqlite3_step(st) == SQLITE_DONE ? 0 : -1;
+    }
+    sqlite3_finalize(st);
+    return rc;
+}
+
+/* The stream for clients that connect again is one or the other: both count
+ * their events from 1. The one from before is kept under another name. */
+static int take_events(EPersist *p) {
+    char path[1200];
+    struct stat is;
+    flat_path(p, "events.jsonl", path, sizeof path);
+    char *text = flat_unseen(p, path, &is);
+    if (!text) return 0;
+    int64_t when = 0;
+    int rc = 0, taken = 0;
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(p->db, "SELECT MAX(ts) FROM engine_events WHERE session_id=?1;", -1, &st, NULL) == SQLITE_OK) {
+        sqlite3_bind_text(st, 1, p->session_id, -1, SQLITE_STATIC);
+        if (sqlite3_step(st) == SQLITE_ROW) when = sqlite3_column_int64(st, 0);
+    }
+    sqlite3_finalize(st);
+    st = NULL;
+    if (is.st_mtime >= when) {
+        rc = events_aside(p);
+        if (rc == 0 && sqlite3_prepare_v2(p->db, "INSERT OR REPLACE INTO engine_events(session_id, seq, event, json, ts)"
+                                          " VALUES(?1,?2,?3,?4,?5);", -1, &st, NULL) != SQLITE_OK) rc = -1;
+        size_t lines = 0, n = 0;
+        for (const char *c = text; *c; c++) lines += *c == '\n';
+        for (const char *line = text; rc == 0 && *line; n++) {
+            size_t len = strcspn(line, "\n");
+            JVal *rec = n + ENGINE_EVENTS_KEEP >= lines ? j_parse(line, len) : NULL;       /* a cut line is none */
+            const JVal *env = j_obj_get(rec, "json");
+            long seq = j_as_long(j_obj_get(rec, "seq"), 0);
+            if (seq > 0 && env && env->t == J_OBJ) {
+                char *json = j_dump(env);
+                sqlite3_bind_text(st, 1, p->session_id, -1, SQLITE_STATIC);
+                sqlite3_bind_int64(st, 2, seq);
+                sqlite3_bind_text(st, 3, j_as_str(j_obj_get(env, "event"), ""), -1, SQLITE_TRANSIENT);
+                sqlite3_bind_text(st, 4, json, -1, SQLITE_TRANSIENT);
+                sqlite3_bind_int64(st, 5, is.st_mtime);
+                if (sqlite3_step(st) != SQLITE_DONE) rc = -1;
+                sqlite3_reset(st);
+                free(json);
+                taken++;
+            }
+            j_free(rec);
+            line += len + (line[len] != 0);
+        }
+        sqlite3_finalize(st);
+        if (!taken) rc = -1;                        /* nothing in it: what there was stays */
+    }
+    if (rc == 0) rc = flat_seen(p, path, text, &is);
+    free(text);
+    return rc;
+}
+
+static void take_over_files(EPersist *p) {
+    static const char *const WHAT[] = { "state.json", "terms.json", "events.jsonl" };
+    char path[1200], key[96];
+    int any = 0;
+    for (size_t i = 0; i < sizeof WHAT / sizeof *WHAT; i++) {
+        flat_path(p, WHAT[i], path, sizeof path);
+        any |= access(path, F_OK) == 0;
+    }
+    if (!any || db_exec(p->db, "BEGIN IMMEDIATE;") != 0) return;
+    snprintf(key, sizeof key, "%s/terms", p->session_id);
+    for (int i = 0; i < 3; i++) {
+        db_exec(p->db, "SAVEPOINT part;");
+        int rc = i == 2 ? take_events(p) : take_snapshot(p, WHAT[i], i ? key : p->session_id);
+        db_exec(p->db, rc == 0 ? "RELEASE part;" : "ROLLBACK TO part; RELEASE part;");
+    }
+    if (db_exec(p->db, "COMMIT;") != 0) db_exec(p->db, "ROLLBACK;");
+}
+
+EPersist *epersist_open(const char *project, const char *session_id) {
+    (void)project;
+    EPersist *p = db_open(session_id);
+    if (p) take_over_files(p);
+    return p;
 }
 
 void epersist_save(Engine *e) {
@@ -582,21 +822,54 @@ void engine_terms_save(Engine *e) {
     pthread_mutex_unlock(&p->mx);
 }
 
+/* One line about what is back after a long time, or did not come back */
+static char *old_line(Engine *e, const Sb *left) {
+    Sb b, back;
+    sb_init(&b);
+    sb_init(&back);
+    JVal *l = e->sched ? sched_list(e->sched) : NULL;
+    for (size_t i = 0; i < j_arr_len(l); i++) {
+        const JVal *o = j_arr_get(l, i);
+        const char *prompt = j_as_str(j_obj_get(o, "prompt"), "");
+        char at[40], next[60];
+        sched_when((time_t)j_as_long(j_obj_get(o, "next"), 0), time(NULL), at, sizeof at);
+        snprintf(next, sizeof next, "\" (next %s)", at);
+        old_note(&back, "\"", *prompt ? prompt : "/loop", next);
+    }
+    j_free(l);
+    if (back.len) sb_addf(&b, "Scheduled prompts from an old state are back: %s.", back.s);
+    if (left->len) sb_addf(&b, "%sNot taken up from an old state: %s.", b.len ? " " : "", left->s);
+    sb_free(&back);
+    if (b.len) return b.s;
+    sb_free(&b);
+    return NULL;
+}
+
 int epersist_load(Engine *e) {
     EPersist *p = e->ep;
     if (!p) return 0;
     char key[96];
+    int old_state = 0, old_terms = 0;
+    Sb left;
+    sb_init(&left);
     terms_key(p, key, sizeof key);
     pthread_mutex_lock(&p->mx);
-    char *json = snapshot_get(p, p->session_id);
-    char *terms = snapshot_get(p, key);
+    char *json = snapshot_read(p, p->session_id, NULL, &old_state);
+    char *terms = snapshot_read(p, key, NULL, &old_terms);
     pthread_mutex_unlock(&p->mx);
     JVal *v = json ? j_parse(json, strlen(json)) : NULL;
-    int restored = v ? engine_state_apply(e, v) : 0;
+    int restored = v ? engine_state_apply(e, v, old_state ? &left : NULL) : 0;
     j_free(v);
-    terms_apply(e, terms, terms ? strlen(terms) : 0);
+    terms_apply(e, terms, terms ? strlen(terms) : 0, old_terms ? &left : NULL);
     free(json);
     free(terms);
+    if (old_state || old_terms) {
+        free(e->old_note);
+        e->old_note = old_line(e, &left);
+        if (old_terms) engine_terms_save(e);        /* from now on it is the state of today */
+        if (old_state) epersist_save(e);
+    }
+    sb_free(&left);
     if (restored)
         log_msg(LOG_INFO, "engine state restored for session %s (mission in progress)", p->session_id);
     return restored;
@@ -690,10 +963,12 @@ size_t epersist_load_events(EPersist *p, long after, char ***out) {
 void epersist_forget(const char *session_id) {
     static const char *const SQL[] = {
         "DELETE FROM engine_snapshots WHERE session_id=?1 OR session_id LIKE ?1||'/%';",
-        "DELETE FROM engine_events WHERE session_id=?1;",
+        "DELETE FROM engine_events WHERE session_id=?1 OR session_id=?1||'/before';",
+        "DELETE FROM engine_taken WHERE session_id=?1;",
         "DELETE FROM engine_tools WHERE session_id=?1;",
     };
-    EPersist *p = epersist_open("", session_id);
+    flat_remove(session_id);
+    EPersist *p = db_open(session_id);
     for (size_t i = 0; p && i < sizeof SQL / sizeof *SQL; i++) {
         sqlite3_stmt *st = NULL;
         if (sqlite3_prepare_v2(p->db, SQL[i], -1, &st, NULL) != SQLITE_OK) continue;
@@ -720,10 +995,6 @@ void epersist_close(EPersist *p) {
     if (!p) return;
     pthread_mutex_destroy(&p->mx);
     free(p);
-}
-
-static void flat_path(EPersist *p, const char *what, char *out, size_t n) {
-    snprintf(out, n, "%s/%s.%s", p->dir, p->session_id, what);
 }
 
 static void flat_put(EPersist *p, const char *what, const char *json) {
@@ -783,14 +1054,14 @@ int epersist_load(Engine *e) {
     char path[1200];
     char *json = NULL; size_t len = 0;
     flat_path(p, "terms.json", path, sizeof path);
-    if (fs_read_file(path, &json, &len) == 0) terms_apply(e, json, len);
+    if (fs_read_file(path, &json, &len) == 0) terms_apply(e, json, len, NULL);
     free(json);
     json = NULL;
     flat_path(p, "state.json", path, sizeof path);
     if (fs_read_file(path, &json, &len) != 0) return 0;
     JVal *v = j_parse(json, len);
     free(json);
-    int restored = engine_state_apply(e, v);
+    int restored = engine_state_apply(e, v, NULL);
     j_free(v);
     if (restored)
         log_msg(LOG_INFO, "engine state restored for session %s (flat backend)", p->session_id);
@@ -869,16 +1140,7 @@ size_t epersist_load_events(EPersist *p, long after, char ***out) {
     return n;
 }
 
-void epersist_forget(const char *session_id) {
-    static const char *const WHAT[] = { "terms.json", "state.json", "events.jsonl", "tools.jsonl" };
-    EPersist *p = epersist_open("", session_id);
-    for (size_t i = 0; i < sizeof WHAT / sizeof *WHAT; i++) {
-        char path[1200];
-        flat_path(p, WHAT[i], path, sizeof path);
-        remove(path);
-    }
-    epersist_close(p);
-}
+void epersist_forget(const char *session_id) { flat_remove(session_id); }
 
 #endif
 

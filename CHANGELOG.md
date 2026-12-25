@@ -233,6 +233,13 @@ Every merge is a release of its own; the number in brackets is the pull request.
   the last change at once. (#357)
 
 ### Fixed
+- A conversation that was last open before 22 December (v4.0.35 or earlier) has its
+  todo list, scheduled prompts, permission mode and agents again when you resume it.
+  Later releases looked for them in another place and began without them. What was
+  saved since then stays: for each conversation the newer one counts. Of such an old
+  state nothing runs on its own: scheduled prompts whose time has passed are left
+  out, those that are back are named once, and a goal, added folders and a looser
+  permission mode are only named, so that you can set them again.
 - After Esc in the middle of an answer the model still knows what it had said, also
   after a restart. The text was on the screen, but the next request left it out.
 - `fdx -p --input-format stream-json` answers a subagent that asks for a permission
