@@ -58,6 +58,8 @@ typedef struct TuiSession {
     char *appr_plan_diff;     /* rendered diff, owned */
     char mode[24];            /* session-owned permission mode */
     char *dirs;               /* folders added to the session, one a line; NULL = none */
+    char *tree;            /* the worktree it went into, or NULL */
+    int tree_moved;        /* it changed: the app has to follow */
     char theme[32];           /* session theme from IPC, "" = inherit */
     int theme_override;       /* this session pinned its own theme */
     int theme_dirty;          /* apply theme[ ] to the TUI on the next pump */
@@ -69,6 +71,7 @@ typedef struct TuiSession {
     unsigned turns_begun;      /* agent.started events seen */
     int max_turns;             /* sent with every message; 0 = no limit */
     int turns, turn_limit;     /* how the last turn ended: answers of the model, TurnLimit */
+    int64_t turn_took;         /* ms of a turn that has just ended, 0 = told */
     int64_t turn_started;      /* ms timestamp of the current run, 0 = idle */
     char *goal;                 /* /goal, sent with every message; NULL = none */
     long turn_output_chars;     /* streamed reply characters this turn */

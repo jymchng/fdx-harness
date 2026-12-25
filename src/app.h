@@ -29,7 +29,9 @@ enum { TRUST_ASK_FOLDER = 0, TRUST_ASK_HOOKS };
 typedef enum {
     ST_CONVERSATION,
     ST_TRUST,              /* workspace trust prompt (first run in a directory) */
+    ST_IMPORT_ASK,         /* may its instruction files import from outside? */
     ST_MCP_ASK,            /* approve a server of the project's .mcp.json */
+    ST_TREE_ASK,           /* at the end: keep or remove the worktree */
     ST_TRUST_MANAGER,      /* trusted directories: revoke/reset (settings view) */
     ST_AGENTS_HUB,
     ST_TEAM,               /* in-session agents panel (PRD 15.1) */
@@ -200,6 +202,9 @@ typedef struct {
     AppState state;
     AppState help_return;  /* screen to restore when the help overlay closes */
     Popup popup;
+    const char *tree_ask, *tree_work, *tree_branch;    /* of ST_TREE_ASK: folder, what is in it, branch */
+    int tree_sel;                    /* 0 = keep, 1 = remove */
+    char files_place[PATH_MAX];      /* the folder that files is about */
     FileIndex *files;                /* "@" candidates; created on first use */
     Editor new_ed;                   /* New Session screen */
     Attachment **atts; size_t natt, attcap;  /* pasted texts (owned) */
@@ -209,6 +214,8 @@ typedef struct {
     int trust_ask;                   /* what it asks about */
     ProjectHooks trust_ph;           /* what the question says about them */
     int trust_declined;              /* the user declined the trust prompt */
+    char *import_ask;                /* those files, one path a line */
+    int import_sel;                  /* 0 = no, 1 = yes */
     const McpServerCfg *mcp_ask;     /* the project's server in question */
     char *mcp_ask_others;            /* names of those that .mcp.json has besides, or NULL */
     const char *mcp_ask_where;      /* "this machine", "the private network" or "" */
@@ -484,6 +491,8 @@ typedef struct {
     int start_fork;                  /* the picker opens a copy */
     int start_resumed;               /* the options are for a resumed session */
     int start_prompt_kept;           /* the resumed conversation keeps its own system prompt */
+    int verbose_asked;               /* --verbose */
+    int progress_on;                 /* the terminal shows that something runs */
     int start_model;                 /* --model was given; cfg already has it */
 } App;
 

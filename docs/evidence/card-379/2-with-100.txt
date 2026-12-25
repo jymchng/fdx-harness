@@ -1,0 +1,44 @@
+ ▟██████▙  fdx 4.0.160
+ █  ✻   █  session-e6c47442 ✓ · stand-in
+ ▜██████▛  /home/user/proj
+
+> run: seq 1 9; sleep 2
+✗ These settings restrict something and have no effect in fdx:
+  sandbox.enabled (~/.claude/settings.json): fdx has no sandbox, commands run without one; use deny
+  rules, or run fdx in a container
+⏺ Ran `seq 1 9; sleep 2`  ✓ 2s
+  ⇒ args: run seq 1 9; sleep 2
+    result:
+    1
+    2
+    3
+    4
+    5
+    6
+    7
+    8
+    9
+
+● The command said: 1
+  2
+  3
+  4
+  5
+  6
+  7
+  8
+  9
+· Worked for 2s · done 02:01
+
+
+
+
+
+
+
+
+  ✗ These settings restrict something and have no effect in fdx: sandbox.enabled (~/.claude/setti..
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  -- INSERT -- · ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

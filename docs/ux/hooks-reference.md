@@ -114,7 +114,7 @@ over, or at once on Esc.
 | Event | When | Matcher | Exit code 2 |
 | :- | :- | :- | :- |
 | `SessionStart` | before the first prompt | `startup`, `resume`, `clear`, `compact` | shown to you |
-| `InstructionsLoaded` | with `SessionStart`, for each instruction file | `session_start`, `compact` | ignored |
+| `InstructionsLoaded` | with `SessionStart` for each instruction file, and when one is loaded later | `session_start`, `include`, `nested_traversal`, `path_glob_match`, `compact` | ignored |
 | `UserPromptSubmit` | a prompt is about to go to the model, also one from another session | - | refuses the prompt |
 | `UserPromptExpansion` | a skill command became a prompt | the command | refuses the prompt |
 | `PreSkillShellCommand` | a command in a skill (`` !`cmd` ``) is about to run while the skill loads | `Bash` | the skill loads without the output of the command |
@@ -148,7 +148,7 @@ These are accepted and listed, and never happen in fdx:
 | `TeammateIdle` | there are no agent teams |
 | `ConfigChange` | a session reads its settings files only when it starts |
 | `CwdChanged` | every command starts in the project directory |
-| `WorktreeCreate`, `WorktreeRemove` | not done: fdx makes worktrees only for its own agents, with git |
+| `WorktreeCreate`, `WorktreeRemove` | not done: fdx makes worktrees with git only |
 | `Elicitation`, `ElicitationResult` | questions from MCP servers are not supported |
 
 ## Input
@@ -160,7 +160,7 @@ where they are known `prompt_id`, `permission_mode`, `agent_id` and `agent_type`
 | Event | Fields |
 | :- | :- |
 | `SessionStart` | `source`, `model`, `session_title` |
-| `InstructionsLoaded` | `file_path`, `memory_type` (`User`, `Project`, `Local`), `load_reason` |
+| `InstructionsLoaded` | `file_path`, `memory_type` (`User`, `Project`, `Local`), `load_reason`, and where they apply `globs`, `trigger_file_path`, `parent_file_path` |
 | `UserPromptSubmit` | `prompt`, `session_title` (a name you gave the session), `attachments` (`type`, `media_type`). For a skill command the prompt is the line as you typed it |
 | `UserPromptExpansion` | `prompt`, `expansion_type`, `command_name`, `command_args`, `command_source` |
 | `PreSkillShellCommand` | `tool_name`, `tool_input`, `tool_use_id`, `command_name`, `command_source`, `invoked_by` (`user`, `claude`). It can only block: `ask`, `defer` and `updatedInput` count as a refusal, too |

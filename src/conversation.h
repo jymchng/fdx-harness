@@ -133,6 +133,9 @@ void conv_toggle_last_attachment(Conv *c);
    rebuilds the view or by conv_clear/conv_free. spin = current spinner glyph
    or NULL. When expand_all is set (transcript view) nothing is collapsed and
    timestamps are shown. */
+/* expand_all: 1 for the transcript, with the time of each row; CONV_VERBOSE
+ * for the same without it. */
+#define CONV_VERBOSE 2
 size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
                         SegLine ***out);
 /* Line maps for the last conv_build_lines result: the message index that

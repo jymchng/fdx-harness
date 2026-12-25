@@ -1,6 +1,9 @@
 /* fdx - provider_registry.c: /model catalog (see provider_registry.h). */
 #include "provider_registry.h"
 
+#include <ctype.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <strings.h>
 
@@ -71,6 +74,14 @@ int provider_model_alias(const char *spec) {
 }
 
 const char *provider_alias_model(const char *provider, const char *alias) {
+    if (!strcmp(provider, "anthropic")) {           /* ANTHROPIC_DEFAULT_OPUS_MODEL and so on */
+        char name[64] = "ANTHROPIC_DEFAULT_";
+        size_t n0 = strlen(name);
+        for (const char *p = alias; *p && n0 < 40; p++) name[n0++] = (char)toupper((unsigned char)*p);
+        snprintf(name + n0, sizeof name - n0, "_MODEL");
+        const char *own = getenv(name);
+        if (own && *own && !strchr(own, '[')) return own;
+    }
     size_t n = 0;
     const ProviderModel *c = provider_catalog(&n);
     for (size_t i = 0; i < n; i++)
@@ -81,8 +92,17 @@ const char *provider_alias_model(const char *provider, const char *alias) {
 const char *provider_claude_model(const char *provider, const char *spec) {
     if (strcmp(provider, "anthropic")) return NULL;
     if (provider_model_alias(spec)) return provider_alias_model(provider, spec);
-    /* "opusplan" and "...[1m]" say more than a name */
-    return !strncmp(spec, "claude-", 7) && !strchr(spec, '[') ? spec : NULL;
+    /* "opusplan", "best" and "...[1m]" say more than a name */
+    if (strchr(spec, '[')) return NULL;
+    if (!strncmp(spec, "claude-", 7)) return spec;
+    /* a gateway has names of its own */
+    return *spec && provider_env_base(provider) && strcmp(spec, "opusplan") && strcmp(spec, "best") &&
+           strcmp(spec, "default") ? spec : NULL;
+}
+
+const char *provider_env_base(const char *provider) {
+    const char *url = strcmp(provider, "anthropic") ? NULL : getenv("ANTHROPIC_BASE_URL");
+    return url && *url ? url : NULL;
 }
 
 const ProviderModel *provider_catalog_match(const char *provider, const char *model) {

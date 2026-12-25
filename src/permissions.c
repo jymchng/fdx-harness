@@ -873,6 +873,8 @@ static const struct { const char *tool, *name, *field, *params; } TOOL_NAMES[] =
     { "ScheduleWakeup", "ScheduleWakeup",  "",              "delay_seconds reason stop" },
     { "AskUserQuestion", "AskUserQuestion", "",             "" },
     { "ExitPlanMode",   "ExitPlanMode",    "",              "plan" },
+    { "EnterWorktree",  "EnterWorktree",   "",              "name path" },
+    { "ExitWorktree",   "ExitWorktree",    "",              "action discard_changes" },
     { "local_fdx_session",  "LocalFDXSession",  "", "action handle project task text allow timeout_ms" },
     { "remote_fdx_session", "RemoteFDXSession", "", "action socket handle text allow timeout_ms" },
 };

@@ -287,7 +287,8 @@ static const struct { const char *model, *name; } TOOLS[] = {
     { "TaskOutput", "TaskOutput" }, { "wait_agent", "TaskOutput" }, { "WebFetch", "WebFetch" },
     { "WebSearch", "WebSearch" }, { "Skill", "Skill" }, { "AskUserQuestion", "AskUserQuestion" },
     { "ExitPlanMode", "ExitPlanMode" }, { "CronCreate", "CronCreate" }, { "CronList", "CronList" },
-    { "CronDelete", "CronDelete" }, { "ScheduleWakeup", "ScheduleWakeup" }, { NULL, NULL }
+    { "CronDelete", "CronDelete" }, { "ScheduleWakeup", "ScheduleWakeup" },
+    { "EnterWorktree", "EnterWorktree" }, { "ExitWorktree", "ExitWorktree" }, { NULL, NULL }
 };
 
 const char *agent_hook_tool(const char *name) {

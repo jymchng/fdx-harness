@@ -1,0 +1,40 @@
+ ▟██████▙  fdx 4.0.153
+ █  ✻   █  session-d2ffd8dc ✓ · standin-1
+ ▜██████▛  /home/me/shop
+
+> hello
+
+● Hello from the stand-in. You said: hello
+> run: cat api/tests/a.c
+⏺ Ran `cat api/tests/a.c`  ✓
+⏺ Loaded api/tests/CLAUDE.md  ✓
+⏺ Loaded .claude/rules/api.md  ✓
+
+● The command said: int main(void) { return 0; }
+· Memory files, in the order they were loaded:
+  ~/.claude/CLAUDE.md
+  ~/.claude/rules/work.md
+  CLAUDE.md
+  docs.md (imported by CLAUDE.md)
+  /home/me/shared/style.md
+  (imported by CLAUDE.md)
+
+  Loaded later, with a file that was used:
+  api/tests/CLAUDE.md
+  .claude/rules/api.md
+
+  Rules that wait for a file that matches:
+  .claude/rules/sql.md: **/*.sql
+
+  Session notes: none yet. Start a line with # to save one.
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

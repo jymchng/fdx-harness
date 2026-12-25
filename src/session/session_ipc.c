@@ -8,6 +8,7 @@
 #define _GNU_SOURCE
 #endif
 #include "session.h"
+#include "../agent/memory.h"
 #include "../agent/provider_http.h"
 #include "../storage.h"
 #include "../agent/tools.h"
@@ -37,7 +38,7 @@ static int role_allows(ClientRole role, const char *method) {
         "session.status", "session.info", "session.list_activity",
         "session.subscribe", "session.unsubscribe", "session.get_events_since",
         "agent.get_history", "agent.get_status", "agent.get_activity",
-        "agent.get_changes", "agent.context_stats", "context.get_files",
+        "agent.get_changes", "agent.context_stats", "agent.memory", "context.get_files",
         "agent.list", "agent.get", "agent.get_messages",
         "task.list", "task.get",
         "workspace.list",
@@ -291,6 +292,8 @@ static const char *terms_adopt(FdxSession *s, JVal *pl) {
 static void session_metadata_fill(FdxSession *s, JVal *o) {
     j_obj_set(o, "added_dirs", dirs_payload());
     Agent *a = s->agent;
+    const char *tree = a ? __atomic_load_n(&a->tree, __ATOMIC_ACQUIRE) : NULL;
+    if (tree) j_obj_set(o, "tree", j_str(tree));
     if (!a || !a->prov) return;
     JVal *ctx = j_obj();
     provider_context_stats(a->prov, ctx);
@@ -658,6 +661,26 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         sagent_clear_history(s);
         run_prompt_renew();
         j_obj_set(resp, "cleared", j_bool(1));
+
+    } else if (!strcmp(method, "agent.memory")) {
+        char *text = NULL;
+        if (a) {
+            pthread_mutex_lock(&a->mx);
+            if (a->memory_report && !a->memory_old) text = xstrdup(a->memory_report);
+            pthread_mutex_unlock(&a->mx);
+        }
+        if (!text) {                   /* nothing sent to the model yet */
+            Sb b, all;
+            sb_init(&b);
+            sb_init(&all);
+            Memory *m = memory_open(&s->cfg, a && a->root ? a->root : s->mgr.root, &all);
+            memory_report(m, &b);
+            memory_free(m);
+            sb_free(&all);
+            text = b.s;
+        }
+        j_obj_set(resp, "text", j_str(text));
+        free(text);
 
     } else if (!strcmp(method, "agent.context_stats")) {
         if (a && a->prov) {
