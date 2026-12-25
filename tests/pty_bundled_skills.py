@@ -158,7 +158,7 @@ def test_own_and_off(w):
     a.say("/reload-skills")
     a.see("Reloaded 0 skills.")
     a.keys("/simpl")
-    a.see("(bundled)")
+    a.see("Clean up the changed code")
     a.keys("\x1b")
     a.keys("\x15")
     a.close()

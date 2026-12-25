@@ -2003,10 +2003,10 @@ static char *review_open(EngCtx *c, const char *args, int by_user, int *effort, 
         review_free(&a);
         return NULL;
     }
-    if (a.ultra) note(notes, "ultra is a review in the cloud, which fdx does not have; this one runs here");
+    if (a.ultra) skill_row(c, "ultra is a review in the cloud, which fdx does not have; this one runs here", NULL, ACT_DONE);
     if (a.level && !a.typed_level) {
         char *s = xstrdupf("Reusing %s effort, the level you typed last time", effort_name(a.level));
-        note(notes, s);
+        skill_row(c, s, NULL, ACT_DONE);
         free(s);
     }
     if (by_user && !c->cfg->print_mode && (a.typed_level || a.typed_max)) {
