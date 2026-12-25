@@ -2869,6 +2869,21 @@ static int drop_refused(HttpCtx *h, AgentOps *ops, const Stream *s, const CurlRe
     return n > 0;
 }
 
+/* The person stopped the answer: the text on the screen stays in the history,
+ * with a note. Calls and thoughts that were not finished go. */
+static void keep_interrupted(HttpCtx *h, const Stream *s) {
+    if (!has_text(s->text.s) && !s->ntool) return;
+    if (has_text(s->text.s)) {
+        char *text = utf8_sanitize(s->text.s, s->text.len);
+        pthread_mutex_lock(&h->hx);
+        j_arr_add(h->msgs, message("assistant", j_str(text)));
+        h->hist_gen++;
+        pthread_mutex_unlock(&h->hx);
+        free(text);
+    }
+    add_user_text(h, INTERRUPTED_TOLD, 0);
+}
+
 static int http_run(AgentOps *ops, const char *prompt) {
     HttpCtx *h = ops->prov_ctx;
     if (!h) return -1;
@@ -2979,6 +2994,7 @@ static int http_run(AgentOps *ops, const char *prompt) {
         if (!ok) {
             if (!(ops->cancel && *ops->cancel))
                 report_failure(ops, &s, &cr);
+            else keep_interrupted(h, &s);
             stream_free(&s);
             return -1;
         }
