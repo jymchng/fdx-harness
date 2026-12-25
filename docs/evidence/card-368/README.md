@@ -3,7 +3,8 @@
 The real binary in tmux (100x24 and 60x24) with a local stand-in model that
 repeats what it was told. `before` is the state this branch starts from, `after`
 this branch. `.ansi` keeps the colours; the temporary folders are shown as
-`/work` and `/home`. The project has `.claude/agents/code-reviewer.md` (tools
+`/work` and `/home`
+(a path cut off at the edge in `9-taken-name-60` stays as it was). The project has `.claude/agents/code-reviewer.md` (tools
 Read and Grep, purple, and `memory`, which has no effect yet) and a `broken.md`
 without a description.
 

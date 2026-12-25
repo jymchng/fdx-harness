@@ -1,12 +1,12 @@
  ▟██████▙  fdx 4.0.154
- █  ✻   █  session-ee0fcb42 ✓ · stand-in-1
+ █  ✻   █  session-81c6e2e7 ✓ · stand-in-1
  ▜██████▛  /work
 
 > call: Agent {"description":"review it","prompt":"look at a.c","subagent_type":"reviewer"}
 
 ● I look first.
 ⏺ Spawning subagent reviewer · review it  ✓
-  ⎿ /work/.claude/agents/reviewer.md is not used: the fold...
+  ⎿ your own 'reviewer' counts, not /work/.claude/agents/r...
 
 ● answer to <spawned reviewer-2 (workspace shared) - running in the background; use wait_agent to
   collect its result>

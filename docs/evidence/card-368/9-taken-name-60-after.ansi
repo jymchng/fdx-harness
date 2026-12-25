@@ -1,5 +1,5 @@
 [1m[36m ▟██████▙  [39mfdx 4.0.154[0m
-[1m[36m █  ✻   █  [0m[90msession-da9ba37d ✓ · stand-in-1[39m
+[1m[36m █  ✻   █  [0m[90msession-8090cc8e ✓ · stand-in-1[39m
 [1m[36m ▜██████▛  [0;2m[90m/work[0m
 
 [1m> [0mcall: Agent {"description":"review it","prompt":"look at
@@ -7,7 +7,7 @@
 
 [1m[36m● [0mI look first.
 [1m[36m⏺ [39mSpawning subagent reviewer · review it[0;2m[32m  ✓[0m
-[2m[90m  ⎿ /work/.claude/...[0m
+[2m[90m  ⎿ your own 'reviewer' counts, not /data/workspace/wt/...[0m
 
 ● answer to <spawned reviewer-2 (workspace shared) - running
   in the background; use wait_agent to collect its result>
