@@ -35,6 +35,8 @@ typedef struct {
     const char *plugin_dir[CLI_MAX_MCP];
     int nplugin_dir;
     int strict_mcp, no_commands, bare;
+    const char *debug;           /* --debug: its filter or "" */
+    const char *debug_file;
     const char *tools;
     double max_budget;            /* USD, 0 = none */
     const char *json_schema, *fallback;

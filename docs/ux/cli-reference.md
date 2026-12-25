@@ -57,6 +57,8 @@ Print mode in detail: `headless-sdk-reference.md`.
 | `--tools <list>` | the built-in tools the model has: `"Bash,Read"`, `""` for none, `default` |
 | `--disable-slash-commands` | no skills and no commands |
 | `--bare` | no hooks, skills, commands, MCP servers or memory files; only Bash, Read and Edit |
+| `-d`, `--debug[=<list>]` | write a debug log: see below |
+| `--debug-file <path>` | the same into this file |
 | `--autocompact <tokens>` | the size of the context at which fdx compacts by itself in this run: `200000`, `500k`, `1M`, from 100k on |
 | `--effort <level>` | how much the model thinks: `low`, `medium`, `high`, `xhigh`, `max` |
 | `--fallback-model <list>` | models to go on with when the model is overloaded or not available |
@@ -110,6 +112,17 @@ was allowed.
 - **`--tools`** decides what the model is offered. A tool that is left out cannot
   be called either, whatever the rules allow. MCP tools are not affected. An
   unknown name gives a warning.
+- **`--debug`** writes what a session does into `~/.fdx/debug/<session>.txt`: the
+  settings files that count, each hook with its result, its time and what it
+  wrote, what MCP servers do and say on stderr, each request to the provider with
+  its status. Nothing of it goes to the terminal; `/debug` names the file.
+  `--debug=mcp,hooks` keeps only these lines (`mcp`, `hooks`, `api`, `startup`),
+  `--debug='!mcp'` all others. `DEBUG=1` does the same as `--debug`.
+  `CLAUDE_CODE_DEBUG_LOG_LEVEL` is `verbose`, `debug`, `info`, `warn` or `error`,
+  `CLAUDE_CODE_DEBUG_LOGS_DIR` another folder or file. Values of variables that
+  are named like a secret, and what looks like a token, are left out of fdx's own
+  lines, but what an MCP server writes is kept as it is: read the file before you
+  give it away.
 - **`--bare`** still reads settings and rules, but in a folder that is not trusted
   only what they forbid. Use it with `-p` in a folder you do not know: without it
   `fdx -p` runs the hooks, servers and skills that the folder brings along. There are no background commands.

@@ -44,6 +44,10 @@ Every merge is a release of its own; the number in brackets is the pull request.
   `sandbox.network.allowedDomains` and `deniedDomains`, and a question for every
   other host, which `strictAllowlist` refuses instead. It filters by name and does
   not look into TLS.
+- `--debug`, `--debug=mcp,hooks` and `--debug-file <path>` write what a session does
+  into a file: settings that count, each hook with its result and time, what MCP
+  servers say, each request. Keys are left out. `DEBUG=1` and Claude Code's
+  variables for level and folder count.
 
 ### Changed
 - Claude's current models: `opus`, `sonnet`, `haiku`, `fable` and `best` mean

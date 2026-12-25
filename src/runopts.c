@@ -48,12 +48,32 @@ int run_options_set(const char *json) {
         n.plugin_dirs = j_obj_get(n.doc, "pluginDirs");
         n.effort = effort_parse(j_as_str(j_obj_get(n.doc, "effort"), ""));
         n.compact_window = j_as_long(j_obj_get(n.doc, "compactWindow"), 0);
+        n.debug_file = text_of(n.doc, "debugFile");
+        const JVal *debug = j_obj_get(n.doc, "debug");
+        n.debug = debug || n.debug_file ? j_as_str(debug, "") : NULL;
         n.no_save = j_as_bool(j_obj_get(n.doc, "noSave"), 0);
     }
     free(G.text);
     j_free(G.doc);
     G = n;
     return 0;
+}
+
+char *run_debug_path(const char *id) {
+    if (G.debug_file) return xstrdup(G.debug_file);
+    const char *at = getenv("CLAUDE_CODE_DEBUG_LOGS_DIR");
+    size_t n = at ? strlen(at) : 0;
+    if (n && at[n - 1] != '/' && !fs_is_dir(at)) return xstrdup(at);
+    char *home = fs_home_dir();
+    char *path = n ? xstrdupf("%s/%s.txt", at, id) : xstrdupf("%s/.fdx/debug/%s.txt", home, id);
+    free(home);
+    return path;
+}
+
+int run_debug_begin(const char *path) {
+    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+    if (fd >= 0) close(fd);
+    return fd < 0 ? -1 : 0;
 }
 
 int run_tool_offered(const char *name) {

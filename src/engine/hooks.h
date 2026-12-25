@@ -212,6 +212,10 @@ typedef struct HookCall {
     char *const *env;       /* more variables, "NAME=value", or NULL */
 } HookCall;
 
+/* Gets a line for each hook that has ended, and for what it wrote; from any
+ * thread. NULL: nobody wants to know. */
+extern void (*hooks_tell)(const char *line);
+
 /* Run every handler that matches, side by side, and wait for them. Returns 1
  * when the event is blocked. Fills *out; never hangs. */
 int hooks_fire(const HookSet *hs, const HookCall *call, HookOutcome *out);

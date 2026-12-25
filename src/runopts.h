@@ -32,6 +32,8 @@ typedef struct RunOptions {
     const JVal *fallback;     /* --fallback-model: names, or NULL */
     int effort;               /* --effort, EFFORT_* or 0 */
     long compact_window;      /* --autocompact, tokens or 0 */
+    const char *debug;        /* --debug: the filter, "" for everything, or NULL */
+    const char *debug_file;   /* --debug-file, or NULL */
     int no_save;              /* --no-session-persistence */
     const JVal *agents;       /* --agents: name -> definition, checked, or NULL */
     const char *agent;        /* --agent: what the session runs as, or NULL */
@@ -67,5 +69,11 @@ unsigned run_prompt_version(void);
 /* 1 when the flags of this run have no effect yet, because the conversation
  * keeps the texts it began with. */
 int run_prompt_kept(const char *project, const char *id);
+
+/* Where the debug log of a session is, malloc'd: --debug-file, then
+ * CLAUDE_CODE_DEBUG_LOGS_DIR, then ~/.fdx/debug/<id>.txt. */
+char *run_debug_path(const char *id);
+/* Make the file, for its owner only, if it is not there. -1: errno says why. */
+int run_debug_begin(const char *path);
 
 #endif

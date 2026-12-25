@@ -1776,6 +1776,10 @@ static int stream_request(HttpCtx *h, const char *model, const char *payload, St
         stream_clear_turn(s);
     }
     stream_finish_body(s);
+    if (log_debug_on())
+        log_msg(LOG_DEBUG, "api: %s %s, %zu bytes: HTTP %d%s%.0d after %lld ms%s%.300s", model, h->url, strlen(payload), cr->status,
+                cr->curl_rc ? ", curl error " : "", cr->curl_rc, (long long)(now_ms() - from),
+                s->errmsg.len ? ": " : "", s->errmsg.len ? s->errmsg.s : "");
     int began = s->text.len || s->ntool || s->nthought || s->stop[0];
     int accepted = !s->error && cr->status >= 200 && cr->status < 300;
     int stopped = cancel && *cancel;          /* it may have been at work already */

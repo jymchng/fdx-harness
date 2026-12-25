@@ -1292,12 +1292,33 @@ static void run_judge(const HookHandler *h, const HookCall *call, const char *pa
     r->out = xstrdup("");
 }
 
+void (*hooks_tell)(const char *line);
+
 static void run_handler(const HookSet *hs, const HookHandler *h, const HookCall *call,
                         const char *payload, int64_t timeout_ms, Ran *r) {
+    int64_t from = now_ms();
     if (!strcmp(h->type, "http")) run_http(hs, h, call, payload, timeout_ms, r);
     else if (!strcmp(h->type, "mcp_tool")) run_mcp(h, call, payload, timeout_ms, r);
     else if (strcmp(h->type, "command")) run_judge(h, call, payload, timeout_ms, r);
     else run_command(h, call, payload, timeout_ms, r);
+    if (!hooks_tell) return;
+    char how[60];
+    if (r->timed_out || r->cancelled) snprintf(how, sizeof how, r->timed_out ? "timed out" : "was cancelled");
+    else snprintf(how, sizeof how, "ended with %d", r->exit_code);
+    const char *name = hook_event_name(h->event), *match = call->match ? call->match : "";
+    char *line = xstrdupf("hooks: %s%s%s [%.300s]%s%s %s after %lld ms", name, *match ? ":" : "", match,
+                          h->command ? h->command : h->url ? h->url : h->tool ? h->tool : h->type,
+                          h->plugin ? " of plugin " : "", h->plugin ? h->plugin : "", r->start_error ? r->start_error : how,
+                          (long long)(now_ms() - from));
+    hooks_tell(line);
+    free(line);
+    for (int i = 0; i < 2; i++) {
+        const char *said = i ? r->err : r->out;
+        if (!said || !*said) continue;
+        line = xstrdupf("hooks: %s wrote%s:\n%.1500s", name, i ? " to stderr" : "", said);
+        hooks_tell(line);
+        free(line);
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -1636,7 +1657,7 @@ static void *async_main(void *arg) {
     Job *j = arg;
     Ran r;
     memset(&r, 0, sizeof r);
-    run_command(j->h, &j->call, j->payload, j->h->async_rewake ? handler_timeout_ms(j->h) : 0, &r);
+    run_handler(NULL, j->h, &j->call, j->payload, j->h->async_rewake ? handler_timeout_ms(j->h) : 0, &r);
     char *text = NULL, *bad = NULL;
     int wake = 0;
     if (!r.start_error && !r.timed_out) {

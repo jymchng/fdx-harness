@@ -24,6 +24,15 @@ void log_level_from_env(void);
 int  log_set_file(const char *path);
 void log_close(void);
 
+/* ---- --debug: everything once more, into a file of its own ----
+ * Each line begins with the time in UTC. `filter` is "" for everything, "mcp,api" for
+ * these, "!mcp" for all but this: the word that a line begins with. Keys do not go into it: values of variables
+ * whose name says that they are secret, and what looks like a token. 0 = ok. */
+int  log_debug_start(const char *path, const char *filter);
+int  log_debug_on(void);
+/* a text in which the same is replaced, malloc'd */
+char *log_scrub(const char *text);
+
 void log_msg(LogLevel lv, const char *fmt, ...)
 #if defined(__GNUC__)
     __attribute__((format(printf, 2, 3)))

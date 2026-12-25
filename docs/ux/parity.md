@@ -45,7 +45,7 @@ events `src/engine/hooks.c`. What is still open stands in
 | `/config` | partly | panel and `key=value`; only the settings fdx has (`SETTINGS` in `src/config.c`) |
 | `/context` | same | grid, hints and `all`; the counts are estimates (`pty_context`, `test_contextview`) |
 | `/copy` | partly | Nth reply; no choice between code blocks (`app_do_command()` in `src/app.c`) |
-| `/debug` | partly | prints paths, versions and the log file; does not look for the problem (`cmd_debug()` in `src/app.c`) |
+| `/debug` | partly | prints paths, versions and the log files; does not switch the log on and does not look for the problem (`cmd_debug()` in `src/app.c`) |
 | `/diff` | same | `app_do_command()` in `src/app.c` |
 | `/doctor` | partly | a few facts about runtime and config; no checks of settings, no repairs (`cmd_doctor()` in `src/app.c`) |
 | `/effort` | partly | levels, `auto`, `status`, saved for the model or for the session only; no `ultracode`, not in `-p` (`tests/test_effort.c`, `tests/test_thinking.py`) |
@@ -160,7 +160,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `--version`, `-v` | same | `test_headless` |
 | `--model`, `--name` | same | short names as with `/model`; `tests/pty_command_line.py`, `test_model_discovery` |
 | `--verbose` | partly | whole tool calls on the screen; with `-p` accepted, `stream-json` needs no more, elsewhere a note says that it changes nothing |
-| `--debug`, `--debug-file` | missing | |
+| `--debug`, `--debug-file`, `DEBUG=1`, `CLAUDE_CODE_DEBUG_LOG_LEVEL`, `CLAUDE_CODE_DEBUG_LOGS_DIR` | same | `test_run_options.py` debug. The file is `~/.fdx/debug/<session>.txt`; the words of a filter are `mcp`, `hooks`, `api`, `startup`, and what else a line begins with |
 | `--add-dir` | partly | files only: skills, commands and agents of the folder are not loaded; `test_added_folder` |
 | `--settings`, `--setting-sources`, `--mcp-config`, `--strict-mcp-config` | same | `test_run_options.py`; what the user's own files forbid holds although they are left out |
 | `--system-prompt`, `--system-prompt-file`, `--append-system-prompt`, `--append-system-prompt-file`, `--system-prompt-snapshot` | same | `test_run_options.py`, `pty_command_line.py` |

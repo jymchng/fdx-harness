@@ -237,6 +237,50 @@ def bare(w):
     check(ran(w, "hook") and "USER-MEMORY" in json.dumps(seen[-1]), "without --bare they are there")
 
 
+def debug(w):
+    """The log of a session has its hooks, MCP servers and requests, and no key."""
+    srv = write(w.d + "/server.py", "import os, sys\nprint('SERVER-SAYS', file=sys.stderr, flush=True)\n" + SERVER)
+    write(w.home + "/.config/fdx/settings.json", {
+        "hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "echo HOOK-SAYS $TEAM_TOKEN; echo sk-abcdefghijkl >&2"}]}]},
+        "mcpServers": {"filed": {"command": sys.executable, "args": [srv]}, "lost": {"command": "fdx-nowhere"}}})
+    w.env["TEAM_TOKEN"] = "a-very-secret-value"
+    call = 'call: Bash {"command":"echo done"}'
+    args = ["-p", call, *BYPASS]
+    read = lambda f: open(f).read() if os.path.exists(f) else ""
+    logs = w.home + "/.fdx/debug"
+    check(w.run(*args)[0] == 0 and not os.path.exists(logs), "none without the option")
+    f = w.d + "/new/log.txt"
+    rc, out, err = w.run(*args, "--debug-file", f)
+    text = read(f)
+    for want in ("startup: settings files: ~/.config/fdx/settings.json", "hooks: PreToolUse:Bash [echo HOOK-SAYS $TEAM_TOKEN",
+                 "ended with 0 after", "HOOK-SAYS [redacted]", "SERVER-SAYS", "mcp: 'filed': connected", "mcp: 'lost'",
+                 "api: ", ": HTTP 200 after "):
+        check(want in text, "the log has %r" % want, text[-3000:], err)
+    check("a-very-secret" not in text and "abcdefghijkl" not in text, "no key", text)
+    check(re.search(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z \[DEBUG\] ", text, re.M), "the time in UTC", text[:300])
+    check(oct(os.stat(f).st_mode & 0o777) == "0o600", "for its owner only")
+    check(out.strip() and "hooks:" not in out + err, "nothing of it on the terminal", out, err)
+    for more, env, there, gone in ((["--debug=hooks"], {}, "hooks:", "api:"), (["-d"], {}, "api:", None),
+                                   (["--debug=!hooks,!mcp"], {}, "api:", "hooks:"), ([], {"DEBUG": "1"}, "hooks:", None),
+                                   ([], {"DEBUG": "express:*"}, None, "")):
+        for name in os.listdir(logs) if os.path.isdir(logs) else []:
+            os.unlink(logs + "/" + name)
+        w.env.update(env)
+        rc, out, err = w.run(*args, *more)
+        names = os.listdir(logs) if os.path.isdir(logs) else []
+        text = "".join(read(logs + "/" + n) for n in names)
+        check(rc == 0 and len(names) == (there is not None), "one file for the session", more, env, names)
+        check(there is None or (there in text and (gone is None or gone not in text)), "the filter", more, text[-2000:])
+        w.env.pop("DEBUG", None)
+    w.env.update(CLAUDE_CODE_DEBUG_LOGS_DIR=w.d + "/own", CLAUDE_CODE_DEBUG_LOG_LEVEL="error")
+    os.mkdir(w.d + "/own")
+    w.run(*args, "--debug")
+    names = os.listdir(w.d + "/own")
+    check(len(names) == 1 and "[DEBUG]" not in read(w.d + "/own/" + names[0]), "its folder and its level", names)
+    rc, out, err = w.run(*args, "--debug-file", "/proc/nowhere/x")
+    check(rc != 0 and "--debug-file" in err, "a file that cannot be written", rc, err)
+
+
 def max_turns(w):
     """Docs: each answer with tool calls is a turn, and the final text is one."""
     call = 'call: Bash {"command":"echo done"}'
@@ -257,7 +301,7 @@ def max_turns(w):
     check(rc == 1 and subs == ["error_max_turns", "success"], "the next message has its own limit", rc, subs, err)
 
 
-base.TESTS = [system_prompt, resumed_prompt, restart, tool_set, settings, sources, mcp, bare, max_turns]
+base.TESTS = [system_prompt, resumed_prompt, restart, tool_set, settings, sources, mcp, bare, debug, max_turns]
 
 if __name__ == "__main__":
     sys.exit(base.main())

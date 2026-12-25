@@ -3828,6 +3828,11 @@ static void cmd_debug(App *ap) {
     sb_addf(&b, "  project:  %s\n", ap->root ? ap->root : "(none)");
     sb_addf(&b, "  runtime:  %s\n", rt);
     sb_addf(&b, "  log:      %s (%s)\n", logpath, fs_exists(logpath) ? "present" : "not created yet");
+    if (run_options()->debug && ap->cur) {
+        char *file = run_debug_path(ap->cur->id);
+        sb_addf(&b, "  debug log: %s\n", file);
+        free(file);
+    } else sb_add(&b, "  debug log: none (start fdx with --debug)\n");
     sb_addf(&b, "  log level: %s\n", level && *level ? level : "info (default)");
     sb_addf(&b, "  provider: %s · model: %s · dialect: %s\n", ap->cfg.provider,
             ap->cfg.default_model, ap->cfg.dialect[0] ? ap->cfg.dialect : "auto");
