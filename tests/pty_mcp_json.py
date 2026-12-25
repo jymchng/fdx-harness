@@ -260,7 +260,7 @@ def test_shown_as_it_is(w):
     assert "<001B>[2Jb" in listed and "\x1b" not in listed and "hunter2" not in listed, repr(listed)
     a.close()
     w.stop_all()
-    w.share(one=w.entry("one", *["word%03d" % i for i in range(400)]))
+    w.share(one=w.entry("one", " ".join("word%03d" % i for i in range(400))))
     b = w.app("hello")
     b.see("more rows")
     b.see("Use this server")

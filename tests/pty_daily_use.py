@@ -509,9 +509,9 @@ def test_whole_question(w):
             assert "somebody" in seen and "delete   it\n" in seen, seen[:3000]
             seen = asks("Skill", 14, skill="tidy")
             assert 'Bash(touch "a   b")' in seen and all("Bash(make rule%02d)" % i in seen for i in range(40)), seen[:3000]
-            a.say("call: bash " + json.dumps({"command": "touch " + "x" * 900 + "\n\u202e\x1b[2Jrm the-end"}))
+            a.say("call: bash " + json.dumps({"command": "touch " + "x" * 600 + "\n\u202e\x1b[2Jrm the-end"}))
             a.see(CARD)
-            assert "\n↳x" in a.text() and "\n touch x" in a.text(), a.text()      # broken for the width, not a new line
+            assert "\n↳x" in a.text() and "\n <202E>" in a.text(), a.text()      # broken for the width, not a new line
             told = w.cli("approval", "list", sid)
             assert "the-end" in told and "<202E><001B>[2Jrm" in told and "\x1b" not in told, told[-2000:]
             a.keys("\x1b")
