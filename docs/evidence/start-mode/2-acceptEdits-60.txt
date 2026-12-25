@@ -1,0 +1,24 @@
+✻ fdx / Permission Required
+ Execute command
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ sh -c 'date > made'
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ The agent wants to run this command in the project
+ │ directory.
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again (session)
+   3. Yes, and don't ask again (this project)
+   4. Yes, and switch to auto mode
+   5. No, tell fdx what to do differently (esc)
+ Tab to add a comment
+
+
+
+
+
+                                            notices paused
+                            ! session-c71dc26a needs input
+
+  Esc to cancel · Tab to amend · Enter to confirm
