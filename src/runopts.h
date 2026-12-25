@@ -2,7 +2,7 @@
  *
  * --settings, --setting-sources, --mcp-config, --strict-mcp-config, --tools,
  * --disable-slash-commands, --bare, the system prompt flags, --max-budget-usd,
- * --json-schema, --fallback-model, --effort, --no-session-persistence, --agent and
+ * --json-schema, --fallback-model, --effort, --autocompact, --no-session-persistence, --agent and
  * --agents. `fdx` reads
  * and checks them once, before anything starts, and keeps them as one JSON
  * document. Every session process it starts gets that document in a private
@@ -31,6 +31,7 @@ typedef struct RunOptions {
     const JVal *schema;       /* --json-schema, checked, or NULL */
     const JVal *fallback;     /* --fallback-model: names, or NULL */
     int effort;               /* --effort, EFFORT_* or 0 */
+    long compact_window;      /* --autocompact, tokens or 0 */
     int no_save;              /* --no-session-persistence */
     const JVal *agents;       /* --agents: name -> definition, checked, or NULL */
     const char *agent;        /* --agent: what the session runs as, or NULL */

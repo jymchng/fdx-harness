@@ -2142,10 +2142,10 @@ static int compact_with_summary(HttpCtx *h, const char *focus, int at, int later
     return 0;
 }
 
-/* autoCompactWindow, or the window of the model when that is smaller. */
+/* The auto-compact window that is set, or the window of the model when that is smaller. */
 static long autocompact_window(const Config *c) {
-    return c->autocompact_window && c->autocompact_window < c->context_window ? c->autocompact_window
-                                                                              : c->context_window;
+    long set = compact_window_of(c, c->default_model);
+    return set && set < c->context_window ? set : c->context_window;
 }
 
 /* Auto-compact before a request when the history has reached the configured
@@ -2688,6 +2688,80 @@ void provider_context_stats(Provider *p, JVal *out) {
     j_obj_set(out, "compactions", j_num(h->compactions));
     j_obj_set(out, "last_dropped", j_num((double)h->last_dropped));
     j_obj_set(out, "last_shortened", j_num((double)h->last_shortened));
+    pthread_mutex_unlock(&h->hx);
+}
+
+/* Tokens under a name: added to the entry of that name, or a new one. */
+static void add_named(JVal *list, const char *name, long tokens) {
+    for (size_t i = 0; i < j_arr_len(list); i++) {
+        JVal *o = j_arr_get(list, i);
+        if (strcmp(j_as_str(j_obj_get(o, "name"), ""), name)) continue;
+        j_obj_set(o, "tokens", j_num((double)(tokens + j_as_long(j_obj_get(o, "tokens"), 0))));
+        return;
+    }
+    JVal *o = j_obj();
+    j_obj_set(o, "name", j_str(name));
+    j_obj_set(o, "tokens", j_num((double)tokens));
+    j_arr_add(list, o);
+}
+
+/* The tool that made the call `id`, looked for in front of entry `at`. */
+static const char *call_name(const JVal *msgs, size_t at, const char *id) {
+    for (size_t i = at; i > 0; i--) {
+        const JVal *m = j_arr_get(msgs, i - 1), *calls = j_obj_get(m, "tool_calls"), *parts = j_obj_get(m, "content");
+        for (size_t k = 0; k < j_arr_len(calls); k++) {
+            const JVal *c = j_arr_get(calls, k);
+            if (!strcmp(j_as_str(j_obj_get(c, "id"), ""), id))
+                return j_as_str(j_obj_get(j_obj_get(c, "function"), "name"), "?");
+        }
+        for (size_t k = 0; parts && parts->t == J_ARR && k < j_arr_len(parts); k++) {
+            const JVal *c = j_arr_get(parts, k);
+            if (!strcmp(j_as_str(j_obj_get(c, "type"), ""), "tool_use") &&
+                !strcmp(j_as_str(j_obj_get(c, "id"), ""), id))
+                return j_as_str(j_obj_get(c, "name"), "?");
+        }
+    }
+    return "?";
+}
+
+void provider_context_detail(Provider *p, JVal *out) {
+    HttpCtx *h = http_ctx(p);
+    if (!h || !out) return;
+    JVal *tools = j_arr(), *results = j_arr();
+    long mcp = 0;
+    pthread_mutex_lock(&h->hx);
+    for (size_t i = 0; i < j_arr_len(h->tools); i++) {
+        const JVal *t = j_arr_get(h->tools, i), *f = j_obj_get(t, "function");
+        const char *name = j_as_str(j_obj_get(f ? f : t, "name"), "?");
+        long n = compact_estimate_value(t);
+        if (!strncmp(name, "mcp__", 5)) mcp += n;
+        add_named(tools, name, n);
+    }
+    for (size_t i = 0; i < j_arr_len(h->msgs); i++) {
+        const JVal *m = j_arr_get(h->msgs, i), *parts = j_obj_get(m, "content");
+        if (!strcmp(j_as_str(j_obj_get(m, "role"), ""), "tool"))
+            add_named(results, call_name(h->msgs, i, j_as_str(j_obj_get(m, "tool_call_id"), "")),
+                      compact_estimate_value(parts));
+        for (size_t k = 0; parts && parts->t == J_ARR && k < j_arr_len(parts); k++) {
+            const JVal *c = j_arr_get(parts, k);
+            if (strcmp(j_as_str(j_obj_get(c, "type"), ""), "tool_result")) continue;
+            add_named(results, call_name(h->msgs, i, j_as_str(j_obj_get(c, "tool_use_id"), "")),
+                      compact_estimate_value(j_obj_get(c, "content")));
+        }
+    }
+    j_obj_set(out, "mcp_tokens", j_num((double)mcp));
+    j_obj_set(out, "skills_tokens", j_num((double)(h->skills_told ? compact_estimate_text(h->skills_told, strlen(h->skills_told)) : 0)));
+    pthread_mutex_unlock(&h->hx);
+    j_obj_set(out, "tools", tools);
+    j_obj_set(out, "results", results);
+}
+
+void provider_set_compact_window(Provider *p, const char *model, long tokens) {
+    HttpCtx *h = http_ctx(p);
+    if (!h) return;
+    pthread_mutex_lock(&h->hx);
+    snprintf(h->cfg.autocompact_model, sizeof h->cfg.autocompact_model, "%s", model);
+    h->cfg.autocompact_live = tokens;
     pthread_mutex_unlock(&h->hx);
 }
 

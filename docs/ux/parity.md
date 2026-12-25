@@ -30,7 +30,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | --- | --- | --- |
 | `/add-dir` | partly | adds a folder to the session, also `remove <path>`; no panel, no trust question, does not write the settings; `test_added_folder`, `docs/evidence/card-370` |
 | `/agents` | partly | opens the Agents Hub; own subagents are files, `/doctor` lists them |
-| `/autocompact` | partly | on, off or a percentage; no token count (`src/app.c:4229`, golden 44) |
+| `/autocompact` | same | besides on, off and a percentage; fdx compacts at 85 % of the window that is set; not saved to an account (`pty_context`, `test_config`) |
 | `/background` | partly | goes to the hub, the session keeps running; takes no prompt (`src/app.c:4200`) |
 | `/branch` | partly | a copy of the conversation, you are in it; work in the background stays with the original, as its turn does (`pty_branch_fork`, `docs/evidence/card-377`) |
 | `/btw` | partly | a subagent that only reads answers from a copy of the conversation text (`src/app.c:3551`) |
@@ -42,7 +42,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/color` | partly | alias of `/theme`; documented is the colour of the prompt bar (`src/ux.c`, alias table) |
 | `/compact` | same | with focus text (`src/app.c:3590`) |
 | `/config` | partly | panel and `key=value`; only the settings fdx has (`src/config.c:800`) |
-| `/context` | partly | text with the parts; no grid, no hints, no `all` (`src/app.c:2870`) |
+| `/context` | same | grid, hints and `all`; the counts are estimates (`pty_context`, `test_contextview`) |
 | `/copy` | partly | Nth reply; no choice between code blocks (`src/app.c:4390`) |
 | `/debug` | partly | prints paths, versions and the log file; does not look for the problem (`src/app.c:2819`) |
 | `/diff` | same | `src/app.c:4033` |
@@ -175,7 +175,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `--tmux` | missing | |
 | `--bg`, `--background`, `--exec` | missing | `fdx session spawn` starts a session in the background |
 | `--allow-dangerously-skip-permissions` | missing | |
-| `--autocompact` | missing | only as `/autocompact` and in the settings |
+| `--autocompact` | same | `pty_context` |
 | `--ax-screen-reader` | missing | |
 | `--init`, `--init-only`, `--maintenance` | missing | they belong to the Setup hook |
 | `--from-pr`, `--ide`, `--teammate-mode` | missing | |
@@ -400,7 +400,7 @@ managed settings, and `/doctor` names the keys without effect.
 | `subagentPromptCacheTtl` | missing | |
 | `worktree.baseRef`, `worktree.symlinkDirectories`, and the file `.worktreeinclude` | same | `test_worktree` |
 | `worktree.sparsePaths`, `worktree.bgIsolation`, `worktree.location` | missing | |
-| `autoCompactEnabled`, `autoCompactWindow` | partly | fdx compacts at 85 % of the window (`/autocompact` changes that); no window in `modelSettings`, no row in `/config` |
+| `autoCompactEnabled`, `autoCompactWindow` | partly | also for one model in `modelSettings`; fdx compacts at 85 % of the window (`/autocompact` changes that); no row in `/config` |
 | `autoScrollEnabled` | partly | `autoScroll` |
 | `editorMode` | same | `test_documented_settings.py` screen |
 | `prefersReducedMotion` | same | `test_config` |

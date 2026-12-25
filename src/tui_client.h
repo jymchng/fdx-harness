@@ -146,6 +146,7 @@ JVal *tui_rewind(TuiSession *t, int to_msg_id, int code, int conversation, char 
 void tui_leave(TuiSession *t, const char *socket_path);
 /* context accounting for /context; owned JVal or NULL (no provider stats) */
 JVal *tui_context_stats(TuiSession *t);
+JVal *tui_context_detail(TuiSession *t);      /* with what /context lists */
 JVal *tui_context_stats_within(TuiSession *t, int timeout_ms);
 /* Code-review findings: method is "review.list", "review.get" or
  * "review.waive"; params is the payload (ownership passes to the request).
@@ -173,6 +174,7 @@ int  tui_effort(TuiSession *t, const char *level, TuiEffort *out);
 int  tui_toggle_thinking(TuiSession *t, TuiEffort *out);
 /* Push the auto-compaction threshold (0 = off) to the attached session. */
 int  tui_set_autocompact(TuiSession *t, int pct);
+int  tui_set_compact_window(TuiSession *t, const char *model, long tokens);
 /* Push a theme to one running session; force also replaces its override. */
 int  tui_set_theme(TuiSession *t, const char *theme, int force);
 /* Drop a session's theme pin so global changes apply again. */

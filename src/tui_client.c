@@ -771,6 +771,16 @@ int tui_set_autocompact(TuiSession *t, int pct) {
     return (rc == 0 && ok) ? 0 : -1;
 }
 
+int tui_set_compact_window(TuiSession *t, const char *model, long tokens) {
+    if (!t->cl || !t->attached) return -1;
+    JVal *pl = j_obj(), *resp = NULL;
+    j_obj_set(pl, "model", j_str(model));
+    j_obj_set(pl, "window", j_num((double)tokens));
+    int ok = 0, rc = ipc_client_request(t->cl, "session.set_autocompact", pl, 1500, &ok, &resp);
+    j_free(resp);
+    return rc == 0 && ok ? 0 : -1;
+}
+
 int tui_set_theme(TuiSession *t, const char *theme, int force) {
     if (!t->cl || !t->attached) return -1;
     JVal *pl = j_obj();
@@ -909,13 +919,17 @@ JVal *tui_todos(TuiSession *t) {
     return resp;
 }
 
+static JVal *context_stats(TuiSession *t, int timeout_ms, int detail);
 JVal *tui_context_stats(TuiSession *t) { return tui_context_stats_within(t, 1500); }
+JVal *tui_context_stats_within(TuiSession *t, int timeout_ms) { return context_stats(t, timeout_ms, 0); }
+JVal *tui_context_detail(TuiSession *t) { return context_stats(t, 3000, 1); }
 
-JVal *tui_context_stats_within(TuiSession *t, int timeout_ms) {
+static JVal *context_stats(TuiSession *t, int timeout_ms, int detail) {
     if (!t || !t->cl || !t->attached) return NULL;
     int ok = 0;
-    JVal *resp = NULL;
-    if (ipc_client_request(t->cl, "agent.context_stats", j_obj(), timeout_ms, &ok,
+    JVal *resp = NULL, *pl = j_obj();
+    if (detail) j_obj_set(pl, "detail", j_bool(1));
+    if (ipc_client_request(t->cl, "agent.context_stats", pl, timeout_ms, &ok,
                            &resp) != 0 || !ok) {
         j_free(resp);
         return NULL;

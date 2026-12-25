@@ -358,6 +358,26 @@ static void context_clear(void) {
 
 /* ---- dispatch ---- */
 
+/* The instruction files that are loaded at the start, for /context. */
+static JVal *memory_sizes(FdxSession *s) {
+    JVal *arr = j_arr();
+    Sb text;
+    sb_init(&text);
+    Memory *m = memory_open(&s->cfg, s->agent && s->agent->root ? s->agent->root : s->mgr.root, &text);
+    for (size_t i = 0; i < m->n; i++) {
+        if (m->v[i].why) continue;
+        char *shown = memory_shown(m, m->v[i].path);
+        JVal *o = j_obj();
+        j_obj_set(o, "name", j_str(shown));
+        j_obj_set(o, "tokens", j_num((double)(m->v[i].chars / 4)));
+        j_arr_add(arr, o);
+        free(shown);
+    }
+    memory_free(m);
+    sb_free(&text);
+    return arr;
+}
+
 void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
                         size_t len, void *ud) {
     (void)srv;
@@ -667,6 +687,10 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
                 j_obj_set(resp, "total_usage", usage_total_json());
             }
             sagent_status_facts(s, resp);
+            if (j_as_bool(j_obj_get(pl, "detail"), 0)) {
+                provider_context_detail(a->prov, resp);
+                j_obj_set(resp, "files", memory_sizes(s));
+            }
             j_obj_set(resp, "available", j_bool(1));
         } else {
             j_obj_set(resp, "available", j_bool(0));
@@ -853,7 +877,12 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         free(why);
     } else if (!strcmp(method, "session.set_autocompact")) {
         int pct = (int)j_as_long(j_obj_get(pl, "pct"), -1);
-        if (pct < 0 || pct > 100) {
+        const char *of = j_as_str(j_obj_get(pl, "model"), NULL);
+        if (of) {                           /* the window for that model */
+            s->cfg.autocompact_live = j_as_long(j_obj_get(pl, "window"), 0);
+            snprintf(s->cfg.autocompact_model, sizeof s->cfg.autocompact_model, "%s", of);
+            if (a && a->prov) provider_set_compact_window(a->prov, s->cfg.autocompact_model, s->cfg.autocompact_live);
+        } else if (pct < 0 || pct > 100) {
             ok = 0; j_free(resp); resp = NULL;
             respond_error(cl, rid, "bad_request", "pct must be 0-100");
         } else {

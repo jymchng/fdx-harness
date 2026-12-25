@@ -27,7 +27,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/keybindings", "",          "Show keyboard shortcuts", 0 },
     { "/clear",       "[name]",    "Start a new conversation; /resume opens this one again", 0 },
     { "/compact",     "[focus]",   "Compact the model history and keep a summary", 0 },
-    { "/context",     "",          "Show context usage breakdown", 0 },
+    { "/context",     "[all]",     "Show what fills the context window", 0 },
     { "/model",       "[name]",    "Show or switch the AI model", 0 },
     { "/config",      "[key=val]", "Show or change settings", 0 },
     { "/vim",         "[on|off]",  "Toggle vim editing mode", 0 },
@@ -67,7 +67,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/resume",      "[id|name]", "Open an earlier conversation, or the picker", 0 },
     { "/rewind",      "",          "Go back to a prompt: code, conversation, or a summary", 0 },
     { "/changelog",   "[N]",       "Show the project changelog", 0 },
-    { "/autocompact", "[on|off|N]", "Toggle automatic context compaction", 0 },
+    { "/autocompact", "[auto|500k]", "When to compact the context by itself", 0 },
     { "/effort",      "[level|auto|status]", "Set how much the model thinks", 0 },
     { "/copy",        "[N]",       "Copy the Nth latest reply to the clipboard", 0 },
     { "/goal",        "[text|clear]", "Set a goal the agent checks before stopping", 0 },
@@ -84,6 +84,24 @@ const UxCmd UX_COMMANDS[] = {
     { "/heapdump",    "",          "internal", 1 },   /* hidden, CC parity */
     { NULL, NULL, NULL, 0 }
 };
+
+/* ---------- /context ---------- */
+const UxContextPart UX_CONTEXT_PARTS[P_N] = {
+    [P_SYSTEM]   = { "■", "System prompt", "system_tokens", UXC_PERMISSION },
+    [P_TOOLS]    = { "▣", "Tools", "tools_tokens", UXC_MENTION },
+    [P_MCP]      = { "▤", "MCP tools", "mcp_tokens", UXC_PLAN },
+    [P_MEMORY]   = { "▥", "Instruction files", "memory_tokens", UXC_WARNING },
+    [P_SKILLS]   = { "▦", "Skills", "skills_tokens", UXC_SUCCESS },
+    [P_MESSAGES] = { "●", "Messages", "message_tokens", UXC_ACCENT },
+    [P_FREE]     = { "□", "Free", NULL, UXC_DIM },
+    [P_BUFFER]   = { "▨", "Kept free for compacting", NULL, UXC_DIM },
+};
+
+int ux_context_slot(const char *s) {
+    for (int i = 0; i < P_N; i++)
+        if (!strncmp(s, UX_CONTEXT_PARTS[i].glyph, strlen(UX_CONTEXT_PARTS[i].glyph))) return UX_CONTEXT_PARTS[i].slot;
+    return -1;
+}
 
 /* ---------- command aliases ---------- */
 /* Claude Code alias names that map onto an fdx command with the same
@@ -2787,6 +2805,13 @@ int ux_autocompact_parse(const char *arg, int current, int *pct) {
 
 }
 
+
+void ux_tokens_short(long t, char *buf, size_t n) {
+    long unit = t < 1000 ? 1 : t < 1000000 ? 1000 : 1000000, tenth = t % unit * 10 / unit;
+    const char *name = unit == 1 ? "" : unit == 1000 ? "k" : "M";
+    if (unit == 1 || !tenth || t / unit >= 100) snprintf(buf, n, "%ld%s", t / unit, name);
+    else snprintf(buf, n, "%ld.%ld%s", t / unit, tenth, name);
+}
 
 long ux_estimate_tokens(size_t chars) {
     return (long)((chars + 3) / 4);

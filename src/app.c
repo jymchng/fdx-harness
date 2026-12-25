@@ -16,6 +16,7 @@
 #define _GNU_SOURCE
 #endif
 #include "agents.h"
+#include "contextview.h"
 #include "styles.h"
 #include "app.h"
 #include "runopts.h"
@@ -2540,6 +2541,51 @@ static size_t items_common_prefix(char **items, size_t n) {
     return l;
 }
 
+static void sys_msg_owned(App *ap, char *text);
+
+/* /autocompact auto|<tokens>: the size of the context at which fdx compacts by
+ * itself, saved for the model. */
+static void app_set_compact_window(App *ap, long tokens) {
+    TuiSession *t = ap->cur;
+    char path[1024], model[128], size[32], real[32];
+    model_plain_name(t && t->model[0] ? t->model : ap->cfg.default_model, model, sizeof model);
+    ux_tokens_short(tokens, size, sizeof size);
+    if (ap->cfg.autocompact_env) {
+        ux_tokens_short(ap->cfg.autocompact_fixed, real, sizeof real);
+        sys_msg_owned(ap, xstrdupf("CLAUDE_CODE_AUTO_COMPACT_WINDOW is set: the auto-compact window is %s tokens. "
+                                   "Nothing was saved.", real));
+        return;
+    }
+    perm_scope_path(ap, "user", path, sizeof path);
+    if (config_window_save(path, model, tokens) != 0) {
+        sys_msg_error(ap, xstrdupf("Could not save the auto-compact window in %s.", path));
+        return;
+    }
+    Config *c = xcalloc(1, sizeof *c);          /* does another file say something else? */
+    config_defaults(c);
+    c->ui_only = 1;
+    config_load_settings(c, t ? t->project : ap->root, app_project_level(ap));
+    long now = compact_window_saved(c, model), window = t ? t->context_window : 0;
+    free(c);
+    if (t) (void)tui_set_compact_window(t, model, now);
+    Sb b;
+    sb_init(&b);
+    if (tokens) sb_addf(&b, "Auto-compact window: %s tokens · saved for %s", size, model);
+    else sb_addf(&b, "Auto-compact window: auto, the whole window of %s", model);
+    if (ap->cfg.autocompact_fixed) {
+        ux_tokens_short(ap->cfg.autocompact_fixed, real, sizeof real);
+        sb_addf(&b, " · in this run --autocompact counts: %s", real);
+    } else if (now != tokens) {
+        ux_tokens_short(now, real, sizeof real);
+        sb_addf(&b, " · another settings file sets %s, which counts here", real);
+    } else if (tokens && window && window < tokens) {
+        ux_tokens_short(window, real, sizeof real);
+        sb_addf(&b, " · the model has only %s", real);
+    }
+    if (ap->cfg.autocompact_pct == 0) sb_add(&b, " · compacting by itself is off (/autocompact on)");
+    sys_msg_owned(ap, b.s);
+}
+
 /* /autocompact overlay: threshold slider matching the reference dialog,
  * plus an explicit off entry. */
 static void app_open_autocompact(App *ap) {
@@ -3749,87 +3795,21 @@ static void cmd_cost(App *ap) {
     sb_free(&b);
 }
 
-static void cmd_context(App *ap) {
+static void cmd_context(App *ap, const char *arg) {
     TuiSession *t = ap->cur;
     if (!t) { sys_msg(ap, "No session attached."); return; }
-    Sb b; sb_init(&b);
-    JVal *st = tui_context_stats(t);
-    if (st) {
-        /* the session's provider accounts for the request it actually sends:
-         * system prompt, memory files, tool declarations and full history */
-        long window = j_as_long(j_obj_get(st, "context_window"), 0);
-        long sys = j_as_long(j_obj_get(st, "system_tokens"), 0);
-        long mem = j_as_long(j_obj_get(st, "memory_tokens"), 0);
-        long tools = j_as_long(j_obj_get(st, "tools_tokens"), 0);
-        long msgs = j_as_long(j_obj_get(st, "message_tokens"), 0);
-        long hist = j_as_long(j_obj_get(st, "history_messages"), 0);
-        long total = j_as_long(j_obj_get(st, "total_tokens"), sys + tools + msgs);
-        long pct = j_as_long(j_obj_get(st, "autocompact_pct"), 0);
-        long threshold = j_as_long(j_obj_get(st, "autocompact_threshold"), 0);
-        sb_addf(&b, "Context  %s · %s\n",
-                j_as_str(j_obj_get(st, "provider"), "?"),
-                j_as_str(j_obj_get(st, "model"), "?"));
-        long real = j_as_long(j_obj_get(st, "input_tokens"), 0);
-        long used = real > 0 ? real : total;
-        sb_addf(&b, "  system prompt   %8ld tok (est.)\n", sys);
-        sb_addf(&b, "    memory files  %8ld tok (est.)\n", mem);
-        sb_addf(&b, "  tools           %8ld tok (est.)\n", tools);
-        sb_addf(&b, "  messages        %8ld tok (est.)  (%ld in history)\n", msgs, hist);
-        sb_add(&b, "  -----------------------------\n");
-        if (real > 0)
-            sb_addf(&b, "  last request    %8ld input tok (provider-reported)\n", real);
-        if (window > 0) {
-            sb_addf(&b, "  used            %8ld tok of %ld (%ld%%)%s\n",
-                    used, window, used * 100 / window,
-                    real > 0 ? " · measured" : " · estimated");
-            sb_addf(&b, "  free            %8ld tok\n",
-                    window > used ? window - used : 0);
-            if (pct > 0)
-                sb_addf(&b, "  autocompact at  %8ld tok (%ld%%)\n", threshold, pct);
-            else
-                sb_add(&b, "  autocompact     off\n");
-        } else {
-            sb_addf(&b, "  used            %8ld tok (no window limit configured)\n",
-                    total);
-        }
-        long cp = j_as_long(j_obj_get(st, "cache_prompt_tokens"), 0);
-        long cr = j_as_long(j_obj_get(st, "cache_read_tokens"), 0);
-        long cw = j_as_long(j_obj_get(st, "cache_write_tokens"), 0);
-        if (cp || cr || cw)
-            sb_addf(&b, "  prompt cache    last request: %ld prompt, %ld read, "
-                    "%ld written\n", cp, cr, cw);
-        long comp = j_as_long(j_obj_get(st, "compactions"), 0);
-        if (comp)
-            sb_addf(&b, "  compactions     %ld (last: %ld messages, %ld tool "
-                    "results)\n", comp,
-                    j_as_long(j_obj_get(st, "last_dropped"), 0),
-                    j_as_long(j_obj_get(st, "last_shortened"), 0));
+    if (arg[0] && strcmp(arg, "all")) { sys_msg_error(ap, "Usage: /context [all]"); return; }
+    JVal *st = tui_context_detail(t);
+    if (!st || !j_obj_get(st, "total_tokens")) {
+        sys_msg(ap, "The model of this session does not say what is in its context.");
         j_free(st);
-    } else {
-        /* fallback: the TUI mirror only (mock provider or detached session) */
-        size_t user = 0, agent = 0, tool = 0, sys = 0;
-        for (size_t i = 0; i < t->conv.n; i++) {
-            Msg *m = t->conv.msgs[i];
-            size_t l = m->text ? strlen(m->text) : 0;
-            if (m->type == MSG_ACTIVITY) l += m->act.summary ? strlen(m->act.summary) : 0;
-            switch (m->type) {
-                case MSG_USER: case MSG_PASTED: user += l; break;
-                case MSG_AGENT: agent += l; break;
-                case MSG_ACTIVITY: tool += l; break;
-                default: sys += l; break;
-            }
-        }
-        size_t total = user + agent + tool + sys;
-        sb_addf(&b, "Context (TUI mirror estimate, ~4 chars/token):\n");
-        sb_addf(&b, "  user     %6zu tok\n", user / 4);
-        sb_addf(&b, "  assistant%6zu tok\n", agent / 4);
-        sb_addf(&b, "  tool use %6zu tok\n", tool / 4);
-        sb_addf(&b, "  system   %6zu tok\n", sys / 4);
-        sb_addf(&b, "  total    %6zu tok across %zu messages\n", total / 4, t->conv.n);
+        return;
     }
-    sb_add(&b, "  /compact frees space; /clear starts fresh.");
-    sys_msg(ap, b.s);
-    sb_free(&b);
+    char *text = context_view(st, term_w() - 2, arg[0] != 0);
+    j_free(st);
+    conv_add_system(&t->conv, text)->act.detail_kind = ACT_DETAIL_GRID;
+    free(text);
+    ap->dirty = 1;
 }
 
 static void cmd_mcp(App *ap, const char *arg) {
@@ -4743,7 +4723,7 @@ void app_do_command(App *ap, const char *line) {
             }
             j_free(st);
         }
-    } else if (!strcmp(cmd, "/context")) cmd_context(ap);
+    } else if (!strcmp(cmd, "/context")) cmd_context(ap, arg);
     else if (!strcmp(cmd, "/mcp")) cmd_mcp(ap, arg);
     else if (!strcmp(cmd, "/model")) {
         if (arg[0]) {
@@ -5316,10 +5296,15 @@ void app_do_command(App *ap, const char *line) {
 
     } else if (!strcmp(cmd, "/autocompact")) {
         if (!arg[0]) { app_open_autocompact(ap); return; }
+        long tokens = config_window_parse(arg, 1);
+        if (!strcmp(arg, "auto") || tokens >= COMPACT_WINDOW_MIN) {
+            app_set_compact_window(ap, tokens);
+            return;
+        }
         int pct = ap->cfg.autocompact_pct;
         int change = ux_autocompact_parse(arg, pct, &pct);
         if (change < 0) {
-            sys_msg_error(ap, "Usage: /autocompact [on|off|N|status] (N = percent)");
+            sys_msg_error(ap, "Usage: /autocompact [auto|<tokens>|on|off|<percent>|status], with 100k tokens or more");
             return;
         }
         char label[64];

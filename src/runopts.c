@@ -46,6 +46,7 @@ int run_options_set(const char *json) {
         n.agents = j_obj_get(n.doc, "agents");
         n.agent = text_of(n.doc, "agent");
         n.effort = effort_parse(j_as_str(j_obj_get(n.doc, "effort"), ""));
+        n.compact_window = j_as_long(j_obj_get(n.doc, "compactWindow"), 0);
         n.no_save = j_as_bool(j_obj_get(n.doc, "noSave"), 0);
     }
     free(G.text);

@@ -107,6 +107,7 @@ typedef struct {                   /* one entry of the effort settings (agent/ef
     unsigned char level, cap;      /* EFFORT_*, 0 = not given */
     unsigned char source;          /* PERM_SRC_* */
     int file;                      /* entries of one file have the same number */
+    long window;                   /* autoCompactWindow, 0 = not given */
 } EffortSetting;
 
 #define FDX_MAX_VERBS 40
@@ -168,6 +169,10 @@ typedef struct Config {
 
     int  autocompact_off;             /* autoCompactEnabled: false */
     long autocompact_window;          /* autoCompactWindow, tokens; 0 = the model's */
+    long autocompact_fixed;           /* of the environment or --autocompact: before any setting */
+    int  autocompact_env;             /* it is of the environment */
+    char autocompact_model[96];       /* /autocompact in this session: for this model ... */
+    long autocompact_live;            /* ... this many, 0 = the model's */
     int  cleanup_days;                /* cleanupPeriodDays; 0 = not given: nothing is deleted */
     int  attribution_given;           /* ATTRIBUTION_*: these texts count, "" = none at all */
     int  attribution_old_off;         /* includeCoAuthoredBy: false */
@@ -419,6 +424,11 @@ int config_setting_save(const Config *c, int index, const char *path);
 /* Persists the chosen theme (atomic, preserves unknown keys). */
 /* The level saved for a model under modelSettings; level NULL removes it. */
 int config_effort_save(const char *path, const char *model, const char *level);
+/* The same for its autoCompactWindow; 0 removes it. */
+int config_window_save(const char *path, const char *model, long tokens);
+/* "200000", "500k", "1M"; with `thousands` 100 to 1000 are thousands. 0: no size. */
+long config_window_parse(const char *text, int thousands);
+#define COMPACT_WINDOW_MIN 100000
 int config_theme_save(const char *path, const char *theme);
 /* Persists (or clears, when tmpl is empty) the footer status-line template,
  * atomically and preserving unknown keys. */

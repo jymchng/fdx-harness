@@ -743,6 +743,13 @@ size_t ux_theme_get(void);
 /* resolve a slot to an FG_* constant honoring the active theme and
  * terminal color availability (term_has_color is consulted in term.c) */
 int ux_color(UxColorSlot slot);
+
+/* The parts of the grid of /context. */
+enum { P_SYSTEM, P_TOOLS, P_MCP, P_MEMORY, P_SKILLS, P_MESSAGES, P_FREE, P_BUFFER, P_N };
+typedef struct { const char *glyph, *name, *key; int slot; } UxContextPart;    /* key: in agent.context_stats */
+extern const UxContextPart UX_CONTEXT_PARTS[P_N];
+/* The colour (UXC_*) of a glyph of the grid, -1 for any other character. */
+int ux_context_slot(const char *utf8);
 /* Semantic ink for the input panel: warning in shell mode, accent otherwise. */
 UxColorSlot ux_shell_ink(int shell_mode);
 /* Prefix a rule badge with a persistent "! shell" marker in shell mode. */
@@ -750,6 +757,8 @@ void ux_shell_badge(const char *base, int shell_mode, char *buf, size_t n);
 /* " · <cwd>" suffix for the shell badge (empty without a cwd). */
 void ux_shell_cwd_suffix(const char *cwd, char *buf, size_t n);
 /* Rough output-token count from streamed characters (4 chars per token). */
+/* 950, 12.3k, 500k, 1.2M */
+void ux_tokens_short(long tokens, char *buf, size_t n);
 long ux_estimate_tokens(size_t chars);
 /* "↓ 123 tokens" / "↓ 1.2k tokens". */
 void ux_token_counter(long tokens, char *buf, size_t n);

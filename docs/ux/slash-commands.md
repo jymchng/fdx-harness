@@ -47,7 +47,7 @@ Visible commands (menu order):
 /keybindings Show keyboard shortcuts
 /clear       Clear conversation and start fresh
 /compact [focus]         Summarize the model history and keep the summary + recent turns
-/context     Show context usage breakdown (measured + estimated)
+/context [all]           Show what fills the context window
 /model [name]            Show or switch the AI model
 /config [key=val]        Settings panel, profile picker, export/import
 /status      Show session and runtime status
@@ -98,11 +98,13 @@ filtering (`/res` finds `/clear (reset)`) `[OBSERVED]`; `/help` appends
 
 | Reference command | fdx disposition | Class |
 | --- | --- | --- |
-| `/help` `/keybindings` `/compact` `/config` `/context` `/model` `/status` `/exit` `/permissions` `/theme` (`/color`) `/rename` `/export` `/doctor` `/memory` `/tasks` `/agents` `/diff` `/autocompact` `/changelog` `/copy` `/background` `/goal` `/subtask` `/btw` | implemented (fdx semantics, CC names/UX) | Exact/Equivalent |
+| `/help` `/keybindings` `/compact` `/config` `/model` `/status` `/exit` `/permissions` `/theme` (`/color`) `/rename` `/export` `/doctor` `/memory` `/tasks` `/agents` `/diff` `/changelog` `/copy` `/background` `/goal` `/subtask` `/btw` | implemented (fdx semantics, CC names/UX) | Exact/Equivalent |
 | `/add-dir <path>` | adds a folder to the session, `/add-dir remove <path>` takes it back; see [permission-dialogs.md](permission-dialogs.md#added-folders) | Equivalent |
 | `/cd <path>` | supported by the session runtime (project root switching) | Equivalent |
 | `/vim [on\|off]` | editor vim layer: counts, `r/c/o/O/gg/G`, char/line visual with `o` swap, registers (`"a`-`"z`, `"+`/`"*`), `.` repeat, text objects (`iw`, `aw`, `i"`, `a(`, …), motions, `x`, `dd`/`dw`, `yy`/`yw`, `p`, `u`, `i`/`a` | Equivalent (subset) |
 | `/clear [name]`, `/resume [id\|name]` | a new conversation as a new session, and the way back ([details](claude-code-session-lifecycle.md#a-new-conversation)) | Equivalent |
+| `/context [all]` | a grid of the context window with a glyph and a colour for each part, and hints where tool results, instruction files or MCP tools take much of it; `all` lists every tool, file and result. Counts are estimates | Equivalent |
+| `/autocompact [auto\|<tokens>]` | the size of the context at which fdx compacts by itself, from 100k on (`200000`, `500k`, `1M`, `200` = 200k); saved for the model under `modelSettings`. `on`, `off`, a percentage and the dialog are fdx's own | Equivalent |
 | `/rewind`, `/undo` | menu of your prompts: restore code, conversation or both, or summarize from there or up to there; also Esc twice on an empty input ([details](claude-code-session-lifecycle.md#going-back-to-a-prompt)) | Equivalent (a file changed outside of fdx is left alone) |
 | `/plan [open\|task]` | turns plan mode on; a task starts at once, also when the mode was on already. `/plan open` opens the plan presented last in `$VISUAL`/`$EDITOR`; a changed plan comes back as a draft in the prompt | Equivalent (no plan file) |
 | `/branch [name]` | goes on in a copy of the conversation; the original stays in `/resume` ([details](claude-code-session-lifecycle.md#copies-of-a-conversation)) | Equivalent |

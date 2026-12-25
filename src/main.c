@@ -75,6 +75,7 @@ static void usage(void) {
         "      --tools <list>           built-in tools the model has; \"\" for none\n"
         "      --disable-slash-commands no skills and no commands\n"
         "      --effort <level>         how much the model thinks: low, medium, high, xhigh, max\n"
+        "      --autocompact <tokens>   compact when the context has this size: 200000, 500k, 1M\n"
         "      --fallback-model <list>  models to go on with when the model is overloaded or\n"
         "                               not available\n"
         "      --agent <name>           run as this agent: its prompt, tools and model\n"
