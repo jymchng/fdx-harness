@@ -1,0 +1,40 @@
+[1m[36m ▟██████▙[0m  [1mfdx 4.0.153[0m
+[1m[36m █  ✻   █[0m  [90mAgents Hub · 4 sessions · 4 completed[39m
+[1m[36m ▜██████▛[0m  [2m[90m/data/workspace/wt/tmp-fdx-377/cap/demo[0m
+[90m  [1m[39mCompleted[0m
+  [2m[90mFinished sessions wait here for review[0m
+[36m  ❯ [32m✓[39m [1msession-1bb3d6bc[0m  [2m[90mstandin-1 · 0% ctx[0m                                                      [90mDONE
+[39m      [90mfix the login[39m
+[90m    [32m✓[39m session-cafcac5b  [2m[90mstandin-1 · 0% ctx[0m                                                      [90mDONE
+[39m      [90mwith a cookie[39m
+[90m    [32m✓[39m session-98691c22  [2m[90mstandin-1 · 0% ctx[0m                                                      [90mDONE
+[39m      [90mwith a cookie (fork)[39m
+[90m    [32m✓[39m session-2fdec0d9  [2m[90mstandin-1 · 0% ctx[0m                                                      [90mDONE
+[39m      [90mwith a cookie (fork 2)[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2m[90m  type a task · enter attach · space reply · ? help · tab details · ctrl+f filter · alt+p model[0m

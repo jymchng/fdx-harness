@@ -1,0 +1,40 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.146[0m
+[1m[36m █  ✻   █  [0m[90msession-d89b42ac ✓ · standin-1[39m
+[1m[36m ▜██████▛  [0;2m[90m/data/workspace/wt/tmp-fdx-377/cap/demo[0m
+
+[1m> [0mfix the login
+
+[1m[36m● [0mHello from the stand-in. You said: fix the login
+[1m[31m✗ [0m[31mUnknown command '/branch' — try /help.[39m
+[1m[31m✗ [0m[31mUnknown command '/fork' — try /help.[39m
+[1m[31m✗ [0m[31mUnknown command '/plan' — try /help.[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m                        [7m[31m ✗ Unknown command '/plan' — try /help. [0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m
