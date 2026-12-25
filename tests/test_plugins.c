@@ -1,6 +1,8 @@
 /* fdx - tests/test_plugins.c: what a plugin folder contains, where its
  * manifest may point, and what keeps it or a part of it from loading. */
-#include "../src/plugins.h"
+#include "../src/pluginset.h"
+#include "../src/runopts.h"
+#include "../src/trust.h"
 
 #include <ftw.h>
 #include <stdio.h>
@@ -180,6 +182,100 @@ static void test_does_not_load(void) {
     plugin_free(&p);
 }
 
+/* ---- which plugins there are ---- */
+
+static char g_proj[128];
+
+static const PluginEntry *entry(const PluginSet *s, const char *id, const char *root) {
+    for (size_t i = 0; i < s->n; i++)
+        if (!strcmp(s->v[i].id, id) && (!root || (s->v[i].p.root && strstr(s->v[i].p.root, root)))) return &s->v[i];
+    return NULL;
+}
+
+static int loads(const char *id, const char *root) {
+    PluginSet s;
+    plugins_discover(&s, g_proj);
+    const PluginEntry *e = entry(&s, id, root);
+    int on = e ? e->on : -1;
+    if (e && e->on == (e->why != NULL)) on = -2;          /* on, or a reason */
+    plugins_free(&s);
+    return on;
+}
+
+static void test_which_load(void) {
+    fresh();
+    char *home = path_join(g_dir, "person");
+    snprintf(g_proj, sizeof g_proj, "%s/repo", g_dir);
+    CHECK(fs_mkdir_p(home) == 0 && fs_mkdir_p(g_proj) == 0);
+    setenv("HOME", home, 1);
+    char *trust = path_join(home, "trust.json");
+    setenv("FDX_TRUST_FILE", trust, 1);
+    put("person/.claude/skills/mine/.claude-plugin/plugin.json", "{\"name\":\"mine\"}");
+    put("person/.claude/skills/mine/SKILL.md", "x");
+    put("person/.claude/skills/mine/skills/more/SKILL.md", "x");
+    put("person/.claude/skills/plain/SKILL.md", "x");                    /* a skill, no plugin */
+    put("person/.claude/skills/off/.claude-plugin/plugin.json", "{\"name\":\"off\",\"defaultEnabled\":false}");
+    put("repo/.claude/skills/theirs/.claude-plugin/plugin.json", "{\"name\":\"theirs\"}");
+    put("repo/.claude/skills/mine/.claude-plugin/plugin.json", "{\"name\":\"mine\"}");
+    put("repo/.claude/settings.json", "{\"enabledPlugins\":{\"off@skills-dir\":true,\"mine@inline\":false}}");
+
+    CHECK(loads("mine@skills-dir", "/person/") == 1 && loads("plain@skills-dir", NULL) == -1);
+    CHECK(loads("off@skills-dir", NULL) == 0);                          /* the project does not turn it on */
+    CHECK(loads("theirs@skills-dir", NULL) == 0);                       /* nobody trusted the folder */
+    CHECK(plugins_of_project(g_proj) == 2 && plugins_of_project(home) == 0);
+    CHECK(trust_set(g_dir, 1) == 0 && loads("theirs@skills-dir", NULL) == 0);     /* nor does the one above help */
+    CHECK(trust_set(g_proj, 1) == 0);
+    CHECK(trust_answer(g_proj, TRUST_CLAUDE, 0) == 0);
+    CHECK(loads("theirs@skills-dir", NULL) == 0);                       /* a no to .claude/ */
+    CHECK(trust_answer(g_proj, TRUST_CLAUDE, 1) == 0);
+    CHECK(loads("theirs@skills-dir", NULL) == 1 && loads("off@skills-dir", NULL) == 1);
+    CHECK(loads("mine@skills-dir", "/person/") == 1 && loads("mine@skills-dir", "/repo/") == 0);
+
+    put("repo/.claude/settings.local.json", "{\"enabledPlugins\":{\"theirs@skills-dir\":false}}");
+    CHECK(loads("theirs@skills-dir", NULL) == 0);
+
+    /* --plugin-dir: a plugin, a folder of them, one folder twice */
+    put("dev/mine/.claude-plugin/plugin.json", "{\"name\":\"mine\"}");
+    put("many/a/.claude-plugin/plugin.json", "{\"name\":\"a\"}");
+    put("many/.b/.claude-plugin/plugin.json", "{\"name\":\"b\"}");
+    put("many/c/README.md", "x");
+    char *opts = xstrdupf("{\"pluginDirs\":[\"%s/dev/mine\",\"%s/many\",\"%s/dev/mine\"]}", g_dir, g_dir, g_dir);
+    CHECK(run_options_set(opts) == 0);
+    CHECK(loads("a@inline", NULL) == 1 && loads("b@inline", NULL) == -1 && loads("c@inline", NULL) == -1);
+    CHECK(loads("mine@inline", NULL) == 0 && loads("mine@skills-dir", "/person/") == 1);   /* turned off: hides nothing */
+    put("repo/.claude/settings.json", "{}");
+    CHECK(loads("mine@inline", NULL) == 1 && loads("mine@skills-dir", "/person/") == 0);
+    PluginSet s;
+    plugins_discover(&s, g_proj);
+    size_t twice = 0;
+    for (size_t i = 0; i < s.n; i++) twice += !strcmp(s.v[i].id, "mine@inline");
+    CHECK(twice == 1);
+    const PluginEntry *e = entry(&s, "mine@skills-dir", "/person/");
+    CHECK(e && e->p.skills.n == 1 && ends(&e->p.skills, 0, "/mine/skills"));     /* /mine is there already */
+    e = entry(&s, "a@inline", NULL);
+    CHECK(e && !fs_exists(e->data));
+    char *text = plugin_expand(e, "x ${CLAUDE_PLUGIN_ROOT}/y ${CLAUDE_PLUGIN_DATA} $CLAUDE_PLUGIN_ROOT");
+    CHECK(strstr(text, "/many/a/y ") && strstr(text, "/plugins/data/a-inline $CLAUDE_PLUGIN_ROOT") && fs_is_dir(e->data));
+    free(text);
+    plugins_free(&s);
+    free(opts);
+
+    opts = xstrdupf("{\"bare\":true,\"pluginDirs\":[\"%s/many\"]}", g_dir);
+    CHECK(run_options_set(opts) == 0 && loads("a@inline", NULL) == 1 && loads("mine@skills-dir", NULL) == -1);
+    free(opts);
+    CHECK(run_options_set("{\"sources\":2}") == 0 && loads("mine@skills-dir", "/person/") == -1);
+    CHECK(run_options_set("{\"sources\":1}") == 0 && loads("theirs@skills-dir", NULL) == -1);
+    run_options_set(NULL);
+
+    opts = xstrdupf("relative:~/.claude/skills/mine:%s/many", g_dir);
+    setenv("CLAUDE_CODE_PLUGIN_DIRS", opts, 1);
+    CHECK(loads("a@inline", NULL) == 1 && loads("mine@inline", NULL) == 1 && loads("relative@inline", NULL) == -1);
+    unsetenv("CLAUDE_CODE_PLUGIN_DIRS");
+    free(opts);
+    free(trust);
+    free(home);
+}
+
 static int rm(const char *path, const struct stat *st, int flag, struct FTW *f) {
     (void)st; (void)flag; (void)f;
     return remove(path);
@@ -192,6 +288,7 @@ int main(void) {
     test_manifest();
     test_nothing_outside();
     test_does_not_load();
+    test_which_load();
     nftw(g_base, rm, 16, FTW_DEPTH | FTW_PHYS);
     if (!fails) printf("PLUGIN TESTS PASSED\n");
     return fails != 0;

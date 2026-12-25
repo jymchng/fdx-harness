@@ -29,6 +29,8 @@ typedef struct {
     const char *setting_sources;
     const char *mcp_config[CLI_MAX_MCP];    /* files or JSON */
     int nmcp_config;
+    const char *plugin_dir[CLI_MAX_MCP];
+    int nplugin_dir;
     int strict_mcp, no_commands, bare;
     const char *tools;
     double max_budget;            /* USD, 0 = none */

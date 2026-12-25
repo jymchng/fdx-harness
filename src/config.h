@@ -318,6 +318,9 @@ typedef struct {
  * its four files are left out. Says nothing about whether a file exists or
  * may be believed: that is settings_may() and hooks_trusted(). */
 int config_settings_files(const char *project_root, SettingsFile out[FDX_SETTINGS_FILES]);
+/* "enabledPlugins" of all files, id -> true or false, a later file over an
+ * earlier one. project_counts: 0 leaves out the files of the project. */
+JVal *config_enabled_plugins(const char *project_root, int project_counts);
 
 /* What the four files of a project bring along that takes the user's trust,
  * read without any other effect. Trust given by an fdx that ran no hooks of a
