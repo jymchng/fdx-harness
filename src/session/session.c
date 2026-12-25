@@ -597,6 +597,7 @@ int sess_run(FdxSession *s) {
         if (engine_restored)
             log_msg(LOG_INFO, "engine state restored: mission in progress, "
                               "unfinished tasks are re-assignable");
+        if (s->eng->old_note && s->agent) sagent_notice(s, s->eng->old_note, NULL);
         if (sess_choose_agent(s, restored) != 0) return 5;
         if (!restored) engine_terms_save(s->eng);    /* the mode, for the next start */
         if (why && !restored && !s->print_mode) agent_hook_note(s->agent, "Choosing the output style", why, 0);
