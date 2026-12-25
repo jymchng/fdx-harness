@@ -193,8 +193,7 @@ static const char *command_destructive(const ShellCmd *c, int depth) {
     } else if (!strcmp(b, "find")) {
         for (size_t i = k + 1; i < c->nw; i++) {
             const char *w = c->w[i].s;
-            int runs = !strcmp(w, "-exec") || !strcmp(w, "-execdir") ||
-                       !strcmp(w, "-ok") || !strcmp(w, "-okdir");
+            int runs = shell_find_runs(w);
             if (!strcmp(w, "-delete") ||
                 (runs && i + 1 < c->nw && !strcmp(path_base(c->w[i + 1].s), "rm")))
                 return "This find command deletes files (check its -delete/-exec arguments).";
@@ -1281,13 +1280,28 @@ int perm_rule_matches(const char *rule, const char *tool, const char *arg) {
  * runs the same thing: as written, without quotes, behind wrappers. */
 static int spec_hits_command(const char *spec, const ShellCmd *c) {
     if (command_match(spec, c->text)) return 1;
-    size_t k = shell_skip_wrappers(c, 1);
-    for (size_t from = 0;; from = k) {
+    for (size_t from = 0;;) {
         char *joined = words_joined(c, from);
         int hit = command_match(spec, joined);
         free(joined);
-        if (hit || from == k || k >= c->nw) return hit;
+        size_t next = shell_next_command(c, from);
+        if (hit || next == from || next >= c->nw) return hit;
+        from = next;
     }
+}
+
+/* As documented a prefix rule does not allow what these run or remove: that
+ * takes a rule with the whole command. */
+static int needs_exact_rule(const ShellCmd *c, size_t k) {
+    static const char *const EXEC[] = { "watch", "setsid", "ionice", "flock", NULL };
+    const char *b = path_base(c->w[k].s);
+    if (word_is(b, EXEC)) return 1;
+    for (size_t i = k + 1; !strcmp(b, "find") && i < c->nw; i++) {
+        const char *w = c->w[i].s;
+        if (shell_find_runs(w) || !strcmp(w, "-delete") || !strcmp(w, "-rm") || !strncmp(w, "-fprint", 7) ||
+            !strcmp(w, "-fls") || !strncmp(w, "-files0-from", 12)) return 1;
+    }
+    return 0;
 }
 
 static int rules_hit_call(const char *const *rules, size_t n, const char *root, const char *tool,
@@ -1349,6 +1363,7 @@ static int rules_hit_call(const char *const *rules, size_t n, const char *root, 
     char *text = invocation_text(tool, arg);
     ShellLine l;
     shell_split(text, &l);
+    shell_expand(&l);
     free(text);
     for (size_t i = 0; i < n && !hit; i++) {
         char spec[FDX_PERM_RULE_MAX];
@@ -1399,11 +1414,11 @@ int perm_rules_allow(const char *const *rules, size_t n, const char *root,
         if (!cmd->nw || k >= cmd->nw) { ok = 0; break; }
         /* git runs what the configuration of the directory says */
         if ((dir || lost) && !strcmp(cmd->w[k].s, "git")) { ok = 0; break; }
-        int hit = 0;
+        int hit = 0, exact = needs_exact_rule(cmd, k);
         for (size_t i = 0; i < n && !hit; i++)
             hit = rule_for_tool(rules[i], tool, spec, sizeof spec, 1) &&
-                  (command_match(spec, cmd->text) ||
-                   command_match(spec, cmd->text + cmd->w[k].off));
+                  (exact ? !strcmp(spec, cmd->text) || !strcmp(spec, cmd->text + cmd->w[k].off)
+                         : command_match(spec, cmd->text) || command_match(spec, cmd->text + cmd->w[k].off));
         if (hit) matched = 1;
         else ok = !lost && command_reads(cmd, k) && moved_inside(cmd, k + 1, root, dir, 0);
     }

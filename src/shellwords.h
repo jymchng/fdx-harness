@@ -45,9 +45,17 @@ void shell_split(const char *command, ShellLine *out);
 void shell_line_free(ShellLine *l);
 
 /* Index of the first word behind wrappers that run their arguments (timeout,
- * nice, nohup, command, ...). With `all`, also behind shell keywords,
- * variable assignments, env, exec and xargs: for finding a command, never for
- * allowing one. Returns nw when nothing is left. */
+ * nice, nohup, command, ...). With `all`, also behind shell keywords, variable
+ * assignments, sudo, env, xargs, watch and the like, with every option: for
+ * finding a command, never for allowing one. Returns nw when nothing is left. */
 size_t shell_skip_wrappers(const ShellCmd *c, int all);
+/* The same for only the one that stands at k: k when it is none. */
+size_t shell_next_command(const ShellCmd *c, size_t k);
+
+/* Append the commands that others have in their arguments: find -exec, eval,
+ * watch, env -S, flock -c. For deny and ask rules, never for allowing. */
+void shell_expand(ShellLine *l);
+/* Is this an action of find that runs a command? */
+int shell_find_runs(const char *word);
 
 #endif

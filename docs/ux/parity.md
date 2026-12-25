@@ -257,6 +257,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | Order: deny, ask, allow | same | `test_permissions` |
 | `Tool`, `*`, `mcp__server__*` | same | `test_permissions` |
 | `Bash(npm run *)`, `Bash(npm run:*)`, `Bash(* --version)` | same | `test_permissions`; run with the rule functions of the program |
+| Wrappers before a command (`timeout`, `sudo`, `xargs`, ...), exec wrappers and `find` actions | same | `test_permissions`; deny and ask also see `find -exec`, `eval` and every option of `xargs`, which the documentation leaves open. As documented not `/bin/rm`, `sh -c`, `npx`, `docker exec` |
 | `Read(...)`, `Edit(...)` with `//`, `~/`, `/` and `**` | same | `src/permissions.c:899`; run as above |
 | `WebFetch(...)`, `WebSearch`, `mcp__server`, `Agent(...)`, `Skill(...)`, `Cd(...)`, `Tool(param:value)` | partly | see card 373 |
 | Rules by scope: person, project, local, command line | partly | see card 373; no managed scope |
