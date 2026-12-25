@@ -1,0 +1,34 @@
+ ▟██████▙  fdx 4.0.153
+ █  ✻   █  session-82f8bb4e ✓ · stand-in
+ ▜██████▛  /home/user/proj
+
+· Conversation cleared.
+> run: echo begun; sleep 60
+⏺ Ran echo begun; sleep 60 · command timed out after 2 s  ✗
+  ⎿ Error: command timed out after 2 s
+    begun
+    … +1 lines (ctrl+o to expand)
+
+● The command said: Error: begun
+  (command timed out after 2 s)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

@@ -3,6 +3,7 @@
 #define FDX_TOOLS_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 typedef struct {
     int ok;
@@ -25,6 +26,21 @@ int tools_path_own(const char *root, const char *path);
  * NULL: none): what a rule denies to read must not show up in a search. */
 void tools_set_hidden(int (*hidden)(void *ud, const char *rel), void *ud);
 
+/* for grep.c */
+#define TOOL_PATTERN_MAX 4096                       /* bytes of a glob or regular expression */
+int tools_hidden(const char *base, const char *rel);    /* base: the searched folder, or NULL */
+int tools_glob_path(const char *pat, const char *s);    /* the whole path, no {a,b} */
+int tools_glob_match(const char *pattern, const char *rel);
+int tools_glob_ok(const char *pattern);
+int tools_regex_too_heavy(const char *p);
+/* grep.c: where PATH has this program, outside root and the added folders */
+char *tools_find_program(const char *root, const char *name);
+
+/* The folder of this session's long results (NULL: none), which Read and Grep
+ * may look at although it is outside the project; for this thread. */
+void tools_set_results(const char *dir);
+int tools_validate_read(const char *root, const char *rel, char **abs_out);
+
 ToolResult tool_list_dir(const char *root, const char *rel);
 ToolResult tool_read_file(const char *root, const char *rel);
 ToolResult tool_write_file(const char *root, const char *rel, const char *data);
@@ -40,16 +56,23 @@ ToolResult tool_search_content(const char *root, const char *term, int *nmatch);
  * are sorted by modification time (newest first) and capped. */
 ToolResult tool_glob(const char *root, const char *pattern, const char *base);
 
+enum { GREP_CONTENT, GREP_FILES, GREP_COUNT };
 typedef struct {
-    const char *path;        /* directory to search (NULL = project root) */
+    const char *path;        /* file or directory to search (NULL = project root) */
     const char *glob;        /* optional file-name/path filter */
+    const char *type;        /* a language of ripgrep: "py", "rust" */
     int case_insensitive;    /* -i */
-    int mode;                /* 0 content, 1 files_with_matches, 2 count */
-    int line_numbers;        /* -1 = default (on for content mode) */
+    int mode;                /* GREP_CONTENT, ... */
+    int line_numbers;        /* 0 = none, else in content mode */
+    int only_matching;       /* -o */
+    int before, after, context;     /* lines around a match */
+    int multiline;           /* a match may go over lines, and . takes a line break */
     int head_limit;          /* <=0 = default cap */
+    int offset;              /* entries to pass over */
+    volatile int *cancel;
 } GrepOpts;
-/* Regex content search (POSIX extended regular expressions) with the option
- * set Claude Code's Grep exposes that fdx implements. */
+/* Regex content search (grep.c), with ripgrep when it is installed. Files
+ * that a .gitignore names are passed over unless `path` is the file. */
 ToolResult tool_grep(const char *root, const char *pattern, const GrepOpts *opts,
                      int *nmatch);
 
@@ -63,6 +86,17 @@ ToolResult tool_edit_file_all(const char *root, const char *rel,
  * 256 KB plus a truncation line. Returns once the shell exits: background
  * children that keep stdout open are left running, their later output is
  * discarded. Timeout and cancel kill the whole process group. */
+typedef struct {
+    const char *const *argv;    /* the first is a path */
+    const char *cwd;
+    int64_t timeout_ms;
+    volatile int *cancel;
+    size_t keep;                /* bytes of its output that come back */
+    const char *spill;          /* a file to make for the whole output when it is longer, or NULL */
+    size_t total;               /* out: bytes it wrote */
+    int spilled;                /* out: the file is there */
+} ExecSpec;
+ToolResult tool_exec(ExecSpec *x);
 ToolResult tool_run_command(const char *cwd, const char *cmd, int timeout_s,
                             volatile int *cancel, int *exit_code);
 ToolResult tool_git(const char *root, const char *sub); /* "status" | "diff" | "log" */

@@ -655,7 +655,7 @@ static void test_dialect(int anthropic) {
     const char *want[] = { "_0|0|     2\tdelta\n\n(more lines follow: continue with offset 3)",
         "_1|1|", "_2|1|invalid path", "_3|1|invalid path", "_4|1|the tool arguments",
         "_5|1|Edit: missing required argument 'old_string'", "_6|0|",
-        "_7|0|", "_8|0|CLAUDE.md:1:PROJECT-RULE", "_9|0|no matches", "_10|0|CLAUDE.md" };
+        "_7|0|", "_8|0|CLAUDE.md", "_9|0|no matches", "_10|0|CLAUDE.md" };
     const char *at = res;
     for (size_t i = 0; i < sizeof want / sizeof *want; i++) {
         const char *hit = strstr(at, want[i]);
