@@ -605,6 +605,9 @@ int ux_mode_from_name(const char *name);
 #define UX_DECIDE_APPROVE  1
 #define UX_DECIDE_DECLINE -1
 int ux_mode_decide(UxMode m, int is_edit, int destructive);
+/* What `fdx -p` answers in auto mode to a call that mode leaves to a person:
+ * the engine tells the PermissionDenied hooks by it. */
+#define UX_AUTO_REFUSED "auto mode does not run this without the answer of a person, and nobody is here"
 
 /* ---------- state-driven spinner & verbs ---------- */
 

@@ -1,0 +1,30 @@
+ ▟██████▙  fdx 4.0.174
+ █  ✻   █  session-2c3cca77 ✓ · claude-opus-5-5
+ ▜██████▛  /work/.claud
+
+> which change is this?
+
+∴ Thinking
+
+● I look.
+⏺ Ran `pwd; git log -1 --format=%s`  ✓
+
+● done
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
