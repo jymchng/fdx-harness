@@ -19,6 +19,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <sys/file.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -202,8 +203,67 @@ static int store_save(JVal *root) {
     return rc;
 }
 
+/* A lock file beside the store. -1: not in time, or not possible. */
+static int lock_file(const char *ending, int timeout_ms) {
+    char path[1024], file[1100];
+    if (auth_store_path(path, sizeof path) != 0 || ensure_parent_dir(path) != 0) return -1;
+    snprintf(file, sizeof file, "%s.%s", path, ending);
+    int fd = open(file, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    int64_t end = now_ms() + timeout_ms;
+    while (fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        if ((errno != EWOULDBLOCK && errno != EINTR) || now_ms() >= end) { close(fd); return -1; }
+        msleep(20);
+    }
+    return fd;
+}
+
+static void unlock(int fd) { if (fd >= 0) close(fd); }
+
+int auth_section_lock(const char *key, int timeout_ms) {
+    unsigned h = 5381;
+    for (const char *p = key; *p; p++) h = h * 33 + (unsigned char)*p;
+    char ending[32];
+    snprintf(ending, sizeof ending, "lock%u", h % 16);     /* few files, whatever the names */
+    return lock_file(ending, timeout_ms);
+}
+
+JVal *auth_section_get(const char *section, const char *key) {
+    JVal *root = store_load(NULL), *all = j_obj_get(root, section);
+    JVal *v = all && all->t == J_OBJ ? j_obj_take(all, key) : NULL;
+    j_free(root);
+    return v;
+}
+
+int auth_section_set(const char *section, const char *key, const JVal *value) {
+    int fd = lock_file("lock", 5000), malformed = 0, rc = 0;
+    if (fd < 0) return -1;
+    JVal *root = store_load(&malformed);
+    if (malformed) { unlock(fd); return -1; }
+    if (!root) {
+        root = j_obj();
+        j_obj_set(root, "version", j_num(1));
+    }
+    JVal *all = j_obj_get(root, section);
+    if (!all || all->t != J_OBJ) {
+        all = j_obj();
+        j_obj_set(root, section, all);
+    }
+    JVal *old = j_obj_take(all, key);
+    if (value) {
+        char *text = j_dump(value);
+        j_obj_set(all, key, j_parse(text, strlen(text)));
+        free(text);
+    }
+    if (old || value) rc = store_save(root);
+    j_free(old);
+    j_free(root);
+    unlock(fd);
+    return rc;
+}
+
 int auth_store(const AuthCredential *cred) {
     if (!cred || !cred->provider[0]) return -1;
+    int lock = lock_file("lock", 5000);
     JVal *root = store_load(NULL);
     if (!root) {
         root = j_obj();
@@ -224,13 +284,15 @@ int auth_store(const AuthCredential *cred) {
     j_obj_set(provs, cred->provider, o);
     int rc = store_save(root);
     j_free(root);
+    unlock(lock);
     return rc;
 }
 
 int auth_remove(const char *provider) {
     if (!provider || !*provider) return -1;
+    int lock = lock_file("lock", 5000);
     JVal *root = store_load(NULL);
-    if (!root) return -1;
+    if (!root) { unlock(lock); return -1; }
     JVal *provs = root_providers(root, 0);
     JVal *taken = provs ? j_obj_take(provs, provider) : NULL;
     int rc = -1;
@@ -239,6 +301,7 @@ int auth_remove(const char *provider) {
         rc = store_save(root);
     }
     j_free(root);
+    unlock(lock);
     return rc;
 }
 

@@ -3,8 +3,11 @@
 #define _GNU_SOURCE
 #endif
 #include "mcp_cli.h"
+#include "mcp_login.h"
+#include "auth.h"
 #include "util.h"
 #include "agent/mcp.h"
+#include "agent/mcp_oauth.h"
 
 #include <limits.h>
 #include <stdio.h>
@@ -35,7 +38,7 @@ static int list_or_get(int argc, char **argv) {
         else bad = 1;
     }
     if (bad || (get && !(want && *want))) {
-        fprintf(stderr, "usage: fdx mcp list|get|add|add-json|remove|reset-project-choices (see fdx --help)\n");
+        fprintf(stderr, "usage: fdx mcp list|get|add|add-json|remove|login|logout|reset-project-choices (see fdx --help)\n");
         return 2;
     }
     McpSet *set = mcp_set_new();
@@ -57,6 +60,12 @@ static int list_or_get(int argc, char **argv) {
                 JVal *hs = j_obj_get(cfg->written, "headers"), *names = j_arr();
                 for (size_t k = 0; hs && k < hs->n; k++) j_arr_add(names, j_str(hs->keys[k]));
                 j_obj_set(o, "header_keys", names);      /* names only: never values */
+                int kept = mcp_oauth_state(cfg);
+                const char *id = j_as_str(j_obj_get(j_obj_get(cfg->written, "oauth"), "clientId"), "");
+                j_obj_set(o, "signed_in", j_bool(kept & MCP_OAUTH_SIGNED_IN));
+                if (*id) j_obj_set(o, "client_id", j_str(id));
+                j_obj_set(o, "client_secret", j_bool(kept & MCP_OAUTH_SECRET));      /* that there is one */
+                if (cfg->helper) j_obj_set(o, "headers_helper", j_str(cfg->helper));
             }
             if (cfg->problem[0]) j_obj_set(o, "problem", j_str(cfg->problem));
             /* as the file has them: a variable by its name, not by its value */
@@ -98,6 +107,17 @@ static int list_or_get(int argc, char **argv) {
         printf("%-20s %-8s %s%s\n", name, cfg->scope, cmd,
                cfg->pending ? " (pending approval: start fdx here)" : cfg->rejected ? " (rejected)"
                : cfg->disabled ? " (disabled)" : "");
+        if (want && cfg->url) {
+            int kept = mcp_oauth_state(cfg);
+            char *id = utf8_visible(j_as_str(j_obj_get(j_obj_get(cfg->written, "oauth"), "clientId"), ""));
+            if (*id) printf("%-20s %-8s client id %s%s\n", "", "", id, kept & MCP_OAUTH_SECRET ? ", its secret is stored" : "");
+            printf("%-20s %-8s %s\n", "", "", kept & MCP_OAUTH_SIGNED_IN ? "signed in" : "not signed in (`fdx mcp login` does it, "
+                   "if the server asks for it)");
+            char *helper = cfg->helper ? utf8_visible(cfg->helper) : NULL;
+            if (helper) printf("%-20s %-8s headersHelper: %s\n", "", "", helper);
+            free(helper);
+            free(id);
+        }
         if (cfg->problem[0]) printf("%-20s %-8s %s\n", "", "", cfg->problem);
         free(name);
         free(cmd);
@@ -112,6 +132,8 @@ static int list_or_get(int argc, char **argv) {
 typedef struct {
     const char *scope, *transport;
     JVal *env, *headers;
+    const char *client, *port;
+    int secret, no_browser;
     char **rest; int nrest;        /* name, then url, command or JSON */
 } Opts;
 
@@ -133,6 +155,14 @@ static int read_opts(int argc, char **argv, Opts *o) {
             o->scope = argv[++i];
         } else if (!strcmp(a, "-t") || !strcmp(a, "--transport")) {
             o->transport = argv[++i];
+        } else if (!strcmp(a, "--client-id")) {
+            o->client = argv[++i];
+        } else if (!strcmp(a, "--callback-port")) {
+            o->port = argv[++i];
+        } else if (!strcmp(a, "--client-secret")) {
+            o->secret = 1;
+        } else if (!strcmp(a, "--no-browser")) {
+            o->no_browser = 1;
         } else if (!strcmp(a, "-e") || !strcmp(a, "--env")) {
             if (!is_pair(argv[i + 1])) {
                 fprintf(stderr, "fdx mcp add: --env needs KEY=value\n");
@@ -165,10 +195,13 @@ static int read_opts(int argc, char **argv, Opts *o) {
 /* The entry that `add` describes, or NULL with a message. */
 static JVal *entry_of(Opts *o) {
     const char *t = o->transport ? o->transport : "stdio", *what = o->rest[1];
-    int remote = !strcmp(t, "http") || !strcmp(t, "sse");
+    int remote = !strcmp(t, "http") || !strcmp(t, "sse"), port = o->port ? atoi(o->port) : 0;
     const char *bad = !remote && strcmp(t, "stdio") ? "--transport is stdio, http or sse"
         : remote && o->nrest > 2 ? "a remote server has only an address"
         : remote && o->env ? "--env is for a server that is started as a command"
+        : !remote && (o->client || o->port || o->secret)
+              ? "--client-id, --client-secret and --callback-port need --transport http or sse"
+        : o->port && (port < 1 || port > 65535 || o->port[strspn(o->port, "0123456789")]) ? "--callback-port needs a port, 1 to 65535"
         : !remote && o->headers ? "--header needs --transport http or sse"
         : !remote && !o->transport && (!strncmp(what, "http://", 7) || !strncmp(what, "https://", 8))
               ? "for a server at an address add --transport http" : NULL;
@@ -183,6 +216,12 @@ static JVal *entry_of(Opts *o) {
     }
     j_obj_set(e, remote ? "headers" : "env", remote ? o->headers : o->env);
     o->headers = o->env = NULL;
+    if (o->client || port) {
+        JVal *oauth = j_obj();
+        if (o->client) j_obj_set(oauth, "clientId", j_str(o->client));
+        if (port) j_obj_set(oauth, "callbackPort", j_num(port));
+        j_obj_set(e, "oauth", oauth);
+    }
     return e;
 }
 
@@ -211,19 +250,38 @@ static int add(const char *how, Opts *o, const char *project) {
     JVal *entry = json ? entry_from_json(o->rest[1]) : entry_of(o);
     if (!entry) return 2;
     int remote = j_obj_get(entry, "url") != NULL;
-    char path[PATH_MAX] = "", err[400] = "";
+    char path[PATH_MAX] = "", err[400] = "", secret[1024] = "";
+    if (o->secret) {                    /* asked for: an argument could be read by everybody here */
+        const char *given = getenv("MCP_CLIENT_SECRET");
+        const char *bad = !*j_as_str(j_obj_get(j_obj_get(entry, "oauth"), "clientId"), "") ? "--client-secret needs a client id" : NULL;
+        if (!bad && given && *given && strlen(given) < sizeof secret) snprintf(secret, sizeof secret, "%s", given);
+        else if (!bad && auth_prompt_secret("Client secret: ", secret, sizeof secret) != 0) secret[0] = 0;
+        if (!bad && !*secret) bad = "no client secret given";
+        if (bad) {
+            fprintf(stderr, "fdx mcp %s: %s; the server was not added\n", how, bad);
+            j_free(entry);
+            return 2;
+        }
+    }
     int rc = mcp_config_add(scope, project, o->rest[0], entry, path, sizeof path, err, sizeof err);
     if (rc == 1) snprintf(err, sizeof err, "'%.64s' exists already in the %s configuration; remove it first", o->rest[0], scope);
     if (rc != 0) {
         fprintf(stderr, "fdx mcp %s: %s\n", how, err);
         return 1;
     }
+    if (*secret) {
+        McpServerCfg c;
+        rc = mcp_config_cfg(scope, project, o->rest[0], &c) == 0 ? mcp_oauth_set_secret(&c, secret) : -1;
+        mcp_cfg_free(&c);
+        memset(secret, 0, sizeof secret);
+        if (rc != 0) fprintf(stderr, "fdx mcp %s: the client secret could not be stored; remove the server and add it again\n", how);
+    }
     char *shown = path_tilde(path);
     printf("Added MCP server '%s' (%s) to the %s configuration: %s\n", o->rest[0],
            remote ? "remote" : "command", scope, shown);
     if (!strcmp(scope, "project")) printf("fdx asks about it when it starts here the next time.\n");
     free(shown);
-    return 0;
+    return rc ? 1 : 0;
 }
 
 static int remove_server(Opts *o, const char *project) {
@@ -247,23 +305,50 @@ static int remove_server(Opts *o, const char *project) {
             return 1;
         }
     }
+    McpServerCfg was, other;
+    int known = scope && mcp_config_cfg(scope, project, o->rest[0], &was) == 0, kept = 0;
+    for (int i = 0; known && i < 3; i++) {          /* the same server in another scope keeps its sign-in */
+        if (!strcmp(SCOPES[i], scope)) continue;
+        if (mcp_config_cfg(SCOPES[i], project, o->rest[0], &other) == 0 && was.url && other.url && !strcmp(was.url, other.url))
+            kept = 1;
+        mcp_cfg_free(&other);
+    }
     int rc = scope ? mcp_config_remove(scope, project, o->rest[0], path, sizeof path, err, sizeof err) : 1;
     if (rc != 0) {
         if (rc == 1) snprintf(err, sizeof err, "there is no MCP server '%.64s'%s%s", o->rest[0],
                               o->scope ? " in scope " : "", o->scope ? o->scope : "");
         fprintf(stderr, "fdx mcp remove: %s\n", err);
+        if (known) mcp_cfg_free(&was);
         return 1;
     }
-    char *shown = path_tilde(path);
+    char *shown = path_tilde(path), note[400];
+    if (known && was.url && !kept && mcp_oauth_logout(&was, 1, note, sizeof note) < 0)
+        fprintf(stderr, "fdx mcp remove: its saved sign-in could not be removed\n");
+    if (known) mcp_cfg_free(&was);
     printf("Removed MCP server '%s' from the %s configuration: %s\n", o->rest[0], scope, shown);
     free(shown);
     return 0;
 }
 
+static int log_in_or_out(const char *how, Opts *o, const char *project) {
+    int in = !strcmp(how, "login");
+    if (o->nrest != 1) {
+        fprintf(stderr, in ? "usage: fdx mcp login [--no-browser] <name>\n" : "usage: fdx mcp logout <name>\n");
+        return 2;
+    }
+    char said[900] = "";
+    int rc = in ? mcp_login(project, o->rest[0], o->no_browser, said, sizeof said)
+                : mcp_logout(project, o->rest[0], said, sizeof said);
+    fprintf(rc ? stderr : stdout, "%s%s\n", rc ? "fdx: " : "", said);
+    if (!rc && in) printf("A session that runs already takes it with /mcp reconnect %s.\n", o->rest[0]);
+    return rc;
+}
+
 int mcp_cli(int argc, char **argv) {
     const char *how = argc > 0 ? argv[0] : "list";
     int adds = !strcmp(how, "add") || !strcmp(how, "add-json");
-    if (!adds && strcmp(how, "remove")) return list_or_get(argc, argv);
+    int logs = !strcmp(how, "login") || !strcmp(how, "logout");
+    if (!adds && !logs && strcmp(how, "remove")) return list_or_get(argc, argv);
     char cwd[PATH_MAX];
     char *project = getcwd(cwd, sizeof cwd) ? realpath(cwd, NULL) : NULL;
     if (!project) {
@@ -272,7 +357,8 @@ int mcp_cli(int argc, char **argv) {
     }
     Opts o;
     memset(&o, 0, sizeof o);
-    int rc = read_opts(argc, argv, &o) != 0 ? 2 : adds ? add(how, &o, project) : remove_server(&o, project);
+    int rc = read_opts(argc, argv, &o) != 0 ? 2 : adds ? add(how, &o, project)
+           : logs ? log_in_or_out(how, &o, project) : remove_server(&o, project);
     j_free(o.env);
     j_free(o.headers);
     free(o.rest);

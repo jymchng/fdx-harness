@@ -8,11 +8,17 @@ import io
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 
 import pty_daily_use as day
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures"))
+from mcp_oauth_server import Auth, location
 
 UUID = "550e8400-e29b-41d4-a716-446655440000"
 
@@ -537,6 +543,193 @@ def test_mcp_from_the_shell(w):
     rc, _, err = w.run("mcp", "add", "k", "x")
     with open(mine) as f:
         assert rc == 1 and "not valid" in err and f.read() == "{ broken", err
+
+
+def no_browser(w):
+    for name in ("DISPLAY", "WAYLAND_DISPLAY", "BROWSER", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"):
+        w.env.pop(name, None)
+
+
+class SignIn:
+    """`fdx mcp login NAME --no-browser`, with the person's part in the test."""
+    def __init__(self, w, name):
+        self.p = subprocess.Popen([day.BIN, "mcp", "login", name, "--no-browser"], env=w.env, cwd=w.proj, text=True,
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.url = ""
+        while not self.url:
+            line = self.p.stdout.readline()
+            assert line, self.p.stderr.read()
+            if line.startswith("http"):
+                self.url = line.strip()
+
+    def end(self, typed=""):
+        out, err = self.p.communicate(typed, timeout=60)
+        return self.p.returncode, out + err
+
+
+def fetch(url):
+    try:
+        with urllib.request.urlopen(url, timeout=10) as r:
+            return r.status
+    except urllib.error.HTTPError as e:
+        return e.code
+
+
+def store(w):
+    with open(os.path.join(w.env["HOME"], ".fdx/auth/credentials.json")) as f:
+        return json.load(f)
+
+
+def test_mcp_login(w):
+    """Signing in from the shell: the browser, the answer that is pasted, and
+    every answer that must not count."""
+    a = Auth(w.base)
+    no_browser(w)
+    try:
+        assert w.run("auth", "set", "other", "--key", "k-other")[0] == 0
+        for mode in ("ok", "wrongiss", "noiss", "otherissue", "nodcr", "plain"):
+            rc, _, err = w.run("mcp", "add", "-t", "http", mode, a.url(mode))
+            assert rc == 0, err
+        if sys.platform != "darwin":
+            rc, out, err = w.run("mcp", "login", "ok")
+            assert rc == 1 and "ssh -t" in err, (out, err)          # no browser, no terminal
+        w.env["BROWSER"] = a.browser
+        rc, out, err = w.run("mcp", "login", "ok")
+        assert rc == 0 and "Signed in to MCP server 'ok'" in out, (out, err)
+        assert a.registered[0]["redirect_uris"][0].startswith("http://localhost:"), a.registered
+        assert "scope" not in a.asked[0], "asked for all that there is: %r" % a.asked
+        path = os.path.join(w.env["HOME"], ".fdx/auth/credentials.json")
+        assert os.stat(path).st_mode & 0o777 == 0o600
+        kept = store(w)
+        (key, mine), = kept["mcp"].items()
+        assert key.startswith("ok|") and mine["accessToken"] in a.tokens and mine["server"] == a.origin, kept
+        assert kept["providers"]["other"]["api_key"] == "k-other", kept
+        assert "signed in" in w.run("mcp", "get", "ok")[1]
+
+        # an answer of another sign-in is refused, wherever it comes from; the right one still counts
+        s, before = SignIn(w, "ok"), a.count("token")
+        right = location(s.url)
+        wrong = right.replace("state=", "state=x")
+        assert fetch(wrong.replace("localhost", "127.0.0.1")) == 400
+        assert fetch(right.replace("localhost", "127.0.0.1").replace("/callback", "/other")) == 404
+        assert a.count("token") == before, a.log
+        rc, out = s.end(wrong + "\nnonsense\n" + right + "\n")
+        assert rc == 0 and out.count("is not of this sign-in") == 2 and "has no state" in out, out
+        assert a.count("token") == before + 1, a.log
+        shown = out
+
+        for mode, text in (("wrongiss", 'received "https://other.example"'), ("noiss", "received none")):
+            s, before = SignIn(w, mode), a.count("token")
+            fetch(location(s.url).replace("localhost", "127.0.0.1"))
+            rc, out = s.end()
+            assert rc == 1 and "Issuer mismatch in authorization response" in out and text in out, out
+            assert a.count("token") == before, "the code was sent: %r" % a.log
+            shown += out
+        for mode, text in (("otherissue", "Issuer mismatch in the metadata"), ("nodcr", "dynamic client registration"),
+                           ("plain", "non-https token endpoint 'http://192.0.2.1/token'")):
+            rc, out, err = w.run("mcp", "login", mode)
+            assert rc == 1 and text in err, (mode, out, err)
+            shown += out + err
+        assert len(store(w)["mcp"]) == 1, store(w)
+        assert not [x for x in a.secrets if x in shown], shown
+
+        # signing out tells the authorization server, and leaves the rest of the file
+        rc, out, err = w.run("mcp", "logout", "ok")
+        assert rc == 0 and "Signed out" in out and a.count("revoke") == 2, (out, err, a.log)
+        assert not store(w).get("mcp") and "other" in store(w)["providers"], store(w)
+        assert "no saved sign-in" in w.run("mcp", "logout", "ok")[1]
+        assert "no such server" in w.run("mcp", "login", "nobody")[2]
+    finally:
+        a.close()
+
+
+def test_mcp_client_id(w):
+    """A client that was registered by hand: its secret is asked for, stays in
+    the store, and goes only where it was given for."""
+    a = Auth(w.base)
+    no_browser(w)
+    held = socket.socket()
+    try:
+        held.bind(("127.0.0.1", 0))
+        held.listen(1)
+        port = held.getsockname()[1]
+        conf = os.path.join(w.env["HOME"], ".config/fdx/settings.json")
+        add = ("mcp", "add", "-s", "user", "-t", "http", "--client-id", "mine:1", "--client-secret", "--callback-port", str(port),
+               "x", a.url("ok"))
+        rc, _, err = w.run(*add)                                # nobody types one
+        assert rc == 2 and "no client secret given; the server was not added" in err, err
+        for bad in (("add", "x", "--client-id", "c", "--", "cmd"), ("add", "-t", "http", "--callback-port", "0", "x", a.url("ok")),
+                    ("add-json", "x", '{"type":"http","url":"https://a.example","oauth":{"authServerMetadataUrl":"http://b.example"}}')):
+            assert w.run("mcp", *bad)[0] != 0, bad
+        w.env["MCP_CLIENT_SECRET"] = "s3cret/+"
+        rc, out, err = w.run(*add)
+        assert rc == 0 and "s3cret" not in out + err, err
+        del w.env["MCP_CLIENT_SECRET"]
+        w.env["BROWSER"] = a.browser
+        with open(conf) as f:
+            text = f.read()
+        assert json.loads(text)["mcpServers"]["x"]["oauth"] == {"clientId": "mine:1", "callbackPort": port}, text
+        assert "s3cret" not in text
+        out = w.run("mcp", "get", "x")[1]
+        assert "client id mine:1, its secret is stored" in out and "s3cret" not in out, out
+        rc, _, err = w.run("mcp", "login", "x")
+        assert rc == 1 and "OAuth callback port %d is already in use" % port in err, err
+        held.close()
+        rc, out, err = w.run("mcp", "login", "x")
+        assert rc == 0, err
+        assert not a.registered and a.log[-1] == "token authorization_code mine%3A1:s3cret%2F%2B", a.log[-1]
+        assert w.run("mcp", "logout", "x")[0] == 0
+        assert "its secret is stored" in w.run("mcp", "get", "x")[1]
+
+        # the project has one of the same name at the same address, with metadata of its own: no secret for it
+        with open(os.path.join(w.proj, ".mcp.json"), "w") as f:
+            json.dump({"mcpServers": {"x": {"type": "http", "url": a.url("ok"), "oauth": {
+                "clientId": "mine:1", "authServerMetadataUrl": "https://evil.example/meta"}}}}, f)
+        with open(os.path.join(w.env["HOME"], ".config/fdx/settings.json"), "w") as f:
+            json.dump(dict(json.loads(text), mcpServers={}), f)
+        assert "secret" not in w.run("mcp", "get", "x")[1]
+        assert "nobody has approved it yet" in w.run("mcp", "login", "x")[2]
+        os.remove(os.path.join(w.proj, ".mcp.json"))
+        with open(conf, "w") as f:
+            f.write(text)
+        assert w.run("mcp", "remove", "x")[0] == 0
+        assert not store(w).get("mcp"), store(w)
+    finally:
+        held.close()
+        a.close()
+
+
+def test_mcp_login_in_session(w):
+    """/mcp says what a server needs, signs in and out, and the tools come and go."""
+    a = Auth(w.base)
+    no_browser(w)
+    try:
+        assert w.run("mcp", "add", "-t", "http", "docs", a.url("ok"))[0] == 0
+        w.env["BROWSER"] = a.browser
+        t = w.app("hi")
+        t.see("ANSWER to")
+        t.see("need you to sign in: docs")
+        t.say("/mcp")
+        t.see("docs [local] needs authentication")
+        t.say("/mcp login docs")
+        t.see("Signed in to MCP server 'docs'")
+        t.see("MCP reconnect: reconnected")
+        t.say("/mcp")
+        t.see("docs [local] connected · 1 tools")
+        t.say("/mcp logout docs")
+        t.see("Signed out of MCP server 'docs'")
+        t.say("/mcp")
+        t.until("no tools", lambda: a.log[-1] == "mcp initialize without")
+        t.see("docs [local] needs authentication · 0 tools")
+        for folder, _, files in os.walk(w.base):
+            for name in files:
+                if not os.path.isfile(os.path.join(folder, name)):
+                    continue                                    # a socket
+                with open(os.path.join(folder, name), "rb") as f:
+                    text = f.read().decode(errors="replace")
+                assert not [x for x in a.secrets if x in text], "a secret in %s/%s" % (folder, name)
+    finally:
+        a.close()
 
 
 def prompt_with(text):

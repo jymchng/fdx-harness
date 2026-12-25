@@ -18,6 +18,8 @@ import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "fixtures"))
+from mcp_oauth_server import Auth
 FDX = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "fdx"))
 ONLY = sys.argv[2:]                     # names of tests, default all
 failed = 0
@@ -65,6 +67,7 @@ class World:
             json.dump(settings or {}, f)
         self.calls, self.sub, self.requests = [], [], []
         self.start, self.end = {"input_tokens": 1, "output_tokens": 1}, {"output_tokens": 2}   # usage
+        self.more = {}                      # variables
         self.down = {}                      # model -> HTTP status it answers with
         world = self
 
@@ -129,16 +132,19 @@ class World:
         return "\n".join(json.dumps(b.get("content")) for r in self.requests
                          for b in blocks(r["messages"][-1]) if b["type"] == "tool_result")
 
-    def run(self, *flags, calls=(), stdin=""):
-        self.calls, self.requests = list(calls), []
+    def env(self):
         env = {"PATH": os.environ["PATH"], "HOME": self.home, "XDG_RUNTIME_DIR": self.top + "/run",
                "FDX_RUNTIME_DIR": self.top + "/run", "FDX_PROVIDER": "anthropic", "FDX_MODEL": "x",
                "ANTHROPIC_API_KEY": "none", "FDX_BASE_URL": "http://127.0.0.1:%d" % self.srv.server_port,
-               "TMPDIR": self.top, "FDX_PRINT_TIMEOUT_MS": "40000"}
+               "TMPDIR": self.top, "FDX_PRINT_TIMEOUT_MS": "40000", **self.more}
         for k in ("ASAN_OPTIONS", "UBSAN_OPTIONS"):
             if k in os.environ:
                 env[k] = os.environ[k]
-        return subprocess.run([FDX, "-p"] + ([] if stdin else ["go"]) + list(flags), cwd=self.proj, env=env, input=stdin,
+        return env
+
+    def run(self, *flags, calls=(), stdin=""):
+        self.calls, self.requests = list(calls), []
+        return subprocess.run([FDX, "-p"] + ([] if stdin else ["go"]) + list(flags), cwd=self.proj, env=self.env(), input=stdin,
                               capture_output=True, text=True, timeout=90)
 
     def git(self, *args):
@@ -425,6 +431,127 @@ def test_remote_server():
     finally:
         srv.kill()
         srv.wait()
+    w.close()
+
+
+def test_server_with_sign_in():
+    """fdx -p cannot sign in: it says so and goes on. It uses and renews what
+    `fdx mcp login` has stored."""
+    w = World()
+    a = Auth(w.top)
+    w.more["BROWSER"] = a.browser
+
+    def only(mode, sign_in=True):
+        path = w.home + "/.config/fdx/settings.json"
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            json.dump({"mcpServers": {"r": {"type": "http", "url": a.url(mode)}}}, f)
+        if sign_in:
+            r = subprocess.run([FDX, "mcp", "login", "r"], env=w.env(), cwd=w.proj, capture_output=True, text=True, timeout=60)
+            check(r.returncode == 0, "sign-in: %r" % r)
+
+    def ask(calls=(("mcp__r__echo", {}),), *flags):
+        del a.log[:]
+        r = w.run("--allowed-tools", "mcp__r", *flags, calls=list(calls))
+        check(r.returncode == 0 and not [x for x in a.secrets if x in r.stdout + r.stderr], "%r" % r)
+        return r
+
+    try:
+        only("ok", sign_in=False)
+        start = time.time()
+        r = ask((), "--output-format", "stream-json", "--verbose")
+        first = json.loads(r.stdout.splitlines()[0])
+        check([s["status"] for s in first["mcp_servers"]] == ["needs-auth"], "%s" % first)
+        check("'r' (%s) needs authentication" % a.origin in r.stderr and "fdx mcp login r" in r.stderr, r.stderr)
+        check(time.time() - start < 20 and not a.asked, "it waited or began a sign-in: %s" % a.log)
+
+        only("ok")
+        r = ask()
+        check("echo from ok" in w.results() and not r.stderr, "with a token: %r %s" % (r, w.results()))
+        check(not a.count("token"), "renewed without need: %s" % a.log)
+        a.tokens.clear()                        # the server has ended them
+        r = ask()
+        check("echo from ok" in w.results() and a.count("token refresh_token") == 1, "refused token: %r %s" % (r, a.log))
+        a.tokens.clear()
+        a.refresh.clear()
+        r = ask(())
+        check("needs authentication" in r.stderr, "a login that has ended: %r" % r)
+
+        only("short")
+        r = ask()
+        check("echo from short" in w.results() and a.count("token refresh_token") == 1
+              and not any(x.endswith("without") for x in a.log), "expired token: %r %s" % (r, a.log))
+
+        only("once")
+        a.tokens.clear()
+        r = ask(())
+        check("needs authentication" in r.stderr and a.count("mcp initialize") == 2, "no refresh token: %r %s" % (r, a.log))
+        only("open")
+        a.tokens.clear()
+        r = ask()
+        check("echo from open" in w.results() and not r.stderr, "works without: %r %s" % (r, a.log))
+        ask(())
+        check(not any(x.endswith("with") for x in a.log), "the refused token is still sent: %s" % a.log)
+
+        only("scope")
+        r = ask()
+        check("needs additional permissions" in w.results() and "files:write" in w.results(), w.results())
+        only("scope")
+        check(a.asked[-1].get("scope") == "files:write", "%s" % a.asked[-1])
+        r = ask()
+        check("echo from scope" in w.results(), w.results())
+    finally:
+        a.close()
+    w.close()
+
+
+def test_headers_helper():
+    """headersHelper: a command, so only from the person or a folder that they trust."""
+    w = World()
+    a = Auth(w.top)
+    ran, helper = w.top + "/ran", w.top + "/helper"
+    with open(helper, "w") as f:
+        f.write("#!/bin/sh\nn=$(($(cat %s.n 2>/dev/null) + 1)); echo $n > %s.n\n"
+                "echo \"$PWD|$CLAUDE_CODE_MCP_SERVER_NAME|$CLAUDE_CODE_MCP_SERVER_URL|$MY_KEY|$PLAIN\" >> %s\n"
+                "echo \"{\\\"Authorization\\\": \\\"Bearer helper-$n\\\", \\\"X-A\\\": \\\"new\\\"}\"\n" % (ran, ran, ran))
+    os.chmod(helper, 0o755)
+    w.more.update(MY_KEY="k3y", PLAIN="p")
+    a.keys = {"helper-1", "helper-3", "helper-4"}
+    entry = {"type": "http", "url": a.url("key") + "?k=${MY_KEY}", "headersHelper": helper, "headers": {"x-a": "old", "X-B": "b"}}
+    mine, theirs, trust = w.home + "/.config/fdx/settings.json", w.proj + "/.mcp.json", w.home + "/.config/fdx/trust.json"
+    os.makedirs(os.path.dirname(mine), exist_ok=True)
+
+    def save(path, what):
+        with open(path, "w") as f:
+            json.dump(what, f)
+
+    def lines():
+        with open(ran) as f:
+            return f.read().splitlines()
+
+    try:
+        save(mine, {"mcpServers": {"r": entry}})
+        r = w.run("--allowed-tools", "mcp__r", calls=[("mcp__r__echo", {})])
+        check("echo from key" in w.results() and not r.stderr, "the person's own: %r %s" % (r, a.log))
+        sent = [h for h in a.headers if h.get("Authorization") == "Bearer helper-1"][0]
+        check(sent.get("X-A") == "new" and sent.get("X-B") == "b" and "x-a" not in sent, "%s" % sent)
+        check(lines() == ["%s|r|%s?k=k3y|k3y|p" % (os.path.realpath(os.path.dirname(mine)), a.url("key"))], "%s" % lines())
+        r = w.run("--allowed-tools", "mcp__r", calls=[])        # helper-2 is refused: it is asked again
+        check(not r.stderr and len(lines()) == 3, "asked again: %r %s" % (r, lines()))
+        save(mine, {})
+        save(theirs, {"mcpServers": {"r": entry}})
+        save(trust, {"trusted": []})
+        r = w.run("--allowed-tools", "mcp__r", calls=[])
+        check("headersHelper not run" in r.stderr and len(lines()) == 3, "nobody trusts it: %r" % r)
+        save(trust, {"trusted": [os.path.dirname(os.path.realpath(w.proj))]})
+        r = w.run("--allowed-tools", "mcp__r", calls=[])
+        check("headersHelper not run" in r.stderr and len(lines()) == 3, "only the folder above is trusted: %r" % r)
+        save(trust, {"trusted": [os.path.realpath(w.proj)]})
+        r = w.run("--allowed-tools", "mcp__r", calls=[("mcp__r__echo", {})])
+        check("echo from key" in w.results(), "trusted: %r %s" % (r, a.log))
+        check(lines()[3] == "%s|r|%s?k=REDACTED||p" % (os.path.realpath(w.proj), a.url("key")), lines()[3])
+    finally:
+        a.close()
     w.close()
 
 
