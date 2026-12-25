@@ -154,6 +154,8 @@ over, or at once on Esc.
 | `FileChanged` | a watched file changed, was made or removed | the names of the files, separated by `\|` | shown to you |
 | `CwdChanged` | a command of the main conversation ended in another directory | - | shown to you |
 | `ConfigChange` | a settings, skill, command or agent file changed during the session, not by fdx for this session itself | `user_settings`, `project_settings`, `local_settings`, `policy_settings`, `skills` | nothing: fdx reads settings at the start of a session, there is no reload to stop |
+| `WorktreeCreate` | fdx needs a [worktree](../worktrees.md#without-git): the hook makes it instead of git | - | no worktree; so does any other code but 0 |
+| `WorktreeRemove` | such a worktree is to go | - | it stays if its folder is still there; so with any other code but 0 |
 | `DirectoryAdded` | `/add-dir` | `slash_command` | ignored |
 | `Elicitation` | an MCP server asks the person something | the server | declines |
 | `ElicitationResult` | the person has answered, before the server gets it | the server | declines |
@@ -166,7 +168,6 @@ These are accepted and listed, and never happen in fdx:
 | Event | Why |
 | :- | :- |
 | `TeammateIdle` | there are no agent teams |
-| `WorktreeCreate`, `WorktreeRemove` | not done: fdx makes worktrees with git only |
 
 ## Input
 
@@ -199,6 +200,8 @@ where they are known `prompt_id`, `permission_mode`, `agent_id` and `agent_type`
 | `FileChanged` | `file_path`, `event` (`change`, `add`, `unlink`) |
 | `CwdChanged` | `old_cwd`, `new_cwd` |
 | `ConfigChange` | `source` (as the matcher), `file_path` |
+| `WorktreeCreate` | `name`. Before a session exists, with `--worktree`, only this, `cwd` and `hook_event_name` |
+| `WorktreeRemove` | `worktree_path` |
 | `DirectoryAdded` | `directory`, `source` |
 | `Elicitation` | `mcp_server_name`, `message`, `mode` (`form`, `url`), `url`, `elicitation_id`, `requested_schema` |
 | `ElicitationResult` | `mcp_server_name`, `action`, `mode`, `elicitation_id`, `content` |
@@ -256,6 +259,7 @@ bell, nothing else), `suppressOutput`.
 | `SessionStart` | `additionalContext`, `sessionTitle`, `watchPaths`, `initialUserMessage` (only `fdx -p`) |
 | `FileChanged`, `CwdChanged` | `watchPaths` |
 | `MessageDisplay` | `displayContent`: on the screen in place of `delta`. The model, the saved conversation, `"verbose": true` and the JSON formats of `fdx -p` keep the original |
+| `WorktreeCreate` | no JSON: the last line of stdout is the path. Of an `http` hook `worktreePath` |
 | `PermissionDenied` | `retry: true`: the model reads that it may try the call again; the refusal stays |
 
 - Where hooks disagree, `deny` beats `defer`, `ask` and `allow`, in this order.

@@ -9,6 +9,10 @@ Every merge is a release of its own; the number in brackets is the pull request.
 ## Unreleased
 
 ### Added
+- `--worktree "#12"`, or the address of a pull or merge request, starts at that
+  change. Hooks for `WorktreeCreate` and `WorktreeRemove` make worktrees without
+  git. fdx removes old worktrees of subagents and background sessions that hold
+  no work after `cleanupPeriodDays`, and holds those in use with a git lock.
 - More hook events: `Setup` with `--init`, `--maintenance` and `--init-only`,
   `CwdChanged`, `ConfigChange`, `MessageDisplay`, which can replace what the
   screen shows of an answer, and `PermissionDenied` for what auto mode refuses
