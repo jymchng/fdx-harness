@@ -328,12 +328,12 @@ void term_clear_screen(void) {
 }
 
 /* ---- rendering ---- */
-static void add_color(uint32_t c, int ground) {
+static void add_color(uint32_t c, int behind) {
     unsigned v = c & 0xffffff;
     if ((c & ~0xffffffu) == TERM_COLOR_RGB)
-        sb_addf(&OUT, ";%d8;2;%u;%u;%u", ground ? 4 : 3, v >> 16, v >> 8 & 255, v & 255);
-    else if ((c & ~0xffffffu) == TERM_COLOR_256) sb_addf(&OUT, ";%d8;5;%u", ground ? 4 : 3, v);
-    else sb_addf(&OUT, ";%u", (v & 7) + (v > 7 ? 90 : 30) + (ground ? 10 : 0));
+        sb_addf(&OUT, ";%d8;2;%u;%u;%u", behind ? 4 : 3, v >> 16, v >> 8 & 255, v & 255);
+    else if ((c & ~0xffffffu) == TERM_COLOR_256) sb_addf(&OUT, ";%d8;5;%u", behind ? 4 : 3, v);
+    else sb_addf(&OUT, ";%u", (v & 7) + (v > 7 ? 90 : 30) + (behind ? 10 : 0));
 }
 
 static void set_style(int fg, int attr, uint32_t xfg, uint32_t xbg) {
