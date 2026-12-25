@@ -792,7 +792,7 @@ static int agent_spawn(Engine *e, Agent *parent, const char *prompt, const JVal 
         return -1;
     }
     char why[200] = "";
-    char *model = def && def->model ? engine_model_for(e->cfg, def->model, why, sizeof why) : NULL;
+    char *model = engine_subagent_model(e->cfg, def, pmodel ? pmodel : e->cfg->default_model, why, sizeof why);
     char name[32] = "";
     /* serialized: several workers may delegate at the same time */
     pthread_mutex_lock(&e->spawn_mx);

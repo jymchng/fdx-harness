@@ -1327,6 +1327,32 @@ char *engine_model_for(const Config *cfg, const char *spec, char *why, size_t wh
     return NULL;
 }
 
+char *engine_subagent_model(const Config *cfg, const AgentDef *def, const char *parent, char *why, size_t whyn) {
+    const char *own = getenv("CLAUDE_CODE_SUBAGENT_MODEL"), *spec = def ? def->model : NULL;
+    if (own && !*own) own = NULL;
+    /* the variable alone leaves the built-in ones where they are, and an agent that says "inherit" */
+    int looks = def && def->source == AGENT_SRC_BUILTIN && (!strcmp(def->name, "Explore") || !strcmp(def->name, "Plan"));
+    if (env_on("CLAUDE_CODE_SUBAGENT_MODEL_FORCE")) {
+        if (!own) return xstrdup(cfg->default_model);
+        spec = own;
+    } else if (!spec && own && !looks && !(def && def->inherit)) {
+        spec = own;
+    }
+    if (!spec || !strcasecmp(spec, "inherit")) return NULL;
+    /* "opus" below an Opus of another version stays with that version */
+    if (provider_model_alias(spec) && model_of_family(parent, spec)) return NULL;
+    return engine_model_for(cfg, spec, why, whyn);
+}
+
+char *engine_small_model(const Config *cfg) {
+    const char *set = getenv("ANTHROPIC_DEFAULT_HAIKU_MODEL"), *base = cfg->provider_base_url;
+    int claude = !strcmp(cfg->provider, "anthropic");
+    if (!*base) base = provider_env_base(cfg->provider);
+    int own = !base || anthropic_address(base);
+    const char *small = claude && (own || (set && *set)) ? provider_alias_model(cfg->provider, "haiku") : NULL;
+    return xstrdup(small ? small : cfg->default_model);
+}
+
 static char *skill_model(EngCtx *c, const char *spec, Sb *notes) {
     char why[200] = "", *model = engine_model_for(c->cfg, spec, why, sizeof why);
     if (!model) note(notes, why);
@@ -3982,7 +4008,9 @@ int agent_hook_judge(void *ud, int agent, const char *model, const char *prompt,
     AgentMgr *m = ud;
     Config *cfg = xmalloc(sizeof *cfg);
     *cfg = *m->cfg;
-    if (model && model[0]) snprintf(cfg->default_model, sizeof cfg->default_model, "%s", model);
+    char why[200] = "", *use = model && model[0] ? engine_model_for(m->cfg, model, why, sizeof why) : engine_small_model(m->cfg);
+    if (use) snprintf(cfg->default_model, sizeof cfg->default_model, "%s", use);
+    free(use);
     cfg->max_iterations = agent ? 50 : 1;
     cfg->autocompact_pct = 0;
     Provider *prov = provider_new(cfg);

@@ -68,6 +68,49 @@ void model_plain_name(const char *model, char *out, size_t n) {
     else snprintf(out, n, "claude-%s-%d", strcasestr(model, "mythos") ? "mythos" : FAMILY[f], v / 100);
 }
 
+#define SMALL_WINDOW 200000
+#define BIG_WINDOW   1000000
+#define AUTO_WINDOW  400000
+
+int env_on(const char *name) {
+    const char *v = getenv(name);
+    return v && *v && strcmp(v, "0") && strcasecmp(v, "false") && strcasecmp(v, "no") && strcasecmp(v, "off");
+}
+
+/* https://code.claude.com/docs/en/model-config, "Extended context" */
+long model_window(const char *model) {
+    int v;
+    Family f = claude_version(model, &v);
+    if (f == NOT_CLAUDE) return 0;
+    int big = f == FABLE || (f == SONNET && v >= 500) || (f == HAIKU && v >= 505) || (f == OPUS && v >= 407);
+    return big && !env_on("CLAUDE_CODE_DISABLE_1M_CONTEXT") ? BIG_WINDOW : SMALL_WINDOW;
+}
+
+int anthropic_address(const char *base) {
+    static const char OWN[] = "https://api.anthropic.com";
+    return base && !strncasecmp(base, OWN, sizeof OWN - 1) && (!base[sizeof OWN - 1] || base[sizeof OWN - 1] == '/');
+}
+
+long model_window_at(const char *base, const char *model, long limit) {
+    long w = model_window(model);
+    if (!w) return limit;
+    return anthropic_address(base) ? w : SMALL_WINDOW;
+}
+
+long compact_window_auto(const char *model, long window) {
+    return window >= BIG_WINDOW && model_window(model) >= BIG_WINDOW ? AUTO_WINDOW : window;
+}
+
+int model_of_family(const char *model, const char *alias) {
+    char named[64];
+    int v;
+    Family f = claude_version(model, &v);
+    int n = (int)strcspn(alias, "[");
+    if (n == 4 && !strncasecmp(alias, "best", 4)) alias = "opus";
+    snprintf(named, sizeof named, "claude-%.*s-5", n, alias);
+    return f != NOT_CLAUDE && f == claude_version(named, &v);
+}
+
 #define BIT(l) (1u << (l))
 
 /* OpenAI and others: these think, and take reasoning_effort */
@@ -178,11 +221,6 @@ static int refusals(const char *url, const char *model) {
 }
 
 /* ---- the terms of a request ---- */
-
-static int env_on(const char *name) {
-    const char *v = getenv(name);
-    return v && *v && strcmp(v, "0") && strcasecmp(v, "false");
-}
 
 /* a whole number of a variable, or -1 */
 static long env_count(const char *name) {

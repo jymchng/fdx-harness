@@ -69,12 +69,12 @@ none of the shapes above, is malformed.
 
 The first row is **always** the configured `provider/model`, marked current
 with `✔`, even when it is not in the catalog. Its description shows the
-effective base URL and, when the catalog knows it, the context window
+effective base URL and, when fdx knows it, the context window
 (`current · https://... · 200k ctx`). Live ids come
 next, then the remaining catalog entries. Rows are deduplicated, so a
 configured catalog model, or a live id equal to the configured model, appears
 exactly once. Catalog rows lead with the provider label and context window
-(`Anthropic · 200k ctx · Messages API · ...`). Selecting a live row keeps the
+(`Anthropic · 1m ctx · Messages API · ...`). Selecting a live row keeps the
 configured base URL; selecting a catalog row applies that entry's default
 endpoint. `/model <name>` still sets the model directly.
 

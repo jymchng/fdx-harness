@@ -81,7 +81,8 @@ result is read like the output of a command.
 **`prompt`** asks a model `prompt`, with the input in the place of `$ARGUMENTS` or
 behind it (`\$` is a plain `$`). **`agent`** asks one that may read, search and run
 what your rules allow without a question, for up to 50 steps. `model` names another
-model of the same provider; without it, it is the model of the session. The answer
+model of the same provider or a short name; without it, it is Haiku at Anthropic's own
+address, or `ANTHROPIC_DEFAULT_HAIKU_MODEL`, else the model of the session. The answer
 is `{"ok": true}` or `{"ok": false, "reason": "..."}`. A "no":
 
 | Event | Effect |
@@ -280,8 +281,8 @@ changes the file it drops the other lists, so the question comes again.
 
 ## Known differences from Claude Code
 
-- `prompt` and `agent` hooks use the model of the session when they name none: fdx has
-  no smaller model for work in the background.
+- `prompt` and `agent` hooks that name no model use the one of the session behind a
+  gateway and with other providers, unless `ANTHROPIC_DEFAULT_HAIKU_MODEL` names one.
 - MCP tools are there for the first `SessionStart`, too.
 - `transcript_path` is empty: fdx has no transcript file in that format.
 - Credentials are not in the environment of a hook.

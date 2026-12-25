@@ -2442,6 +2442,14 @@ static void model_spec_split(const Config *c, const char *spec, char *prov, size
     const ProviderModel *pm = provider_catalog_find(spec);
     const char *slash = strchr(spec, '/');
     *model = spec;
+    if (!strcmp(spec, "default") && (!pm || strcmp(pm->provider, c->provider))) {   /* the first one of this provider */
+        const char *own = strcmp(c->provider, "anthropic") ? NULL : getenv("ANTHROPIC_DEFAULT_MODEL");
+        const char *first = own && *own ? provider_claude_model(c->provider, own) : NULL;
+        pm = provider_catalog_match(c->provider, spec);
+        *model = first ? first : pm ? pm->model : c->default_model;
+        snprintf(prov, pn, "%s", c->provider);
+        return;
+    }
     snprintf(prov, pn, "%s", c->provider);
     const char *meant = !pm && provider_model_alias(spec) ? provider_claude_model(c->provider, spec) : NULL;
     if (meant) {
@@ -2603,7 +2611,10 @@ static void app_set_compact_window(App *ap, long tokens) {
     Sb b;
     sb_init(&b);
     if (tokens) sb_addf(&b, "Auto-compact window: %s tokens · saved for %s", size, model);
-    else sb_addf(&b, "Auto-compact window: auto, the whole window of %s", model);
+    else if (window && !ap->cfg.context_window_set && compact_window_auto(model, window) < window) {
+        ux_tokens_short(compact_window_auto(model, window), real, sizeof real);
+        sb_addf(&b, "Auto-compact window: auto, %s tokens for %s", real, model);
+    } else sb_addf(&b, "Auto-compact window: auto, the whole window of %s", model);
     if (ap->cfg.autocompact_fixed) {
         ux_tokens_short(ap->cfg.autocompact_fixed, real, sizeof real);
         sb_addf(&b, " · in this run --autocompact counts: %s", real);

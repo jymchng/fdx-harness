@@ -231,8 +231,21 @@ static void test_config_parsing(void) {
     CHECK(provider_dialect_resolve("gw", "gpt-6-luna", NULL) == PROV_DIALECT_OPENAI);
     CHECK(provider_dialect_resolve("gw", "gpt-6-luna", "anthropic") ==
           PROV_DIALECT_ANTHROPIC);
-    CHECK(provider_dialect_resolve("gw", "claude-opus-5-5", NULL) ==
-          PROV_DIALECT_ANTHROPIC);
+    static const char *const CLAUDE[] = { "claude-opus-5-6", "claude-sonnet-5-6", "claude-haiku-5-5", "claude-fable-5-2",
+                                          "claude-opus-5-5", "claude-sonnet-5" };
+    for (size_t i = 0; i < sizeof CLAUDE / sizeof *CLAUDE; i++)
+        CHECK(provider_dialect_resolve("gw", CLAUDE[i], NULL) == PROV_DIALECT_ANTHROPIC);
+    static const struct { const char *spec, *model; } SHORT[] = {
+        { "opus", "claude-opus-5-6" }, { "best", "claude-opus-5-6" }, { "Sonnet", "claude-sonnet-5-6" },
+        { "haiku", "claude-haiku-5-5" }, { "fable", "claude-fable-5-2" }, { "opus[1m]", "claude-opus-5-6" },
+        { "claude-sonnet-5[1m]", "claude-sonnet-5" }, { "claude-opus-4-6[1m]", NULL }, { "opusplan", NULL },
+        { "default", NULL }, { "claude-opus-4-8", "claude-opus-4-8" },
+    };
+    for (size_t i = 0; i < sizeof SHORT / sizeof *SHORT; i++) {
+        const char *m = provider_claude_model("anthropic", SHORT[i].spec);
+        if (SHORT[i].model ? !m || strcmp(m, SHORT[i].model) : m != NULL) fprintf(stderr, "'%s' is %s\n", SHORT[i].spec, m ? m : "-");
+        CHECK(SHORT[i].model ? m && !strcmp(m, SHORT[i].model) : !m);
+    }
     CHECK(provider_dialect_resolve("anthropic", "unknown-model", NULL) ==
           PROV_DIALECT_ANTHROPIC);
     CHECK(provider_dialect_resolve("mock", "whatever", NULL) == PROV_DIALECT_MOCK);
@@ -442,11 +455,15 @@ static void test_popup_rows(void) {
     CHECK(n > 0);
     CHECK(!strcmp(items[0], "anthropic/gpt-6-luna ✔"));
     CHECK(strstr(descs[0], "https://openai-agt.wasmer.app") != NULL);
+    CHECK(!strstr(descs[0], "ctx"));                     /* of this model nothing is known */
     CHECK(count_item(items, n, "anthropic/gpt-6-luna ✔") == 1);
     /* the catalog follows the current row */
     int has_catalog = 0;
     for (size_t i = 1; i < n; i++)
-        if (!strcmp(items[i], "anthropic/claude-opus-5-5")) has_catalog = 1;
+        if (!strcmp(items[i], "anthropic/claude-opus-5-6")) {
+            has_catalog = 1;
+            CHECK(strstr(descs[i], "200k ctx") != NULL);     /* this address is not Anthropic's */
+        }
     CHECK(has_catalog);
     model_discovery_free_rows(items, descs, n);
 
@@ -497,8 +514,7 @@ static void test_popup_rows(void) {
 static void test_claude_model(void) {
     CHECK(!strcmp(provider_claude_model("anthropic", "claude-x-9"), "claude-x-9"));
     CHECK(provider_claude_model("anthropic", "opus") && strstr(provider_claude_model("anthropic", "Opus"), "opus"));
-    CHECK(!provider_claude_model("anthropic", "haiku"));        /* not in the catalog */
-    CHECK(!provider_claude_model("anthropic", "opus[1m]") && !provider_claude_model("anthropic", ""));
+    CHECK(!provider_claude_model("anthropic", "") && !provider_claude_model("anthropic", "[1m]"));
     CHECK(!provider_claude_model("openai", "opus") && !provider_claude_model("openai", "claude-x-9"));
 }
 

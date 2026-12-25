@@ -153,10 +153,10 @@ tests/test_auth: tests/test_auth.c src/auth.c src/agent/provider_registry.c \
 		src/ipc/json.c src/util.c
 	$(CC) $(CFLAGS) -o $@ tests/test_auth.c src/auth.c \
 		src/agent/provider_registry.c src/ipc/json.c src/util.c $(LDLIBS)
-tests/test_model_discovery: tests/test_model_discovery.c src/agent/model_discovery.c \
+tests/test_model_discovery: tests/test_model_discovery.c src/agent/model_discovery.c src/agent/effort.c \
 		src/agent/provider_registry.c src/config.c src/engine/hooks.c src/trust.c src/ux.c src/text.c \
 		src/auth.c src/ipc/json.c src/util.c src/runopts.c src/log.c
-	$(CC) $(CFLAGS) -o $@ tests/test_model_discovery.c src/agent/model_discovery.c \
+	$(CC) $(CFLAGS) -o $@ tests/test_model_discovery.c src/agent/model_discovery.c src/agent/effort.c \
 		src/agent/provider_registry.c src/config.c src/engine/hooks.c src/trust.c src/ux.c src/text.c \
 		src/auth.c src/ipc/json.c src/util.c src/runopts.c src/log.c $(LDLIBS)
 tests/test_fileindex: tests/test_fileindex.c src/fileindex.c src/mention.c src/util.c

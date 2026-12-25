@@ -31,7 +31,7 @@ events `src/engine/hooks.c`. What is still open stands in
 | --- | --- | --- |
 | `/add-dir` | partly | adds a folder to the session, also `remove <path>`; no panel, no trust question, does not write the settings; `test_added_folder`, `docs/evidence/card-370` |
 | `/agents` | partly | opens the Agents Hub; own subagents are files, `/doctor` lists them |
-| `/autocompact` | same | besides on, off and a percentage; fdx compacts at 85 % of the window that is set; not saved to an account (`pty_context`, `test_config`) |
+| `/autocompact` | same | besides on, off and a percentage; fdx compacts at 85 % of the window that is set or, for the models with 1M, of 400,000 tokens; the documentation gives about 367,000 for these; not saved to an account (`pty_context`, `test_config`) |
 | `/background` | partly | goes to the hub, the session keeps running; takes no prompt (`app_do_command()` in `src/app.c`) |
 | `/branch` | partly | a copy of the conversation, you are in it; work in the background stays with the original, as its turn does (`pty_branch_fork`, `docs/evidence/card-377`) |
 | `/btw` | partly | a subagent that only reads answers from a copy of the conversation text (`cmd_side_agent()` in `src/app.c`) |
@@ -67,7 +67,7 @@ events `src/engine/hooks.c`. What is still open stands in
 | `/loop` | same | with an interval, or paced by the model; `loop.md` or a maintenance prompt; kept by the session (`pty_schedule`, `test_schedule`) |
 | `/mcp` | partly | list, sign in and out, reconnect, enable, disable, as commands: no menu for one server; `mcp_login_in_session`, goldens 41 and 42 |
 | `/memory` | partly | lists what is loaded, what waits, what is not loaded and why, and the notes; no editing, no auto memory |
-| `/model` | partly | picker, also for this session only; no effort slider (goldens 13 and 37) |
+| `/model` | partly | picker, also for this session only; `opus`, `sonnet`, `haiku`, `fable`, `best`, `default`; no `opusplan`, no effort slider (goldens 13 and 37) |
 | `/notifications` | same | `app_do_command()` in `src/app.c` |
 | `/output-style` | partly | lists and switches; saved in `.fdx/settings.local.json`; not in `-p`, where the setting counts ([Output styles](output-styles.md), `pty_output_style`) |
 | `/permissions` | partly | shows and adds rules by scope; no dialog (`cmd_permissions()`) |
@@ -155,7 +155,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `--continue`, `--resume` | partly | an id is found from any folder; a name only in the current one, not in the other worktrees; no path of a transcript; `tests/pty_resume_anywhere.py`, `test_print_run.py`, `tests/pty_command_line.py` |
 | `--session-id` | partly | a UUID is accepted, but goes by its first 8 hex digits, which is the id fdx prints; the id of a saved conversation continues it |
 | `--version`, `-v` | same | `test_headless` |
-| `--model`, `--name` | same | `tests/pty_command_line.py`; model aliases such as `opus` are not known |
+| `--model`, `--name` | same | short names as with `/model`; `tests/pty_command_line.py`, `test_model_discovery` |
 | `--verbose` | partly | whole tool calls on the screen; with `-p` accepted, `stream-json` needs no more, elsewhere a note says that it changes nothing |
 | `--debug`, `--debug-file` | missing | |
 | `--add-dir` | partly | files only: skills, commands and agents of the folder are not loaded; `test_added_folder` |
@@ -243,7 +243,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | `ConfigChange`, `CwdChanged`, `Elicitation`, `ElicitationResult`, `MessageDisplay`, `PermissionDenied`, `Setup`, `TaskCompleted`, `TaskCreated`, `TeammateIdle`, `WorktreeCreate`, `WorktreeRemove` | missing | accepted and listed, never happen: the reason is in the reference |
 | Matchers, exit codes, JSON answers, `if`, `async`, `onFailure` | same | `tests/hooks_events.py`, `test_hooks` |
 | Type `command` | same | `test_hooks` |
-| Types `http`, `mcp_tool`, `prompt`, `agent` | partly | without a `model` the last two use the model of the session; `tests/hooks_events.py` |
+| Types `http`, `mcp_tool`, `prompt`, `agent` | partly | without a `model` the last two use Haiku at Anthropic's own address or as set, elsewhere the model of the session; `tests/hooks_events.py` |
 | Hooks in skills and subagents | missing | `/skills` and `/doctor` name the field as without effect |
 | Hooks of a project only after trust | same | trust from before it covered hooks asks once more; `test_trust`, `tests/hooks_events.py` |
 
@@ -383,7 +383,7 @@ managed settings, and `/doctor` names the keys without effect.
 | `permissions.disableBypassPermissionsMode` | same | also in a project's settings; `test_headless` |
 | `env` | same | `settings_apply_obj()` in `src/config.c` |
 | `hooks`, `disableAllHooks`, `allowedHttpHookUrls`, `httpHookAllowedEnvVars` | partly | also from the settings files of Claude Code (`config_settings_files()` in `src/config.c`) |
-| `model` | partly | in a file of Claude Code only when the provider is `anthropic`; not `opusplan` or `[1m]` |
+| `model` | partly | in a file of Claude Code only when the provider is `anthropic`; not `opusplan`; `[1m]` only where the model has that window anyway, so not for Opus and Sonnet 4.6 |
 | `theme` | partly | own names; `auto` and `custom:` have no effect |
 | `statusLine` | same | with `padding`, `refreshInterval`, `hideVimModeIndicator`; `config_status_load()`, `tests/test_statusline.c`, `docs/evidence/card-378` |
 | `permissions.additionalDirectories` | partly | read when a session starts, not again while it runs; `test_added_folder_of_a_project` |
@@ -459,6 +459,7 @@ is likely to set.
 | `CLAUDE_CONFIG_DIR` | partly | settings, skills and commands; fdx writes nothing there |
 | `CLAUDE_CODE_EFFORT_LEVEL`, `CLAUDE_CODE_SUBAGENT_EFFORT`, `MAX_THINKING_TOKENS`, `CLAUDE_CODE_DISABLE_THINKING`, `CLAUDE_CODE_MAX_OUTPUT_TOKENS` | same | `test_thinking.py` |
 | `MCP_TIMEOUT`, `MCP_TOOL_TIMEOUT` | partly | default 30 s for remote servers and with `-p`, 5 s for a command in a session |
+| `CLAUDE_CODE_SUBAGENT_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL_FORCE`, `CLAUDE_CODE_DISABLE_1M_CONTEXT` | same | `test_own_agents.py`, `test_agent_loop`, `test_effort` |
 | `DISABLE_AUTO_COMPACT`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | same | `test_config` |
 | `HTTPS_PROXY`, `NO_PROXY` | same | `curl` reads them; `test_documented_settings.py` proxy |
 | `API_TIMEOUT_MS` | missing | no card; a silent connection ends after a fixed time |
@@ -471,6 +472,7 @@ is likely to set.
 | --- | --- | --- |
 | Checkpoints: conversation and files | same | `test_rewind`, `test_checkpoint` |
 | Compaction by itself, and by hand | same | golden 44; a resume keeps it: `test_resume_compacted.py` |
+| Context window of Claude models | partly | as documented at Anthropic's own address; behind another one fdx takes 200,000 tokens until `context_window` says more, where the documentation has the same window ([Provider reference](provider-reference.md)); `test_effort` |
 | Extended thinking, effort | partly | asked for, sent back unchanged, dropped when refused (`test_thinking.py`), folded on the screen (`pty_thinking.py`); a thought is shown when it is complete, not while it streams |
 | Prompt cache | same | `test_prompt_cache` |
 | Output styles | partly | the five built-in ones in fdx's own words, own files with their three fields; none from plugins or managed settings; an untrusted project's file waits, also with `-p` ([Output styles](output-styles.md), `test_output_styles.py`, `docs/evidence/card-383`) |

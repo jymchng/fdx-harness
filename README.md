@@ -225,7 +225,7 @@ Reference artifacts live in `research/` (tmux captures at matching sizes, frame 
 
 | Provider | Catalog models | Dialect | Default base URL | API key |
 |---|---|---|---|---|
-| Anthropic | `claude-opus-5-5`, `claude-sonnet-5` | Anthropic Messages (`/v1/messages`) | `https://api.anthropic.com` | `ANTHROPIC_API_KEY` |
+| Anthropic | `claude-opus-5-6`, `claude-sonnet-5-6`, `claude-haiku-5-5`, `claude-fable-5-2`, and the earlier `claude-opus-5-5`, `claude-sonnet-5` | Anthropic Messages (`/v1/messages`) | `https://api.anthropic.com` | `ANTHROPIC_API_KEY` |
 | xAI | `grok-4` | OpenAI-compatible (`/chat/completions`) | `https://api.x.ai/v1` | `XAI_API_KEY` |
 | OpenCode | `default` | OpenAI-compatible | none - configure `baseUrl`/`FDX_BASE_URL` | `OPENCODE_API_KEY` |
 | OpenAI | `gpt-5` | OpenAI-compatible | `https://api.openai.com/v1` | `OPENAI_API_KEY` |
@@ -480,7 +480,7 @@ base_url = ""               # required for OpenCode; optional override otherwise
 discover_models = false     # ask <base_url>/models for the /model picker
 max_iterations = 50
 max_concurrent_agents = 4
-context_window = 200000     # model context window in tokens; 0 disables the limit
+context_window = 200000     # only for another window than fdx assumes (see docs/ux/provider-reference.md); 0 disables the limit
 autocompact = 90            # auto-compact at % of the window; false/off disables
 
 [ui]

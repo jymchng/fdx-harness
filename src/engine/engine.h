@@ -536,6 +536,13 @@ int  engine_agent_create(Engine *e, const char *role, const char *task,
 /* The model that a skill or a kind of agent names, as the provider of the session
  * knows it (malloc'd), or NULL with why: another provider's cannot answer. */
 char *engine_model_for(const Config *cfg, const char *spec, char *why, size_t whyn);
+/* The model of a new subagent (malloc'd), NULL: that of `parent`, the model of
+ * the agent that starts it. The order is the documented one: its definition,
+ * CLAUDE_CODE_SUBAGENT_MODEL, the parent. */
+char *engine_subagent_model(const Config *cfg, const struct AgentDef *def, const char *parent, char *why, size_t whyn);
+/* The small fast model (malloc'd): Haiku at Anthropic's own address or as set in
+ * ANTHROPIC_DEFAULT_HAIKU_MODEL, else the model of the session. */
+char *engine_small_model(const Config *cfg);
 int  engine_agent_spawn(Engine *e, Agent *parent, const char *prompt,
                         const char *role, const char *label,
                         char *name_out, size_t n, char *err, size_t errn);
