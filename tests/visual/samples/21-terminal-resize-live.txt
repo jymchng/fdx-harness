@@ -12,9 +12,9 @@
 
 ❯ hi
 
-● Hi — I'm an fdx agent
+● Hi — I'm an fdx agent working in t
 
-✻ Thinking… (Ns · ↓ 6 tokens)
+✻ Thinking… (Ns · ↓ 9 tokens)
   ⎿  Tip: Use plan mode to prepare for a complex request before making changes.
      Press shift+tab to get there.
 

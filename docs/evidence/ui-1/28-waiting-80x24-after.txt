@@ -1,6 +1,6 @@
  ▟██████▙  fdx 4.0.176
- █  ✻   █  session-d794ef65 ● · standin-1
- ▜██████▛  /data/workspace/wt/tmp-fdx-ui1/run/80x24-3296651/fdx
+ █  ✻   █  session-c7caad29 ● · standin-1
+ ▜██████▛  /data/workspace/wt/tmp-fdx-ui1/run/80x24-3477593/fdx
 
 ❯ hello
 
@@ -15,8 +15,8 @@
 
 
 
-✻ Pondering… (0s)
-  ⎿  Tip: Run fdx --continue or fdx --resume to resume a session
+✶ Composing… (0s)
+  ⎿  Tip: Press esc twice on an empty prompt to go back to an earlier message
                                                               ◐ auto · /effort
 ────────────────────────────────────────────────────────────────────────────────
 ❯

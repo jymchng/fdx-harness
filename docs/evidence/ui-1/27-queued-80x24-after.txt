@@ -1,22 +1,22 @@
+  Here is what you can ask me to show:
+  - a Markdown sample (say MARKDOWN)
   - a tool call (say TOOL)
   - a slow stream (say SLOW)
 
   Everything you see in the terminal comes from the real Claude Code UI.
 
-✻ Cogitated for 2s · done 9:43 AM
+✻ Crunched for 2s · done 10:24 AM
 
 ❯ SLOW
 
 ● This is a deliberately slow stream used to capture animation frames and to
   test interruption. This is a deliberately slow stream used to capture
-  animation frames and to
 
 ❯ and then hello
   ⎿  Queued · ctrl+x ctrl+s to send now
 
-· Thinking… (4s · ↓ 43 tokens)
-  ⎿  Tip: Use plan mode to prepare for a complex request before making changes.
-     Press shift+tab to get there.
+✶ Brewing… (3s · ↓ 37 tokens)
+  ⎿  Tip: Press ctrl+o to see every tool call with all of its output
 
 ────────────────────────────────────────────────────────────────────────────────
 ❯

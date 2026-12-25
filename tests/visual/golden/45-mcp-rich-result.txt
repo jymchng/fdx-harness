@@ -1,13 +1,13 @@
-● Denied MCP tool · visual-mcp · tool_0 · {"alpha":1}
-  ⎿  Probing tool
-
 ● probe mcp__visual-mcp__tool_0: Operation denied by the user. User feedback:
   use a safer tool
 
 ❯ probe mcp__visual-mcp__tool_0 {"rich":true}
 
 ● visual-mcp - tool_0 (MCP)
-  ⎿  Probing tool
+  ⎿  plain text part
+     [image image/png, ~5 bytes - not rendered]
+     [resource link] topic one instabox://topic/one - a topic
+     … +5 lines (ctrl+o to expand)
 
 ● probe mcp__visual-mcp__tool_0: plain text part
   [image image/png, ~5 bytes - not rendered]

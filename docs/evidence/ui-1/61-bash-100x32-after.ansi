@@ -5,7 +5,7 @@
                                                                                                     
 ● That is done.                                    ]8;;https://example.com\    ]8;;\                                             
                                                                                                     
-[90m✻ Crunched for 3s · done 9:43 AM[39m                                                                    
+[90m✻ Worked for 2s · done 10:24 AM[39m                                                                     
                                                                                                     
 [90m[48;5;237m❯ [39mQUIET                                                                                             
 [49m                                                                                                    
@@ -14,17 +14,17 @@
                                                                                                     
 ● That is done.                                                                                     
                                                                                                     
-[90m✻ Crunched for 2s · done 9:43 AM[39m                                                                    
+[90m✻ Baked for 2s · done 10:24 AM[39m                                                                      
                                                                                                     
 [90m[48;5;237m❯ [39mFAIL                                                                                              
 [49m                                                                                                    
 [31m● [1m[39mBash[0m(echo no such target >&2; exit 2)                                                             
-[90m  ⎿  [31mError: exit 2[39m                                                                                  
+[90m  ⎿  [31mError: Exit code 2[39m                                                                             
 [90m     [31mno such target[39m                                                                                 
                                                                                                     
 ● That is done.                                                                                     
                                                                                                     
-[90m✻ Crunched for 2s · done 9:43 AM[39m                                                                    
+[90m✻ Brewed for 2s · done 10:24 AM[39m                                                                     
                                                                                                     
 [90m────────────────────────────────────────────────────────────────────────────────────────────────────
 [39m❯ [7m [0m                                                                                                 

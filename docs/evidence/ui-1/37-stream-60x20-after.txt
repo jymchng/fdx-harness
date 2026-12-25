@@ -3,16 +3,16 @@
   Everything you see in the terminal comes from the real
   Claude Code UI.
 
-✻ Brewed for 3s · done 9:44 AM
+✻ Cogitated for 2s · done 10:25 AM
 
 ❯ SLOW
 
 ● This is a deliberately slow stream used to capture
-  animation frames and to test interruption.
+  animation frames and to test interruption. This is
 
-✻ Baking… (2s · ↓ 24 tokens)
-  ⎿  Tip: Start a line with ! to run a shell command
-     yourself
+✻ Thinking… (2s · ↓ 26 tokens)
+  ⎿  Tip: Use plan mode to prepare for a complex request
+     before making changes. Press shift+tab to get there.
 
 ────────────────────────────────────────────────────────────
 ❯

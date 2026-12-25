@@ -1,6 +1,6 @@
  ▟██████▙  fdx 4.0.176
- █  ✻   █  session-5aa76071 ● · standin-1
- ▜██████▛  /data/workspace/wt/tmp-fdx-ui1/run/60x20-3296651/
+ █  ✻   █  session-cf586596 ● · standin-1
+ ▜██████▛  /data/workspace/wt/tmp-fdx-ui1/run/60x20-3477593/
 
 ❯ hello
 
@@ -10,9 +10,9 @@
 
 
 
-✶ Thinking… (0s)
-  ⎿  Tip: Use plan mode to prepare for a complex request
-     before making changes. Press shift+tab to get there.
+✻ Brewing… (0s)
+  ⎿  Tip: Press ctrl+o to see every tool call with all of
+     its output
                                           ◐ auto · /effort
 ────────────────────────────────────────────────────────────
 ❯
