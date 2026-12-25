@@ -1,0 +1,20 @@
+ ▟██████▙  fdx 4.0.179
+ █  ✻   █  session-ccc3962f ✓ · standin-1
+ ▜██████▛  /work/demo
+
+❯ hello
+
+● Hello from the stand-in. You said: hello
+
+
+
+
+  ❯ /add-dir                Add a folder the tools may work
+                            in
+    /agents                 Open the Agents Hub
+    /autocompact            When to compact the context by
+                            itself
+────────────────────────────────────────────────────────────
+❯ /
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

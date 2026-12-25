@@ -1,0 +1,32 @@
+ ▟██████▙  fdx 4.0.179
+ █  ✻   █  session-71f04295 ✓ · standin-1
+ ▜██████▛  /work/demo
+
+❯ hello
+
+● Hello from the stand-in. You said: hello
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Select model
+  Your pick is the model of new sessions too. For other models, use --model.
+
+  ❯ 1. openai/standin-1 ✔            current · http://127.0.0.1:18432/v1
+    2. openai/gpt-5                  OpenAI · 128k ctx · flagship
+    3. mock/default                  Built-in · simulated backend · no key needed
+    4. anthropic/claude-opus-5-6     Anthropic · 1m ctx · flagship coding model · no API key
+    5. anthropic/claude-sonnet-5-6   Anthropic · 1m ctx · lighter coding tasks · no API key
+    6. anthropic/claude-haiku-5-5    Anthropic · 1m ctx · fast, for simple tasks · no API key
+    7. anthropic/claude-fable-5-2    Anthropic · 1m ctx · hardest and longest tasks · no API key
+    8. anthropic/claude-opus-5-5     Anthropic · 1m ctx · an earlier Opus · no API key
+    9. anthropic/claude-sonnet-5     Anthropic · 1m ctx · an earlier Sonnet · no API key
+    10. xai/grok-4                   xAI · 131k ctx · flagship · no API key
+    ↓ 3 more
+
+  ◐ Medium effort (default) ←/→ to adjust
+
+  s to use this session only · Enter to save · Esc to cancel

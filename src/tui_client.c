@@ -44,7 +44,7 @@ void tui_free(TuiSession *t) {
     free(t->appr_title);
     free(t->appr_target);
     free(t->appr_reason);
-    free(t->appr_preview);
+    free(t->appr_preview); free(t->appr_about);
     free(t->appr_plan);
     free(t->appr_plan_diff);
     free(t->goal);
@@ -84,12 +84,12 @@ static void approval_clear(TuiSession *t) {
     form_free(t->form);
     t->form = NULL;
     free(t->appr_tool); free(t->appr_title); free(t->appr_target); free(t->appr_reason);
-    free(t->appr_preview);
+    free(t->appr_preview); free(t->appr_about);
     free(t->appr_plan);
     free(t->appr_plan_diff);
     t->appr_plan_diff = NULL;
     t->plan_diff = 0;
-    t->appr_tool = t->appr_title = t->appr_target = t->appr_reason = t->appr_preview = t->appr_plan = NULL;
+    t->appr_tool = t->appr_title = t->appr_target = t->appr_reason = t->appr_preview = t->appr_about = t->appr_plan = NULL;
     t->appr_kind[0] = 0;
     t->appr_pending = 0;
 }
@@ -97,13 +97,14 @@ static void approval_clear(TuiSession *t) {
 static void approval_show(TuiSession *t, JVal *pl) {
     free(t->appr_tool);
     free(t->appr_title); free(t->appr_target); free(t->appr_reason);
-    free(t->appr_preview);
+    free(t->appr_preview); free(t->appr_about);
     free(t->appr_plan);
     t->appr_tool = xstrdup(j_as_str(j_obj_get(pl, "tool"), ""));
     t->appr_title = xstrdup(j_as_str(j_obj_get(pl, "title"), ""));
     t->appr_target = xstrdup(j_as_str(j_obj_get(pl, "target"), ""));
     t->appr_reason = xstrdup(j_as_str(j_obj_get(pl, "reason"), ""));
     t->appr_preview = xstrdup(j_as_str(j_obj_get(pl, "preview"), ""));
+    t->appr_about = xstrdup(j_as_str(j_obj_get(pl, "about"), ""));
     t->asked_at = 0;
     snprintf(t->appr_kind, sizeof t->appr_kind, "%s",
              j_as_str(j_obj_get(pl, "kind"), "tool"));
@@ -402,10 +403,9 @@ static void mirror_activity(TuiSession *t, int id, const char *summary, const ch
                  : !strcmp(status, "failed") ? ACT_FAIL : ACT_PENDING;
     if (!summary || !*summary) summary = "Working";
     /* Prefer the activity detail (a result preview); the operation is the
-     * fallback while the model is still working. Request status must not
-     * survive under a completed tool row. */
+     * fallback while the call runs, never below one that is over. */
     const char *shown = detail && *detail ? detail
-        : op && *op && !(as != ACT_RUNNING && ux_transient_activity(op)) ? op : NULL;
+        : op && *op && as == ACT_RUNNING ? op : NULL;
     Msg *m = id ? mirror_row(t, id) : mirror_running_activity(t);
     if (m) {
         conv_set_activity(m, summary, shown, as);

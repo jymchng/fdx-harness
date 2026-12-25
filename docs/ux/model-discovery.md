@@ -115,6 +115,8 @@ failures are not cached, so reopening the picker retries.
   checked by the mock requiring the header;
 - no-key short circuit with no request sent;
 - the process cache (same key returns the old list, reset refetches);
+- picker rows: models that can be used now stand before those without an API
+  key, which are grey;
 - picker rows: a settings-loaded model outside the catalog is first and
   current with its base URL, and catalog / live duplicates are suppressed.
 

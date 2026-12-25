@@ -231,6 +231,16 @@ next planning turn works from exactly what the user approved or rejected.
 
 Subagents inherit the mode, so a delegated worker cannot write either.
 
+### What is shown is what runs
+
+A question shows all of a command: what does not fit is counted and scrolls with
+PgUp and PgDn. Blanks stay as they are. A tab, a control character, an invisible
+character, one that turns the writing direction, a blank that is not a space and
+a mark on another letter stand as their number, `<0009>` or `<202E>`. Letters of
+scripts that are written from right to left are shown as they are, and the
+terminal orders them. Keys that were typed before the question was drawn do not
+answer it: letters go to the prompt, the others are dropped.
+
 ### Stricter than Claude Code
 
 Destructive commands ask in every mode, also in bypass mode; Claude Code's bypass

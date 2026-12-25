@@ -1,0 +1,20 @@
+● Let me look around.
+
+  Searched for 2 patterns, read 2 files
+
+● That is done.
+
+✻ Baked for 2s · done 10:26 AM
+
+❯ MISS
+
+  Read 1 file · 1 failed
+
+● That is done.
+
+✻ Cogitated for 2s · done 10:26 AM
+
+────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

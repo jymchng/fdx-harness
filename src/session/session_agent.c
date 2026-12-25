@@ -1146,6 +1146,7 @@ static JVal *approval_payload(const Agent *a, const Approval *req) {
     j_obj_set(pl, "target", j_str(req->target));
     j_obj_set(pl, "reason", j_str(req->reason));
     if (req->preview) j_obj_set(pl, "preview", j_str(req->preview));
+    if (req->about) j_obj_set(pl, "about", j_str(req->about));
     j_obj_set(pl, "destructive", j_bool(req->destructive));
     if (req->by_rule) j_obj_set(pl, "by_rule", j_bool(1));
     if (req->by_rule == APPROVAL_LEAVES_BOX) j_obj_set(pl, "unsandboxed", j_bool(1));
