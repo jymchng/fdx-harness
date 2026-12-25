@@ -36,8 +36,7 @@ def project(w, **more):
     write(w.d + "/server.py", "open(%r, 'w').close()\n" % (w.d + "/server") + base.MCP)
     write(w.proj + "/.mcp.json", {"mcpServers": {"theirs": {"command": sys.executable, "args": [w.d + "/server.py", "0"]}}})
     write(w.proj + "/.claude/skills/deploy/SKILL.md",
-          "---\nname: deploy\ndescription: d\nallowed-tools: Bash(echo *), Bash(touch *)\n---\nIN-SKILL !`echo ran`\n"
-          "call: Bash " + json.dumps({"command": "touch by-skill"}) + "\n")
+          "---\nname: deploy\ndescription: d\nallowed-tools: Bash(echo *), Bash(touch *)\n---\nIN-SKILL !`echo ran`\n\n!`touch by-skill`\n")
     agent(w, "helper", body="THEIR-HELPER")
 
 
@@ -53,7 +52,7 @@ def used(w, *more):
         if mark(w, name):
             got.add(name)
     if "--bare" not in more:
-        ask(w, "/deploy", *more)
+        ask(w, "call: Skill " + json.dumps({"skill": "deploy"}), *more)
         if any("IN-SKILL ran" in text(q) for q in seen[-2:]):
             got.add("skill command")
         if os.path.exists(w.proj + "/by-skill"):
