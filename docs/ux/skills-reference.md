@@ -1,17 +1,28 @@
-# fdx UX — Claude Code Skills Reference
+# Skills and commands
 
-Study of the Claude Code Skills mechanism, followed by the minimal Skills
-implementation in fdx. Sources fetched live this session:
+A skill is a folder with a file `SKILL.md`; a command is a single file
+`commands/<name>.md`. You start both with `/name`, and the model may use a skill by
+itself.
 
-- <https://code.claude.com/docs/en/skills> (the Claude Code skills page)
-- <https://agentskills.io> (the open Agent Skills standard overview)
-- Local installed skills under `/data/home/.agents/skills/*/SKILL.md`
+```markdown
+---
+name: release-notes
+description: Writes the release notes from the commits. Use it before a release.
+argument-hint: "[version]"
+---
+Write the notes for version $ARGUMENTS from `git log`.
+```
 
-Legend: `[DOCS]` claim from the fetched documentation · `[OBSERVED]` seen
-in files or binaries on this machine · `[UNKNOWN]` not determinable from the
-available evidence · `[FDX]` this repository's implementation.
+Put it into `.claude/skills/release-notes/SKILL.md` of the project or into
+`~/.claude/skills/release-notes/SKILL.md`, and type `/release-notes 1.2`. `/skills`
+lists what fdx found, `/reload-skills` reads the folders again.
 
-## What a skill is `[DOCS]` `[OBSERVED]`
+What works in fdx is under [fdx implementation](#fdx-implementation-fdx). The
+sections before it describe Claude Code, from its
+[documentation](https://code.claude.com/docs/en/skills) and the
+[Agent Skills](https://agentskills.io) standard (`[DOCS]`).
+
+## What a skill is `[DOCS]`
 
 A skill is a directory containing a required `SKILL.md`: YAML frontmatter
 between `---` markers followed by markdown instructions. The directory may
@@ -34,7 +45,7 @@ under 500 lines and moving detail into supporting files `[DOCS]`.
 
 ## SKILL.md format
 
-### Structure `[DOCS]` `[OBSERVED]`
+### Structure `[DOCS]`
 
 - The opening `---` must be the file's **first line**; otherwise the whole
   file is treated as skill content, markers included.
@@ -79,26 +90,6 @@ When writing API endpoints:
 | `paths` | Glob patterns limiting where the skill activates. |
 | `shell` | Shell for `` !`command` `` injection (`bash` or `powershell`). |
 | `metadata`, `license`, `compatibility` | Free-form / standard fields; Claude Code accepts but does not act on `license` and `compatibility`. |
-
-### Local evidence `[OBSERVED]`
-
-Five skills are installed in `/data/home/.agents/skills/`:
-`design-taste-frontend`, `impeccable`, `instabox`, `instabox-snapshots`,
-`taste-copywriting`. In every one:
-
-- the directory name equals the frontmatter `name`;
-- `description` is present, written plainly, folded (`description: >-`)
-  or quoted;
-- some files carry extra keys beyond the standard two, e.g. `hooks:` (a
-  nested map with a `Stop` command) in `design-taste-frontend`, and
-  `metadata:` in `impeccable`, `instabox` and `instabox-snapshots`;
-- several bodies are long-form markdown with `#`/`##` headings and
-  references to sibling `references/`, `scripts/` or asset files.
-
-So a real-world loader must tolerate unknown and nested keys, folded
-scalars, and bodies far larger than a menu line. These skills live under
-`~/.agents/skills`, not `~/.claude/skills`, showing the directory is a
-harness-defined discovery root rather than a fixed Claude-only path.
 
 ## Discovery
 
@@ -245,13 +236,14 @@ Claude Code specifics `[DOCS]`:
 | `allowed-tools` | Permission rules that hold until the prompt ends. A deny or an ask rule wins. For a project's skill it takes a trusted directory; `fdx -p` applies it, as documented for Claude Code, unless you said no to the folder. When the model picks a project's skill with this field, fdx asks first, unless a `Skill(name)` rule allows it. |
 | `disallowed-tools` | Deny rules until the prompt ends, also for agents started meanwhile. |
 | `model` | For the prompt a person starts with `/name`, and for the agent of `context: fork`. A model of another provider is named and the session's stays. |
-| `context: fork`, `agent`, `background` | The skill's text is the task of a new agent. `Explore` is the role researcher, `Plan` planner, `general-purpose` (the default) coder; fdx's own role names work too. In the background a skill the person ran sends its report to the session as a message; one the model ran is collected with `wait_agent`. `background: false`, and always in `fdx -p`: the prompt waits. |
+| `context: fork`, `agent`, `background` | The skill's text is the task of a new agent. The kinds are those of [subagents](subagents.md), `general-purpose` without `agent`. In the background a skill the person ran sends its report to the session as a message; one the model ran is collected with `wait_agent`. `background: false`, and always in `fdx -p`: the prompt waits. |
 | `paths` | Globs relative to the project (`*`, `**`, `?`, `{a,b}`), not in command files. |
 | `` !`command` ``, ` ```! ` | See below. |
 | `${CLAUDE_SKILL_DIR}`, `${CLAUDE_PROJECT_DIR}`, `${CLAUDE_SESSION_ID}`, `${CLAUDE_EFFORT}` | In the body; also in the two fields with rules. |
 | `license`, `compatibility`, `metadata` | Accepted, no effect, as documented. |
 | `effort` | The level until the prompt ends, or of the agent of `context: fork`. |
-| `hooks`, `shell: powershell`, a field that does not exist | No effect. `/skills` and the row of the skill name them. |
+| `hooks` | As in the settings files, in YAML, also with `once`. They run from the moment the skill is used until `/clear` or the end of the session; those of a skill that a subagent uses, or that runs in one, as long as it works. A project's skill follows the rule for hooks in settings files: a trusted folder, or `fdx -p` unless you said no to it or the run is `--bare`. One source of skills has at most 1,024 hooks. |
+| `shell: powershell`, a field that does not exist | No effect. `/skills` and the row of the skill name them. |
 
 ### Commands in a body
 
@@ -269,8 +261,29 @@ settings file replaces every command by a note.
 ### Not done
 
 An "already loaded" note for a repeated skill, bringing skills back after a
-compaction, several skills in one message, `skillOverrides`, `/name` in
-`fdx -p`, and skills in the folders above the project.
+compaction, several skills in one message, `/name` in `fdx -p`, and skills of
+added folders outside the project.
+
+### Folders above and below
+
+- **Above:** the skills and commands of each folder from the project up to the
+  repository root. Of two with one name the nearer one counts. What such a skill
+  may do (its commands, `allowed-tools`, `hooks`) takes trust in the folder it
+  is from. Without a repository only the project itself counts. A linked
+  worktree without a `skills` folder uses that of the main checkout.
+- **Below:** the skills of a folder load when a file tool first reads or changes a
+  file there, or with `/add-dir FOLDER`, and stay for the session. One whose name
+  is taken is `/folder:name`; the model is told which one is for which files. A
+  rule that denies `Skill(name)` denies it as well. Not with the sandbox on.
+
+### Who sees a skill
+
+`skillOverrides` in a settings file says for each name `on`, `name-only` (the
+model gets no description), `user-invocable-only` (hidden from the model) or
+`off` (hidden, and refused). `/skills` shows the state; Space changes it, Esc
+saves it in `.fdx/settings.local.json`, and it holds from the next message on.
+Skills of plugins are left to `/plugin`. A project that is not trusted can hide a
+skill, but not show one that you hid.
 
 Behavior:
 
@@ -282,7 +295,8 @@ Behavior:
   frontmatter `name:` is ignored).
 - **Parsing:** top-level fields; scalars are plain, quoted or folded/literal
   blocks (`>`/`|`), lists are separated by commas (tools also by spaces),
-  `[a, b]` or lines with `- `. The lines of nested maps are skipped. `name`
+  `[a, b]` or lines with `- `. `hooks` is read as nested YAML
+  (`src/yaml.c`); the lines of other nested maps are skipped. `name`
   defaults to the directory name; `description` to the first non-empty body
   line. A frontmatter block that is not closed is malformed and the file is
   skipped; a closed but garbage block loads with defaults.
@@ -309,12 +323,3 @@ Behavior:
   used are appended as `ARGUMENTS: ...`). Quoting follows shell rules for
   positional and named placeholders (`"alpha beta"` is one argument), while
   `$ARGUMENTS` is the typed string including its quotes.
-
-## Unknowns
-
-- The exact algorithm and per-skill accounting of Claude Code's listing
-  budget are documented only at a high level `[UNKNOWN]`.
-- How a model internally decides to call the Skill tool is not observable
-  `[UNKNOWN]`.
-- Token counts for the local installed skills depend on the model's
-  tokenizer and were not measured `[UNKNOWN]`.

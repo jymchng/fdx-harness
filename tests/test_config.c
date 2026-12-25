@@ -1,5 +1,6 @@
 /* fdx - tests/test_config.c */
 #include "../src/config.h"
+#include "../src/ux.h"
 #include "../src/trust.h"
 #include "../src/runopts.h"
 #include "../src/ipc/json.h"
@@ -30,7 +31,7 @@ static void test_documented_keys(void) {
     static Config c;
 #define ALL "{\"autoCompactEnabled\":false,\"autoCompactWindow\":150000,\"cleanupPeriodDays\":20,\"language\":\"french\"," \
             "\"editorMode\":\"vim\",\"apiKeyHelper\":\"echo k\",\"showTurnDuration\":false,\"prefersReducedMotion\":true," \
-            "\"terminalProgressBarEnabled\":false,\"verbose\":true,\"spinnerTipsEnabled\":false," \
+            "\"terminalProgressBarEnabled\":false,\"preferredNotifChannel\":\"terminal_bell\",\"verbose\":true,\"spinnerTipsEnabled\":false," \
             "\"spinnerVerbs\":{\"mode\":\"replace\",\"verbs\":[\"Humming\",\"bad\\u001b[2J\",\"Doing\"]}," \
             "\"attribution\":{\"commit\":\"By me\"},\"spinnerTipsOverride\":{}}"
     static const char *const MINE[] = { "/tmp/fdx_doc_home/.claude/settings.json", "/tmp/fdx_doc_home/.config/fdx/settings.json" };
@@ -40,7 +41,7 @@ static void test_documented_keys(void) {
         config_defaults(&c);
         config_load_settings(&c, NULL, PROJECT_UNTRUSTED);
         CHECK(c.autocompact_pct == 0 && c.autocompact_window == 150000 && c.cleanup_days == 20);
-        CHECK(c.vim && c.hide_turn_time && c.hide_progress && c.verbose && !c.animation);
+        CHECK(c.vim && c.hide_turn_time && c.hide_progress && c.notif == NOTIF_BELL && c.verbose && !c.animation);
         CHECK(!strcmp(c.language, "french") && !strcmp(c.api_key_helper, "echo k"));
         CHECK(c.nverbs == 2 && c.verbs_only && !strcmp(c.verbs[1], "Doing"));
         CHECK(c.attribution_given == ATTRIBUTION_COMMIT && !strcmp(c.attribution_commit, "By me"));
@@ -423,7 +424,8 @@ static void test_claude_settings(void) {
         CHECK(c.nefforts == 1 && c.efforts[0].level == 1);
         Sb b; sb_init(&b);
         config_sources_report(&c, "/tmp/fdx_cs_proj", &b);
-        CHECK(!strncmp(b.s, "~/.claude/settings.json, .claude/settings.json", 46));
+        const char *own = strstr(b.s, "~/.claude/settings.json, .claude/settings.json");
+        CHECK(own && (own == b.s || !strncmp(b.s, "Enterprise managed settings", 27)));     /* this machine may have some */
         CHECK((strstr(b.s, "not trusted") != NULL) == !trusted && !strstr(b.s, ".config"));
         sb_free(&b);
     }
@@ -557,9 +559,9 @@ static void test_effort_settings(void) {
 static void test_restrictions(void) {
     static const struct { const char *user, *project, *report; } CASES[] = {
         { "{}", "{\"theme\":\"mono\",\"availableModels\":null,\"maxEffortLevel\":\"max\",\"deniedModels\":[],"
-          "\"sandbox\":{\"enabled\":false},\"skillOverrides\":{\"a\":\"on\"},\"crossSessionInbound\":\"accept\"}", "" },
-        { "{\"availableModels\":[],\"requiredMinimumVersion\":\"3\"}", "{\"skillOverrides\":{\"a\":\"on\",\"b\":\"off\"}}",
-          "availableModels (~/s.json): |requiredMinimumVersion (~/s.json): |skillOverrides (/tmp/" },
+          "\"sandbox\":{\"enabled\":false},\"crossSessionInbound\":\"accept\"}", "" },
+        { "{\"availableModels\":[],\"requiredMinimumVersion\":\"3\"}", "{\"deniedModels\":[\"b\"]}",
+          "availableModels (~/s.json): |requiredMinimumVersion (~/s.json): |deniedModels (/tmp/" },
         { "{\"sandbox\":{\"enabled\":true}}", "{\"sandbox\":{\"enabled\":false}}", "" },
         { "{\"autoMode\":{\"hard_deny\":[\"x\"]}}", "{\"autoMode\":7}", "" },
         { "{}", "{\"autoMode\":{\"allow\":[\"all\"]}}", "autoMode (/tmp/" },
@@ -686,7 +688,7 @@ static void test_run_settings(void) {
         CHECK(c.perm_deny.n == 1 && c.perm_allow.n == !left_out);
         CHECK(c.perm_disable_bypass && c.perm_disable_auto && c.skill_shell_off && c.nunread == 1);
     }
-    CHECK(run_options_set("{\"settings\":{\"model\":\"of-the-flag\",\"skillOverrides\":{\"a\":\"off\"},"
+    CHECK(run_options_set("{\"settings\":{\"model\":\"of-the-flag\",\"deniedModels\":[\"a\"],"
                           "\"permissions\":{\"allow\":[\"Bash\"]}}}") == 0);
     config_defaults(&c);
     config_load_settings(&c, home, PROJECT_UNTRUSTED);
@@ -699,7 +701,51 @@ static void test_run_settings(void) {
     free(keep);
 }
 
+/* skillOverrides: the later file counts, but no project nobody trusts shows
+ * what the person hid; /skills writes one file */
+static void test_skill_overrides(void) {
+    char home[] = "/tmp/fdx-test-config-skills-XXXXXX", file[300], proj[200], local[300];
+    CHECK(mkdtemp(home) != NULL);
+    char *keep = getenv("HOME") ? xstrdup(getenv("HOME")) : NULL;
+    setenv("HOME", home, 1);
+    snprintf(proj, sizeof proj, "%s/p", home);
+    snprintf(file, sizeof file, "%s/.config/fdx", home);
+    fs_mkdir_p(file);
+    snprintf(file, sizeof file, "%s/.config/fdx/settings.json", home);
+    const char *text = "{\"skillOverrides\":{\"a\":\"off\",\"b\":\"name-only\",\"c\":\"sometimes\"}}";
+    fs_write_file(file, text, strlen(text));
+    snprintf(local, sizeof local, "%s/.fdx", proj);
+    fs_mkdir_p(local);
+    snprintf(local, sizeof local, "%s/.fdx/settings.local.json", proj);
+    text = "{\"model\":\"m\",\"skillOverrides\":{\"kept\":\"off\"}}";
+    fs_write_file(local, text, strlen(text));
+    CHECK(config_skill_states_save(local, "on a\noff b\nuser-invocable-only apps/web:x\n") == 0);
+    static Config c;
+    for (int trusted = 0; trusted < 2; trusted++) {
+        config_defaults(&c);
+        config_load_settings(&c, proj, trusted ? PROJECT_TRUSTED : PROJECT_UNTRUSTED);
+        CHECK(config_skill_state(c.skill_states, "a") == (trusted ? 0 : 3));
+        CHECK(config_skill_state(c.skill_states, "b") == 3 && config_skill_state(c.skill_states, "c") == -1);
+        CHECK(config_skill_state(c.skill_states, "kept") == 3 && config_skill_state(c.skill_states, "apps/web:x") == 2);
+        CHECK(!strcmp(c.default_model, "m") && c.nunread == 0);
+        config_defaults(&c);
+        c.permissions_only = 1;             /* as the terminal reads it for its menu */
+        config_load_settings(&c, proj, trusted ? PROJECT_TRUSTED : PROJECT_UNTRUSTED);
+        CHECK(config_skill_state(c.skill_states, "a") == (trusted ? 0 : 3) && config_skill_state(c.skill_states, "kept") == 3);
+    }
+    unlink(local);
+    unlink(file);
+    static const char *const DIRS[] = { "p/.fdx", "p", ".config/fdx", ".config", "" };
+    for (int i = 0; i < 5; i++) {
+        snprintf(file, sizeof file, "%s/%s", home, DIRS[i]);
+        rmdir(file);
+    }
+    if (keep) setenv("HOME", keep, 1);
+    free(keep);
+}
+
 int main(void) {
+    test_skill_overrides();
     test_added_dirs_and_deny_list();
     test_project_level();
     test_claude_files();
@@ -955,6 +1001,13 @@ int main(void) {
     CHECK(strcmp(c.perm_default_mode, "plan") == 0);
     CHECK(config_setting_set(&c, mode_row, "not-a-mode") == 0);
     CHECK(config_setting_find("nope") == -1);
+    int notif = config_setting_find("notifications");
+    char way[96];
+    config_setting_value(&c, notif, way, sizeof way);
+    CHECK(!strcmp(way, "auto") && config_setting_set(&c, notif, "bell") == 0);
+    CHECK(config_setting_adjust(&c, notif, 1) == 1 && config_setting_adjust(&c, notif, 1) == 1);
+    CHECK(config_setting_diff(&c, notif, 0, NULL, way, sizeof way) == 1 && strstr(way, "auto") && strstr(way, "iterm2"));
+    CHECK(config_setting_set(&c, notif, "auto") == 1);
 
     char err[192];
     CHECK(config_setting_validate(mode_row, "not-a-mode", err, sizeof err) == -1);

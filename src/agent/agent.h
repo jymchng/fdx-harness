@@ -74,6 +74,9 @@ char *tool_transcript_detail(const char *name, const char *p, const char *q,
 
 struct Provider;
 
+/* The notice that has a summary behind it */
+#define FDX_SUMMARIZED_NOTE  "Summarized conversation (ctrl+o to see the summary)."
+
 enum { MOVE_NO = 0, MOVE_ONCE, MOVE_QUEUED };
 
 typedef struct Agent {
@@ -133,6 +136,11 @@ typedef struct Agent {
                             * Set before its thread starts, then only read. */
     char *model;           /* its own model, or NULL: the session's (like def) */
     char *passed;          /* the file of an untrusted project that was not used for it (text), or NULL */
+    int effort;            /* of the call that started it, or of the agent above it; 0 = none */
+    int again;             /* a message came while a stopped run was ending: start once more */
+    int by_user;           /* the person stopped it: it takes no message of the model */
+    char *first;           /* the prompt it began with, for a conversation that is opened again */
+    int restore_due;       /* its model has not been told the saved conversation yet */
     int skills_due;        /* the skills of its kind still have to go into its first prompt */
     /* lifecycle hooks (agent_hooks.h) */
     char prompt_id[48];    /* of the prompt being worked on */
@@ -147,6 +155,8 @@ typedef struct Agent {
     int memory_old;        /* what it knew of them is gone: begin again (guarded by mx) */
     char *memory_report;   /* for /memory (guarded by mx) */
     char *cwd;             /* where the last Bash command ended, NULL: the root (main agent only) */
+    struct HookScope *hooks;    /* of its file, and of skills it used as a subagent */
+    int hooks_seen;        /* its file was asked for them */
     char *skill_paths;     /* "\nname\n...": skills with paths: that a used file made available */
 } Agent;
 
@@ -162,6 +172,7 @@ typedef struct AgentMgr {
     struct Engine *eng;         /* execution engine (set by engine core) */
     AgentMode mode;             /* session permission mode (mode_mx) */
     pthread_mutex_t mode_mx;
+    struct HookScope *skill_hooks;  /* of the skills used in this conversation */
 } AgentMgr;
 
 void   mgr_init(AgentMgr *m, const char *root, const struct Config *cfg);
@@ -178,6 +189,9 @@ Agent *mgr_by_id(AgentMgr *m, int id);
 Agent *mgr_by_name(AgentMgr *m, const char *name);
 Agent *mgr_pending_approval(AgentMgr *m);
 int    mgr_working_count(AgentMgr *m);
+/* Tell its model what the saved conversation says, but for the last `skip`
+ * messages of the person: they are still to come as prompts. */
+void   agent_restore_model(Agent *a, size_t skip);
 int    mgr_always_allows(AgentMgr *m, const char *key);
 void   mgr_always_add(AgentMgr *m, const char *key);
 char **mgr_always_list(AgentMgr *m, size_t *n);        /* a copy: fs_free_list() */

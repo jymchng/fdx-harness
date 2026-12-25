@@ -24,7 +24,7 @@ Source: `src/engine/hooks.c` (parsing, running, reading the answer),
 | `<project>/.fdx/settings.local.json` | `local` | in a trusted project |
 | `$FDX_SETTINGS` | `explicit` | always |
 
-The other keys that fdx takes from Claude Code's files are in the README. The hooks of all
+The other keys that fdx takes from Claude Code's files are in [settings.md](../settings.md). The hooks of all
 files are added up. The same handler in two files runs once. A session reads the
 files when it starts.
 
@@ -33,6 +33,20 @@ files when it starts.
 - `"trustProjectHooks": false` in your own settings keeps project hooks off even
   in a trusted project; `true` there (or `FDX_TRUST_PROJECT_HOOKS=1`) runs them
   in every project. A project file cannot give itself this permission.
+
+### In skills and agents
+
+The front matter of a skill or an agent file may have `hooks:`, the same as YAML.
+`src/yaml.c` reads maps, lists, quoted and plain text and the blocks `|` and `>`; for
+anything else (anchors, tags) the hooks do not run, and `/skills` or `/doctor` says why.
+
+- **Skill:** from its use until `/clear` or the end of the session, listed in `/hooks`
+  meanwhile. `"once": true` takes a hook away after its first run that worked. One that a
+  subagent uses, or with `context: fork`, has them in that agent only. Trust as for a
+  settings file; a skill of a folder above the project takes trust in that folder.
+- **Agent:** while it works. `Stop` becomes `SubagentStop`, and stays `Stop` for `--agent`.
+  A project's file takes trust in just its folder; `fdx -p` does not count as a yes.
+- `--bare` and `"disableAllHooks": true` leave them all out.
 
 Something fdx does not know (an event, a field, a handler type) is a warning in
 `/hooks` and in the session's log. The rest of the file still counts.
@@ -124,7 +138,7 @@ over, or at once on Esc.
 | `PostToolUse` | a tool call succeeded | the tool | the model reads stderr |
 | `PostToolUseFailure` | a tool call failed | the tool | the model reads stderr |
 | `PostToolBatch` | every call of one reply has a result | - | ends the turn |
-| `Notification` | a question has been open for 6 seconds; a session has waited for a minute | `permission_prompt`, `idle_prompt` | ignored |
+| `Notification` | a question has been open for 6 seconds; a session has waited for a minute and no agent works in the background | `permission_prompt`, `idle_prompt`, `elicitation_dialog`, `elicitation_url_dialog` | ignored |
 | `SubagentStart` | a subagent begins | the agent type | shown to you |
 | `SubagentStop` | a subagent is done | the agent type | sends it back to work |
 | `Stop` | the turn is over | - | sends the agent back to work |
@@ -136,6 +150,8 @@ over, or at once on Esc.
 | `PostModelSwitch` | after it | the new model | shown to you |
 | `FileChanged` | a watched file changed, was made or removed | the names of the files, separated by `\|` | shown to you |
 | `DirectoryAdded` | `/add-dir` | `slash_command` | ignored |
+| `Elicitation` | an MCP server asks the person something | the server | declines |
+| `ElicitationResult` | the person has answered, before the server gets it | the server | declines |
 | `TaskCreated` | the agent makes a task with `TaskCreate`; the input has `task_id`, `task_subject`, `task_description` | none | the task is not made; the agent is told why |
 | `TaskCompleted` | the agent sets a task to `completed` with `TaskUpdate`; the same input | none | the task stays as it is; the agent is told why |
 | `SessionEnd` | the session process ends (`other`), also of a conversation left with `/clear` (`clear`) | the reason | shown to you |
@@ -149,9 +165,8 @@ These are accepted and listed, and never happen in fdx:
 | `PermissionDenied` | not done: hooks are not told what auto mode refuses |
 | `TeammateIdle` | there are no agent teams |
 | `ConfigChange` | a session reads its settings files only when it starts |
-| `CwdChanged` | every command starts in the project directory |
+| `CwdChanged` | not done: a `cd` of the agent is not told to hooks |
 | `WorktreeCreate`, `WorktreeRemove` | not done: fdx makes worktrees with git only |
-| `Elicitation`, `ElicitationResult` | questions from MCP servers are not supported |
 
 ## Input
 
@@ -180,7 +195,14 @@ where they are known `prompt_id`, `permission_mode`, `agent_id` and `agent_type`
 | `PreModelSwitch`, `PostModelSwitch` | `from_model`, `to_model`, `requested_model`, `source`, `context_tokens` |
 | `FileChanged` | `file_path`, `event` (`change`, `add`, `unlink`) |
 | `DirectoryAdded` | `directory`, `source` |
+| `Elicitation` | `mcp_server_name`, `message`, `mode` (`form`, `url`), `url`, `elicitation_id`, `requested_schema` |
+| `ElicitationResult` | `mcp_server_name`, `action`, `mode`, `elicitation_id`, `content` |
 | `SessionEnd` | `reason` |
+
+`Elicitation` and `ElicitationResult` answer with `hookSpecificOutput`: `action`
+(`accept`, `decline`, `cancel`) and `content`, the values of the form. Then nobody is
+asked, or this counts instead of the answer. One `decline` goes before every other
+answer.
 
 **Tool names** are Claude Code's:
 
@@ -265,7 +287,7 @@ with `"trustProjectHooks": false` in your own settings.
 
 Trust that was given before fdx said that it covers hooks does not cover them. In
 such a project the TUI asks once, about the hooks and about what `.claude/` loosens
-or redirects (see the README). Your answer is kept: "yes" uses them, "no" leaves them
+or redirects ([trust](../settings.md#projects-and-trust)). Your answer is kept: "yes" uses them, "no" leaves them
 off and fdx goes on. `g` in `/trust` and
 `fdx trust grant` turn them on later, for new sessions. `fdx -p` cannot ask: as
 documented for Claude Code it uses them, unless you said no, and names their number and
@@ -298,5 +320,6 @@ changes the file it drops the other lists, so the question comes again.
 - `SessionEnd` says `other` when a session is stopped: the session goes on when
   you leave the terminal.
 - `FileChanged` looks once a second.
-- Hooks in the front matter of skills and agents and of managed settings are not
-  read. Those of [plugins](plugins.md) are.
+- Hooks of managed settings and of [plugins](plugins.md) are read. With
+  `allowManagedHooksOnly` in the managed settings those of the person, the
+  project, skills and agents do not run.

@@ -27,7 +27,8 @@ The first line that fits:
    allow all commands or the network do not count either.
 3. Reading, and changing a file of the project, runs.
 4. The classifier: every other command, also those in a skill, web access, tools
-   and resources of MCP servers, files elsewhere, the start of a subagent and what a subagent does, removing a
+   and resources of MCP servers, files elsewhere, the start of a subagent, a message to one
+   (unless a rule allows `SendMessage`) and what a subagent does, removing a
    worktree with work in it.
 
 Only an answer that is complete and is exactly the expected object lets the call

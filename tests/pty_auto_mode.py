@@ -18,7 +18,7 @@ from pty_trust import time_limit
 
 AUTO = ("--permission-mode", "auto")
 ALLOW = '{"decision": "allow"}'
-SKILL = 'use Skill: {"skill": "mark"}'
+SKILL = 'call: Skill {"skill": "mark"}'
 MARK = "sh -c 'touch made'"
 BLOCK = '{"decision": "block", "reason": "Git history: name the branch."}'
 
@@ -366,11 +366,11 @@ def test_mcp_resource(w):
     """the address of an MCP resource goes to a server, so it is judged; the list of them is not"""
     server = os.path.join(day.ROOT, "tests/fixtures/mcp_test_server.py")
     settings(w, mcpServers={"box": {"command": sys.executable, "args": [server, "--resources", "2"]}})
-    ask(w, "use ListMcpResourcesTool: {}", *AUTO)
+    ask(w, "call: ListMcpResourcesTool {}", *AUTO)
     assert not Model.checked and "topic" in tool_results()[0], tool_results()
     Model.verdicts = [BLOCK, ALLOW]
     for there in (False, True):
-        ask(w, 'use ReadMcpResourceTool: {"server": "box", "uri": "instabox://topic/topic_1"}', *AUTO)
+        ask(w, 'call: ReadMcpResourceTool {"server": "box", "uri": "instabox://topic/topic_1"}', *AUTO)
         assert ("TEXT-OF" in tool_results()[0]) == there and "topic_1" in json.dumps(facts()["action"]), tool_results()
     assert len(Model.checked) == 2, Model.checked
 
@@ -378,9 +378,21 @@ def test_mcp_resource(w):
 def test_order_of_a_subagent(w):
     """the one who judges sees what a subagent was told, not only the label"""
     settings(w, permissions={"allow": ["Agent"]})
-    ask(w, 'use Agent: {"description": "d", "prompt": "run: sh -c true", "subagent_type": "general-purpose"}', *AUTO)
+    ask(w, 'call: Agent {"description": "d", "prompt": "run: sh -c true", "subagent_type": "general-purpose"}', *AUTO)
     of = [f for f in map(facts, range(len(Model.checked))) if "subagent_task" in f]
     assert of and of[0]["subagent_task"] == "run: sh -c true", of
+
+
+def test_message_to_a_subagent(w):
+    """checked before it is delivered, unless a rule allows it"""
+    tell = 'call: SendMessage {"to": "nobody", "message": "go on"}'
+    Model.verdicts = [BLOCK]
+    ask(w, tell, *AUTO)
+    assert [f["action"]["tool"] for f in map(facts, range(len(Model.checked)))] == ["SendMessage"], Model.checked
+    assert "Blocked by auto mode" in tool_results()[-1], tool_results()
+    settings(w, permissions={"allow": ["SendMessage"]})
+    ask(w, tell, *AUTO)
+    assert len(Model.checked) == 1 and "no subagent 'nobody'" in tool_results()[-1], (Model.checked, tool_results())
 
 
 TESTS = {n[5:]: f for n, f in list(globals().items()) if n.startswith("test_") and callable(f)}

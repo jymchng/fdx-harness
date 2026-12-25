@@ -56,7 +56,7 @@ static void test_fields(void) {
         "---\nname: code-reviewer\ndescription: Reviews code.\ntools: Read, Grep, Bash(git *)\n"
         "disallowedTools:\n  - Write\n  - mcp__github\nmodel: haiku\npermissionMode: plan\nmaxTurns: 7\n"
         "skills:\n  - style\n  - tests\nmcpServers:\n  - docs\n  - play:\n      command: npx\nbackground: true\n"
-        "isolation: worktree\ncolor: Purple\ninitialPrompt: Start here\nomitClaudeMd: true\neffort: high\nhooks:\n  Stop: []\n"
+        "isolation: worktree\ncolor: Purple\ninitialPrompt: Start here\nomitClaudeMd: true\neffort: high\nhooks:\n  Stop:\n    - hooks:\n        - {type: command, command: x}\n"
         "memory: project\n---\n\nYou review code.\n");
     AgentSet s;
     agents_discover(&s, g_proj, PROJECT_TRUSTED, 0, NULL);
@@ -73,7 +73,7 @@ static void test_fields(void) {
     CHECK(!strcmp(d->color, "purple") && !strcmp(d->initial, "Start here"));
     CHECK(d->source == AGENT_SRC_PROJECT && strstr(d->path, "reviewer.md"));
     /* what has no effect is named, and nothing else is */
-    CHECK(d->effort == 3 && !strstr(d->problems, "effort") && strstr(d->problems, "hooks") && strstr(d->problems, "memory") && strstr(d->problems, "play"));
+    CHECK(d->effort == 3 && !strstr(d->problems, "effort") && !strstr(d->problems, "hooks") && d->hooks && d->hooks->n == 1 && strstr(d->problems, "memory") && strstr(d->problems, "play"));
     CHECK(!strstr(d->problems, "color") && !strstr(d->problems, "docs"));
     /* and the way into the state of a session and back */
     AgentDef *c = agentdef_copy(d);

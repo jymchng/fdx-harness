@@ -10,6 +10,7 @@
 #include "app.h"
 #include "plugin_panel.h"
 #include "agent/mcp_http.h"
+#include "form.h"
 #include "term.h"
 #include "conversation.h"
 #include "diffutil.h"
@@ -157,7 +158,8 @@ static void draw_header(App *ap) {
         snprintf(right, sizeof right, "%d running", running);
         put_right(0, right, FG_GRAY, 0);
     } else if (ap->state == ST_APPROVAL) {
-        snprintf(left, sizeof left, "✻ fdx / Permission Required");
+        snprintf(left, sizeof left, "✻ fdx / %s", app_pending_approval_session(ap) && app_pending_approval_session(ap)->form
+                 ? "Question" : "Permission Required");
         put_text(0, 0, left, ux_color(UXC_WARNING), AT_BOLD, W);
     } else if (ap->state == ST_CHANGE_REVIEW) {
         snprintf(left, sizeof left, "✻ fdx / Changes");
@@ -557,6 +559,7 @@ static const char *popup_group(int kind) {
         case POPUP_EFFORT:   return "effort";
         case POPUP_SANDBOX:  return "sandbox";
         case POPUP_STYLE:    return "output style";
+        case POPUP_MEMORY:   return "memory";
         default:             return NULL;
     }
 }
@@ -608,7 +611,7 @@ static int draw_popup(App *ap, int y_bottom) {
     int W = term_w();
     ap->popup_hit_n = 0;
     int note_y = y_bottom - 1;
-    if (ap->popup.kind == POPUP_EFFORT || ap->popup.kind == POPUP_STYLE ||
+    if (ap->popup.kind == POPUP_EFFORT || ap->popup.kind == POPUP_STYLE || ap->popup.kind == POPUP_MEMORY ||
         (ap->popup.kind == POPUP_SETTINGS && ap->popup.notice[0])) y_bottom--;     /* all its rows and the line below */
     int avail = y_bottom - 1;              /* never overwrite the top row */
     if (avail < 2) return 0;
@@ -1186,7 +1189,9 @@ static void draw_footer(App *ap, int y0) {
             hints = ap->tasks_confirm ? "y confirm stop · n cancel"
                                       : "↑↓ select · x stop · X stop visible · s status · a agent · o sort · g group · r refresh · esc back";
         else if (ap->state == ST_APPROVAL)
-            hints = (app_pending_approval_session(ap) &&
+            hints = app_pending_approval_session(ap) && app_pending_approval_session(ap)->form
+                    ? "↑↓ or tab move · ←→ or space choose · enter next · esc cancel"
+                  : (app_pending_approval_session(ap) &&
                      !strcmp(app_pending_approval_session(ap)->appr_kind, "question"))
                     ? ap->appr_comment_open ? "type your answer · enter to send · esc to cancel"
                                             : "enter to type an answer · esc to cancel"
@@ -1207,6 +1212,8 @@ static void draw_footer(App *ap, int y0) {
             hints = "↑↓ select · enter confirm · esc keep";
         else if (ap->state == ST_TRUST)
             hints = "↑↓ select · enter confirm · esc cancel";
+        else if (ap->state == ST_SKILLS)
+            hints = "↑↓ select · space change · esc save and close";
         else if (ap->state == ST_TRUST_MANAGER)
             hints = ap->trustm_ask ? "ctrl+x to confirm · esc cancel"
                   : "↑↓ select · r revoke · R reset all · g trust current · esc back";
@@ -2697,12 +2704,70 @@ static void draw_question_approval(App *ap, TuiSession *t, int y0, int rows) {
     }
 }
 
+/* One text over as many rows as there are; returns the next row. */
+static int draw_wrapped(const char *text, int x, int y, int ymax, int fg, int attr) {
+    SegLines sl;
+    wrap_text(text, term_w() - x - 1, "", fg, attr, "", fg, attr, fg, attr, &sl);
+    for (size_t i = 0; i < sl.n && y < ymax; i++, y++) {
+        int at = x;
+        for (size_t k = 0; k < sl.lines[i].n; k++) {
+            put_text(at, y, sl.lines[i].segs[k].text, fg, attr, term_w() - at);
+            at += str_disp_width(sl.lines[i].segs[k].text);
+        }
+    }
+    seglines_free(&sl);
+    return y;
+}
+
+/* The question of an MCP server: a form or a link. */
+static void draw_form(App *ap, const Form *f, int y0, int rows) {
+    int W = term_w(), y = y0, ymax = y0 + rows;
+    for (int i = 0; i < 8; i++) ap->appr_opt_y[i] = -1;
+    char head[160];
+    snprintf(head, sizeof head, f->url ? "The MCP server %.64s wants to open a link" : "The MCP server %.64s asks", f->server);
+    if (y < ymax) put_text(1, y++, head, FG_DEFAULT, AT_BOLD, W - 2);
+    if (y < ymax) draw_fence(y++, W);
+    y = draw_wrapped(f->message, 1, y, y + (ymax - y) / 2, FG_DEFAULT, 0);
+    y++;
+    if (f->url) y = draw_wrapped(f->url, 1, y, ymax - 4, ux_color(UXC_ACCENT), 0) + 1;
+    /* as many fields as fit, the selected one among them */
+    int room = (ymax - y - 5) / 2, from = f->sel >= room ? f->sel - room + 1 : 0;
+    if (from > f->n - room) from = f->n - room;
+    if (from < 0) from = 0;
+    for (int i = from; i < f->n && y < ymax - 4; i++) {
+        const FormField *x = &f->f[i];
+        int here = f->sel == i;
+        char *shown = form_shown(f, i), *end = ux_bidi_clip(shown, W - 8 > 20 ? W - 8 : 20);
+        char *row = xstrdupf("%s %s%s: %s", here ? "❯" : " ", x->label, x->required ? " *" : "", x->kind <= FORM_WHOLE ? end : shown);
+        put_text(1, y++, row, here ? FG_DEFAULT : FG_GRAY, here ? AT_BOLD : 0, W - 2);
+        if (here && x->hint[0] && y < ymax - 4) put_text(3, y++, x->hint, FG_GRAY, AT_DIM, W - 4);
+        free(row); free(end); free(shown);
+    }
+    if (f->n > room && y < ymax - 3) {
+        char more[64];
+        snprintf(more, sizeof more, "field %d of %d", f->sel < f->n ? f->sel + 1 : f->n, f->n);
+        put_text(3, y++, more, FG_GRAY, AT_DIM, W - 4);
+    }
+    if (f->bad[0] && y < ymax - 2) put_text(1, y++, f->bad, ux_color(UXC_ERROR), 0, W - 2);
+    const char *yes = !f->url ? "Submit" : strlen(f->url) > FORM_LINK_MAX ? "(too long to open)" : "Open the link";
+    for (int i = 0; i < 2 && y < ymax; i++) {
+        int here = f->sel == f->n + i;
+        char row[64];
+        snprintf(row, sizeof row, "%s %s", here ? "❯" : " ", i ? "Decline" : yes);
+        put_text(1, y++, row, here ? FG_DEFAULT : FG_GRAY, here ? AT_BOLD : 0, W - 2);
+    }
+}
+
 static void draw_approval(App *ap, int y0, int rows) {
     int W = term_w();
     TuiSession *t = app_pending_approval_session(ap);
     int y = y0;
     int ymax = y0 + rows;
     if (y >= ymax) return;
+    if (t && t->form) {
+        draw_form(ap, t->form, y0, rows);
+        return;
+    }
     if (t && !strcmp(t->appr_kind, "question")) {
         draw_question_approval(ap, t, y0, rows);
         return;
@@ -2794,9 +2859,8 @@ static void draw_approval(App *ap, int y0, int rows) {
 
     int is_exec = t && ux_perm_is_exec(t->appr_tool, t->appr_title), is_host = t && !strcmp(t->appr_kind, "network");
     UxPermOption opts[UX_PERM_OPTION_COUNT];
-    int nopts = ux_perm_options(is_host ? UX_PERM_FOR_HOST
-                                : !strcmp(t->appr_tool ? t->appr_tool : "", "EnterPlanMode") ? UX_PERM_ONLY_ONCE
-                                : is_exec && t->appr_no_auto ? 2 : is_exec, opts);
+    int nopts = ux_perm_options(ap->cfg.managed_rules_only || !strcmp(t->appr_tool ? t->appr_tool : "", "EnterPlanMode") ? UX_PERM_ONLY_ONCE
+                                : is_host ? UX_PERM_FOR_HOST : is_exec && t->appr_no_auto ? 2 : is_exec, opts);
     for (int i = 0; i < 8; i++) ap->appr_opt_y[i] = -1;
     for (int i = 0; i < nopts && y < ymax - 2; i++) {
         ap->appr_opt_y[i] = y;
@@ -3243,6 +3307,54 @@ static void draw_tree_ask(App *ap, int y0, int rows) {
 
 /* Trusted-directory settings view (/trust, T in the hub): list, revoke and
  * reset. Trust entries are exact canonical directories, never prefixes. */
+/* /skills: one row for each, and what is to say about the selected one. */
+static void draw_skills(App *ap, int y0, int rows) {
+    static const char *const SHOWN[SKILL_STATES] = { "on", "name-only", "user-only", "off" };
+    static const char *const MEANS[SKILL_STATES] = {
+        "The model sees its name and description, and it is in the / menu.",
+        "The model sees only its name; it is in the / menu.",
+        "Hidden from the model; it is in the / menu.",
+        "Hidden from the model and from the / menu.",
+    };
+    int maxw = term_w() - 4, y = y0 + 1, n = (int)ap->skills.n;
+    char head[80];
+    snprintf(head, sizeof head, "Skills (%d)", n);
+    put_text(2, y, head, FG_DEFAULT, AT_BOLD, maxw);
+    y += 2;
+    int visible = rows - 10;
+    if (visible < 1) visible = 1;
+    int first = ap->skills_sel - visible + 1;
+    if (first < 0) first = 0;
+    for (int i = first; i < n && i < first + visible; i++, y++) {
+        const Skill *sk = &ap->skills.v[i];
+        int sel = i == ap->skills_sel, st = ap->skills_state[i], own = skills_can_override(sk);
+        put_text(2, y, sel ? "❯ " : "  ", ux_color(UXC_ACCENT), 0, 2);
+        put_text(4, y, own ? SHOWN[st] : "plugin", !own || st == SKILL_OFF ? FG_GRAY : ux_color(st ? UXC_WARNING : UXC_SUCCESS), 0, 10);
+        char *line = xstrdupf("/%s", sk->name), *desc = xstrdupf(" · %s", *sk->desc ? sk->desc : "no description");
+        int w = str_disp_width(line);
+        put_text(15, y, line, FG_DEFAULT, sel ? AT_BOLD : 0, maxw - 13);
+        if (w < maxw - 13) put_text(15 + w, y, desc, FG_GRAY, AT_DIM, maxw - 13 - w);
+        free(line);
+        free(desc);
+    }
+    const Skill *sk = &ap->skills.v[ap->skills_sel];
+    y++;
+    char *path = path_tilde(sk->path);
+    put_text(4, y++, path, FG_GRAY, AT_DIM, maxw - 2);
+    free(path);
+    put_text(4, y++, skills_can_override(sk) ? MEANS[ap->skills_state[ap->skills_sel]] : "It comes with a plugin: /plugin manages it.",
+             FG_GRAY, 0, maxw - 2);
+    if (sk->no_model || !sk->user_invocable)
+        put_text(4, y++, sk->no_model ? "Its file says that only you can run it." : "Its file says that only the model can run it.",
+                 FG_GRAY, 0, maxw - 2);
+    if (sk->hooks) put_text(4, y++, "It has hooks, which run once the skill is in use.", FG_GRAY, 0, maxw - 2);
+    if (sk->problems) {
+        char *line = xstrdupf("not supported, without effect: %s", sk->problems);
+        put_text(4, y++, line, ux_color(UXC_WARNING), 0, maxw - 2);
+        free(line);
+    }
+}
+
 static void draw_trust_manager(App *ap, int y0, int rows) {
     int W = term_w();
     int maxw = W - 4;
@@ -3348,6 +3460,8 @@ void ui_render(App *ap) {
         plugin_panel_draw(ap->plugins, header, conv_rows);
     } else if (ap->state == ST_TREE_ASK) {
         draw_tree_ask(ap, header, conv_rows);
+    } else if (ap->state == ST_SKILLS) {
+        draw_skills(ap, header, conv_rows);
     } else if (ap->state == ST_TRUST_MANAGER) {
         draw_trust_manager(ap, header, conv_rows);
     } else if (ap->state == ST_AGENTS_HUB) {

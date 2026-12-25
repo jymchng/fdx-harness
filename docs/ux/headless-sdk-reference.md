@@ -93,7 +93,7 @@ another terminal, is used and not stopped.
 
 `multiplier` (up to 10) scales every cost, and a row can have `longPrompt` with
 `abovePromptTokens` and the same four prices. In Claude Code this key is for
-managed settings only; fdx has none and reads it from your own settings
+managed settings only; fdx reads it from there and, without that, from your own settings
 (`~/.config/fdx/settings.json`, `$FDX_SETTINGS`), never from a project. The
 cost is an estimate, not a bill.
 
@@ -243,6 +243,11 @@ heard from the session for 15 minutes. `FDX_PRINT_TIMEOUT_MS` sets a limit for
 the whole turn instead. Both interrupt the turn, emit an
 `error_during_execution` result and exit 1.
 
+- A run waits for commands in the background, and up to 10 minutes for a
+  `Monitor` ([time limits](tool-suite-parity.md)). The model answers once more
+  when one ends: `text` prints every answer, `stream-json` has a result for each,
+  `json` the last one, with those before it in `earlier_results`.
+
 ## 5. Tool permissions
 
 Headless mode has no human to answer an approval prompt, so approvals are
@@ -379,28 +384,12 @@ an MCP server instead (section 9).
 
 ## 9. MCP client configuration
 
-fdx is an MCP client for stdio servers configured in the `mcpServers` object of
-the same JSON settings chain as the rest of the configuration
-(`~/.config/fdx/settings.json`, project `.fdx/settings.json` and
-`.fdx/settings.local.json`, `$FDX_SETTINGS`; scopes user / project / local). A
-`.mcp.json` file is not read. Discovered tools are registered as
-`mcp__<server>__<tool>` and are addressed by tool rules with that name.
+The servers of `mcpServers` in the settings and those of a project's `.mcp.json`
+work as in the terminal program; how to set them up is in [mcp.md](../mcp.md). Their
+tools are called `mcp__<server>__<tool>`, also in rules.
 
-```json
-{
-  "mcpServers": {
-    "my-server": {
-      "command": "npx",
-      "args": ["-y", "@example/mcp-server"],
-      "env": { "TOKEN": "..." }
-    }
-  }
-}
-```
-
-Server names are sanitized to `[A-Za-z0-9_-]`. See `docs/ux/mcp-reference.md`
-for scopes, precedence, timeouts and the discovery handshake. `--mcp-config`
-adds servers for one run and `--strict-mcp-config` leaves out all others. These
+`--mcp-config`
+adds local servers for one run and `--strict-mcp-config` leaves out all others. These
 and the system prompt, settings and tool options: `cli-reference.md`.
 
 In `fdx -p` the servers have 30 seconds to start, all at the same time
@@ -427,7 +416,7 @@ the folder forbids counts. Other ways to use less: `--setting-sources user`,
 `--settings '{"disableAllHooks": true}'`, `disabledMcpjsonServers`.
 
 After a no to the folder ("No, exit" or Esc at the question, `fdx trust revoke`)
-`fdx -p` uses nothing of it, says so, and names `fdx trust grant`. The README has the
+`fdx -p` uses nothing of it, says so, and names `fdx trust grant`. [settings.md](../settings.md#projects-and-trust) has the
 whole table; `tests/test_unknown_project.py` tries each item.
 
 ## 10. Parity table
@@ -446,7 +435,7 @@ whole table; `tests/test_unknown_project.py` tries each item.
 | `--include-hook-events`, `--replay-user-messages` | - | Missing |
 | `--json-schema`, `--max-budget-usd`, `--fallback-model`, `--no-session-persistence` | same | Adapted (no `pattern` in a schema; a budget needs a known price) |
 | IDE extension / `--ide` | protocol only | Missing |
-| MCP client config (`mcpServers`) | stdio discovery, restart of a server that exited | Match for stdio; a large result is cut, not saved to a file |
+| MCP servers | local and remote ones | Adapted (a large result is cut, not saved to a file; `--mcp-config` takes local servers only) |
 
 ## 11. Verification
 

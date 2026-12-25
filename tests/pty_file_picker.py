@@ -26,7 +26,7 @@ class App:
         self.fd, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
         env = dict(os.environ, TERM="xterm-256color", FDX_PROVIDER="mock", FDX_CONFIG=self.cfg,
-                   FDX_RUNTIME_DIR=self.rt, FDX_TRUST_FILE=trust_env(proj, self.rt),
+                   HOME=self.rt, FDX_RUNTIME_DIR=self.rt, FDX_TRUST_FILE=trust_env(proj, self.rt),
                    FDX_SESSION_BIN=BIN + "-session")
         self.p = subprocess.Popen([BIN, proj], stdin=slave, stdout=slave, stderr=slave,
                                   env=env, preexec_fn=os.setsid, close_fds=True)
@@ -275,14 +275,18 @@ def behaviour():
         check("/recap summarizes the conversation",
               app.wait(lambda t: "Recap ·" in t, 3), app)
 
-        # /init writes a starter AGENTS.md, and refuses to overwrite it
+        # /init asks the model (what it asks for: test_tool_search.py init). The
+        # simulated one wants to run something then, which gets a no.
         app.send("/init\r")
-        check("/init creates AGENTS.md",
-              app.wait(lambda t: "Created AGENTS.md" in t, 3) and
-              os.path.exists(os.path.join(proj, "AGENTS.md")), app)
-        app.send("/init\r")
-        check("/init refuses to overwrite",
-              app.wait(lambda t: "already exists" in t, 3), app)
+        check("/init asks the model",
+              app.wait(lambda t: "write a CLAUDE.md in its top folder" in t or "proceed?" in t, 5), app)
+        for _ in range(20):
+            if "proceed?" in app.scr.text():
+                app.send("\x1b")
+            elif "esc to interrupt" not in app.scr.text():
+                break
+            app.send("", 0.5)
+        check("/init writes no file by itself", not os.path.exists(os.path.join(proj, "CLAUDE.md")), app)
 
         # /cd moves the TUI's project directory (last: it changes the index)
         app.send("\x15")

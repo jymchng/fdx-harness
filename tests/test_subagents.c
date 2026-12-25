@@ -262,6 +262,23 @@ static void test_depth_limit(void) {
     CHECK(mgr.n == 2);                     /* no grandchild was created */
     CHECK(conv_has(child, "delegation depth limit reached"));
 
+    /* one that the person stopped takes no message of a model, until the person
+     * goes on with it; one that TaskStop ended does */
+    char *said = NULL;
+    size_t rows = child->conv.n;
+    mgr_reap_finished(&mgr);
+    CHECK(engine_agent_stop_by_user(&e, child->name, eerr, sizeof eerr) == 0);
+    CHECK(engine_agent_send(&e, lead, child->name, "more", &said, eerr, sizeof eerr) == -1);
+    CHECK(strstr(eerr, "cancelled by the user") && child->conv.n == rows && !said);
+    CHECK(engine_agent_message(&e, child->name, "go on", eerr, sizeof eerr) == 0);
+    CHECK(wait_finished(child, 20000) == AG_DONE && conv_has(child, "go on"));
+    mgr_reap_finished(&mgr);
+    CHECK(engine_agent_stop(&e, child->name, eerr, sizeof eerr) == 0);
+    CHECK(engine_agent_send(&e, lead, child->name, "and more", &said, eerr, sizeof eerr) == 0);
+    CHECK(said && strstr(said, "whole conversation"));
+    free(said);
+    CHECK(wait_finished(child, 20000) == AG_DONE && conv_has(child, "From main: and more"));
+
     engine_free(&e);
     mgr_free(&mgr);
     rmrf(proj);

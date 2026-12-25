@@ -34,7 +34,7 @@
 
 /* how many worker agents get status-event tracking (bounded memory, PRD 18) */
 /* more than the engine creates: max_concurrent (32 at most) times 4, and the lead */
-#define FDX_WORKER_TRACK_MAX 160
+#define FDX_WORKER_TRACK_MAX 1024
 
 /* ---- history serialization (snapshot source for get_history, PRD 11.3) ---- */
 
@@ -224,6 +224,7 @@ void sagent_clear_history(FdxSession *s) {
         agent_hook_fire(&h);
         agent_hook_end(&h);
     }
+    agent_hooks_forget_skills(&s->mgr);
     pthread_mutex_lock(&a->mx);
     conv_clear(&a->conv);
     int idle = a->status != AG_WORKING && a->status != AG_WAITING;
@@ -250,74 +251,9 @@ void sagent_save_all(FdxSession *s) {
 }
 
 /* longest tool preview repeated to the model for a restored turn, in bytes */
-#define RESTORED_DETAIL_MAX 2000
 
 void sagent_restore_model(FdxSession *s) {
-    Agent *a = s->agent;
-    if (!a || !a->prov || !a->prov->restore) return;
-    JVal *turns = j_arr();
-    Sb cur;
-    sb_init(&cur);
-    const char *role = NULL;              /* role of the text in `cur` */
-    int first = 0;                        /* message it begins with */
-    pthread_mutex_lock(&a->mx);
-    /* lost in a crash, a message gives its id to a new one: that one is not summarized */
-    if (a->summary_from > a->conv.next_msg_id) a->summary_from = a->conv.next_msg_id;
-    if (a->summary) {                     /* compacted: it stands for the messages before */
-        char *clean = utf8_sanitize(a->summary, strlen(a->summary));
-        JVal *o = j_obj();
-        j_obj_set(o, "role", j_str("user"));
-        j_obj_set(o, "content", j_str(clean));
-        j_arr_add(turns, o);
-        free(clean);
-    }
-    for (size_t i = 0; i <= a->conv.n; i++) {
-        const Msg *m = i < a->conv.n ? a->conv.msgs[i] : NULL;
-        const char *want = NULL;
-        /* the text of a skill was the user's or a tool's, never the model's */
-        int skill = m && m->type == MSG_ACTIVITY && m->act.summary && m->act.detail &&
-                    !strncmp(m->act.summary, SKILL_ROW, strlen(SKILL_ROW));
-        int summed = m && m->type == MSG_SYSTEM && m->act.detail && m->text &&
-                     !strcmp(m->text, FDX_SUMMARIZED_NOTE);
-        if (m && (m->type == MSG_USER || skill || summed)) want = "user";
-        else if (m && (m->type == MSG_AGENT || m->type == MSG_ACTIVITY)) want = "assistant";
-        if (m && a->summary && m->id < a->summary_from) continue;
-        if (m && !want) continue;         /* notices and errors are for the person */
-        /* one message for each change of role; empty ones are not allowed */
-        if (cur.len && (!m || !role || strcmp(want, role) != 0)) {
-            char *clean = utf8_sanitize(cur.s, cur.len);
-            JVal *o = j_obj();
-            j_obj_set(o, "role", j_str(role));
-            j_obj_set(o, "content", j_str(clean));
-            j_obj_set(o, "msg", j_num(first));
-            j_arr_add(turns, o);
-            free(clean);
-            sb_clear(&cur);
-        }
-        if (!m) break;
-        role = want;
-        const char *text = skill || summed ? m->act.detail : m->type == MSG_ACTIVITY ? m->act.summary : m->text;
-        if (!text || !*text) continue;
-        if (cur.len) sb_add(&cur, "\n\n");
-        else first = m->id;
-        if (m->type == MSG_ACTIVITY && !skill) {
-            const char *d = m->act.detail;
-            sb_addf(&cur, "[Tool use, from the saved session] %s", text);
-            if (d && *d) {
-                size_t n = strlen(d);
-                sb_addch(&cur, '\n');
-                sb_addn(&cur, d, n > RESTORED_DETAIL_MAX ? RESTORED_DETAIL_MAX : n);
-                if (n > RESTORED_DETAIL_MAX) sb_add(&cur, "\n[shortened]");
-            }
-        } else {
-            sb_add(&cur, text);
-        }
-    }
-    pthread_mutex_unlock(&a->mx);
-    sb_free(&cur);
-    size_t n = j_arr_len(turns);
-    if (a->prov->restore(a->prov, turns) == 0)
-        log_msg(LOG_INFO, "model history restored: %zu message(s)", n);
+    if (s->agent) agent_restore_model(s->agent, 0);
 }
 
 /* Everything from to_msg_id on leaves the conversation; its index, or -1. */
@@ -594,10 +530,11 @@ int sagent_run_skill(FdxSession *s, const char *name, const char *args,
     if (!a) { snprintf(err, errn, "the session has no agent"); return -1; }
     SkillSet set;
     skills_init(&set);
-    skills_discover(&set, a->root ? a->root : s->mgr.root);
+    skills_for(&set, a->root ? a->root : s->mgr.root, &s->cfg);
     const Skill *sk = skills_find(&set, name);
-    int ok = sk && sk->user_invocable;
+    int ok = sk && sk->user_invocable && sk->state != SKILL_OFF;
     if (!sk) snprintf(err, errn, "The session finds no skill '%.64s'.", name);
+    else if (sk->state == SKILL_OFF) snprintf(err, errn, "The skill '%.64s' is turned off (skillOverrides).", name);
     else if (!ok) snprintf(err, errn, "Only the model can run the skill '%.64s' (user-invocable: false).", name);
     skills_free(&set);
     if (!ok) return -1;
@@ -662,12 +599,12 @@ int sagent_send_message(FdxSession *s, const char *text, JVal *attachments,
 
 void sagent_monitors(FdxSession *s) {
     Agent *a = s->agent;
-    if (!a || !s->eng || !s->eng->pm || s->print_mode) return;
+    if (!a || !s->eng || !s->eng->pm || (s->print_mode && !s->print_waits)) return;
     pthread_mutex_lock(&a->mx);
     int busy = a->status == AG_WORKING || a->status == AG_WAITING || a->nq || a->paused;
     pthread_mutex_unlock(&a->mx);
     if (busy) return;                                  /* the turn takes them, or its end */
-    if (!sess_attended(s)) return;                     /* they wait for a window, as scheduled prompts do */
+    if (!s->print_mode && !sess_attended(s)) return;   /* they wait for a window, as scheduled prompts do */
     char *shown = NULL, *context = NULL, *text = pm_watch_take(s->eng->pm, a->name, 1, &shown);
     if (!text) return;
     engine_monitor_note(a, text, shown, &context);
@@ -679,6 +616,7 @@ void sagent_monitors(FdxSession *s) {
     pthread_mutex_unlock(&a->mx);
     free(context);
     start_turn(s);
+    status_changed(s, AG_WORKING);         /* also when it is over before the next pump: fdx -p waits for this */
 }
 
 /* A mark that comes while clients watch. */

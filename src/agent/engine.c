@@ -17,6 +17,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "automem.h"
 #include "agent.h"
 #include "provider.h"
 #include "usage.h"
@@ -38,6 +39,7 @@
 #include "../engine/goal.h"
 #include "agent_hooks.h"
 #include "classifier.h"
+#include "elicit.h"
 #include "memory.h"
 #include "../permissions.h"
 #include "../ipc/json.h"
@@ -49,6 +51,7 @@
 #include "../shellwords.h"
 #include "prompt_cache.h"
 #include "provider_registry.h"
+#include "effort.h"
 #include "tasks.h"
 #include "tool_schema.h"
 #include "tool_search.h"
@@ -67,11 +70,13 @@
 
 typedef struct {
     char verb[16];
+    char server[64];   /* the calls are those of this MCP server */
     char **targets; size_t n, cap;
     Msg *live;         /* running activity message (or NULL) */
     int fail;
     int fail_count;
     char *fail_note;
+    int notes;         /* files of the auto memory: "Saved 2 memories" */
     char *detail;      /* bounded content/diff preview for the activity */
     ActDetailKind detail_kind;
     char *expanded;    /* bounded full args/results for the transcript view */
@@ -89,6 +94,8 @@ typedef struct {
     Msg *cur_msg;      /* streaming agent message */
     int text_open;
     int tool_calls;
+    char *note;        /* the call is about this note of the auto memory (automem.h) */
+    AutoMem notes;     /* which is there */
     int retry_note;    /* the live row currently shows a retry line */
 
     /* the tool call in progress, for the hooks around it */
@@ -99,6 +106,7 @@ typedef struct {
     JVal *call_in;              /* its arguments as hooks see them */
     HookDecision hook_says;     /* of PreToolUse, or HOOK_ALLOW after PermissionRequest */
     char *hook_why;
+    const char *hook_from;  /* whose hook that is, see HookOutcome.asked_by */
     char *hook_context;         /* for the model, next to the result */
     JVal *changed;              /* PermissionRequest: run it with these instead */
     int answered;               /* PermissionRequest has spoken about this call */
@@ -288,8 +296,14 @@ static void bucket_add_expanded(Bucket *b, char *text) {
     if (!b->expanded) { b->expanded = text; return; }
     size_t old = strlen(b->expanded), add = strlen(text);
     if (old + add + 2 > TRANSCRIPT_TOTAL_MAX) {
+        /* no room for its result: at least which call it was */
+        char *nl = strchr(text, '\n');
+        if (!nl || old + (size_t)(nl - text) + 40 > 2 * TRANSCRIPT_TOTAL_MAX) { free(text); return; }
+        *nl = 0;
+        char *head = xstrdupf("%s\nresult: (not kept)", text);
         free(text);
-        return;
+        text = head;
+        add = strlen(text);
     }
     b->expanded = xrealloc(b->expanded, old + add + 2);
     b->expanded[old] = '\n';
@@ -311,8 +325,17 @@ static char *bucket_summary(EngCtx *c) {
     Bucket *b = &c->bucket;
     Sb s; sb_init(&s);
     if (b->n == 0) { sb_free(&s); return xstrdup(""); }
+    if (b->notes) {
+        sb_addf(&s, "%s %zu memor%s · ", b->verb, b->n, b->n == 1 ? "y" : "ies");
+        for (size_t i = 0; i < b->n && i < 3; i++) sb_addf(&s, "%s%s", i ? ", " : "", path_base(b->targets[i]));
+        if (b->n > 3) sb_add(&s, ", ...");
+        if (b->fail_note) sb_addf(&s, " · %s", b->fail_note);
+        return s.s;
+    }
     if (b->n == 1) {
         sb_addf(&s, "%s %s", b->verb, b->targets[0]);
+    } else if (b->server[0]) {
+        sb_addf(&s, "%s %s %zu times", b->verb, b->server, b->n);
     } else {
         sb_addf(&s, "%s %zu files · ", b->verb, b->n);
         size_t show = b->n < 3 ? b->n : 3;
@@ -324,6 +347,22 @@ static char *bucket_summary(EngCtx *c) {
     }
     if (b->fail_note) sb_addf(&s, " · %s", b->fail_note);
     return s.s;
+}
+
+/* "tracker" of mcp__tracker__add, "" for another tool */
+static void mcp_server_of(const char *name, char *out, size_t n) {
+    const char *srv = strncmp(name, "mcp__", 5) ? "" : name + 5, *sep = strstr(srv, "__");
+    snprintf(out, n, "%.*s", sep ? (int)(sep - srv) : (int)strlen(srv), srv);
+}
+
+/* What the row names: the file, the pattern, or server and tool. */
+static void bucket_add_target(Bucket *b, const char *name, const char *p) {
+    if (b->n == b->cap) {
+        b->cap = b->cap ? b->cap * 2 : 4;
+        b->targets = xrealloc(b->targets, b->cap * sizeof *b->targets);
+    }
+    const char *sep = strncmp(name, "mcp__", 5) ? NULL : strstr(name + 5, "__");
+    b->targets[b->n++] = sep ? xstrdupf("%.*s \xc2\xb7 %s", (int)(sep - name - 5), name + 5, sep + 2) : xstrdup(p ? p : "");
 }
 
 static void bucket_flush(EngCtx *c, ActStatus force_status) {
@@ -536,6 +575,8 @@ static void classify_tool(const char *name, PermClass *cls, const char **verb,
     else if (!strcmp(name, "spawn_agent")) { *cls = PC_READ; *verb = "Spawned"; *title = "Spawn subagent"; *single_line = 1; }
     else if (!strcmp(name, "wait_agent")) { *cls = PC_READ; *verb = "Waited"; *title = "Wait for subagent"; *single_line = 1; }
     else if (!strcmp(name, "stop_agent")) { *cls = PC_READ; *verb = "Stopped"; *title = "Stop subagent"; *single_line = 1; }
+    else if (!strcmp(name, "send_message")) { *cls = PC_READ; *verb = "Messaged"; *title = "Message to subagent"; *single_line = 1; }
+    else if (!strcmp(name, "list_agents")) { *cls = PC_READ; *verb = "Listed"; *title = "Subagents"; *single_line = 1; }
     else if (!strcmp(name, "todo.write")) { *cls = PC_READ; *verb = "Updated"; *title = "Todo list"; *single_line = 1; }
     else if (!strcmp(name, "TaskCreate")) { *cls = PC_READ; *verb = "Created"; *title = "Task"; *single_line = 1; }
     else if (!strcmp(name, "TaskUpdate")) { *cls = PC_READ; *verb = "Updated"; *title = "Task"; *single_line = 1; }
@@ -547,6 +588,175 @@ static void classify_tool(const char *name, PermClass *cls, const char **verb,
     else if (!strcmp(name, "ExitWorktree")) { *cls = PC_READ; *verb = "Left"; *title = "Leave worktree"; *single_line = 1; }
     else if (!strcmp(name, "Skill")) { *cls = PC_READ; *verb = "Loaded"; *title = "Skill"; *single_line = 1; }
     else { *cls = PC_READ; *verb = "Did"; *title = "Operation"; }
+}
+
+/* ---- a call of an MCP tool ----
+ * In the main conversation it runs in a thread of its own: past a time it goes
+ * on in the background, and the model gets the result when it has ended. */
+
+#define MCP_AUTO_BACKGROUND_MS 120000
+
+typedef struct {
+    Engine *eng;
+    Agent *a;
+    char *name, *args, *results;
+    int may_ask;
+    MediaSlot media;
+    volatile int own_cancel, *cancel;
+    char *out, err[256];
+    int rc;
+    /* guarded by mx */
+    pthread_mutex_t mx;
+    pthread_cond_t cv;
+    int threaded, done, asking;
+    int left;               /* nobody waits for it: the thread cleans up */
+    int proc;               /* .. and tells its result under this number, 0 = to nobody */
+} McpCall;
+
+static char *mcp_picture(void *ud, const char *base64, int n) {
+    McpCall *m = ud;
+    if (m->threaded) {
+        pthread_mutex_lock(&m->mx);
+        if (m->left) m->media.images = -1;
+        pthread_mutex_unlock(&m->mx);
+    }
+    return media_tool_picture(&m->media, base64, n, run_options()->no_save ? NULL : m->results);
+}
+
+static void mcp_asking(McpCall *m, int on) {
+    if (!m->threaded) return;
+    pthread_mutex_lock(&m->mx);
+    m->asking = on;
+    pthread_mutex_unlock(&m->mx);
+}
+
+static JVal *mcp_question(void *ud, const char *server, const JVal *params, volatile int *cancel) {
+    McpCall *m = ud;
+    mcp_asking(m, 1);
+    JVal *v = agent_elicit(m->a, m->may_ask, server, params, cancel);
+    mcp_asking(m, 0);
+    return v;
+}
+
+static void mcp_run(McpCall *m) {
+    mcp_take_pictures(mcp_picture, m);
+    mcp_take_questions(mcp_question, m);
+    m->rc = m->eng->mcp_call(m->eng->mcp_ud, m->name, m->args, m->cancel, &m->out, m->err, sizeof m->err);
+    mcp_take_pictures(NULL, NULL);
+    mcp_take_questions(NULL, NULL);
+}
+
+static void mcp_call_free(McpCall *m) {
+    if (m->threaded) {
+        pthread_mutex_destroy(&m->mx);
+        pthread_cond_destroy(&m->cv);
+    }
+    j_free(m->media.blocks);
+    free(m->name); free(m->args); free(m->results); free(m->out);
+    free(m);
+}
+
+static void *mcp_thread(void *arg) {
+    McpCall *m = arg;
+    mcp_run(m);
+    pthread_mutex_lock(&m->mx);
+    m->done = 1;
+    int left = m->left, proc = m->proc;
+    pthread_cond_signal(&m->cv);
+    pthread_mutex_unlock(&m->mx);
+    if (!left) return NULL;             /* the one who waits has it now */
+    if (proc) pm_call_end(m->eng->pm, proc, m->rc == 0, m->out && *m->out ? m->out : m->err);
+    mcp_call_free(m);
+    return NULL;
+}
+
+static int moving_allowed(EngCtx *c);
+
+static int auto_background_ms(EngCtx *c) {
+    const char *v = getenv("CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS");
+    long ms = v && *v ? atol(v) : MCP_AUTO_BACKGROUND_MS;
+    return !is_lead(c) || c->answer || !moving_allowed(c) || !c->mgr->eng->pm || ms <= 0 ? 0 : ms > 1000000000 ? 1000000000 : (int)ms;
+}
+
+static ToolResult mcp_tool(EngCtx *c, const char *name, const char *p) {
+    Agent *a = c->a;
+    McpCall *m = xcalloc(1, sizeof *m);
+    int after = auto_background_ms(c);
+    m->eng = c->mgr->eng;
+    m->a = a;
+    m->name = xstrdup(name);
+    m->args = xstrdup(p ? p : "{}");
+    m->results = c->results ? xstrdup(c->results) : NULL;
+    m->media.images = c->media.images;
+    m->may_ask = !c->answer && !c->cfg->print_mode;
+    m->cancel = &a->cancel;
+    pthread_t th;
+    if (after) {
+        m->threaded = 1;
+        m->cancel = &m->own_cancel;
+        pthread_mutex_init(&m->mx, NULL);
+        pthread_cond_init(&m->cv, NULL);
+        if (pthread_create(&th, NULL, mcp_thread, m) != 0) {
+            pthread_mutex_destroy(&m->mx);
+            pthread_cond_destroy(&m->cv);
+            m->threaded = 0;
+            m->cancel = &a->cancel;
+        }
+    }
+    if (!m->threaded) mcp_run(m);
+    else {
+        int64_t began = now_ms(), gave_up = 0;
+        int id = -1;
+        pthread_mutex_lock(&m->mx);
+        while (!m->done) {
+            struct timespec until;
+            clock_gettime(CLOCK_REALTIME, &until);
+            until.tv_nsec += 50000000;
+            if (until.tv_nsec >= 1000000000) { until.tv_sec++; until.tv_nsec -= 1000000000; }
+            pthread_cond_timedwait(&m->cv, &m->mx, &until);
+            if (m->done) break;
+            if (a->cancel) {
+                m->own_cancel = 1;
+                if (!gave_up) gave_up = now_ms();
+                if (now_ms() - gave_up < 3000) continue;
+                m->left = 1;                        /* it ends when the server lets it */
+                break;
+            }
+            if (m->asking || now_ms() - began < after) continue;
+            char *label = xstrdupf("MCP %s", strncmp(name, "mcp__", 5) ? name : name + 5);
+            id = pm_call(m->eng->pm, label, a->name, &m->own_cancel);
+            free(label);
+            if (id < 0) { began = now_ms(); continue; }     /* no room: later */
+            m->proc = id;
+            m->left = 1;
+            break;
+        }
+        int left = m->left;
+        pthread_mutex_unlock(&m->mx);
+        if (left) {
+            pthread_detach(th);
+            return id < 0 ? tr_err("cancelled")
+                 : tr_ok(xstrdupf("This call takes long and goes on in the background as proc-%d. You are told its result when it "
+                                  "ends, also after your turn: do not wait, poll or call it again. TaskStop ends it.", id));
+        }
+        pthread_join(th, NULL);
+    }
+    ToolResult tr;
+    if (m->rc == 0) {
+        tr = tr_ok(m->out);             /* takes ownership */
+        m->out = NULL;
+    } else {
+        tr = tr_err("%s", m->err[0] ? m->err : "MCP call failed");
+        /* err is short: give the model the tool's whole error text */
+        if (m->out && *m->out) { free(tr.err); tr.err = m->out; m->out = NULL; }
+    }
+    for (size_t i = 0; i < j_arr_len(m->media.blocks); i++) {
+        if (!c->media.blocks) c->media.blocks = j_arr();
+        j_arr_add(c->media.blocks, m->media.blocks->items[i]);
+        m->media.blocks->items[i] = j_null();
+    }
+    mcp_call_free(m);
+    return tr;
 }
 
 /* capability required per tool (PRD 6.2); network tools would require
@@ -645,13 +855,6 @@ static void wait_a_little(Agent *a) {
     pthread_cond_timedwait(&a->cv, &a->mx, &t);
 }
 
-/* An agent has one open question at a time, and a command in the background can
- * have asked one about a host. Under the lock of the agent. */
-static void question_set(Agent *a, Approval *ap) {
-    while (a->req && !a->cancel) wait_a_little(a);
-    a->req = ap;
-}
-
 static int request_approval(EngCtx *c, const char *tool, const char *title,
                             const char *target, const char *reason,
                             const char *preview, int destructive, int by_rule,
@@ -670,13 +873,7 @@ static int request_approval(EngCtx *c, const char *tool, const char *title,
     }
     Approval *ap = approval_new(tool, title, target, reason, preview, destructive);
     ap->by_rule = by_rule;
-    eng_lock(a);
-    question_set(a, ap);
-    a->status = AG_WAITING;
-    a->updated = time(NULL);
-    eng_unlock(a);
-    ev_post(EV_APPROVAL, a->id);
-    ev_post(EV_STATUS, a->id);
+    agent_ask_open(a, ap, &a->cancel);
     /* approval center (PRD 6.4): persists beyond any UI, carries risk
      * classification + expiry */
     if (a->mgr->eng)
@@ -685,7 +882,7 @@ static int request_approval(EngCtx *c, const char *tool, const char *title,
 
     wait_for_answer(c, ap);
     eng_lock(a);
-    a->req = NULL;
+    if (a->req == ap) a->req = NULL;
     int allow = ap->resolved && ap->allow;
     int always = ap->always;
     if (comment_out)
@@ -724,7 +921,7 @@ static int tool_known_read_only(const char *name) {
         "fs.read", "fs.list", "fs.search", "fs.stat", "fs.diff",
         "git.status", "git.diff", "git.log", "git.branch", "git.worktree",
         "ci.symbols", "ci.definition", "ci.references", "test.discover",
-        "spawn_agent", "wait_agent", "terminal.list", "terminal.read",
+        "spawn_agent", "wait_agent", "send_message", "list_agents", "terminal.list", "terminal.read",
         "web.fetch", "web.search", "ListMcpResourcesTool", "ReadMcpResourceTool",
         NULL
     };
@@ -806,13 +1003,7 @@ static int eng_plan_tool(EngCtx *c, const char *p, char **out, size_t *outlen,
     }
 
     Approval *ap = approval_new_plan(plan);
-    eng_lock(a);
-    question_set(a, ap);
-    a->status = AG_WAITING;
-    a->updated = time(NULL);
-    eng_unlock(a);
-    ev_post(EV_APPROVAL, a->id);
-    ev_post(EV_STATUS, a->id);
+    agent_ask_open(a, ap, &a->cancel);
     if (a->mgr->eng)
         engine_approval_raise(a->mgr->eng, a, "ExitPlanMode", "",
                               "Plan ready for review", 1);
@@ -823,7 +1014,7 @@ static int eng_plan_tool(EngCtx *c, const char *p, char **out, size_t *outlen,
     int allow = ap->resolved && ap->allow;
     int choice = ap->choice;
     char *comment = ap->comment ? xstrdup(ap->comment) : NULL;
-    a->req = NULL;
+    if (a->req == ap) a->req = NULL;
     if (!a->cancel) a->status = AG_WORKING;
     a->updated = time(NULL);
     eng_unlock(a);
@@ -934,13 +1125,7 @@ static int eng_question_tool(EngCtx *c, const char *p, char **out, size_t *outle
                                 "The agent asked a question.", NULL, 0);
     snprintf(ap->kind, sizeof ap->kind, "question");
     ap->plan = text;                       /* owned by the approval now */
-    eng_lock(a);
-    question_set(a, ap);
-    a->status = AG_WAITING;
-    a->updated = time(NULL);
-    eng_unlock(a);
-    ev_post(EV_APPROVAL, a->id);
-    ev_post(EV_STATUS, a->id);
+    agent_ask_open(a, ap, &a->cancel);
     if (a->mgr->eng)
         engine_approval_raise(a->mgr->eng, a, "AskUserQuestion", "",
                               "Waiting for an answer", 0);
@@ -949,7 +1134,7 @@ static int eng_question_tool(EngCtx *c, const char *p, char **out, size_t *outle
     eng_lock(a);
     int allow = ap->resolved && ap->allow;
     char *answer = ap->comment ? xstrdup(ap->comment) : NULL;
-    a->req = NULL;
+    if (a->req == ap) a->req = NULL;
     if (!a->cancel) a->status = AG_WORKING;
     a->updated = time(NULL);
     eng_unlock(a);
@@ -991,11 +1176,23 @@ static void note_fail(EngCtx *c, const char *tool, const char *target) {
     ev_post(EV_STATUS, a->id);
 }
 
+#define SUBAGENT_MOVES_MS 180000        /* its command goes to the background */
+#define SUBAGENT_WAITS_MS 600000        /* and it waits at most so long for the end */
+
 /* ---- what a person can send to the background (Ctrl+B) ---- */
 
-static int moving_allowed(EngCtx *c) {
+static int background_allowed(void) {
     const char *off = getenv("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS");
-    return !(off && !strcmp(off, "1")) && !run_options()->bare && !c->cfg->print_mode;
+    return !(off && !strcmp(off, "1")) && !run_options()->bare;
+}
+
+static int moving_allowed(EngCtx *c) { return background_allowed() && !c->cfg->print_mode; }
+
+/* How long a command may be in the background: only a run that nobody watches
+ * has a limit, 0 in the others. */
+static long background_ms(EngCtx *c, long asked, int moved) {
+    if (!c->cfg->print_mode) return 0;
+    return bash_background_ms(asked, moved, !j_as_bool(j_obj_get(run_options()->doc, "streamInput"), 0));
 }
 
 static void can_move(EngCtx *c, int on) {
@@ -1038,6 +1235,25 @@ static JVal *prompt_item(const char *text, const PermRuleSet *allow, const PermR
     return item;
 }
 
+/* `model` and `effort` of an Agent call, and the level the new agent has without
+ * one: that of the subagent above it, or of a skill for this prompt. */
+static int spawn_ask(EngCtx *c, SpawnAsk *ask, char *err, size_t errn) {
+    const char *model = j_as_str(j_obj_get(c->ops.input, "model"), "");
+    const char *effort = j_as_str(j_obj_get(c->ops.input, "effort"), "");
+    memset(ask, 0, sizeof *ask);
+    ask->above = is_lead(c) ? c->effort : c->ops.effort;
+    if (*model && !provider_model_alias(model)) {
+        snprintf(err, errn, "model: \"%.60s\" is not one of sonnet, opus, haiku, fable", model);
+        return -1;
+    }
+    if (*effort && !(ask->effort = effort_parse(effort))) {
+        snprintf(err, errn, "effort: \"%.60s\" is not one of low, medium, high, xhigh, max", effort);
+        return -1;
+    }
+    ask->model = *model ? model : NULL;
+    return 0;
+}
+
 static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
                              const char *q, const char *r, char **out,
                              size_t *outlen, int *fail) {
@@ -1052,7 +1268,7 @@ static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
         return 0;
     }
 
-    if (!strcmp(name, "spawn_agent") && run_options()->max_budget > 0 && usage_spent(run_options()->max_budget)) {
+    if ((!strcmp(name, "spawn_agent") || !strcmp(name, "send_message")) && run_options()->max_budget > 0 && usage_spent(run_options()->max_budget)) {
         *fail = 1;
         *out = xstrdup("Budget limit reached");
         *outlen = strlen(*out);
@@ -1067,6 +1283,10 @@ static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
     else if (!strcmp(name, "stop_agent"))
         snprintf(summary, sizeof summary, "Stopping subagent %s",
                  p && *p ? p : "");
+    else if (!strcmp(name, "send_message"))
+        snprintf(summary, sizeof summary, "Message to subagent %.80s", p ? p : "");
+    else if (!strcmp(name, "list_agents"))
+        snprintf(summary, sizeof summary, "Listing subagents");
     else
         snprintf(summary, sizeof summary, "Waiting for subagent %s",
                  p && *p ? p : "all");
@@ -1083,8 +1303,9 @@ static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
         char nm[32] = "";
         /* what a skill forbids for this prompt is not to be had through an agent */
         JVal *item = c->rules && c->rules->deny.n && p && *p ? prompt_item(p, NULL, &c->rules->deny) : NULL;
-        int rc = item ? engine_agent_spawn_item(e, a, item, q, r, nm, sizeof nm, err, sizeof err)
-                      : engine_agent_spawn(e, a, p, q, r, nm, sizeof nm, err, sizeof err);
+        SpawnAsk ask;
+        int rc = spawn_ask(c, &ask, err, sizeof err) ? -1
+                      : engine_agent_spawn_asked(e, a, p, item, q, r, &ask, nm, sizeof nm, err, sizeof err);
         j_free(item);
         if (rc == 0) {
             Agent *child = mgr_by_name(c->mgr, nm);
@@ -1102,7 +1323,8 @@ static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
                 unused = all;
             }
             result = xstrdupf("spawned %s (workspace %s) - running in the background; "
-                              "use wait_agent to collect its result", nm, ws);
+                              "use TaskOutput to collect its result. Agent id: %s. SendMessage to that id "
+                              "goes on with this agent, also after it has finished.", nm, ws, nm);
             ok = 1;
         }
     } else if (!strcmp(name, "stop_agent")) {
@@ -1110,6 +1332,11 @@ static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
             result = xstrdupf("stopped %s", p && *p ? p : "");
             ok = 1;
         }
+    } else if (!strcmp(name, "send_message")) {
+        ok = engine_agent_send(e, a, p, q, &result, err, sizeof err) == 0;
+    } else if (!strcmp(name, "list_agents")) {
+        result = engine_agent_list(e, a);
+        ok = 1;
     } else {
         int timeout = q && *q ? atoi(q) : 30000;
         int may = moving_allowed(c);
@@ -1391,6 +1618,8 @@ static SkillVars skill_vars(EngCtx *c) {
 /* May what this skill says loosen a rule or start a command? What comes with
  * a project does so only when the person trusts the directory. */
 static int skill_trusted(EngCtx *c, const Skill *sk) {
+    if (sk->above && sk->level < (c->cfg->print_mode ? PROJECT_PRINT : PROJECT_TRUSTED))
+        return 0;               /* the trust in a folder says nothing of those above it */
     return sk->source == SKILL_SRC_USER ||
            (c->cfg->project_level >= PROJECT_PRINT && (!sk->claude || c->cfg->claude_covered));
 }
@@ -1440,6 +1669,7 @@ static PermDecision decide(EngCtx *c, const char *name, const char *p, const cha
     Config *t = xcalloc(1, sizeof *t);
     t->perm_deny = c->rules->deny;
     t->perm_allow = c->cfg->perm_allow;
+    t->managed_rules_only = c->cfg->managed_rules_only;
     rules_append(&t->perm_allow, &c->rules->allow);
     PermDecision own = perm_evaluate_call(t, a_root(c), name, p ? p : "", input);
     free(t);
@@ -1471,8 +1701,9 @@ char *engine_model_for(const Config *cfg, const char *spec, char *why, size_t wh
     return NULL;
 }
 
-char *engine_subagent_model(const Config *cfg, const AgentDef *def, const char *parent, char *why, size_t whyn) {
-    const char *own = getenv("CLAUDE_CODE_SUBAGENT_MODEL"), *spec = def ? def->model : NULL;
+char *engine_subagent_model(const Config *cfg, const AgentDef *def, const char *asked, const char *parent,
+                            char *why, size_t whyn) {
+    const char *own = getenv("CLAUDE_CODE_SUBAGENT_MODEL"), *spec = asked ? asked : def ? def->model : NULL;
     if (own && !*own) own = NULL;
     /* the variable alone leaves the built-in ones where they are, and an agent that says "inherit" */
     int looks = def && def->source == AGENT_SRC_BUILTIN && (!strcmp(def->name, "Explore") || !strcmp(def->name, "Plan"));
@@ -1572,7 +1803,7 @@ static const struct { const char *name, *desc; } ROLE_KINDS[] = {
     { "planner", "breaks an objective into an ordered plan" },
     { "researcher", "gathers the context a task needs, in a copy of the project" },
     { "architect", "designs the approach before code is written" },
-    { "coder", "writes and edits code in a copy of the project (default)" },
+    { "coder", "writes and edits code in a copy of the project" },
     { "tester", "runs tests, in a copy of the project" },
     { "debugger", "finds the cause of a failure and fixes it, in a copy of the project" },
     { "reviewer", "reviews changes critically" },
@@ -1769,6 +2000,45 @@ static char *skill_command(void *ud, const char *cmd, int run, char **err) {
     return out;
 }
 
+/* The hooks of a skill as an object that skill_hooks() starts, NULL: there are
+ * none, or they may not run. */
+static JVal *skill_hooks_item(EngCtx *c, const Skill *sk, Sb *notes) {
+    if (!sk->hooks || run_options()->bare) return NULL;
+    HookSource src = sk->plugin_root ? HOOK_SRC_PLUGIN : sk->source == SKILL_SRC_USER ? HOOK_SRC_USER : HOOK_SRC_PROJECT;
+    if (!hooks_trusted(&c->cfg->hooks, src) || (sk->above && !skill_trusted(c, sk))) {
+        note(notes, "its hooks need your trust (/trust)");
+        return NULL;
+    }
+    JVal *o = j_obj();
+    char *text = j_dump(sk->hooks), *plugin = xstrndup(sk->name, strcspn(sk->name, ":"));
+    j_obj_set(o, "name", j_str(sk->name));
+    j_obj_set(o, "source", j_num(src));
+    j_obj_set(o, "hooks", j_parse(text, strlen(text)));
+    if (sk->plugin_root) {
+        j_obj_set(o, "plugin", j_str(plugin));
+        j_obj_set(o, "root", j_str(sk->plugin_root));
+        j_obj_set(o, "data", j_str(sk->plugin_data));
+    }
+    free(plugin);
+    free(text);
+    return o;
+}
+
+/* They run from now on; takes o over. */
+static void skill_hooks(EngCtx *c, JVal *o, Sb *notes) {
+    if (!o) return;
+    const char *of[3] = { j_as_str(j_obj_get(o, "plugin"), NULL), j_as_str(j_obj_get(o, "root"), ""),
+                          j_as_str(j_obj_get(o, "data"), "") };
+    char *said = agent_hooks_of_skill(c->mgr, c->a, j_as_str(j_obj_get(o, "name"), ""), j_obj_get(o, "hooks"),
+                                      (HookSource)j_as_long(j_obj_get(o, "source"), HOOK_SRC_PROJECT), of[0] ? of : NULL);
+    if (said) {
+        if (notes) note(notes, said);
+        else log_msg(LOG_WARN, "%s", said);
+    }
+    free(said);
+    j_free(o);
+}
+
 /* Put a skill together. Its permission rules hold from its own commands to the
  * end of the prompt; for a skill that runs in an agent of its own they go into
  * *item with the text, and hold there. NULL with *err when it did not work. */
@@ -1795,6 +2065,8 @@ static char *skill_open(EngCtx *c, const Skill *sk, const char *args, int by_use
         char *model = sk->model ? skill_model(c, sk->model, notes) : NULL;
         if (model) j_obj_set(*item, "model", j_str(model));
         if (sk->effort) j_obj_set(*item, "effort", j_num(sk->effort));
+        JVal *hooks = skill_hooks_item(c, sk, notes);
+        if (hooks) j_obj_set(*item, "hooks", hooks);
         free(model);
     }
     free(own);
@@ -1880,6 +2152,8 @@ static int skill_agreed(EngCtx *c, const Skill *sk, const char *args, char **fee
     return ok;
 }
 
+static int skill_denied(EngCtx *c, const Skill *sk);
+
 /* The Skill tool. A skill's text comes back as the result. */
 static int eng_skill_tool(EngCtx *c, const char *args, char **out, size_t *outlen, int *fail) {
     JVal *in = args && *args ? j_parse(args, strlen(args)) : NULL;
@@ -1891,13 +2165,18 @@ static int eng_skill_tool(EngCtx *c, const char *args, char **out, size_t *outle
     JVal *item = NULL;
     SkillSet set;
     skills_init(&set);
-    skills_discover(&set, a_root(c));
+    skills_for(&set, a_root(c), c->cfg);
     const Skill *sk = skills_find(&set, name);
     if (!sk) {
         said = xstrdupf("unknown skill '%.100s'", name);
-    } else if (sk->no_model) {
-        said = xstrdupf("Only the user can run the skill '%s' (disable-model-invocation). "
-                        "When it is needed, ask them to type /%s.", sk->name, sk->name);
+    } else if (sk->state == SKILL_OFF) {
+        said = xstrdupf("The skill '%s' is turned off (skillOverrides).", sk->name);
+    } else if (sk->no_model || sk->state == SKILL_USER_ONLY) {
+        said = xstrdupf("Only the user can run the skill '%s' (%s). "
+                        "When it is needed, ask them to type /%s.", sk->name,
+                        sk->no_model ? "disable-model-invocation" : "skillOverrides", sk->name);
+    } else if (sk->nested && skill_denied(c, sk)) {
+        said = xstrdupf("A permission rule denies the skill '%s'.", sk->name);
     } else if (!skill_agreed(c, sk, args, &feedback)) {
         said = xstrdupf("Operation denied by the user.%s%s", feedback ? " User feedback: " : "",
                         feedback ? feedback : "");
@@ -1916,6 +2195,7 @@ static int eng_skill_tool(EngCtx *c, const char *args, char **out, size_t *outle
                             "to collect its result.", nm);
         if (!text) said = xstrdup(*err ? err : "the skill's agent did not start");
     } else if (text) {
+        skill_hooks(c, skill_hooks_item(c, sk, &notes), &notes);
         skill_loaded_row(c, sk, text, &notes);
         if (sk->effort) c->effort = c->ops.effort = sk->effort;     /* for the rest of the turn */
     }
@@ -1952,6 +2232,7 @@ static char *prompt_from_item(EngCtx *c, const char *json) {
         if (model) c->model = xstrdup(model);
         c->effort = (int)j_as_long(j_obj_get(in, "effort"), 0);
         prompt = xstrdup(j_as_str(j_obj_get(in, "text"), ""));
+        skill_hooks(c, j_obj_take(in, "hooks"), NULL);
         j_free(in);
         return prompt;
     }
@@ -1960,9 +2241,10 @@ static char *prompt_from_item(EngCtx *c, const char *json) {
     JVal *item = NULL;
     SkillSet set;
     skills_init(&set);
-    skills_discover(&set, a_root(c));
+    skills_for(&set, a_root(c), c->cfg);
     const Skill *sk = skills_find(&set, name);
     if (!sk) why = xstrdup("there is no such skill any more");
+    else if (sk->state == SKILL_OFF) why = xstrdup("it is turned off (skillOverrides)");
     else if (!sk->user_invocable) why = xstrdup("only the model can run it (user-invocable: false)");
     else text = skill_open(c, sk, j_as_str(j_obj_get(in, "args"), ""), 1, &notes, &item, &why);
     if (text && sk->fork) {
@@ -1985,6 +2267,7 @@ static char *prompt_from_item(EngCtx *c, const char *json) {
     } else if (text) {
         if (sk->model) c->model = skill_model(c, sk->model, &notes);
         if (sk->effort) c->effort = sk->effort;
+        skill_hooks(c, skill_hooks_item(c, sk, &notes), &notes);
         skill_loaded_row(c, sk, text, &notes);
     }
     if (why) {
@@ -2022,14 +2305,20 @@ static int skill_path_on(const Agent *a, const Skill *sk) {
     return on;
 }
 
-static int skill_denied(EngCtx *c, const Skill *sk) {
+static int skill_name_denied(EngCtx *c, const char *name) {
     JVal *in = j_obj();
-    j_obj_set(in, "skill", j_str(sk->name));
+    j_obj_set(in, "skill", j_str(name));
     char *args = j_dump(in);
     j_free(in);
     int denied = decide(c, "Skill", args, args) == PERM_DENY;
     free(args);
     return denied;
+}
+
+/* A deny rule for a name is also one for FOLDER:NAME. */
+static int skill_denied(EngCtx *c, const Skill *sk) {
+    const char *plain = sk->nested ? strrchr(sk->name, ':') : NULL;
+    return skill_name_denied(c, sk->name) || (plain && skill_name_denied(c, plain + 1));
 }
 
 static int skill_offered(void *ud, const Skill *sk) {
@@ -2041,7 +2330,7 @@ static char *eng_skills(void *ud, long window, int start) {
     EngCtx *c = ud;
     if (start) {
         skills_free(&c->skills);
-        skills_discover(&c->skills, a_root(c));
+        skills_for(&c->skills, a_root(c), c->cfg);
     } else if (!c->skills_new) {
         return NULL;
     }
@@ -2060,10 +2349,18 @@ static int is_file_tool(const char *tool) {
     return 0;
 }
 
-/* A file was read or changed: skills with paths: for it are offered from now on. */
+/* A file was read or changed: skills with paths: for it are offered from now
+ * on, and those of the folders it is in. As documented, not with the sandbox. */
 static void skills_note_path(EngCtx *c, const char *tool, const char *p) {
     if (!is_file_tool(tool) || !p) return;
     const char *root = a_root(c);
+    Engine *e = c->mgr->eng;
+    if (!c->cfg->sandbox_enabled && (run_options()->sources & SETTINGS_PROJECT) && skills_nested_note(root, p)) {
+        skills_free(&c->skills);
+        skills_for(&c->skills, root, c->cfg);
+        c->skills_new = 1;
+        if (e) engine_skills_changed(e);
+    }
     size_t n = strlen(root);
     if (!strncmp(p, root, n) && p[n] == '/') p += n + 1;
     for (size_t i = 0; i < c->skills.n; i++) {
@@ -2511,9 +2808,64 @@ static int eng_worktree_tool(EngCtx *c, const char *name, const char *args, Perm
 static const char *bash_cwd(EngCtx *c);
 static ToolResult run_bash(EngCtx *c, const char *cmd, const char *ms, int boxed);
 
-static int eng_tool_once(void *ud, const char *name, const char *p, const char *q,
-                         const char *r, char **out, size_t *outlen, int *fail) {
+/* Read, Write and Edit of a note of the auto memory: its real path. */
+static char *note_of(EngCtx *c, const char *name, const char *p) {
+    static const char *const READS[] = { "read", "fs.read", NULL };
+    static const char *const WRITES[] = { "write", "create", "edit", "edit_once", "edit_all",
+                                          "fs.write", "fs.create", "fs.edit", NULL };
+    int reads = 0, writes = 0;
+    for (int i = 0; READS[i]; i++) reads |= !strcmp(name, READS[i]);
+    for (int i = 0; WRITES[i]; i++) writes |= !strcmp(name, WRITES[i]);
+    if ((!reads && !writes) || !p || !*p || !is_lead(c) || c->answer) return NULL;
+    char why[8];
+    if (!automem_place(c->cfg, a_root(c), &c->notes, why, sizeof why)) return NULL;
+    char *full = p[0] == '/' || p[0] == '~' ? xstrdup(p) : path_join(a_root(c), p);
+    char *file = automem_file(&c->notes, full, writes);
+    free(full);
+    return file;
+}
+
+/* After the call: what the model gets of a note, and what it has to know. */
+static void note_result(EngCtx *c, PermClass cls, ToolResult *tr) {
+    if (!tr->ok) return;
+    if (cls == PC_WRITE) {
+        char *said = automem_saved(c->note);
+        if (said) { free(tr->out); tr->out = said; }
+        return;
+    }
+    const JVal *in = c->ops.input;
+    size_t lines = 0;
+    for (const char *t = tr->out; t && *t; t++) lines += *t == '\n';
+    /* of a longer one Read gives a part */
+    if (!j_obj_get(in, "offset") && !j_obj_get(in, "limit") && lines < 2000) automem_seen(c->note);
+    if (!tr->out) return;
+    char *clean = automem_clean(tr->out);
+    free(tr->out);
+    tr->out = clean;
+}
+
+static int eng_tool_once(EngCtx *c, const char *name, const char *p, const char *q,
+                         const char *r, char **out, size_t *outlen, int *fail);
+
+/* one call of a tool */
+static int eng_tool_inner(void *ud, const char *name, const char *p, const char *q,
+                    const char *r, char **out, size_t *outlen, int *fail) {
     EngCtx *c = ud;
+    c->note = note_of(c, name, p);
+    tools_set_note(c->note);
+    int rc;
+    do {
+        c->again = 0;
+        rc = eng_tool_once(c, name, p, q, r, out, outlen, fail);
+    } while (rc == 0 && c->again);
+    tools_set_note(NULL);
+    free(c->note);
+    c->note = NULL;
+    return rc;
+}
+
+static int eng_tool_once(EngCtx *c, const char *name, const char *p, const char *q,
+                         const char *r, char **out, size_t *outlen, int *fail) {
     Agent *a = c->a;
     *out = NULL; *outlen = 0; *fail = 0;
 
@@ -2521,6 +2873,7 @@ static int eng_tool_once(void *ud, const char *name, const char *p, const char *
     c->ran_from = now_ms();
     PermClass cls; const char *verb, *title; int single;
     classify_tool(name, &cls, &verb, &title, &single);
+    if (c->note) verb = cls == PC_WRITE ? "Saved" : "Recalled";
 
     /* --- permission rules (deny -> ask -> allow, first match wins) ---
      * They come before anything a tool does: a deny always stops it, even in
@@ -2630,9 +2983,9 @@ static int eng_tool_once(void *ud, const char *name, const char *p, const char *
         else if (from != to) pd = PERM_NONE;
         if (!perm_writes_protected(name, p, a_root(c))) target = q;
     }
-    int guarded = perm_writes_protected(name, target, a_root(c));
+    int guarded = !c->note && perm_writes_protected(name, target, a_root(c));
     if (pd == PERM_DENY) return rule_refused(c, name, title, p, out, outlen, fail);
-    char *leaves = leaves_tree(c, name, cls, p, q);
+    char *leaves = c->note ? NULL : leaves_tree(c, name, cls, p, q);
     if (leaves) return call_refused(c, name, title, p, " (outside the worktree)", leaves, out, outlen, fail);
     if (c->cfg->perm_block_writes && cls == PC_WRITE &&
         (perm_is_settings_file(a_root(c), p) || perm_is_settings_file(a_root(c), q)))
@@ -2650,10 +3003,10 @@ static int eng_tool_once(void *ud, const char *name, const char *p, const char *
 
     /* --- subagent delegation (PRD 3.2D): no filesystem target, handled by
      * the execution engine; permissions are inherited by the child --- */
-    if (!strcmp(name, "spawn_agent") || !strcmp(name, "wait_agent") ||
-        !strcmp(name, "stop_agent")) {
+    if (!strcmp(name, "spawn_agent") || !strcmp(name, "wait_agent") || !strcmp(name, "stop_agent") ||
+        !strcmp(name, "send_message") || !strcmp(name, "list_agents")) {
         char *feedback = NULL, *blocked = NULL;
-        if (!strcmp(name, "spawn_agent") && !c->answer && c->hook_says != HOOK_ALLOW && pd != PERM_ASK &&
+        if ((!strcmp(name, "spawn_agent") || (!strcmp(name, "send_message") && pd != PERM_ALLOW)) && !c->answer && c->hook_says != HOOK_ALLOW && pd != PERM_ASK &&
             agent_mode_is(a, AGM_AUTO)) {
             AutoSays says = auto_check(c, name, title, p, q, r, &blocked, out, outlen, fail);
             if (a->cancel) { free(blocked); return -2; }
@@ -2724,6 +3077,7 @@ static int eng_tool_once(void *ud, const char *name, const char *p, const char *
             allowed = 0;
             title = "Execute command unsandboxed";
         }
+        if (c->note) allowed = 1;
         /* its kind accepts edits: the client only knows the mode of the session */
         if (pd == PERM_NONE && !destructive && a->own_mode == AGM_ACCEPT_EDITS && a->mode == AGM_ACCEPT_EDITS &&
             perm_accept_edits(name, target, a_root(c))) allowed = 1;
@@ -2737,7 +3091,7 @@ static int eng_tool_once(void *ud, const char *name, const char *p, const char *
          * what the settings would run without a question. */
         int automatic = agent_mode_is(a, AGM_AUTO) && !c->answer && pd != PERM_ASK && !guarded && !destructive &&
                         !leaves_box && !always_ok;
-        if (automatic && (own_file || (cls == PC_READ && !is_web && !resource) ||
+        if (automatic && (own_file || c->note || (cls == PC_READ && !is_web && !resource) ||
                           (cls == PC_WRITE && perm_accept_edits(name, target, a_root(c))) ||
                           (!strcmp(name, "run") && perm_reads_unasked(c->cfg, a_root(c), p)) ||
                           (pd == PERM_ALLOW && (c->hook_says == HOOK_ALLOW || narrow_rule_allows(c, name, p))))) {
@@ -2761,7 +3115,7 @@ static int eng_tool_once(void *ud, const char *name, const char *p, const char *
             }
             Sb reason; sb_init(&reason);
             if (c->hook_says == HOOK_ASK)
-                sb_addf(&reason, "[settings] %s\n", c->hook_why ? c->hook_why : "A hook asks for your confirmation.");
+                sb_addf(&reason, "[%s] %s\n", c->hook_from ? c->hook_from : "settings", c->hook_why ? c->hook_why : "A hook asks for your confirmation.");
             if (blocked) sb_addf(&reason, "%s\n", blocked);
             if (is_web) {
                 sb_addf(&reason, "The agent wants to fetch %s over the network.",
@@ -2858,10 +3212,23 @@ static int eng_tool_once(void *ud, const char *name, const char *p, const char *
         c->bucket.live = live;
         c->bucket.n = 0;
     } else {
-        if (c->bucket.n && strcmp(c->bucket.verb, verb) != 0)
+        char server[64];
+        mcp_server_of(name, server, sizeof server);
+        if (c->bucket.n && (strcmp(c->bucket.verb, verb) != 0 || strcmp(c->bucket.server, server) != 0))
             bucket_flush(c, (ActStatus)-1);
+        snprintf(c->bucket.server, sizeof c->bucket.server, "%s", server);
+        c->bucket.notes = c->note != NULL;
         snprintf(c->bucket.verb, sizeof c->bucket.verb, "%s", verb);
         bucket_ensure_live(c);
+        if (server[0] && !c->bucket.n) {
+            const char *sep = strstr(name + 5, "__");
+            char *now = xstrdupf("Calling %s%s%s", server, sep ? " \xc2\xb7 " : "", sep ? sep + 2 : "");
+            eng_lock(a);
+            conv_set_activity(c->bucket.live, now, a->op, ACT_RUNNING);
+            eng_unlock(a);
+            free(now);
+            ev_post(EV_ACT, a->id);
+        }
     }
 
     /* --- capture "before" state for change tracking --- */
@@ -2884,7 +3251,10 @@ static int eng_tool_once(void *ud, const char *name, const char *p, const char *
     SandboxUse box = { c->cfg, root, NULL, NULL, box_asker(c) };
     if (place == BOX_IN) tools_set_runner(sandbox_exec, &box);
     tools_set_hidden(c->cfg->perm_deny.n || (c->rules && c->rules->deny.n) ? eng_hidden : NULL, c);
-    if (!strcmp(name, "list")) tr = tool_list_dir(root, p);
+    char *kept = c->note && is_write
+        ? automem_refuse(&c->notes, c->note, preview_is_content_tool(name) ? q : r, preview_is_content_tool(name)) : NULL;
+    if (kept) { tr = tr_err("%s", kept); free(kept); }
+    else if (!strcmp(name, "list")) tr = tool_list_dir(root, p);
     else if (!strcmp(name, "read")) tr = media_read(root, p, c->ops.input, &c->media, &a->cancel);
     else if (!strcmp(name, "search")) tr = tool_search_content(root, p, NULL);
     else if (!strcmp(name, "git")) tr = tool_git(root, p);
@@ -2986,9 +3356,12 @@ static int eng_tool_once(void *ud, const char *name, const char *p, const char *
             int id = place == BOX_IN ? sandbox_start(c->cfg, pm, root, cwd ? cwd : root, p ? p : "", a->name, NULL, 0, box_asker(c), err, sizeof err)
                                      : pm_start(pm, cwd ? cwd : root, p ? p : "", a->name, err, sizeof err);
             if (id >= 0) {
+                long ms = background_ms(c, q ? atol(q) : 0, 0);
                 pm_tell_end(pm, id, 1);
-                tr = tr_ok(xstrdupf("proc-%d%s", id, a->mgr->eng->print_mode ? "" :
-                                    "\nYou are told when it ends, also after your turn: do not wait or poll."));
+                if (ms) pm_limit(pm, id, ms);
+                char limit[80] = "";
+                if (ms) snprintf(limit, sizeof limit, "\nIt is stopped after %ld minutes.", (ms + 59999) / 60000);
+                tr = tr_ok(xstrdupf("proc-%d%s\nYou are told when it ends, also after your turn: do not wait or poll.", id, limit));
             } else tr = tr_err("%s", err);
         }
     }
@@ -3047,24 +3420,12 @@ static int eng_tool_once(void *ud, const char *name, const char *p, const char *
     else if (!strncmp(name, "mcp__", 5) || is_mcp_reader(name)) {
         Engine *eng = a->mgr ? a->mgr->eng : NULL;
         if (!eng || !eng->mcp_call) tr = tr_err("MCP is not available in this session");
-        else {
-            char *mout = NULL;
-            char merr[256] = "";
-            int mrc = eng->mcp_call(eng->mcp_ud, name, p ? p : "{}", &a->cancel,
-                                    &mout, merr, sizeof merr);
-            if (mrc == 0) {
-                tr = tr_ok(mout);          /* takes ownership */
-            } else {
-                tr = tr_err("%s", merr[0] ? merr : "MCP call failed");
-                /* merr is short: give the model the tool's whole error text */
-                if (mout && *mout) { free(tr.err); tr.err = mout; }
-                else free(mout);
-            }
-        }
+        else tr = mcp_tool(c, name, p);
     }
     else tr = tr_err("unknown tool '%s'", name);
     tools_set_hidden(NULL, NULL);
     tools_set_runner(NULL, NULL);
+    if (c->note) note_result(c, cls, &tr);
 
     if (a->cancel) {
         record_tool_call(c, name, p ? p : "", TI_CANCELLED, "cancelled");
@@ -3084,8 +3445,9 @@ static int eng_tool_once(void *ud, const char *name, const char *p, const char *
             free(abs);
         }
         eng_lock(a);
-        agent_changes_add(a, p, before, before_len, after, after_len);
-        if (!a->parent_id && p) {
+        /* a note is no change of the project: /diff and /rewind leave it alone */
+        if (!c->note) agent_changes_add(a, p, before, before_len, after, after_len);
+        if (!a->parent_id && p && !c->note) {
             char *abs = p[0] == '/' ? xstrdup(p) : path_join(root, p);
             steps_add(&a->steps, abs, before, before_len, after, after_len);
             free(abs);
@@ -3166,11 +3528,7 @@ static int eng_tool_once(void *ud, const char *name, const char *p, const char *
             }
             bucket_flush(c, (ActStatus)-1);
         } else {
-            if (c->bucket.n == c->bucket.cap) {
-                c->bucket.cap = c->bucket.cap ? c->bucket.cap * 2 : 4;
-                c->bucket.targets = xrealloc(c->bucket.targets, c->bucket.cap * sizeof *c->bucket.targets);
-            }
-            c->bucket.targets[c->bucket.n++] = xstrdup(p);
+            bucket_add_target(&c->bucket, name, p);
             char *summary = bucket_summary(c);
             eng_lock(a);
             if (c->bucket.live) {
@@ -3183,14 +3541,10 @@ static int eng_tool_once(void *ud, const char *name, const char *p, const char *
             free(summary);
             ev_post(EV_ACT, a->id);
         }
-    } else if (cls == PC_READ && c->bucket.live) {
+    } else if ((cls == PC_READ || c->bucket.server[0]) && c->bucket.live) {
         /* One consolidated row for a read batch, even when one read fails:
          * the reference shows `Read 2 files · 1 failed`, not two rows. */
-        if (c->bucket.n == c->bucket.cap) {
-            c->bucket.cap = c->bucket.cap ? c->bucket.cap * 2 : 4;
-            c->bucket.targets = xrealloc(c->bucket.targets, c->bucket.cap * sizeof *c->bucket.targets);
-        }
-        c->bucket.targets[c->bucket.n++] = xstrdup(p ? p : "");
+        bucket_add_target(&c->bucket, name, p);
         c->bucket.fail = 1;
         c->bucket.fail_count++;
         free(c->bucket.fail_note);
@@ -3265,17 +3619,6 @@ static int eng_tool_once(void *ud, const char *name, const char *p, const char *
     *fail = !tr.ok;
     tr_free(&tr);
     return 0;
-}
-
-static int eng_tool_inner(void *ud, const char *name, const char *p, const char *q,
-                          const char *r, char **out, size_t *outlen, int *fail) {
-    EngCtx *c = ud;
-    int rc;
-    do {
-        c->again = 0;
-        rc = eng_tool_once(ud, name, p, q, r, out, outlen, fail);
-    } while (rc == 0 && c->again);
-    return rc;
 }
 
 /* ---- lifecycle hooks around prompts, tool calls and turns ---- */
@@ -3451,6 +3794,7 @@ static int eng_before_tool(void *ud, const char *name, const char *id, JVal **in
         c->denied = 1;
     } else {
         c->hook_says = o->decision == HOOK_DEFER ? HOOK_NO_DECISION : o->decision;
+        c->hook_from = o->asked_by;
         c->hook_why = o->decision_reason ? xstrdup(o->decision_reason) : NULL;
         if (o->updated_input && o->decision != HOOK_DEFER) {
             j_free(*in);
@@ -3524,7 +3868,7 @@ static void eng_after_tool(void *ud, const char *name, const char *id, const JVa
         free(*out);
         *out = all;
     }
-    if (c->cfg && hooks_wanted(&c->cfg->hooks, HOOK_POST_TOOL_BATCH)) {
+    if (agent_hooks_wanted(c->mgr, c->a, HOOK_POST_TOOL_BATCH)) {
         JVal *one = j_obj();
         j_obj_set(one, "tool_name", j_str(c->call_tool));
         j_obj_set(one, "tool_input", c->call_in);
@@ -3625,7 +3969,7 @@ int agent_mode_answers(int mode, PermDecision pd, const char *root, const char *
     if (pd == PERM_ASK || by_rule)                      /* ask always prompts */
         return declines ? UX_DECIDE_DECLINE : UX_DECIDE_ASK;
     /* a question to the user has no answer but the user's */
-    if (!strcmp(kind, "question") && !declines) return UX_DECIDE_ASK;
+    if ((!strcmp(kind, "question") || !strcmp(kind, "form") || !strcmp(kind, "link")) && !declines) return UX_DECIDE_ASK;
     /* what runs later or holds settings (.git/hooks, shell start files):
      * neither a rule nor auto mode answers for the user */
     if (mode != UX_MODE_BYPASS && !declines && perm_writes_protected(tool, target, root))
@@ -3720,7 +4064,7 @@ static Memory *memory_now(EngCtx *c) {
 /* The entries from `from` on are new: tell the hooks, and the person of what
  * came during the work and of what their own settings hold back. */
 static void memory_tell(EngCtx *c, const Memory *m, size_t from, int compacted) {
-    static const char *const TYPES[] = { "User", "Project", "Local" };
+    static const char *const TYPES[] = { "User", "Project", "Local", "Managed" };
     int held = 0;
     for (size_t i = from; i < m->n; i++) {
         const MemoryFile *f = &m->v[i];
@@ -3791,7 +4135,7 @@ static JVal *tool_input(const char *name, const char *p, const char *q, const ch
         { "Bash", { "command", NULL, NULL } }, { "Read", { "file_path", NULL, NULL } },
         { "Write", { "file_path", "content", NULL } },
         { "Edit", { "file_path", "old_string", "new_string" } },
-        { "Agent", { "prompt", "subagent_type", "description" } },
+        { "Agent", { "prompt", "subagent_type", "description" } }, { "SendMessage", { "to", "message", NULL } },
         { "Grep", { "pattern", NULL, NULL } }, { "Glob", { "path", NULL, NULL } },
         { "TaskOutput", { "task_id", "timeout", NULL } }, { "TaskStop", { "task_id", NULL, NULL } },
         { "WebFetch", { "url", NULL, NULL } }, { "WebSearch", { "query", NULL, NULL } },
@@ -3906,11 +4250,40 @@ static BoxPlace box_place(EngCtx *c, const char *name, const char *line, const c
     return BOX_IN;
 }
 
-typedef struct { EngCtx *c; const char *cmd; } Moving;
+typedef struct { EngCtx *c; const char *cmd; long ms; } Moving;
 
-static int adopt_command(void *ud, pid_t pid, int fd, const char *out, size_t n) {
+static int adopt_command(void *ud, pid_t pid, int fd, const char *out, size_t n, const char *file) {
     Moving *v = ud;
-    return pm_adopt(v->c->mgr->eng->pm, v->cmd, v->c->a->name, pid, fd, out, n);
+    ProcMgr *pm = v->c->mgr->eng->pm;
+    int id = pm_adopt(pm, v->cmd, v->c->a->name, pid, fd, out, n, file);
+    if (id >= 0 && v->ms) pm_limit(pm, id, v->ms);
+    return id;
+}
+
+/* A subagent whose command moved to the background by itself has not said its
+ * last word: it waits for the end, and answers once more. 1: go on. */
+static int commands_ended(EngCtx *c) {
+    ProcMgr *pm = c->mgr->eng->pm;
+    int moved = 0;
+    for (int64_t end = now_ms() + SUBAGENT_WAITS_MS; now_ms() < end; msleep(50)) {
+        eng_lock(c->a);
+        int called = c->a->nq || c->a->cancel;
+        eng_unlock(c->a);
+        pm_owes(pm, c->a->name, &moved, NULL);
+        if (called || !moved) return called;
+        char *shown = NULL, *context = NULL, *text = pm_watch_take(pm, c->a->name, 1, &shown);
+        if (!text) continue;
+        engine_monitor_note(c->a, text, shown, &context);
+        eng_lock(c->a);
+        char *all = c->a->hook_context ? xstrdupf("%s\n\n%s", c->a->hook_context, context) : xstrdup(context);
+        free(c->a->hook_context);
+        c->a->hook_context = all;
+        agent_push_queue(c->a, AGENT_HOOK_WAKE);
+        eng_unlock(c->a);
+        free(context);
+        return 1;
+    }
+    return 0;
 }
 
 static ToolResult run_bash(EngCtx *c, const char *cmd, const char *ms, int boxed) {
@@ -3921,12 +4294,19 @@ static ToolResult run_bash(EngCtx *c, const char *cmd, const char *ms, int boxed
                    .timeout_ms = ms ? atol(ms) : 0, .effort = effort_name(provider_effort_now(c->a->prov)), .cancel = &c->a->cancel };
     SandboxUse use = { c->cfg, root, env, c->mgr->eng ? c->mgr->eng->pm : NULL, box_asker(c) };
     if (boxed) { b.run = sandbox_exec; b.run_ud = &use; }
-    Moving v = { c, c->typed ? c->typed : cmd };
-    if (!c->answer && c->mgr->eng && c->mgr->eng->pm && moving_allowed(c)) {
-        b.move = &c->a->move;
+    /* of what it asked for, the part that is not used up at the limit */
+    b.goes_on_ms = background_ms(c, b.timeout_ms - bash_timeout_ms(b.timeout_ms), 1);
+    Moving v = { c, c->typed ? c->typed : cmd, b.goes_on_ms };
+    if (!c->answer && c->mgr->eng && c->mgr->eng->pm && background_allowed()) {
+        if (moving_allowed(c)) b.move = &c->a->move;
+        b.move_at_limit = 1;
+        long early = env_number("CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS", 0);
+        if (!is_lead(c)) b.move_after_ms = c->cfg->print_mode ? 0 : SUBAGENT_MOVES_MS;
+        else if (early) b.move_after_ms = early < 2000 ? 2000 : early;
         b.adopt = adopt_command;
         b.adopt_ud = &v;
     }
+    bash_output_setting(c->cfg->bash_output_chars);
     if (b.move) can_move(c, 1);
     ToolResult t = tool_bash(&b);
     if (b.move) can_move(c, 0);
@@ -4077,6 +4457,10 @@ static void session_start(EngCtx *c) {
     c->a->memory_old = 1;
     eng_unlock(c->a);
     memory_tell(c, memory_now(c), 0, !strcmp(source, "compact"));
+    AutoMem am;
+    char why[8], *over = is_lead(c) && automem_place(c->cfg, a_root(c), &am, why, sizeof why) ? automem_warning(&am) : NULL;
+    if (over) agent_hook_note(c->a, over, NULL, 1);
+    free(over);
 }
 
 static void new_prompt_id(Agent *a) {
@@ -4170,14 +4554,14 @@ static char *open_prompt(EngCtx *c, char *prompt, int *blocked) {
             args = xstrdup(j_as_str(j_obj_get(in, "args"), ""));
             SkillSet set;
             skills_init(&set);
-            skills_discover(&set, a_root(c));
+            skills_for(&set, a_root(c), c->cfg);
             const Skill *sk = skills_find(&set, name);
             if (sk) source = sk->plugin_root ? "plugin" : sk->source == SKILL_SRC_USER ? "user" : "project";
             skills_free(&set);
         }
         j_free(in);
     }
-    if (is_lead(c) && !strcmp(prompt, AGENT_HOOK_WAKE)) {
+    if (!strcmp(prompt, AGENT_HOOK_WAKE)) {
         free(prompt);
         prompt = NULL;
     } else if (is_lead(c)) {
@@ -4774,7 +5158,7 @@ static char *with_skills(EngCtx *c, char *prompt) {
     sb_init(&notes);
     SkillSet set;
     skills_init(&set);
-    skills_discover(&set, c->mgr->root);
+    skills_for(&set, c->mgr->root, c->cfg);
     for (size_t i = 0; i < d->skills.n && i < AGENT_SKILLS_MAX; i++) {
         const Skill *sk = skills_find(&set, d->skills.v[i]);
         char *err = NULL, *text = NULL;
@@ -4782,7 +5166,7 @@ static char *with_skills(EngCtx *c, char *prompt) {
         for (size_t k = 0; k < i; k++) again |= !strcmp(d->skills.v[k], d->skills.v[i]);
         if (again) continue;
         int denied = sk && skill_denied(c, sk);
-        if (sk && !sk->no_model && !denied) {
+        if (sk && !sk->no_model && sk->state < SKILL_USER_ONLY && !denied) {
             SkillUse use = { .c = c, .sk = sk };
             SkillVars vars = skill_vars(c);
             text = skills_render_run(sk, "", &vars, skill_command, &use, &err);
@@ -4795,6 +5179,8 @@ static char *with_skills(EngCtx *c, char *prompt) {
         } else {
             char *s = xstrdupf("The skill %.100s was not loaded", d->skills.v[i]);
             skill_row(c, s, err ? err : denied ? "a permission rule denies it"
+                            : sk && sk->state == SKILL_OFF ? "it is turned off (skillOverrides)"
+                            : sk && sk->state == SKILL_USER_ONLY ? "only the user can run it (skillOverrides)"
                             : sk ? "only the user can run it (disable-model-invocation)"
                                  : "there is no such skill", ACT_FAIL);
             free(s);
@@ -4861,6 +5247,14 @@ static void *engine_main(void *arg) {
     }
 
     int run_rc = 0;
+    if (c.a->restore_due) {
+        eng_lock(c.a);
+        size_t waiting = c.a->nq;
+        c.a->restore_due = 0;
+        eng_unlock(c.a);
+        agent_restore_model(c.a, waiting);
+    }
+    agent_hooks_of_kind(c.a);
     AgentHook born;
     if (!is_lead(&c) && !c.a->prompt_id[0] &&
         hook_begin(&c, &born, HOOK_SUBAGENT_START, agent_hook_type(c.a))) {
@@ -4936,7 +5330,12 @@ next_prompt:
         }
         c.ops.model = c.model ? c.model : c.a->model;
         c.ops.no_tool_search = perm_evaluate(c.cfg, TOOL_SEARCH, "") == PERM_DENY;
-        c.ops.effort = c.effort ? c.effort : c.a->def ? c.a->def->effort : 0;
+        c.ops.effort = c.effort ? c.effort : c.a->effort ? c.a->effort : c.a->def ? c.a->def->effort : 0;
+        if (!is_lead(&c) && !c.a->first) {
+            eng_lock(c.a);
+            c.a->first = xstrdup(prompt);
+            eng_unlock(c.a);
+        }
         c.ops.ultrathink = ultra > 1 && c.cfg->print_mode ? 1 : ultra;
         int stop_active = 0;
         c.stop_rounds = 0;
@@ -4990,6 +5389,7 @@ next_prompt:
     }
     if (!is_lead(&c) && c.mgr->eng && c.mgr->eng->pm) {      /* nobody would read their lines */
         eng_unlock(c.a);
+        if (run_rc == 0 && commands_ended(&c)) goto next_prompt;
         pm_stop_watches(c.mgr->eng->pm, c.a->name);
         eng_lock(c.a);
         if (c.a->nq && !c.a->cancel) { eng_unlock(c.a); goto next_prompt; }
@@ -5016,13 +5416,92 @@ next_prompt:
      * counts as running, so a message sent in between would never start */
     c.a->thread_state = 2;
     pthread_cond_broadcast(&c.a->cv);
-    int id = c.a->id;
+    int id = c.a->id, again = c.a->again;
+    c.a->again = 0;
     eng_unlock(c.a);
+    if (again) engine_start(c.mgr, c.a);
+    if (!is_lead(&c) && id >= 0) storage_save_agent(c.a);
     ev_post(EV_STATUS, id);
     call_reset(&c);
     j_free(c.batch);
     free(c.fail_type); free(c.fail_details); free(c.fail_text); free(c.held_prompt);
     return NULL;
+}
+
+/* ---- a saved conversation ---- */
+
+#define RESTORED_DETAIL_MAX 2000
+
+void agent_restore_model(Agent *a, size_t skip) {
+    if (!a->prov || !a->prov->restore) return;
+    JVal *turns = j_arr();
+    Sb cur;
+    sb_init(&cur);
+    const char *role = NULL;              /* role of the text in `cur` */
+    int first = 0;                        /* message it begins with */
+    pthread_mutex_lock(&a->mx);
+    /* lost in a crash, a message gives its id to a new one: that one is not summarized */
+    if (a->summary_from > a->conv.next_msg_id) a->summary_from = a->conv.next_msg_id;
+    if (a->summary) {                     /* compacted: it stands for the messages before */
+        char *clean = utf8_sanitize(a->summary, strlen(a->summary));
+        JVal *o = j_obj();
+        j_obj_set(o, "role", j_str("user"));
+        j_obj_set(o, "content", j_str(clean));
+        j_arr_add(turns, o);
+        free(clean);
+    } else if (a->first) {                /* of a subagent, whose rows begin with its answer */
+        role = "user";
+        sb_add(&cur, a->first);
+    }
+    size_t end = a->conv.n;
+    while (skip && end && a->conv.msgs[end - 1]->type == MSG_USER) end--, skip--;
+    for (size_t i = 0; i <= end; i++) {
+        const Msg *m = i < end ? a->conv.msgs[i] : NULL;
+        const char *want = NULL;
+        /* the text of a skill was the user's or a tool's, never the model's */
+        int skill = m && m->type == MSG_ACTIVITY && m->act.summary && m->act.detail &&
+                    !strncmp(m->act.summary, SKILL_ROW, strlen(SKILL_ROW));
+        int summed = m && m->type == MSG_SYSTEM && m->act.detail && m->text &&
+                     !strcmp(m->text, FDX_SUMMARIZED_NOTE);
+        if (m && (m->type == MSG_USER || skill || summed)) want = "user";
+        else if (m && (m->type == MSG_AGENT || m->type == MSG_ACTIVITY)) want = "assistant";
+        if (m && a->summary && m->id < a->summary_from) continue;
+        if (m && !want) continue;         /* notices and errors are for the person */
+        /* one message for each change of role; empty ones are not allowed */
+        if (cur.len && (!m || !role || strcmp(want, role) != 0)) {
+            char *clean = utf8_sanitize(cur.s, cur.len);
+            JVal *o = j_obj();
+            j_obj_set(o, "role", j_str(role));
+            j_obj_set(o, "content", j_str(clean));
+            j_obj_set(o, "msg", j_num(first));
+            j_arr_add(turns, o);
+            free(clean);
+            sb_clear(&cur);
+        }
+        if (!m) break;
+        role = want;
+        const char *text = skill || summed ? m->act.detail : m->type == MSG_ACTIVITY ? m->act.summary : m->text;
+        if (!text || !*text) continue;
+        if (cur.len) sb_add(&cur, "\n\n");
+        else first = m->id;
+        if (m->type == MSG_ACTIVITY && !skill) {
+            const char *d = m->act.detail;
+            sb_addf(&cur, "[Tool use, from the saved session] %s", text);
+            if (d && *d) {
+                size_t n = strlen(d);
+                sb_addch(&cur, '\n');
+                sb_addn(&cur, d, n > RESTORED_DETAIL_MAX ? RESTORED_DETAIL_MAX : n);
+                if (n > RESTORED_DETAIL_MAX) sb_add(&cur, "\n[shortened]");
+            }
+        } else {
+            sb_add(&cur, text);
+        }
+    }
+    pthread_mutex_unlock(&a->mx);
+    sb_free(&cur);
+    size_t n = j_arr_len(turns);
+    if (a->prov->restore(a->prov, turns) == 0)
+        log_msg(LOG_INFO, "model history restored: %zu message(s)", n);
 }
 
 void engine_start(AgentMgr *m, Agent *a) {

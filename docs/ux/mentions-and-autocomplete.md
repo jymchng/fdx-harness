@@ -8,13 +8,13 @@ Sources: official docs `[DOCS]`; fdx code `src/app.c` (`app_popup_*`),
 
 | Prefix | Meaning | Candidate source | fdx status |
 | --- | --- | --- | --- |
-| `/` (start) | command / skill | `UX_COMMANDS` registry | Exact UX |
+| `/` (start) | command / skill | `UX_COMMANDS`, skills and commands of your own, plugins, prompts of MCP servers | Exact UX |
 | `/` (mid-prompt) | command completion | same | Exact (classic ghost + menu) |
 | `@` | file path mention | workspace listing (git-aware) | Exact UX |
 | `!` (start) | shell mode | — | Equivalent (fdx tool runtime) |
 | `#` (start) | memory note | — | Adapted (session notes store) |
-| `:` | emoji shortcode | emoji table | Pending (P3) |
-| Ctrl+V | clipboard image chip | clipboard | Adapted (chip + provider notice) |
+| `:` | emoji shortcode (`:heart:`) | a small table (`EMOJI` in `src/ux.c`) | Adapted |
+| Ctrl+V | picture from the clipboard, `[Image #N]` | `wl-paste`, `xclip` or `osascript` | Equivalent |
 | bracketed paste | `[Pasted text #N]` / `[Pasted text #N +K lines]` chip (K = lines after the first) | clipboard stream | Exact (thresholds 800/3) |
 
 ## Mention → context resolution (must not be decorative) `[FDX]`
@@ -26,14 +26,18 @@ agent-visible context agree. If the path does not resolve, the agent's
 tool run reports the failure visibly (visual screen 09 shows a failed
 read) — the UI never fakes success.
 
+**Pictures.** `@picture.png` attaches the picture itself (PNG, JPEG, GIF, WebP), and so
+does pasting the path of one. If the model takes no pictures, fdx says so and does
+not send it. A PDF file is not attached; the model reads it with `Read`.
+
 ## Command autocomplete behavior (`/`) `[DOCS]`+`[FDX]`
 
 - Open: typing `/` at message start (or after a space mid-prompt).
 - Menu rows: `› /name <arg-hint>` + right-aligned description.
 - Filtering: prefix matches first (registry order), substring fallback
   (the reference's fuzzy behavior) `[DOCS]`.
-- Ghost completion: single prefix match → unmatched remainder rendered
-  inline; ambiguous → no ghost, menu only; extra matches → `+N` badge
+- Ghost completion: the rest of the best prefix match is shown inline, with
+  `+N` for the other matches
   `[DOCS]` `[FDX]` (unit-tested).
 - Keys: ↑↓ navigate · Tab accept/insert (open list when ambiguous) ·
   Enter accept/run · Esc close · typing continues filtering.

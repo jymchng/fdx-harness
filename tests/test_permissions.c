@@ -503,7 +503,7 @@ static void test_rule_problems(void) {
         { "deny", "WebFetch(example.com)", 1 }, { "deny", "WebFetch(domain:https://a.test/x)", 1 },
         { "deny", "WebFetch(domain:a.test:80)", 1 }, { "deny", "WebFetch(url:https://a.test)", 1 },
         { "deny", "Bash(command:ls)", 1 }, { "deny", "Read(file_path:a)", 1 },
-        { "deny", "Agent(model:opus)", 1 }, { "deny", "Agent(Explorr)", 1 },
+        { "deny", "Agent(modell:opus)", 1 }, { "deny", "Agent(model:opus)", 0 }, { "deny", "Agent(Explorr)", 1 },
         { "deny", "mcp__docs(env:prod)", 1 }, { "deny", "mcp__docs__*(env:prod)", 1 },
         { "allow", "mcp__docs__get(env:prod)", 1 }, { "allow", "*", 1 }, { "allow", "mcp__*", 1 },
         { "allow", "Agent(subagent_type:Explore)", 1 }, { "ask", "Cd(/x)", 1 },

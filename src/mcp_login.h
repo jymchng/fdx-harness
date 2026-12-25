@@ -12,4 +12,9 @@ int mcp_login(const char *project, const char *name, int no_browser, char *said,
 /* Forgets the sign-in, and asks the authorization server to do the same. */
 int mcp_logout(const char *project, const char *name, char *said, size_t n);
 
+/* Is there a browser to open here (not over SSH)? Open an address in it: 0 =
+ * started. No shell sees the address. */
+int mcp_has_browser(void);
+int mcp_open_browser(const char *url);
+
 #endif

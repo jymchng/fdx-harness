@@ -106,11 +106,16 @@ static const Action ACTIONS[] = {
     { "messageSelector:select", KC_MESSAGES, KA_KEY, K_ENTER, 0, "" },
     { "diff:dismiss", KC_DIFF, KA_KEY, K_ESC, 0, "escape" },
     { "diff:back", KC_DIFF, KA_KEY, K_ESC, 0, "" },
-    { "diff:previousFile", KC_DIFF, KA_KEY, K_UP, 0, "up" },
-    { "diff:nextFile", KC_DIFF, KA_KEY, K_DOWN, 0, "down" },
+    { "diff:previousFile", KC_DIFF, KA_KEY, K_UP, 0, "up,k" },
+    { "diff:nextFile", KC_DIFF, KA_KEY, K_DOWN, 0, "down,j" },
     { "diff:viewDetails", KC_DIFF, KA_KEY, K_ENTER, 0, "enter" },
     { "effortSlider:decreaseEffort", KC_EFFORT, KA_KEY, K_LEFT, 0, "left" },
     { "effortSlider:increaseEffort", KC_EFFORT, KA_KEY, K_RIGHT, 0, "right" },
+    { "effortSlider:thisSessionOnly", KC_EFFORT, KA_KEY, K_CHAR, 's', "s" },
+    { "modelPicker:decreaseEffort", KC_MODEL, KA_KEY, K_LEFT, 0, "left" },
+    { "modelPicker:increaseEffort", KC_MODEL, KA_KEY, K_RIGHT, 0, "right" },
+    { "modelPicker:thisSessionOnly", KC_MODEL, KA_KEY, CTRL_KEY('s'), 0, "ctrl+s" },     /* letters filter the list */
+    { "theme:editCustom", KC_THEME, KA_KEY, K_CHAR, 'e', "!ctrl+e" },
     { "select:next", LISTS, KA_KEY, K_DOWN, 0, "down" },
     { "select:previous", LISTS, KA_KEY, K_UP, 0, "up" },
     { "select:pageUp", LISTS, KA_KEY, K_PGUP, 0, "pageup" },
@@ -127,14 +132,22 @@ static const Action ACTIONS[] = {
     { "agents:nextGroup", KC_AGENTS, KA_KEY, K_ALTDOWN, 0, "meta+down" },
     { "scroll:lineUp", KC_SCROLL, KA_KEY, K_WHEELUP, 0, "wheelup" },
     { "scroll:lineDown", KC_SCROLL, KA_KEY, K_WHEELDOWN, 0, "wheeldown" },
-    { "scroll:pageUp", KC_SCROLL, KA_KEY, K_PGUP, 0, "pageup" },
-    { "scroll:pageDown", KC_SCROLL, KA_KEY, K_PGDN, 0, "pagedown" },
-    { "scroll:halfPageUp", KC_SCROLL, KA_KEY, K_PGUP, 0, "" },
-    { "scroll:halfPageDown", KC_SCROLL, KA_KEY, K_PGDN, 0, "" },
-    { "scroll:fullPageUp", KC_SCROLL, KA_KEY, K_PGUP, 0, "" },
-    { "scroll:fullPageDown", KC_SCROLL, KA_KEY, K_PGDN, 0, "" },
-    { "scroll:top", KC_SCROLL, KA_KEY, K_HOME, 0, "ctrl+home" },
-    { "scroll:bottom", KC_SCROLL, KA_KEY, K_END, 0, "ctrl+end" },
+    { "scroll:pageUp", KC_SCROLL | KC_DIFF, KA_KEY, K_PGUP, 0, "pageup" },
+    { "scroll:pageDown", KC_SCROLL | KC_DIFF, KA_KEY, K_PGDN, 0, "pagedown" },
+    { "scroll:halfPageUp", KC_SCROLL | KC_DIFF, KA_KEY, K_PGUP, 0, "" },
+    { "scroll:halfPageDown", KC_SCROLL | KC_DIFF, KA_KEY, K_PGDN, 0, "" },
+    { "scroll:fullPageUp", KC_SCROLL | KC_DIFF, KA_KEY, K_PGUP, 1, "" },
+    { "scroll:fullPageDown", KC_SCROLL | KC_DIFF, KA_KEY, K_PGDN, 1, "" },
+    { "scroll:top", KC_SCROLL | KC_DIFF, KA_KEY, K_HOME, 0, "ctrl+home" },
+    { "scroll:bottom", KC_SCROLL | KC_DIFF, KA_KEY, K_END, 0, "ctrl+end" },
+    { "selection:copy", KC_SELECTION, KA_KEY, K_CHAR, 'y', "!ctrl+shift+c,!cmd+c" },
+    { "selection:clear", KC_SELECTION, KA_KEY, K_ESC, 0, "" },
+    { "selection:extendLeft", KC_SELECTION, KA_KEY, K_LEFT, 0, "!shift+left" },
+    { "selection:extendRight", KC_SELECTION, KA_KEY, K_RIGHT, 0, "!shift+right" },
+    { "selection:extendUp", KC_SELECTION, KA_KEY, K_UP, 0, "!shift+up" },
+    { "selection:extendDown", KC_SELECTION, KA_KEY, K_DOWN, 0, "!shift+down" },
+    { "selection:extendLineStart", KC_SELECTION, KA_KEY, K_HOME, 0, "!shift+home" },
+    { "selection:extendLineEnd", KC_SELECTION, KA_KEY, K_END, 0, "!shift+end" },
 };
 /* documented, for things fdx does not have: such a binding is no mistake */
 static const char NOT_HERE[] =
@@ -143,16 +156,15 @@ static const char NOT_HERE[] =
     " app:cycleDiffBase app:diffFileListDown app:diffFileListUp app:openArtifact app:toggleDiffNoiseFilter"
     " app:toggleDiffPreSession app:toggleReplTab attachments:exit attachments:next attachments:previous"
     " attachments:remove chat:fastMode chat:workflowKeywordToggle confirm:nextField confirm:previousField"
-    " confirm:toggle diff:nextSource diff:previousSource doctor:fix effortSlider:thisSessionOnly"
+    " confirm:toggle diff:nextSource diff:previousSource doctor:fix "
     " effortSlider:toggleUltracode footer:clearSelection footer:close footer:dismiss footer:down footer:next"
-    " footer:openSelected footer:previous footer:up modelPicker:decreaseEffort modelPicker:increaseEffort"
-    " modelPicker:thisSessionOnly pane:bottom pane:close pane:grow pane:next pane:pageDown pane:pageUp"
+    " footer:openSelected footer:previous footer:up "
+    " pane:bottom pane:close pane:grow pane:next pane:pageDown pane:pageUp"
     " pane:previous pane:scrollDown pane:scrollUp pane:shrink pane:top permission:toggleDebug"
     " permissionPrompt:allowBlocked permissionPrompt:allowBlockedOnce permissionPrompt:reportUnwanted"
-    " plugin:favorite plugin:install plugin:toggle selection:clear selection:copy selection:extendDown"
-    " selection:extendLeft selection:extendLineEnd selection:extendLineStart selection:extendRight"
-    " selection:extendUp selection:openLink settings:fixUsage settings:periodDay settings:periodWeek"
-    " settings:retry settings:sortByTokens theme:editCustom theme:toggleSyntaxHighlighting voice:pushToTalk ";
+    " plugin:favorite plugin:install plugin:toggle "
+    " selection:openLink settings:fixUsage settings:periodDay settings:periodWeek"
+    " settings:retry settings:sortByTokens theme:toggleSyntaxHighlighting voice:pushToTalk ";
 
 #define NACTIONS (sizeof ACTIONS / sizeof ACTIONS[0])
 
@@ -419,6 +431,7 @@ static int stands(const Binding *d, unsigned contexts) {
     unsigned guest = d->ctx & contexts & (KC_KILL_AGENTS | KC_EDITOR), home = d->ctx & contexts & ~guest;
     if (guest == KC_EDITOR && d->n > 1) guest = 0;      /* only its single keys */
     if (guest && !own(d, KC_CHAT)) return 1;
+    if (home == KC_SELECTION) return !own(d, KC_SCROLL);
     for (; home; home &= home - 1)
         if (!own(d, home & -home)) return 1;
     return 0;

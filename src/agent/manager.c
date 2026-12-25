@@ -161,6 +161,7 @@ void agent_free(Agent *a) {
     free(a->queue);
     free(a->last_error);
     free(a->hook_context);
+    free(a->first);
     free(a->summary);
     if (a->prov && a->prov->free) a->prov->free(a->prov);
     pthread_mutex_destroy(&a->mx);
@@ -257,6 +258,7 @@ static int always_has(const AgentMgr *m, const char *key) {
     return 0;
 }
 int mgr_always_allows(AgentMgr *m, const char *key) {
+    if (m->cfg && m->cfg->managed_rules_only) return 0;     /* only rules of the organization */
     pthread_mutex_lock(&m->mode_mx);
     int has = always_has(m, key);
     pthread_mutex_unlock(&m->mode_mx);

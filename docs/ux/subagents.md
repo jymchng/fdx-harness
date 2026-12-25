@@ -5,9 +5,9 @@ its kind. Which kinds there are:
 
 | Kind | |
 | --- | --- |
-| `general-purpose` | all tools |
+| `general-purpose` | all tools; the kind without `subagent_type` |
 | `Explore`, `Plan` | without `Edit`, `Write` and `NotebookEdit`, and without the memory files |
-| `planner`, `researcher`, `architect`, `coder`, `tester`, `debugger`, `reviewer` | the roles of fdx: its own prompt, most of them in a copy of the project. Without `subagent_type` it is `coder` |
+| `planner`, `researcher`, `architect`, `coder`, `tester`, `debugger`, `reviewer` | the roles of fdx: its own prompt, most of them in a copy of the project |
 | your own | from a file or `--agents` |
 
 ## A file
@@ -57,13 +57,47 @@ matter that is not closed, a name twice in one folder.
 | `color` | of its kind in the lists of agents |
 | `initialPrompt` | the first turn with `--agent` |
 | `omitClaudeMd` | without the memory files |
+| `hooks` | as in the settings files, while it works; `Stop` is its `SubagentStop`. Those of a file in a project take trust in the folder the file is in: neither `fdx -p` nor trust in another folder is enough, and without it the agent works without them |
 
-Any other field has no effect (`hooks`, `memory`, ...). fdx says so
+Any other field has no effect (`memory`, ...). fdx says so
 where the subagent starts and in `/doctor`.
 
 Its system prompt is the text of the file, facts about the environment and the
 memory files, not fdx's own prompt. If none of the tools in `tools` exists, it is
 refused; an empty list is an agent without tools.
+
+## Model and effort
+
+The first that is set counts:
+
+| | Model | Effort |
+| --- | --- | --- |
+| 1 | `model` of the `Agent` call: `sonnet`, `opus`, `haiku`, `fable` | `CLAUDE_CODE_EFFORT_LEVEL` |
+| 2 | `model` in the file, `inherit` too | `effort` of the `Agent` call |
+| 3 | `CLAUDE_CODE_SUBAGENT_MODEL`, not for `Explore` and `Plan` | `effort` in the file |
+| 4 | the model of the agent that starts it | the level of the subagent that starts it, or of a skill in use |
+| 5 | | `CLAUDE_CODE_SUBAGENT_EFFORT`, then the level of the session |
+
+An alias of the family that the agent above runs on is that very model. With
+`CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` only the variable counts. When the provider has no
+such model, the model stays and the start of the subagent says so.
+
+## Going on with one
+
+The result of `Agent` names the id of the subagent. `SendMessage` takes it as `to`,
+with a `message`: a subagent at work reads it at its next step, one that has finished,
+failed, reached `maxTurns` or was ended by `TaskStop` goes on with its whole
+conversation, model, level and tools. `TaskOutput` collects the new answer. One that *you*
+stopped takes no message of the model, until you write to it yourself. `ListAgents`
+names them all.
+
+This also works after `--resume`: the subagent gets its saved conversation again, as the
+main conversation does, with long tool output shortened.
+
+At most 64 subagents work at once (32 with 4 GB of memory or less);
+`CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` or `[agents] max_concurrent` changes that, and
+one that goes on is not held up by it. They may start others three levels deep:
+`CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`, `[agents] max_delegation_depth`; 1 turns that off.
 
 ## Never more than the agent above
 

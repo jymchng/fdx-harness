@@ -2,6 +2,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "managed.h"
 #include "agents.h"
 #include "app.h"
 #include "auth.h"
@@ -73,9 +74,9 @@ static void usage(void) {
         "      --settings <file|json>   settings for this run, above your files\n"
         "      --setting-sources <list> of user,project,local: the files to read\n"
         "      --mcp-config <file|json...>\n"
-        "      --plugin-dir <folder>       load a plugin for this session (can be repeated)\n"
         "                               MCP servers for this run\n"
         "      --strict-mcp-config      no other MCP servers than those\n"
+        "      --plugin-dir <folder>    load a plugin for this session (can be repeated)\n"
         "      --tools <list>           built-in tools the model has; \"\" for none\n"
         "      --disable-slash-commands no skills and no commands\n"
         "      --effort <level>         how much the model thinks: low, medium, high, xhigh, max\n"
@@ -1677,6 +1678,7 @@ static int run_command(int argc, char **argv) {
         config_load(&cfg, NULL);
         return update_cli(argc - 1, argv + 1, FDX_VERSION, cfg.update_auto);
     }
+    if (!strcmp(cmd, "agents") && managed_start() != 0) return 1;
     /* `fdx agents [--json]` is the reference's machine listing of live
      * sessions; it is the session list under a friendlier name. */
     if (!strcmp(cmd, "agents")) {
@@ -1691,6 +1693,7 @@ static int run_command(int argc, char **argv) {
         if (argc > 1) { fprintf(stderr, "usage: fdx doctor\n"); return 2; }
         return cmd_doctor();
     }
+    if (managed_start() != 0) return 1;         /* doctor says it, update may mend it */
     if (!strcmp(cmd, "plugin") || !strcmp(cmd, "plugins")) return plugin_cli(argc - 1, argv + 1);
     if (!strcmp(cmd, "mcp")) return mcp_cli(argc - 1, argv + 1);
     if (!strcmp(cmd, "auth")) return auth_cli(argc, argv);     /* no session runtime needed */
@@ -1760,8 +1763,14 @@ int main(int argc, char **argv) {
     if (rc) { cli_args_free(&a); return rc; }
     if (a.help) { usage(); return 0; }
     if (a.version) { printf("fdx " FDX_VERSION "\n"); return 0; }
+    if (managed_start() != 0) { cli_args_free(&a); return 1; }
     rc = cli_run_options(&a);
     if (rc) { cli_args_free(&a); return rc; }
+    if (managed_options(run_options()->agents != NULL, run_options()->mcp != NULL, run_options()->strict_mcp && !run_options()->bare,
+                        j_arr_len(run_options()->plugin_dirs) != 0) != 0) {
+        cli_args_free(&a);
+        return 1;
+    }
     rc = agent_option(&a);
     if (rc) { cli_args_free(&a); return rc; }
     if (a.model) setenv("FDX_MODEL_ASKED", "1", 1);

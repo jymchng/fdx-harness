@@ -56,8 +56,8 @@ static const ToolDecl TOOLS[] = {
     { "Bash",
       "Run a command with the user's shell and return its combined output. A cd "
       "stays for later commands while it ends in the project or a folder added to "
-      "it; variables do not stay. Commands are stopped after the timeout (default "
-      "2 minutes). The whole of a long output goes to a file that is named. "
+      "it; variables do not stay. A command that reaches its timeout (default "
+      "2 minutes) goes on in the background. The whole of a long output goes to a file that is named. "
       "Set run_in_background to keep a long command running while you do other "
       "work; read it with BashOutput and stop it with KillShell.",
       "{\"type\":\"object\",\"properties\":{"
@@ -115,11 +115,15 @@ static const ToolDecl TOOLS[] = {
       "\"path\":{\"type\":\"string\",\"description\":\"Directory path, relative to the project directory (default: the project directory)\"}}}" },
     { "Agent",
       "Start a subagent that works on a separate task in the background. Returns "
-      "the subagent's name at once; collect its result with TaskOutput.",
+      "the subagent's id at once; collect its result with TaskOutput. Each call "
+      "starts a new agent that knows only its prompt; SendMessage goes on with "
+      "one that is there.",
       "{\"type\":\"object\",\"properties\":{"
       "\"description\":{\"type\":\"string\",\"description\":\"Short label for the task\"},"
       "\"prompt\":{\"type\":\"string\",\"description\":\"Complete instructions for the subagent\"},"
-      "\"subagent_type\":{\"type\":\"string\",\"description\":\"Kind of agent (default: coder)\"}},"
+      "\"subagent_type\":{\"type\":\"string\",\"description\":\"Kind of agent (default: general-purpose)\"},"
+      "\"model\":{\"type\":\"string\",\"enum\":[\"sonnet\",\"opus\",\"haiku\",\"fable\"],\"description\":\"Model for this agent, before the one of its kind (default: that of its kind, else yours)\"},"
+      "\"effort\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\",\"xhigh\",\"max\"],\"description\":\"Effort level for this agent; only when the user asks for one\"}},"
       "\"required\":[\"description\",\"prompt\"]}" },
     { "TaskOutput",
       "Wait for subagents started with Agent and return their results. Set "
@@ -260,6 +264,19 @@ static const ToolDecl TOOLS[] = {
       "\"skill\":{\"type\":\"string\",\"description\":\"Skill name, without a leading slash\"},"
       "\"args\":{\"type\":\"string\",\"description\":\"Arguments substituted into the skill\"}},"
       "\"required\":[\"skill\"]}" },
+    { "SendMessage",
+      "Send a message to a subagent of this session. One at work reads it at its "
+      "next step. One that has finished, failed or was stopped with TaskStop goes "
+      "on in the background with its whole conversation; collect its new result "
+      "with TaskOutput. One that the user stopped takes no message.",
+      "{\"type\":\"object\",\"properties\":{"
+      "\"to\":{\"type\":\"string\",\"description\":\"Agent id, as Agent or ListAgents gives it\"},"
+      "\"message\":{\"type\":\"string\",\"description\":\"What it is to know or do\"}},"
+      "\"required\":[\"to\",\"message\"]}" },
+    { "ListAgents",
+      "List the subagents of this session that SendMessage reaches: id, kind, "
+      "state and task.",
+      "{\"type\":\"object\",\"properties\":{}}" },
     { "TaskStop",
       "Stop a subagent started with Agent. Its descendants are stopped too.",
       "{\"type\":\"object\",\"properties\":{"
@@ -287,16 +304,20 @@ static const ToolDecl TOOLS[] = {
       "\"prompt\":{\"type\":\"string\",\"description\":\"What to look for (the page text is returned as-is)\"}},"
       "\"required\":[\"url\"]}" },
     { "LocalFDXSession",
-      "Spawn and drive a private local fdx session over a Unix domain socket. "
-      "Actions: spawn (project, task?) returns a handle; send (handle, text); "
+      "Spawn and drive a private fdx session, on this machine or over SSH. "
+      "Actions: spawn (project, task?) returns a handle; spawn_ssh (host, "
+      "project, task?, ssh_options?) does so on another machine, where project "
+      "is a path; send (handle, text); "
       "receive (handle, timeout_ms) returns the next event; ack (handle, allow) "
       "answers the last approval; stop (handle) ends the process and removes "
       "its private runtime directory; attach (handle) returns its metadata; "
       "list shows live handles.",
       "{\"type\":\"object\",\"properties\":{"
-      "\"action\":{\"type\":\"string\",\"enum\":[\"spawn\",\"send\",\"receive\",\"ack\",\"stop\",\"attach\",\"list\"]},"
+      "\"action\":{\"type\":\"string\",\"enum\":[\"spawn\",\"spawn_ssh\",\"send\",\"receive\",\"ack\",\"stop\",\"attach\",\"list\"]},"
       "\"handle\":{\"type\":\"string\",\"description\":\"Handle returned by spawn\"},"
-      "\"project\":{\"type\":\"string\",\"description\":\"Project directory (spawn)\"},"
+      "\"project\":{\"type\":\"string\",\"description\":\"Project directory (spawn, spawn_ssh)\"},"
+      "\"host\":{\"type\":\"string\",\"description\":\"SSH host, or user@host (spawn_ssh)\"},"
+      "\"ssh_options\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Only -p, -i, -l and -J with their values, -4, -6, -v, -q (spawn_ssh)\"},"
       "\"task\":{\"type\":\"string\",\"description\":\"Initial task, optional\"},"
       "\"text\":{\"type\":\"string\",\"description\":\"Message text (send)\"},"
       "\"allow\":{\"type\":\"boolean\",\"description\":\"Approve the pending request (ack)\"},"
@@ -369,7 +390,7 @@ void tool_schema_add_output(JVal *arr, const JVal *schema, int anthropic) {
 int tool_schema_known(const char *name) {
     for (size_t i = 0; i < NTOOLS; i++) if (!strcasecmp(TOOLS[i].name, name)) return 1;
     /* declared only while an MCP server has resources */
-    return !strcasecmp(name, TOOL_SEARCH) || !strcasecmp(name, "ListMcpResourcesTool") || !strcasecmp(name, "ReadMcpResourceTool");
+    return !strcasecmp(name, TOOL_SEARCH) || !strcasecmp(name, TOOL_MCP_WAIT) || !strcasecmp(name, "ListMcpResourcesTool") || !strcasecmp(name, "ReadMcpResourceTool");
 }
 
 /* Documented limits: Messages API names are up to 128 characters; Chat
