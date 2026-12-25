@@ -1,7 +1,8 @@
 # Themes
 
 Built in are `dark`, `light`, `dark-daltonized`, `light-daltonized`, `dark-ansi` and
-`light-ansi`. `/theme` opens the picker and shows the highlighted one at once:
+`light-ansi`. The very first start asks for one, once; not when a theme is set or a
+folder was trusted before, not with `NO_COLOR`, and never in `fdx -p`. `/theme` opens the picker and shows the highlighted one at once:
 `Enter` keeps it and writes it to the settings, `Esc` goes back. `/theme <name>`
 switches directly. `NO_COLOR` in the environment, or `theme = "mono"` in
 `config.toml`, turns colours off.

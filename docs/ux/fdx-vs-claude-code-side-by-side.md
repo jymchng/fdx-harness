@@ -49,7 +49,7 @@ Verdict legend for the tables:
 
 | Surface | Claude Code (observed) | fdx (current) | Verdict |
 |---|---|---|---|
-| First-run flow | Theme picker (7 styles, live diff preview) → login method (3 options) → API-key confirmation → 2 security notes → main UI; later launches skip them **[O]** (captures 01, 03, 22, 23) | Login method (3 options) → key → trust → main UI; a key in the environment is asked about once **[F]** (`login_prompt` in `src/main.c`, `draw_sign_in`). No theme picker: the theme follows the terminal, `/theme` changes it. No Claude subscription: only Claude Code may use that login; a ChatGPT account takes its place | Close |
+| First-run flow | Theme picker (7 styles, live diff preview) → login method (3 options) → API-key confirmation → 2 security notes → main UI; later launches skip them **[O]** (captures 01, 03, 22, 23) | Theme picker (6 styles, live sample) → login method (3 options) → key → trust → main UI; a key in the environment is asked about once **[F]** (`theme_question`, `login_prompt` in `src/main.c`, `draw_sign_in`). The security notes stand in the trust question. No Claude subscription: only Claude Code may use that login; a ChatGPT account takes its place | Close |
 | Landing screen | Main conversation: logo header, `▎` startup notice, effort line, rule-framed `❯` input with a rotating `Try "…"` placeholder, footer pill + `← for agents` **[O]** (24) | The same conversation, from the first frame on; what is typed while the session starts goes with it **[F]** (golden 02). `startView: "agents"` opens the agents view | Match |
 | Empty state | Empty hub: three sections with explanatory subtitles + a tagline. Empty conversation: input placeholder only **[O]** (17, 18) | The same sections and tagline, without "New ones default to a git worktree", which is not so in fdx; an empty conversation has only the placeholder **[F]** (`draw_hub_empty`, golden 01) | Match |
 | Startup notices / effort | `▎`-gutter notice (auto-mode explanation) and right-aligned `◐ medium · /effort` above the top rule **[O]** (24) | The effort line at the same place, until a turn has ended **[F]** (`draw_effort_row`). No startup notice: fdx has nothing to announce there | Close |
@@ -147,7 +147,7 @@ Reference sample: `MARKDOWN` prompt, capture 50. fdx: `docs/evidence/ui-1/50-mar
 | Surface | Claude Code (observed) | fdx (current) | Verdict |
 |---|---|---|---|
 | Trigger | `?` on empty input **[O]** (03-help) | `?` on empty input **[F]** (`draw_help`) | Match |
-| Presentation | Toggles a keybinding panel in the footer; the transcript stays visible **[O]** (03-help) | The keys stand below the prompt in place of the footer; the conversation stays **[F]** (`help_panel`, golden 14). In the agents view still a page | Match |
+| Presentation | Toggles a keybinding panel in the footer; the transcript stays visible **[O]** (03-help) | The keys stand below the prompt in place of the footer; the conversation stays **[F]** (`help_panel`, golden 14). In the agents view, too, with its own keys (golden 37) | Match |
 | Content | shell mode, `/`, `@`, `/btw`, esc esc, modes, transcript, tasks, `\`+Enter, effort, undo, suspend, image paste, model, stash, `$EDITOR`, keybindings **[O]** (03-help) | The same list **[F]** (`help_panel`); all keys are in `docs/ux/keyboard-shortcuts.md` | Match |
 | Layout | 3 grouped columns **[O]** (03-help) | 3 columns, 2 below 80 and 1 below 60 **[F]** | Match |
 | Close | `?` again **[O]** (03-help) | `?`, Esc, or any other key, which then does its own work **[F]** | Match |
@@ -185,7 +185,7 @@ Before and now: [`docs/evidence/ui-2-panels`](../evidence/ui-2-panels/README.md)
 | Model cancel | Prints `❯ /model` + `⎿ Kept model as Opus 5.5 (default)` **[O]** (menus/04) | `Kept model as provider/model` **[F]** | Close |
 | Theme entry | `/theme` **[O]** (menus/05) | `/theme` **[F]** (`src/app.c`) | Close |
 | Theme options | Auto + 6 styles + `New custom theme…` **[O]** (menus/05) | The same six styles by the same names, then own themes **[F]** (`theme_label`). No `Auto (match terminal)`; `n` makes a new theme | Close |
-| Theme preview | Live diff preview + `Syntax theme: … (ctrl+t to disable)` **[O]** (menus/05) | The dialog and the conversation above it take the colours at once; a small diff shows red and green **[F]** (`theme_sample`), without syntax colours | Close |
+| Theme preview | Live diff preview + `Syntax theme: … (ctrl+t to disable)` **[O]** (menus/05) | The dialog and the conversation above it take the colours at once; the same small diff between `╌` rules shows red and green **[F]** (`theme_sample`), without syntax colours | Close |
 | Theme keys / footer | Up/Down, Enter select, Ctrl+T, Esc **[O]** (menus/05) | `Enter to select … Esc to cancel`, with the keys for search and new themes **[F]** | Close |
 | Theme visual | Captured **[O]** (menus/05) | The dialog in place of the prompt, `▔` rule and `✔` **[F]** (`draw_picker`; `docs/evidence/ui-2/`) | Match |
 
@@ -203,6 +203,8 @@ Before and now: [`docs/evidence/ui-2-panels`](../evidence/ui-2-panels/README.md)
 | Interrupt | Partial text + `⎿ Interrupted · What should Claude do instead?` **[O]** (37/40) | The same **[F]** | Match |
 | Waiting / retry | `✻ Waiting for API response · will retry in 3m 37s · check your network` **[O]** (27) | The same words; between two tries the verb and `retrying in 8s · attempt 4/10 · HTTP 529` **[F]** (`ux_countdown`) | Close |
 | Queued message | `⎿ Queued · ctrl+x ctrl+s to send now` **[O]** (27) | The same row; Up takes the messages back into the input **[F]** (`take_queued`) | Match |
+| Half-written Markdown | UNKNOWN: no capture was taken while marks were open | Marks, links and tables are shown once they are certain **[F]** (`md_arriving`) | not compared |
+| Commands | `❯ /cmd` as a prompt row, `⎿` with the result below **[O]** (menus/04) | The same, also for `/compact`, whose row comes back after a resume **[F]** (`command_row`, `is_command_row`) | Match |
 | Resize mid-stream | Re-wraps, work continues **[O]** (39) | Same; visual screen 21-part-B asserts `esc to interrupt` and live content after a resize **[F]** | Match |
 
 ## 12. Tool call / result
@@ -242,6 +244,7 @@ Before and now: [`docs/evidence/ui-2-panels`](../evidence/ui-2-panels/README.md)
 | Row | `∙ <title> … 0s` with a right-aligned age **[O]** (41) | `∙ <title>  <what it said last>  … 0s`; for a session this window has not opened the name of its folder stands in the middle. The age counts from when this window saw the change **[F]** (`draw_hub_row`) | Close |
 | Selection marker | `❯` **[O]** (07/41) | `❯` **[F]** (`draw_hub_row`) | Match |
 | Dispatch input | Rule-framed `❯ describe a task for a new session` + `? for shortcuts` **[O]** (07/17/18) | The same field and placeholder **[F]** (golden 01) | Match |
+| Commands after `/` | List of commands and skills below the prompt, group in front of the description **[O]** (09, 10, 11, 19, 21) | The same; only commands that work without a session, and the skills **[F]** (`hub_menu`) | Close |
 | Actions | Enter open/resume, Space reply, Ctrl+S switch views, Ctrl+F find, Alt+↑/↓ groups, `?` help, Esc quit/return (the header says `esc returns`, the sandbox did not), Ctrl+C twice exits **[O]** (08; lifecycle notes) | Enter/→ attach, Space reply, Ctrl+R rename, Tab details, Alt+A spawn, Ctrl+N new, Alt+D detach, Ctrl+C twice quit, Ctrl+G toggle, `?` shortcuts **[F]** (`agents-hub-reference.md`) | Close |
 | Details | No details pane observed **[U]** | Details pane with project/task/status/agents; Tab toggles; Alt+A spawns a subagent **[F]** (goldens 25/26) | UNKNOWN |
 | Empty state | Sections + subtitles + tagline **[O]** (17) | Sections + subtitles + tagline **[F]** (golden 01) | Match |
@@ -254,7 +257,7 @@ Before and now: [`docs/evidence/ui-2-panels`](../evidence/ui-2-panels/README.md)
 |---|---|---|---|
 | Idle conversation | `  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents` **[O]** (24) | The same, with `← for agents` until a turn has ended **[F]** (`draw_footer`) | Match |
 | Working | Mode pill + `esc to interrupt` **[O]** (25) | `  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt`; no empty row below **[F]** | Match |
-| Manual wording | `⏸ manual mode on · ? for shortcuts` **[O]** (10-modes) | `⏸ manual mode on (shift+tab to cycle) · ? for shortcuts` **[F]** | Close |
+| Manual wording | `⏸ manual mode on · ? for shortcuts` **[O]** (10-modes) | The same **[F]** (`ux_mode_pill`) | Match |
 | Agents view | `  ? for shortcuts` **[O]** (17) | `  ? for shortcuts`, and with sessions in the list also `enter to open · space to reply` **[F]** (`ux_hub_hints`) | Close |
 | Help open | Footer is replaced by the key panel **[O]** (03-help) | The key panel replaces it **[F]** (golden 14) | Match |
 | Popup open | Mode pill kept **[O]** (01-slash-menu) | Mode pill kept under the slash and file menus; other pickers are dialogs with keys of their own **[F]** (golden 11) | Match |

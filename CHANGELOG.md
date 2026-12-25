@@ -9,6 +9,19 @@ Every merge is a release of its own; the number in brackets is the pull request.
 ## Unreleased
 
 ### Changed
+- A command typed at the prompt has a row of its own above what it says, as in
+  Claude Code. `/compact` shows its row at once, then `Compacting conversation…`
+  with the time, and row and result are there again after a resume.
+- While an answer arrives, its Markdown is shown only as far as it is certain: no
+  open backtick or asterisk, no half link, and a table from its first whole row.
+- The very first start asks for the theme, with a sample of its colours. It is
+  asked once, not when a theme is set or a folder was trusted before, and never
+  in `fdx -p`.
+- The agents view lists its commands and the skills after `/`, shows its keys below
+  the prompt after `?` instead of on a page of their own, and names the effort of
+  new sessions from the start.
+- The footer says `manual mode on` without a key, and no hint about the agents
+  view while an answer is written.
 - `/export <file>` refuses a file that exists already instead of replacing it.
 - `WebFetch` answers the question it was called with: the small fast model reads
   the page and only its answer goes into the conversation. A long page is read in
@@ -264,6 +277,8 @@ Every merge is a release of its own; the number in brackets is the pull request.
   tool search is off.
 
 ### Fixed
+- `/background` says so when the session does not answer and it is not known
+  whether its scheduled prompts go on.
 - The question for an edit shows the change as the file will have it: with line
   numbers and the lines around it. A line that stays is no longer shown as removed
   and added.

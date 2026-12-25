@@ -507,18 +507,6 @@ static char *ellipsis1(const char *s, int maxw) {
     return r;
 }
 
-/* byte offset just past `cols` display columns (used to wrap a description) */
-static size_t skip_cols(const char *s, int cols) {
-    size_t i = 0, len = strlen(s);
-    int w = 0;
-    while (i < len && w < cols) {
-        int cw;
-        utf8_next(s, len, &i, &cw);
-        w += cw;
-    }
-    return i;
-}
-
 /* description column measured from Claude Code: 37 at 100 cols, 28 at 60,
  * 20 at 40. Clamped so the menu stays readable on very narrow panes. */
 static int popup_desc_col(int W) {
@@ -638,26 +626,33 @@ static int draw_popup(App *ap, int y_bottom) {
     if (ap->popup.kind == POPUP_EFFORT || ap->popup.kind == POPUP_STYLE || ap->popup.kind == POPUP_MEMORY ||
         (ap->popup.kind == POPUP_SETTINGS && ap->popup.notice[0])) y_bottom--;     /* all its rows and the line below */
     int avail = y_bottom - 1;              /* never overwrite the top row */
+    if (ap->popup.kind == POPUP_HUB && y_bottom > 8) {     /* as measured: below the header, with air above the prompt */
+        clear_row(--y_bottom, W);
+        avail = y_bottom - 5;
+    }
     if (avail < 2) return 0;
     int cap = 17;
     int maxrows = avail < cap ? avail : cap;
     int total = (int)ap->popup.n;
     int sel = ap->popup.sel;
-    int desc_col = popup_desc_col(W);
+    int desc_col = popup_desc_col(W), dw = W - desc_col - 1;
+    /* the description of the chosen row takes a second one */
+    const char *said = ap->popup.descs && sel >= 0 && sel < total && ap->popup.descs[sel] ? ap->popup.descs[sel] : "";
+    int extra = maxrows > 3 && dw > 0 && str_disp_width(said) > dw;
 
     /* one row is reserved for the ↑/↓ overflow indicator when needed */
-    int rows_avail = total <= maxrows ? total : maxrows - 1;
+    int rows_avail = total + extra <= maxrows ? total : maxrows - 1 - extra;
     int first = sel >= rows_avail ? sel - rows_avail + 1 : 0;
     int more_above = first > 0;
     int more_below = first + rows_avail < total;
     int partial = files && files->truncated;
     int indicator = more_above || more_below || partial;
-    if (indicator) rows_avail = maxrows - 1;
+    if (indicator) rows_avail = maxrows - 1 - extra;
     if (rows_avail < 1) rows_avail = 1;
     if (sel >= rows_avail) first = sel - rows_avail + 1;
     if (first < 0) first = 0;
 
-    int ytop = y_bottom - (indicator ? 1 : 0) - rows_avail;
+    int ytop = y_bottom - (indicator ? 1 : 0) - rows_avail - extra;
     if (ytop < 1) ytop = 1;
     int y = ytop;
     int idx = first;
@@ -705,21 +700,25 @@ static int draw_popup(App *ap, int y_bottom) {
 
         const char *full = ap->popup.descs && ap->popup.descs[idx] ? ap->popup.descs[idx] : "";
 
-        int dw = W - desc_col - 1;
         if (dw > 0 && full[0]) {
-            int can_wrap = is_sel && str_disp_width(full) > dw &&
-                           y + 1 < y_bottom - (indicator ? 1 : 0);
-            char *d1 = ellipsis1(full, can_wrap ? dw - 2 : dw);
-            put_text(desc_col, y, d1, is_sel ? fg : FG_GRAY, 0, W - desc_col);
-            free(d1);
-            if (can_wrap) {
-                size_t off = skip_cols(full, dw - 2);
-                char *d2 = ellipsis1(full + off, dw);
-                y++;
-                clear_row(y, W);
-                put_text(desc_col, y, d2, fg, 0, W - desc_col);
-                free(d2);
+            SegLines sl;
+            wrap_text(full, dw, "", 0, 0, "", 0, 0, 0, 0, &sl);
+            int rows = is_sel && extra && sl.n > 1 ? 2 : 1;
+            for (int l = 0; l < rows; l++) {
+                Sb b; sb_init(&b);
+                /* the last row takes what is left and says when it is not all */
+                if (l == rows - 1 && !l) sb_add(&b, full);
+                else for (size_t k = (size_t)l; k < (l ? sl.n : 1); k++) {
+                    if (k > (size_t)l) sb_add(&b, " ");
+                    for (size_t g = 0; g < sl.lines[k].n; g++) sb_add(&b, sl.lines[k].segs[g].text);
+                }
+                char *d = ellipsis1(b.s ? b.s : "", dw);
+                if (l) clear_row(++y, W);
+                put_text(desc_col, y, d, is_sel ? fg : FG_GRAY, 0, W - desc_col);
+                free(d);
+                sb_free(&b);
             }
+            seglines_free(&sl);
         }
         y++;
         idx++;
@@ -955,7 +954,7 @@ static void draw_input(App *ap, int y0, int rows) {
     }
     /* ghost completion (classic style): dim remainder of the top match when
      * the editor starts with '/' and no menu is open */
-    if (ap->popup.kind == POPUP_NONE && !ap->search_active &&
+    if (ap->popup.kind == POPUP_NONE && !ap->search_active && is_talk(ap) &&
         e->buf.len > 1 && e->buf.s[0] == '/') {
         char token[64] = "";
         size_t tl = 0;
@@ -968,7 +967,7 @@ static void draw_input(App *ap, int y0, int rows) {
         if (ghost && *ghost) {
             char full[96];
             snprintf(full, sizeof full, "%s%s", token, ghost);
-            int gx = 2 + str_disp_width(token);
+            int gx = 3 + str_disp_width(token);      /* behind the "/" and the word */
             int extra = ux_command_ghost_extra(token);
             char gtxt[96];
             if (extra > 0) snprintf(gtxt, sizeof gtxt, "%s +%d", ghost, extra);
@@ -3077,15 +3076,15 @@ static const char *theme_label(const char *name) {
 /* What the colours of the chosen theme look like. */
 static void theme_sample(Dlg *d) {
     char line[600];
-    int at = 0;
-    for (int i = d->from_top ? 2 : 3; i < term_w() && at < (int)sizeof line - 4; i++) at += snprintf(line + at, sizeof line - (size_t)at, "╌");
+    int at = 0, in = d->from_top ? 1 : 2;
+    for (int i = in + 1; i < term_w() && at < (int)sizeof line - 4; i++) at += snprintf(line + at, sizeof line - (size_t)at, "╌");
     dlg_air(d);
-    dlg_row(d, d->from_top ? 1 : 2, line, FG_GRAY, 0, DLG_AIR);
-    dlg_row(d, 3, "1  function greet() {", FG_DEFAULT, 0, DLG_NOTE);
-    dlg_row(d, 3, "2 -  console.log(\"Hello, World!\");", ux_color(UXC_ERROR), 0, DLG_NOTE);
-    dlg_row(d, 3, "2 +  console.log(\"Hello, fdx!\");", ux_color(UXC_SUCCESS), 0, DLG_NOTE);
-    dlg_row(d, 3, "3  }", FG_DEFAULT, 0, DLG_NOTE);
-    dlg_row(d, d->from_top ? 1 : 2, line, FG_GRAY, 0, DLG_AIR);
+    dlg_row(d, in, line, FG_GRAY, 0, DLG_AIR);
+    dlg_row(d, in + 1, "1  function greet() {", FG_DEFAULT, 0, DLG_NOTE);
+    dlg_row(d, in + 1, "2 -  console.log(\"Hello, World!\");", ux_color(UXC_ERROR), 0, DLG_NOTE);
+    dlg_row(d, in + 1, "2 +  console.log(\"Hello, fdx!\");", ux_color(UXC_SUCCESS), 0, DLG_NOTE);
+    dlg_row(d, in + 1, "3  }", FG_DEFAULT, 0, DLG_NOTE);
+    dlg_row(d, in, line, FG_GRAY, 0, DLG_AIR);
 }
 
 /* The pickers that are typed into the prompt stand above it. */
@@ -3423,13 +3422,15 @@ static void draw_trust(App *ap) {
     ask_close(ap, &d, OPTIONS[ap->trust_ask], 2, ap->trust_sel, "Enter to confirm · Esc to cancel");
 }
 
-static void welcome(Dlg *d) {
+/* rows: of the whole screen with the logo; it is not shown in part */
+static void welcome(Dlg *d, int rows) {
     char line[80];
     dlg_init(d);
     d->from_top = 1;
     snprintf(line, sizeof line, "Welcome to fdx v%s", FDX_VERSION);
     dlg_text(d, 0, line, ux_color(UXC_ACCENT), 0, DLG_NOTE);
     dlg_air(d);
+    if (term_h() < rows) return;
     for (int i = 0; i < 3; i++) dlg_row(d, 1, FDX_LOGO[i], ux_color(UXC_ACCENT), 0, DLG_AIR);
     dlg_air(d);
 }
@@ -3437,7 +3438,7 @@ static void welcome(Dlg *d) {
 /* The very first question */
 static void draw_theme_ask(App *ap) {
     Dlg d;
-    welcome(&d);
+    welcome(&d, 28);
     dlg_text(&d, 1, "Let's get started.", FG_DEFAULT, 0, DLG_NOTE);
     dlg_air(&d);
     dlg_text(&d, 1, "Choose the text style that looks best with your terminal", FG_DEFAULT, AT_BOLD, DLG_KEEP);
@@ -3462,7 +3463,7 @@ static void draw_sign_in(App *ap) {
     static const char *const YES[] = { "Yes", "No (recommended)" };
     char line[200];
     Dlg d;
-    welcome(&d);
+    welcome(&d, 20);
     if (ap->state == ST_KEY_ASK) {
         const char *key = getenv("ANTHROPIC_API_KEY");
         size_t len = key ? strlen(key) : 0;

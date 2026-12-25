@@ -680,16 +680,22 @@ static void test_arriving_text(void) {
 
 static void test_command_row(void) {
     Conv c; conv_init(&c);
-    conv_add_user(&c, "hello", NULL, 0);
     Msg *a = conv_add_agent(&c);
     msg_append(a, "done", 4);
     conv_add_system(&c, FDX_COMMAND_ROW "compact the plan\nCompacted.");
     conv_add_system(&c, FDX_COMMAND_ROW "goal");
     conv_add_system(&c, "No goal set");
-    char *t = conv_export_text(&c, 60);
-    if (t && !strstr(t, "❯ /goal\n  ⎿  No goal set\n")) printf("%s<<<\n", t);
-    CHECK(t && strstr(t, "● done\n\n❯ /compact the plan\n  ⎿  Compacted.\n\n❯ /goal\n  ⎿  No goal set\n"));
-    free(t);
+    static const char *const ROWS[] = { "● done", "", "❯ /compact the plan", "  ⎿  Compacted.", "", "❯ /goal", "  ⎿  No goal set" };
+    SegLine **lines = NULL;
+    size_t n = conv_build_lines(&c, 60, NULL, 0, &lines);
+    CHECK(n == sizeof ROWS / sizeof *ROWS);
+    for (size_t i = 0; i < n && i < sizeof ROWS / sizeof *ROWS; i++) {
+        Sb b; sb_init(&b);
+        for (size_t k = 0; k < lines[i]->n; k++) sb_add(&b, lines[i]->segs[k].text);
+        CHECK(!strcmp(b.s ? b.s : "", ROWS[i]));
+        CHECK((lines[i]->bg == BG_USER) == !strncmp(ROWS[i], "❯", 3));
+        sb_free(&b);
+    }
     conv_free(&c);
 }
 
