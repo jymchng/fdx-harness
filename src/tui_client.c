@@ -498,6 +498,7 @@ int tui_pump(TuiSession *t, int timeout_ms) {
                 t->turn_started = now_ms();          /* elapsed timer for the status row */
                 t->turn_output_chars = 0;
             }
+            if (t->status == AG_DONE && t->turn_started) t->turn_took = now_ms() - t->turn_started;
             if (t->status != AG_WORKING && t->status != AG_WAITING)
                 t->turn_started = 0;                 /* spinner must stop with the work */
             if (t->task[0] == 0) {

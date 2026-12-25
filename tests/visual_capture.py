@@ -83,7 +83,8 @@ def start_app(cols, rows, trusted=True, mcp=False):
     cfg.write("[ui]\nanimation = false\n[agent]\nmax_iterations = 40\nprovider = mock\n")
     cfg.close()
 
-    settings_path = None
+    # the row with the time comes from one second on: no frame may depend on that
+    settings = {"showTurnDuration": False}
     if mcp:
         # A fixed, short path keeps the rendered MCP command identical on
         # every machine (the screen wraps it by terminal width, so a
@@ -92,13 +93,14 @@ def start_app(cols, rows, trusted=True, mcp=False):
         part = "%s.%d" % (fixture, os.getpid())     # another run may be reading it
         shutil.copyfile(os.path.join(HERE, "fixtures", "mcp_test_server.py"), part)
         os.replace(part, fixture)
-        sf = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
-        json.dump({"mcpServers": {"visual-mcp": {
+        settings["mcpServers"] = {"visual-mcp": {
             "command": "python3",
             "args": [fixture, "--tools", "3", "--resources", "2", "--prompts", "2"],
-        }}}, sf)
-        sf.close()
-        settings_path = sf.name
+        }}
+    sf = tempfile.NamedTemporaryFile("w", suffix=".json", delete=False)
+    json.dump(settings, sf)
+    sf.close()
+    settings_path = sf.name
 
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
@@ -107,8 +109,7 @@ def start_app(cols, rows, trusted=True, mcp=False):
                FDX_RUNTIME_DIR=rtdir, FDX_TRUST_FILE=trust_file,
                FDX_SESSION_BIN=os.environ.get("FDX_SESSION_BIN_OVERRIDE")
                or os.path.abspath(BIN + "-session"))
-    if settings_path:
-        env["FDX_SETTINGS"] = settings_path
+    env["FDX_SETTINGS"] = settings_path
     p = subprocess.Popen([BIN, proj], stdin=slave, stdout=slave, stderr=slave,
                          env=env, preexec_fn=os.setsid, close_fds=True)
     os.close(slave)

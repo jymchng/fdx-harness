@@ -1,4 +1,4 @@
-✻ fdx / Transcript (ctrl+o to close)            lines 67-87 of 87 · ↑↓ PgUp/PgDn
+✻ fdx / Transcript (ctrl+o to close)            lines 66-86 of 86 · ↑↓ PgUp/PgDn
 ● I'll read the referenced files and summarise what I find.
 [HH:MM] ⏺ Read README.md  ✓
   ⎿ Reading README.md
