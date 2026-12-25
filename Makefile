@@ -278,41 +278,44 @@ tests/test_recovery2: tests/test_recovery2.c $(RUNTIME) $(IPC_NOJSON) src/sessio
 	$(CC) $(CFLAGS) -o $@ tests/test_recovery2.c $(RUNTIME) $(IPC_NOJSON) src/session/manager.c $(ENGINE_CORE) $(LDLIBS)
 
 # ---- headless PTY smoke test ----
-smoke: $(BIN) $(BIN_SESSION)
-	python3 tests/pty_smoke.py
-	python3 tests/pty_shell_mode.py
-	python3 tests/pty_file_picker.py
-	python3 tests/pty_exit_semantics.py
-	python3 tests/pty_signal_restore.py
-	python3 tests/pty_title.py
-	python3 tests/pty_suspend.py
-	python3 tests/pty_theme_hot_reload.py
-	python3 tests/pty_daily_use.py
-	python3 tests/hooks_events.py
-	python3 tests/pty_hub_typing.py
-	python3 tests/pty_keys.py
-	python3 tests/pty_command_line.py
-	python3 tests/pty_resume_anywhere.py
-	python3 tests/pty_branch_fork.py
-	python3 tests/pty_new_conversation.py
-	python3 tests/pty_rewind.py
-	python3 tests/pty_context.py
-	python3 tests/pty_output_style.py
-	python3 tests/pty_mcp_json.py
-	python3 tests/pty_thinking.py
-	python3 tests/pty_tasks.py
-	python3 tests/pty_schedule.py
-	python3 tests/pty_automem.py
-	python3 tests/test_print_run.py
-	python3 tests/test_tool_search.py
-	python3 tests/test_webtools.py
-	python3 tests/test_run_options.py
-	python3 tests/test_own_agents.py
-	python3 tests/test_output_styles.py
-	python3 tests/test_unknown_project.py
-	python3 tests/test_plugin_parts.py
-	python3 tests/test_plugin_store.py
-	python3 tests/pty_plugins.py
+SMOKE = tests/pty_smoke.py \
+        tests/pty_shell_mode.py \
+        tests/pty_file_picker.py \
+        tests/pty_exit_semantics.py \
+        tests/pty_signal_restore.py \
+        tests/pty_title.py \
+        tests/pty_suspend.py \
+        tests/pty_theme_hot_reload.py \
+        tests/pty_daily_use.py \
+        tests/hooks_events.py \
+        tests/pty_hub_typing.py \
+        tests/pty_keys.py \
+        tests/pty_command_line.py \
+        tests/pty_resume_anywhere.py \
+        tests/pty_branch_fork.py \
+        tests/pty_new_conversation.py \
+        tests/pty_rewind.py \
+        tests/pty_context.py \
+        tests/pty_output_style.py \
+        tests/pty_mcp_json.py \
+        tests/pty_thinking.py \
+        tests/pty_tasks.py \
+        tests/pty_schedule.py \
+        tests/pty_automem.py \
+        tests/test_print_run.py \
+        tests/test_tool_search.py \
+        tests/test_webtools.py \
+        tests/test_run_options.py \
+        tests/test_own_agents.py \
+        tests/test_output_styles.py \
+        tests/test_unknown_project.py \
+        tests/test_plugin_parts.py \
+        tests/test_plugin_store.py \
+        tests/pty_plugins.py
+# one after another; `make -j3 -k -Otarget smoke` runs them side by side and goes on after a failure
+smoke: $(SMOKE:%=run-%)
+$(SMOKE:%=run-%): run-%: $(BIN) $(BIN_SESSION)
+	python3 $*
 
 # mock Anthropic Messages API: SSE sequence, tool blocks, validation; and the
 # permission modes of `fdx -p` and what a resume keeps of a compaction, with a
@@ -353,7 +356,7 @@ clean:
 	rm -f $(OBJ) $(DEP) $(SESSION_OBJ) $(BIN) $(BIN_SESSION) $(TESTS)
 	rm -f tests/*.o tests/*.d
 
-.PHONY: all test tests smoke milestone clean mock-check docs-check install-check asan fuzz
+.PHONY: $(SMOKE:%=run-%) all test tests smoke milestone clean mock-check docs-check install-check asan fuzz
 -include $(DEP)
 
 shell-check: ## PTY regression: Ctrl+L during a running ! shell must not crash
