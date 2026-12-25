@@ -787,7 +787,60 @@ typedef struct {
     char *start_error;      /* it never ran */
     char *out, *err;
     int judged, ok, impossible;     /* a model's verdict; err has the reason */
+    char id[40];            /* hooks_tell(): of this run, "" = nobody wants to know */
+    int64_t told_at;        /* when it last told, and how much there was */
+    size_t told_len;
 } Ran;
+
+static void (*g_tell)(void *ud, const HookTold *t);
+static void *g_tell_ud;
+static pthread_rwlock_t g_tell_mx = PTHREAD_RWLOCK_INITIALIZER;
+
+void hooks_tell(void (*fn)(void *ud, const HookTold *t), void *ud) {
+    pthread_rwlock_wrlock(&g_tell_mx);
+    g_tell = fn;
+    g_tell_ud = ud;
+    pthread_rwlock_unlock(&g_tell_mx);
+}
+
+static char *hook_label(const HookCall *call);
+
+static void tell(const char *what, const Ran *r, const HookCall *call, const char *out, const char *err,
+                 const char *outcome, int exit_code) {
+    if (!r->id[0]) return;
+    char *name = hook_label(call);
+    HookTold t = { .what = what, .id = r->id, .name = name, .out = out ? out : "", .err = err ? err : "",
+                   .outcome = outcome, .event = call->event, .exit_code = exit_code };
+    pthread_rwlock_rdlock(&g_tell_mx);
+    if (g_tell) g_tell(g_tell_ud, &t);
+    pthread_rwlock_unlock(&g_tell_mx);
+    free(name);
+}
+
+/* As documented, these never say that they start, and that they ended only
+ * when they ran in the background. */
+static int told_little(HookEvent ev) {
+    return ev == HOOK_NOTIFICATION || ev == HOOK_SESSION_END || ev == HOOK_PRE_COMPACT || ev == HOOK_POST_COMPACT;
+}
+
+static void tell_start(Ran *r, const HookCall *call) {
+    static unsigned seq;
+    pthread_rwlock_rdlock(&g_tell_mx);
+    int wanted = g_tell != NULL;
+    pthread_rwlock_unlock(&g_tell_mx);
+    if (!wanted) return;
+    snprintf(r->id, sizeof r->id, "hook_%llx_%x", (unsigned long long)now_ms(), __atomic_add_fetch(&seq, 1, __ATOMIC_RELAXED));
+    r->told_at = now_ms();
+    if (!told_little(call->event)) tell("started", r, call, NULL, NULL, NULL, -1);
+}
+
+static void tell_end(const Ran *r, const HookHandler *h, const HookCall *call, int background) {
+    if (told_little(call->event) && !background) return;
+    int command = !strcmp(h->type, "command") && !r->start_error && !r->cancelled && !r->timed_out;
+    const char *how = r->cancelled ? "cancelled"
+                    : r->start_error || r->timed_out || (r->judged ? !r->ok : r->exit_code != 0) ? "error" : "success";
+    tell("response", r, call, r->out, r->start_error ? r->start_error : r->err, how, command ? r->exit_code : -1);
+}
 
 static void ran_free(Ran *r) {
     free(r->start_error); free(r->out); free(r->err);
@@ -1041,6 +1094,11 @@ static void run_command(const HookHandler *h, const HookCall *call, const char *
         }
         /* stdout is what a hook that succeeded answers with */
         if (gone && out < 0 && (err < 0 || (WIFEXITED(status) && !WEXITSTATUS(status)))) break;
+        if (r->id[0] && now - r->told_at >= 1000 && ob.len + eb.len > r->told_len) {
+            tell("progress", r, call, ob.s, eb.s, NULL, -1);
+            r->told_at = now;
+            r->told_len = ob.len + eb.len;
+        }
         if (now >= deadline) { r->timed_out = !gone; break; }
         if (call->cancel && *call->cancel) { r->cancelled = 1; break; }
 
@@ -1711,7 +1769,9 @@ static void *async_main(void *arg) {
     Job *j = arg;
     Ran r;
     memset(&r, 0, sizeof r);
+    tell_start(&r, &j->call);
     run_command(j->h, &j->call, j->payload, j->h->async_rewake ? handler_timeout_ms(j->h) : 0, &r);
+    tell_end(&r, j->h, &j->call, 1);
     ran_once(&j->c, &r);
     char *text = NULL, *bad = NULL;
     int wake = 0;
@@ -1797,7 +1857,9 @@ typedef struct {
 
 static void *slot_main(void *arg) {
     Slot *s = arg;
+    tell_start(&s->r, s->call);
     run_handler(s->hs, s->h, s->call, s->payload, s->timeout_ms, &s->r);
+    tell_end(&s->r, s->h, s->call, 0);
     ran_once(&s->c, &s->r);
     return NULL;
 }

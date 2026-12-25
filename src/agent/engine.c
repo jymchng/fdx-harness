@@ -1407,8 +1407,10 @@ static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
         /* what a skill forbids for this prompt is not to be had through an agent */
         JVal *item = c->rules && c->rules->deny.n && p && *p ? prompt_item(p, NULL, &c->rules->deny) : NULL;
         SpawnAsk ask;
+        snprintf(a->call_now, sizeof a->call_now, "%s", c->call_id);
         int rc = spawn_ask(c, &ask, err, sizeof err) ? -1
                       : engine_agent_spawn_asked(e, a, p, item, q, r, &ask, nm, sizeof nm, err, sizeof err);
+        a->call_now[0] = 0;
         j_free(item);
         if (rc == 0) {
             Agent *child = mgr_by_name(c->mgr, nm);
@@ -2229,8 +2231,12 @@ static char *skill_fork(EngCtx *c, const Skill *sk, const JVal *item, int *wait,
     char *label = xstrdupf("skill %s", sk->name);
     *wait = !sk->background || c->cfg->print_mode ||
             (sk->source == SKILL_SRC_BUNDLED && (!background_allowed() || skill_running(c, label)));
+    /* as documented for one that the prompt began: there is no call */
+    if (c->in_call) snprintf(c->a->call_now, sizeof c->a->call_now, "%s", c->call_id);
+    else snprintf(c->a->call_now, sizeof c->a->call_now, "forked-command-%.60s", sk->name);
     int rc = engine_agent_spawn_item(e, c->a, item, sk->agent, label,
                                      nm, n, err, errn);
+    c->a->call_now[0] = 0;
     free(label);
     if (rc != 0 || !*wait) return NULL;
     char op[96];
@@ -3608,23 +3614,12 @@ static void tell_run(EngCtx *c, const char *event, JVal *pl) {
     else j_free(pl);
 }
 
-#define TELL_MAX (64 * 1024)
-static JVal *told_text(const char *s) {
-    size_t n = strlen(s), cut = TELL_MAX;
-    if (n <= cut) return j_str(s);
-    while (cut && ((unsigned char)s[cut] & 0xc0) == 0x80) cut--;
-    char *t = xstrdupf("%.*s\n(truncated: first %zu of %zu bytes shown)", (int)cut, s, cut, n);
-    JVal *v = j_str(t);
-    free(t);
-    return v;
-}
-
 static JVal *told_input(EngCtx *c) {
     JVal *in = j_obj();
     for (size_t i = 0; c->call_in && c->call_in->t == J_OBJ && i < c->call_in->n; i++) {
         const JVal *v = c->call_in->items[i];
         char *copy = v->t == J_STR ? NULL : j_dump(v);
-        j_obj_set(in, c->call_in->keys[i], copy ? j_parse(copy, strlen(copy)) : told_text(j_as_str(v, "")));
+        j_obj_set(in, c->call_in->keys[i], copy ? j_parse(copy, strlen(copy)) : agent_told_text(j_as_str(v, "")));
         free(copy);
     }
     return in;
@@ -3642,29 +3637,75 @@ static void tell_denied(EngCtx *c, const char *type, const char *why, const char
     if (!is_lead(c)) j_obj_set(pl, "agent_id", j_str(c->a->name));
     j_obj_set(pl, "type", j_str(type));
     if (why) j_obj_set(pl, "reason", j_str(why));
-    j_obj_set(pl, "message", told_text(said));
+    j_obj_set(pl, "message", agent_told_text(said));
     j_obj_set(pl, "by_hook", j_bool(c->hook_from != NULL && c->hook_says != HOOK_NO_DECISION));
     engev_post(e, "agent.tool_denied", pl);
 }
 
-static void tell_call(EngCtx *c, const char *out, int fail) {
-    if (!c->mgr->eng || !c->mgr->eng->print_mode || !is_lead(c)) return;
+/* Is `fdx -p` told of what this agent does? As documented the calls of the
+ * agents that the main one started, and with --forward-subagent-text all that
+ * every agent does. */
+static int tells(EngCtx *c, int text) {
+    const Engine *e = c->mgr->eng;
+    if (!e || !e->print_mode || c->answer) return 0;
+    if (is_lead(c)) return 1;
+    return c->a->parent_call[0] && (run_options()->subagent_text || (!text && c->a->parent_id == c->mgr->a[0]->id));
+}
+
+static void tell(EngCtx *c, const char *kind, JVal *pl) {
+    j_obj_set(pl, "kind", j_str(kind));
+    if (!is_lead(c)) j_obj_set(pl, "parent", j_str(c->a->parent_call));
+    engev_post(c->mgr->eng, "agent.told", pl);
+}
+
+/* What it has said and thought since the last time. */
+static void tell_texts(EngCtx *c) {
+    if (!tells(c, 1)) return;
+    Agent *a = c->a;
+    JVal *all = j_arr();
+    eng_lock(a);
+    size_t i = a->conv.n;
+    while (i > 0 && a->conv.msgs[i - 1]->type != MSG_USER && a->conv.msgs[i - 1]->id > a->told_msg) i--;
+    for (; i < a->conv.n; i++) {
+        const Msg *m = a->conv.msgs[i];
+        if ((m->type != MSG_AGENT && m->type != MSG_THINKING) || !m->text || !*m->text) continue;
+        JVal *pl = j_obj();
+        j_obj_set(pl, "id", j_num(m->id));
+        j_obj_set(pl, "text", j_str(m->text));
+        j_obj_set(pl, "thinking", j_bool(m->type == MSG_THINKING));
+        j_arr_add(all, pl);
+        a->told_msg = m->id;
+    }
+    eng_unlock(a);
+    for (size_t k = 0; k < j_arr_len(all); k++) {
+        tell(c, "said", all->items[k]);
+        all->items[k] = j_null();
+    }
+    j_free(all);
+}
+
+/* A call begins: before its hooks, with the input of the model. */
+static void tell_use(EngCtx *c) {
+    if (!tells(c, 0)) return;
+    tell_texts(c);
     JVal *pl = j_obj();
     j_obj_set(pl, "id", j_str(c->call_id));
     j_obj_set(pl, "name", j_str(c->call_tool));
     j_obj_set(pl, "input", told_input(c));
-    j_obj_set(pl, "output", told_text(out ? out : ""));
+    tell(c, "use", pl);
+}
+
+static void tell_call(EngCtx *c, const char *out, int fail) {
+    if (!tells(c, 0)) return;
+    if (!c->in_call) tell_use(c);       /* its arguments were no good */
+    JVal *pl = j_obj();
+    j_obj_set(pl, "id", j_str(c->call_id));
+    j_obj_set(pl, "name", j_str(c->call_tool));
+    j_obj_set(pl, "input", told_input(c));
+    j_obj_set(pl, "output", agent_told_text(out ? out : ""));
     j_obj_set(pl, "is_error", j_bool(fail));
     j_obj_set(pl, "refused", j_bool(c->hook_denied));
-    int after = 0;                  /* what the model has said before it */
-    eng_lock(c->a);
-    for (size_t i = c->a->conv.n; i > 0 && !after; i--) {
-        const Msg *m = c->a->conv.msgs[i - 1];
-        if (m->type == MSG_AGENT || m->type == MSG_THINKING) after = m->id;
-    }
-    eng_unlock(c->a);
-    j_obj_set(pl, "after", j_num(after));
-    tell_run(c, "agent.tool_call", pl);
+    tell(c, "result", pl);
 }
 
 /* A hook ends the turn. The person reads line and why. */
@@ -3674,7 +3715,7 @@ static void turn_stopped(EngCtx *c, HookEvent ev, const char *line, const char *
     JVal *pl = j_obj();
     char *all = why && *why ? xstrdupf("%s: %s", line, why) : xstrdup(line);
     j_obj_set(pl, "event", j_str(hook_event_name(ev)));
-    j_obj_set(pl, "content", told_text(all));
+    j_obj_set(pl, "content", agent_told_text(all));
     if (c->in_call) j_obj_set(pl, "id", j_str(c->call_id));
     free(all);
     tell_run(c, "agent.hook_stopped", pl);
@@ -3749,6 +3790,7 @@ static int eng_before_tool(void *ud, const char *name, const char *id, JVal **in
     }
     set_call_input(c, name, *in);
     c->in_call = 1;
+    tell_use(c);
     if (c->hook_stop) {
         *out = xstrdup("Not executed: a hook ended the turn.");
         c->denied = 1;
@@ -5327,6 +5369,11 @@ next_prompt:
             eng_lock(c.a);
             c.a->first = xstrdup(prompt);
             eng_unlock(c.a);
+            if (tells(&c, 0)) {
+                JVal *pl = j_obj();
+                j_obj_set(pl, "text", agent_told_text(prompt));
+                tell(&c, "prompt", pl);
+            }
         }
         c.ops.ultrathink = ultra > 1 && c.cfg->print_mode ? 1 : ultra;
         int stop_active = 0;
@@ -5338,6 +5385,9 @@ next_prompt:
             free(prompt);
             prompt = NULL;
             if (c.a->cancel) break;
+            eng_lock(c.a);
+            eng_unlock(c.a);
+            tell_texts(&c);
             eng_lock(c.a);
             c.a->turns = c.ops.turns;
             c.a->turn_limit = c.ops.turn_limit;

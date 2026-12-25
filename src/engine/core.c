@@ -820,6 +820,7 @@ static int agent_spawn(Engine *e, Agent *parent, const char *prompt, const JVal 
     if (child) {
         pthread_mutex_lock(&child->mx);
         child->parent_id = parent_id;
+        if (parent) snprintf(child->parent_call, sizeof child->parent_call, "%s", parent->call_now);
         child->delegation_depth = depth + 1;
         if (!child->root && parent && (parent->tree || (parent->root && parent->def && parent->def->worktree)))
             engine_agent_enter(child, from);

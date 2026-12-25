@@ -128,6 +128,9 @@ typedef struct Agent {
     /* subagent delegation (PRD 3.2D): parent-child linkage is kept on the
      * child; 0/NULL parent means a root agent. depth 0 = root. */
     int parent_id;         /* id of the spawning agent (0 = root) */
+    char call_now[80];     /* the tool call that starts an agent just now (its own thread) */
+    char parent_call[80];  /* the one that started it, or "forked-command-NAME"; "" = none */
+    int told_msg;          /* fdx -p has been told what it said up to here (its own thread) */
     int delegation_depth;  /* 0 = root, 1 = direct subagent, ... */
     AgentMode mode;        /* permission mode (guarded by mx); plan = read-only */
     int own_mode;          /* permissionMode of its kind, or that of the agent above; -1 none */

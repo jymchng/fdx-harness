@@ -46,6 +46,8 @@ int run_options_set(const char *json) {
         n.agents = j_obj_get(n.doc, "agents");
         n.agent = text_of(n.doc, "agent");
         n.prompt_tool = text_of(n.doc, "promptTool");
+        n.hook_events = j_as_bool(j_obj_get(n.doc, "hookEvents"), 0);
+        n.subagent_text = j_as_bool(j_obj_get(n.doc, "subagentText"), 0);
         n.no_prompts = j_as_bool(j_obj_get(n.doc, "noPrompts"), 0);
         n.plugin_dirs = j_obj_get(n.doc, "pluginDirs");
         n.effort = effort_parse(j_as_str(j_obj_get(n.doc, "effort"), ""));

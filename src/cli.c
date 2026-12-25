@@ -38,7 +38,7 @@ enum {
     O_INPUT_FORMAT, O_MAX_TURNS, O_ALLOWED, O_DISALLOWED, O_VERBOSE, O_ADD_DIR,
     O_SYSTEM, O_SYSTEM_FILE, O_APPEND, O_APPEND_FILE, O_SNAPSHOT, O_SETTINGS, O_SOURCES,
     O_MCP, O_STRICT_MCP, O_TOOLS, O_NO_COMMANDS, O_BARE,
-    O_BUDGET, O_SCHEMA, O_FALLBACK, O_PARTIAL, O_NO_SAVE, O_AGENT, O_AGENTS, O_WORKTREE, O_EFFORT, O_PLUGIN_DIR, O_AUTOCOMPACT, O_PROMPTS, O_PROMPT_TOOL,
+    O_BUDGET, O_SCHEMA, O_FALLBACK, O_PARTIAL, O_NO_SAVE, O_AGENT, O_AGENTS, O_WORKTREE, O_EFFORT, O_PLUGIN_DIR, O_AUTOCOMPACT, O_PROMPTS, O_PROMPT_TOOL, O_HOOK_EVENTS, O_SUBAGENT_TEXT, O_REPLAY,
     O_COUNT
 };
 
@@ -87,6 +87,9 @@ static const Option OPTIONS[] = {
     { O_PARTIAL,           "--include-partial-messages", NULL,         ARG_NONE,     IN_PRINT },
     { O_PROMPTS,           "--permission-prompts", NULL,               ARG_VALUE,    IN_PRINT },
     { O_PROMPT_TOOL,       "--permission-prompt-tool", NULL,           ARG_VALUE,    IN_PRINT },
+    { O_HOOK_EVENTS,       "--include-hook-events", NULL,              ARG_NONE,     IN_PRINT },
+    { O_SUBAGENT_TEXT,     "--forward-subagent-text", NULL,            ARG_NONE,     IN_PRINT },
+    { O_REPLAY,            "--replay-user-messages", NULL,             ARG_NONE,     IN_PRINT },
     { O_NO_SAVE,           "--no-session-persistence", NULL,           ARG_NONE,     IN_PRINT },
     { O_AGENT,             "--agent",             NULL,                ARG_VALUE,    IN_ALL },
     { O_WORKTREE,          "--worktree",          "-w",                ARG_OPTIONAL, IN_ALL },
@@ -113,13 +116,13 @@ static const struct { const char *name; int limits; } NOT_YET[] = {
     { "--dangerously-load-development-channels", 0 }, { "--debug", 0 }, { "-d", 0 },
     { "--debug-file", 0 }, { "--desktop", 0 },
     { "--enable-auto-mode", 0 }, { "--environment", 0 }, { "--exec", 0 },
-    { "--forward-subagent-text", 0 }, { "--from-pr", 0 },
-    { "--ide", 0 }, { "--init", 0 }, { "--init-only", 0 }, { "--include-hook-events", 0 },
+    { "--from-pr", 0 },
+    { "--ide", 0 }, { "--init", 0 }, { "--init-only", 0 },
     { "--maintenance", 0 },
     { "--metadata", 0 }, { "--plugin-url", 0 },
     { "--prompt-suggestions", 0 }, { "--ref", 0 }, { "--remote", 0 },
     { "--remote-control", 0 }, { "--rc", 0 },
-    { "--remote-control-session-name-prefix", 0 }, { "--replay-user-messages", 0 },
+    { "--remote-control-session-name-prefix", 0 },
     { "--teleport", 0 }, { "--teammate-mode", 0 }, { "--tmux", 0 },
 };
 
@@ -233,6 +236,9 @@ static int set_option(CliArgs *a, const Option *o, const char *v) {
         case O_FALLBACK:         a->fallback = v; break;
         case O_PARTIAL:          a->partial = 1; break;
         case O_AGENT:            a->agent = v; break;
+        case O_HOOK_EVENTS:      a->hook_events = 1; break;
+        case O_SUBAGENT_TEXT:    a->subagent_text = 1; break;
+        case O_REPLAY:           a->replay = 1; break;
         case O_PROMPTS:
             if (strcmp(v, "host") && strcmp(v, "none")) {
                 fprintf(stderr, "fdx: unknown --permission-prompts '%s' (expected host or none)\n", v);
@@ -429,6 +435,17 @@ int cli_parse(int argc, char **argv, CliArgs *a) {
     if (a->session_id && (a->resume || a->want_continue) && !a->fork) {
         fprintf(stderr, "fdx: --session-id together with --resume or --continue "
                         "needs --fork-session\n");
+        return 2;
+    }
+    int streams = a->output_format && !strcmp(a->output_format, "stream-json");
+    const char *wants = a->hook_events ? "--include-hook-events" : a->subagent_text ? "--forward-subagent-text"
+                      : a->replay ? "--replay-user-messages" : NULL;
+    if (wants && !streams) {
+        fprintf(stderr, "fdx: %s needs --output-format stream-json\n", wants);
+        return 2;
+    }
+    if (a->replay && !(a->input_format && !strcmp(a->input_format, "stream-json"))) {
+        fprintf(stderr, "fdx: --replay-user-messages needs --input-format stream-json\n");
         return 2;
     }
     if (a->partial && !(a->output_format && !strcmp(a->output_format, "stream-json"))) {
@@ -652,6 +669,10 @@ int cli_run_options(const CliArgs *a) {
     if (a->effort) j_obj_set(doc, "effort", j_str(a->effort));
     if (a->compact_window) j_obj_set(doc, "compactWindow", j_num((double)a->compact_window));
     if (a->prompt_tool) j_obj_set(doc, "promptTool", j_str(a->prompt_tool));
+    if (a->hook_events) j_obj_set(doc, "hookEvents", j_bool(1));
+    const char *fwd = getenv("CLAUDE_CODE_FORWARD_SUBAGENT_TEXT");
+    if (a->subagent_text || (a->print && fwd && *fwd && strcmp(fwd, "0") && strcasecmp(fwd, "false")))
+        j_obj_set(doc, "subagentText", j_bool(1));
     if (a->no_prompts) j_obj_set(doc, "noPrompts", j_bool(1));
     if (a->no_save) j_obj_set(doc, "noSave", j_bool(1));
     if (a->strict_mcp) j_obj_set(doc, "strictMcp", j_bool(1));

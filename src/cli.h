@@ -40,6 +40,7 @@ typedef struct {
     const char *json_schema, *fallback;
     int partial, no_save;
     const char *prompt_tool;      /* --permission-prompt-tool */
+    int hook_events, subagent_text, replay;     /* what stream-json also has */
     int no_prompts;               /* --permission-prompts none */
     const char *agent, *agents;   /* a name; JSON, or with -p also a file */
     Sb allowed, disallowed;       /* comma separated tool rules */

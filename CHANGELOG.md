@@ -14,6 +14,10 @@ Every merge is a release of its own; the number in brackets is the pull request.
   and answers `AskUserQuestion` and plans. `--permission-prompts none` denies
   instead and tells the model not to try again. `stream-json` has a
   `permission_denied` line for each call that was not allowed.
+- `stream-json` of `fdx -p` tells of a tool call when it begins, of what subagents do
+  and of `SessionStart` hooks. `--include-hook-events` adds the other hooks,
+  `--forward-subagent-text` what subagents say and think, `--replay-user-messages`
+  the messages of stdin. Those may have pictures.
 - An MCP tool that its server marks with `anthropic/requiresUserInteraction` asks a
   person on every call, whatever rules, hooks and modes allow; in `fdx -p` it is
   denied.
