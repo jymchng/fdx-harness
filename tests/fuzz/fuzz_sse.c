@@ -67,7 +67,11 @@ static void fuzz_one(const char *data, size_t n) {
             int fail = 0;
             REQUIRE(run_tool(&ops, s.tools[i].name, in[i], &out, &fail) == 0);
             REQUIRE(out != NULL);
-            add_result(&h, blocks, s.tools[i].id, out, fail);
+            /* every second result comes with a picture */
+            static const char PICTURE[] = "[{\"type\":\"image\",\"source\":{\"type\":\"base64\","
+                                          "\"media_type\":\"image/png\",\"data\":\"iVBORw==\"}}]";
+            add_result(&h, blocks, s.tools[i].id, out, fail,
+                       i % 2 ? j_parse(PICTURE, sizeof PICTURE - 1) : NULL);
             free(out);
             j_free(in[i]);
         }

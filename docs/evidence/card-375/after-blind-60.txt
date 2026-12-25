@@ -1,0 +1,40 @@
+ ▟██████▙  fdx 4.0.151
+ █  ✻   █  session-401b9e84 ✓ · standin-1
+ ▜██████▛  /data/workspace/wt/tmp-fdx-375/cap/demo
+
+> read screen.png
+⏺ Read screen.png  ✓
+
+● The tool said: screen.png (image/png, 665 bytes)
+
+  Pictures in this request: none
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
