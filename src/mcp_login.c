@@ -52,7 +52,7 @@ static const McpServerCfg *find(McpSet *set, const char *project, const char *na
     return why ? NULL : c;
 }
 
-static int listen_at(int port, int *got, char *said, size_t n) {
+int sign_in_listen(int port, int *got, char *said, size_t n) {
     struct sockaddr_in a;
     socklen_t len = sizeof a;
     int one = 1, fd = socket(AF_INET, SOCK_STREAM, 0);
@@ -125,11 +125,7 @@ int mcp_open_browser(const char *url) {
     return failed == 0 ? 0 : -1;
 }
 
-static void answer_page(int fd, int status, const char *text) {
-    char page[700];
-    int n = snprintf(page, sizeof page, "HTTP/1.1 %d %s\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %zu\r\n"
-                     "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n%s",
-                     status, status == 200 ? "OK" : status == 404 ? "Not Found" : "Bad Request", strlen(text), text);
+static void send_page(int fd, const char *page, int n) {
     if (n > 0) (void)!send(fd, page, (size_t)n,
 #ifdef MSG_NOSIGNAL
                            MSG_NOSIGNAL
@@ -139,10 +135,25 @@ static void answer_page(int fd, int status, const char *text) {
                            );
 }
 
+/* go: the browser is sent there instead of seeing `text`. */
+static void answer_page(int fd, int status, const char *text, const char *go) {
+    char page[1000];
+    if (go) {
+        int n = snprintf(page, sizeof page, "HTTP/1.1 303 See Other\r\nLocation: %s\r\nContent-Length: 0\r\n"
+                         "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n", go);
+        send_page(fd, page, n);
+        return;
+    }
+    int n = snprintf(page, sizeof page, "HTTP/1.1 %d %s\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %zu\r\n"
+                     "Cache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\n\r\n%s",
+                     status, status == 200 ? "OK" : status == 404 ? "Not Found" : "Bad Request", strlen(text), text);
+    send_page(fd, page, n);
+}
+
 typedef struct { int fd; char in[8192]; size_t n; } Client;
 
-/* A request that is complete goes to `answer`; its outcome as mcp_oauth_answer(). */
-static int client_reads(Client *c, const McpSignIn *in, char **code, char *said, size_t n) {
+/* A request that is complete goes to w->answer; its outcome is that one's. */
+static int client_reads(Client *c, const SignInWait *w, char *said, size_t n) {
     ssize_t got = recv(c->fd, c->in + c->n, sizeof c->in - 1 - c->n, 0);
     if (got < 0 && (errno == EINTR || errno == EAGAIN)) return 1;
     if (got > 0) c->n += (size_t)got;
@@ -154,14 +165,15 @@ static int client_reads(Client *c, const McpSignIn *in, char **code, char *said,
         *end = 0;
         char *path = !strncmp(c->in, "GET ", 4) ? c->in + 4 : NULL, *stop = path ? strchr(path, ' ') : NULL;
         if (stop) *stop = 0;
-        if (!path || strncmp(path, "/callback?", 10)) answer_page(c->fd, 404, "<p>Nothing is here.</p>");
+        if (!path || strncmp(path, "/callback?", 10)) answer_page(c->fd, 404, "<p>Nothing is here.</p>", NULL);
         else {
-            rc = mcp_oauth_answer(in, path, code, said, n);
+            rc = w->answer(w->ctx, path, said, n);
             answer_page(c->fd, rc ? 400 : 200, rc == 0
                         ? "<title>fdx</title><p>fdx has the answer. You can close this window and go back to the terminal.</p>"
                         : rc > 0 ? "<title>fdx</title><p>This answer is not of the sign-in that fdx waits for.</p>"
-                                 : "<title>fdx</title><p>The sign-in did not work. The terminal says why.</p>");
-            if (rc > 0) printf("%s; still waiting.\n", said);
+                                 : "<title>fdx</title><p>The sign-in did not work. The terminal says why.</p>",
+                        rc == 0 ? w->done_url : NULL);
+            if (rc > 0) fprintf(w->out, "%s; still waiting.\n", said);
         }
     }
     close(c->fd);
@@ -170,8 +182,7 @@ static int client_reads(Client *c, const McpSignIn *in, char **code, char *said,
     return rc;
 }
 
-/* The answer, from the browser or the terminal. 0 with *code, -1. */
-static int wait_answer(int lfd, const McpSignIn *in, int typed, char **code, char *said, size_t n) {
+int sign_in_wait(int lfd, const SignInWait *w, int typed, char *said, size_t n) {
     Client v[CLIENTS];
     for (int i = 0; i < CLIENTS; i++) { v[i].fd = -1; v[i].n = 0; }
     struct termios was, now;
@@ -184,7 +195,7 @@ static int wait_answer(int lfd, const McpSignIn *in, int typed, char **code, cha
         tcsetattr(STDIN_FILENO, TCSANOW, &now);
     }
     Sb line; sb_init(&line);
-    int64_t deadline = now_ms() + WAIT_MS;
+    int64_t deadline = now_ms() + w->wait_ms;
     said[0] = 0;
     while (rc == 1 && !STOP && now_ms() < deadline) {
         struct pollfd p[CLIENTS + 2];
@@ -193,7 +204,7 @@ static int wait_answer(int lfd, const McpSignIn *in, int typed, char **code, cha
         for (int i = 0; i < CLIENTS; i++) p[i + 2] = (struct pollfd){ .fd = v[i].fd, .events = POLLIN };
         if (poll(p, CLIENTS + 2, 200) <= 0) continue;
         for (int i = 0; i < CLIENTS && rc == 1; i++)
-            if (v[i].fd >= 0 && p[i + 2].revents) rc = client_reads(&v[i], in, code, said, n);
+            if (v[i].fd >= 0 && p[i + 2].revents) rc = client_reads(&v[i], w, said, n);
         if (rc == 1 && p[1].revents) {
             char buf[1024];
             ssize_t got = read(STDIN_FILENO, buf, sizeof buf);
@@ -201,19 +212,22 @@ static int wait_answer(int lfd, const McpSignIn *in, int typed, char **code, cha
             for (ssize_t i = 0; i < got && rc == 1; i++) {
                 char ch = buf[i];
                 if (ch == '\n' || ch == '\r') {
-                    if (tty) printf("\n");
-                    if (line.len) rc = mcp_oauth_answer(in, line.s, code, said, n);
-                    if (line.len && rc > 0) printf("%s. Paste the whole address:\n> ", said);
+                    if (tty) fprintf(w->out, "\n");
+                    if (line.len) rc = w->answer(w->ctx, line.s, said, n);
+                    if (line.len && rc > 0) {
+                        size_t end = strlen(said);
+                        fprintf(w->out, "%s%s\n%s", said, end && said[end - 1] == '.' ? "" : ".", w->again);
+                    }
                     if (line.s) memset(line.s, 0, line.len);
                     sb_clear(&line);
                 } else if (ch == 0x7f || ch == 8) {
-                    if (line.len) { line.s[--line.len] = 0; if (tty) printf("\b \b"); }
+                    if (line.len) { line.s[--line.len] = 0; if (tty) fprintf(w->out, "\b \b"); }
                 } else if ((unsigned char)ch > 0x20 && line.len < 16384) {
                     sb_addch(&line, ch);
-                    if (tty) putchar(ch);
+                    if (tty) fputc(ch, w->out);
                 }
             }
-            fflush(stdout);
+            fflush(w->out);
         }
         if (rc == 1 && p[0].revents) {
             int fd = accept(lfd, NULL, NULL), at = 0;
@@ -232,14 +246,40 @@ static int wait_answer(int lfd, const McpSignIn *in, int typed, char **code, cha
         }
     }
     if (rc == 1) {
-        snprintf(said, n, STOP ? "the sign-in was cancelled" : "nobody answered within %d minutes", WAIT_MS / 60000);
+        snprintf(said, n, STOP ? "the sign-in was cancelled" : "nobody answered within %d minutes", w->wait_ms / 60000);
         rc = -1;
     }
     for (int i = 0; i < CLIENTS; i++) if (v[i].fd >= 0) close(v[i].fd);
     if (line.s) memset(line.s, 0, line.len);
     sb_free(&line);
-    if (tty) { tcsetattr(STDIN_FILENO, TCSANOW, &was); printf("\n"); }
+    if (tty) { tcsetattr(STDIN_FILENO, TCSANOW, &was); fprintf(w->out, "\n"); }
     return rc;
+}
+
+void sign_in_show(FILE *out, const char *url) {
+    int link = isatty(fileno(out));
+    fprintf(out, link ? "\033]8;;%s\033\\%s\033]8;;\033\\\n\n" : "%s%s\n\n", link ? url : "", url);
+}
+
+static struct sigaction INT_WAS;
+
+volatile int *sign_in_start(void) {
+    struct sigaction now;
+    memset(&now, 0, sizeof now);
+    now.sa_handler = on_int;
+    sigemptyset(&now.sa_mask);
+    STOP = 0;
+    sigaction(SIGINT, &now, &INT_WAS);
+    return &STOP;
+}
+
+void sign_in_end(void) { sigaction(SIGINT, &INT_WAS, NULL); }
+
+typedef struct { const McpSignIn *in; char *code; } McpAnswer;
+
+static int take_answer(void *ctx, const char *text, char *said, size_t n) {
+    McpAnswer *a = ctx;
+    return mcp_oauth_answer(a->in, text, &a->code, said, n);
 }
 
 static int sign_in(const McpServerCfg *c, const char *shown, int no_browser, char *said, size_t n) {
@@ -258,7 +298,7 @@ static int sign_in(const McpServerCfg *c, const char *shown, int no_browser, cha
     const char *fixed = getenv("MCP_OAUTH_CALLBACK_PORT");
     int port = (int)j_as_long(j_obj_get(j_obj_get(c->written, "oauth"), "callbackPort"), fixed ? atoi(fixed) : 0);
     char why[700] = "";
-    int lfd = port < 0 || port > 65535 ? -1 : listen_at(port, &port, why, sizeof why);
+    int lfd = port < 0 || port > 65535 ? -1 : sign_in_listen(port, &port, why, sizeof why);
     if (lfd < 0) {
         snprintf(said, n, "%s", why[0] ? why : "MCP_OAUTH_CALLBACK_PORT is not a port");
         return 1;
@@ -270,14 +310,16 @@ static int sign_in(const McpServerCfg *c, const char *shown, int no_browser, cha
     int rc = mcp_oauth_begin(&in, c, port, &STOP, why, sizeof why);
     if (rc == 0) {
         int opened = browser && mcp_open_browser(in.url) == 0;
-        int link = isatty(STDOUT_FILENO);
         printf(opened ? "\nYour browser opens to sign in. If it does not, open this address yourself:\n\n"
                       : "\nOpen this address in a browser to sign in:\n\n");
-        printf(link ? "\033]8;;%s\033\\%s\033]8;;\033\\\n\n" : "%s%s\n\n", link ? in.url : "", in.url);
+        sign_in_show(stdout, in.url);
         if (typed) printf("If the browser cannot reach fdx afterwards, copy the whole address from its address bar "
                           "(it begins with %s) and paste it here:\n> ", in.redirect);
         fflush(stdout);
-        rc = wait_answer(lfd, &in, typed, &code, why, sizeof why);
+        McpAnswer got = { &in, NULL };
+        SignInWait w = { take_answer, &got, "Paste the whole address:\n> ", NULL, stdout, WAIT_MS };
+        rc = sign_in_wait(lfd, &w, typed, why, sizeof why);
+        code = got.code;
     }
     close(lfd);
     if (rc == 0) rc = mcp_oauth_finish(&in, code, &STOP, why, sizeof why);
@@ -295,16 +337,11 @@ int mcp_login(const char *project, const char *name, int no_browser, char *said,
     const McpServerCfg *c = find(set, project, name, said, n);
     int rc = 1;
     if (c) {
-        struct sigaction now, was;
-        memset(&now, 0, sizeof now);
-        now.sa_handler = on_int;
-        sigemptyset(&now.sa_mask);
-        STOP = 0;
-        sigaction(SIGINT, &now, &was);
+        sign_in_start();
         char *shown = utf8_visible(c->name);        /* a repository can have chosen it */
         rc = sign_in(c, shown, no_browser, said, n);
         free(shown);
-        sigaction(SIGINT, &was, NULL);
+        sign_in_end();
         fflush(stdout);
     }
     mcp_set_free(set);

@@ -84,12 +84,13 @@ events `src/engine/hooks.c`. What is still open stands in
 | `/rewind`, `/undo` | partly | the same menu; files can go back only while the session runs, and one changed outside of fdx is left alone (`pty_rewind`, `test_checkpoint`, `docs/evidence/card-425`) |
 | `/run`, `/verify`, `/run-skill-generator` | partly | no `/run-skill-generator` (`src/bundled_skills.c`) |
 | `/sandbox` | partly | one list with the modes, strict mode and the status, no tabs; writes `.fdx/settings.local.json`; `tests/test_sandbox_run.py` |
+| `/login`, `/logout` | partly | the optional OnlyBash account, no login of Anthropic; `test_account_in_session`. Keys for providers: `fdx auth` |
 | `/scroll-speed` | missing | |
 | `/security-review` | same | the branch against the default branch of `origin` (`pty_bundled_skills`, `test_skills`) |
 | `/simplify`, `/batch` | partly | no `/batch` (`src/bundled_skills.c`) |
 | `/skill-doctor` | missing | |
 | `/skills` | partly | Space changes who sees a skill, Esc saves it in `.fdx/settings.local.json`; one list in the order of the folders, no sorting by tokens (`tests/pty_skills.py`) |
-| `/status` | partly | version, session kind, model, provider with its host and where the key comes from, also while the model works; no check of the connection; `test_status` |
+| `/status` | partly | version, account of `/login`, session kind, model, provider with its host and where the key comes from, also while the model works; no check of the connection; `test_status` |
 | `/statusline` | same | the model writes `~/.config/fdx/statusline.sh`; text with `{model}` `{mode}` `{cwd}` `{session}` `{project}` stays a template; `test_status_line` |
 | `/stop` | same | `app_do_command()` in `src/app.c` |
 | `/subtask` | partly | a subagent with the conversation as text, not a real copy of the context (`cmd_side_agent()` in `src/app.c`) |
@@ -110,7 +111,7 @@ Not for fdx: `/access`, `/advisor`, `/artifact-capabilities`,
 `/artifact-diagramming`, `/artifacts`, `/auto-mode-setup`, `/autofix-pr`,
 `/big-bets`, `/buddy`, `/chrome`, `/claude-approvals`, `/claude-in-chrome`,
 `/design`, `/design-sync`, `/desktop`, `/eval-builder`, `/fast`,
-`/install-github-app`, `/install-slack-app`, `/login`, `/logout`, `/mobile`,
+`/install-github-app`, `/install-slack-app`, `/mobile`,
 `/motion`, `/passes`, `/privacy-settings`, `/project`, `/radio`,
 `/rate-limit-options`, `/remote-control`, `/remote-env`, `/schedule`,
 `/setup-bedrock`, `/setup-vertex`, `/slides`, `/stickers`, `/tags`,
@@ -142,7 +143,7 @@ are set with `fdx auth`.
 | `claude plugin` | partly | `install`, `uninstall`, `enable`, `disable`, `update`, `list`, `details`, `validate`, `marketplace` (`test_plugin_store.py`); no `init`, `configure`, `prune`, `eval`, `tag`, `test`, no `npm` source, no `dependencies`, no automatic updates |
 | `claude daemon ...` | not for fdx | there is no supervisor process; `fdx runtime info` |
 | `claude auto-mode ...` | missing | |
-| `gateway`, `remote-control`, `self-hosted-agent-proxy`, `self-hosted-runner`, `setup-token`, `ultrareview` | not for fdx | Anthropic's services |
+| `gateway`, `remote-control`, `self-hosted-agent-proxy`, `self-hosted-runner`, `ultrareview` | not for fdx | Anthropic's services |
 
 An option marked missing, and one that does not exist, ends `fdx` with exit code 2
 before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli`).

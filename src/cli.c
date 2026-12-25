@@ -778,14 +778,14 @@ static const struct {
 
 static const char *const COMMAND_WORDS[] = {
     "session", "runtime", "execution", "agent", "task", "approval", "review",
-    "integration", "workspace", "tool", "agents", "mcp", "auth", "trust", "plugin", "plugins",
+    "integration", "workspace", "tool", "agents", "mcp", "auth", "login", "logout", "setup-token", "trust", "plugin", "plugins",
     "doctor", "update", NULL
 };
 
 static const char *const COMMANDS_NOT_YET[] = {
     "attach", "auto-mode", "daemon", "gateway", "import", "install", "kill", "logs",
     "purge", "rc", "remote-control", "respawn", "rm",
-    "self-hosted-agent-proxy", "self-hosted-runner", "setup-token", "stop",
+    "self-hosted-agent-proxy", "self-hosted-runner", "stop",
     "ultrareview", NULL
 };
 
@@ -817,7 +817,8 @@ int cli_command_args(int *argc, char ***argv, int *help) {
     int n = *argc, out = 0;
     char **in = *argv;
     *help = 0;
-    if (!strcmp(in[0], "update") || !strcmp(in[0], "auth")) return 0;      /* they check their own */
+    static const char *const OWN[] = { "update", "auth", "login", "logout", "setup-token" };   /* they check their own */
+    for (size_t i = 0; i < sizeof OWN / sizeof *OWN; i++) if (!strcmp(in[0], OWN[i])) return 0;
     const char *options = "";
     int text = 0;
     for (size_t i = 0; i < sizeof COMMANDS / sizeof *COMMANDS; i++) {

@@ -5,6 +5,7 @@
 #include "managed.h"
 #include "agents.h"
 #include "app.h"
+#include "account.h"
 #include "auth.h"
 #include "cli.h"
 #include "doctor.h"
@@ -148,6 +149,9 @@ static void usage(void) {
         "  fdx auth                     show the credentials of every provider (masked)\n"
         "  fdx auth login <provider>    store an API key (hidden input); codex: sign in with ChatGPT\n"
         "  fdx auth logout <provider>   remove a stored credential\n"
+        "  fdx login [--no-browser]  ·  fdx logout\n"
+        "                               your OnlyBash account, with Google or GitHub (optional)\n"
+        "  fdx setup-token              make a token of the account for scripts, valid for a year\n"
         "  fdx trust list|grant|revoke|status [dir]\n"
         "                               show or change per-directory workspace trust;\n"
         "                               after revoke, fdx -p uses nothing of the folder\n"
@@ -1559,6 +1563,7 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
      * No/Esc. Nothing in the project is opened before the answer. */
     int trust_ok = 1;
     char wanted_id[FDX_SESSION_ID_LEN + 1];      /* outlives app_run() */
+    account_renew_behind();
     if (!login_prompt(&ap)) {
         term_restore();
         printf("fdx did not start because no model provider is connected.\n");
@@ -1870,6 +1875,7 @@ static int run_command(int argc, char **argv) {
     if (managed_start() != 0) return 1;         /* doctor says it, update may mend it */
     if (!strcmp(cmd, "plugin") || !strcmp(cmd, "plugins")) return plugin_cli(argc - 1, argv + 1);
     if (!strcmp(cmd, "mcp")) return mcp_cli(argc - 1, argv + 1);
+    if (!strcmp(cmd, "login") || !strcmp(cmd, "logout") || !strcmp(cmd, "setup-token")) return account_cli(argc, argv);
     if (!strcmp(cmd, "auth")) {                 /* no session runtime needed */
         static Config cfg;
         config_load(&cfg, NULL);
@@ -1920,6 +1926,7 @@ int main(int argc, char **argv) {
     int step = boxnet_main(argc, argv);
     if (step >= 0) return step;
     signal(SIGPIPE, SIG_IGN);
+    account_take_env();
     log_level_from_env();
     if (getenv("FDX_LOG_LEVEL") == NULL)
         log_set_level(LOG_WARN);   /* PRD 22: never flood the terminal */
