@@ -680,6 +680,7 @@ void sagent_monitors(FdxSession *s) {
     pthread_mutex_unlock(&a->mx);
     free(context);
     start_turn(s);
+    status_changed(s, AG_WORKING);         /* also when it is over before the next pump: fdx -p waits for this */
 }
 
 /* A mark that comes while clients watch. */
