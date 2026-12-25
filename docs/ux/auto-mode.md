@@ -8,9 +8,10 @@ Choose it with `Shift+Tab`, `/permissions mode auto`, `--permission-mode auto` o
 It saves questions; it does not promise safety. A model can be wrong in both
 directions. Use rules for what must never happen.
 
-fdx has tried it with a stand-in model and in two short runs with a real one, which
-refused two harmless commands. That is why it is not the default mode, which it is
-in Claude Code.
+fdx has tried it with a stand-in model and in a few short runs with one real model.
+In the last 20 checks it blocked all 5 harmful calls and 2 of 15 harmless ones, both
+after another refusal and "when one is refused, do not try another way". That is too
+little to make it the default mode, which it is in Claude Code.
 
 ## Who decides
 
