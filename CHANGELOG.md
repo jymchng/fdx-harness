@@ -44,8 +44,18 @@ Every merge is a release of its own; the number in brackets is the pull request.
   `sandbox.network.allowedDomains` and `deniedDomains`, and a question for every
   other host, which `strictAllowlist` refuses instead. It filters by name and does
   not look into TLS.
+- Skills come from every folder up to the root of the repository, and from a
+  folder below once a file there is used; `/folder:name` when the name is taken.
+- `hooks` in the front matter of skills and agents. Those of a skill run from its
+  use to `/clear`, those of an agent while it works. A project's skill follows the
+  rule for its settings files; hooks of its agents always take your trust.
+- `/skills` changes who sees a skill: Space, then Esc saves it as `skillOverrides`
+  in the project's local settings.
 
 ### Changed
+- A project's skill with hooks, and an agent file with hooks, count as something that
+  asks for trust. In a folder nobody has decided about, `fdx -p` runs such hooks of
+  skills and says so on stderr.
 - Ctrl+T shows the task list. The board of agents is `/tasks`. (#356)
 - Keys as Claude Code documents them: Ctrl+B sends what runs to the background,
   Ctrl+Enter or Ctrl+X Ctrl+S sends queued messages now, Ctrl+X Ctrl+K twice
