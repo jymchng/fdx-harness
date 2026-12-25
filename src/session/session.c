@@ -97,7 +97,12 @@ static char *session_mcp_loaded(void *ud, const char *names) {
     size_t n = 0;
     run_tools_path(s->project, s->id, path, sizeof path);
     if (!names) return fs_read_file(path, &text, &n) == 0 ? text : NULL;
-    if (!run_options()->no_save && fs_write_file(path, names, strlen(names)) != 0)
+    if (run_options()->no_save) return NULL;
+    char *slash = strrchr(path, '/');       /* only the store of flat files makes this folder by itself */
+    *slash = 0;
+    fs_mkdir_p(path);
+    *slash = '/';
+    if (fs_write_file(path, names, strlen(names)) != 0)
         log_msg(LOG_WARN, "the names of the loaded tools were not saved in %s", path);
     return NULL;
 }
