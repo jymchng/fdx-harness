@@ -63,7 +63,8 @@ def test_switch(w):
     a.gone("esc to interrupt")
     a.close()
     w.stop_all()
-    b = w.app()                                      # the next session keeps to it
+    b = w.app("hello again")                         # the next session keeps to it
+    b.see("done")
     b.say("/skills")
     b.see("name-only")
     b.keys(DOWN + DOWN)
@@ -80,6 +81,7 @@ def test_hooks_of_a_skill(w):
     skill(w, "guard", "hooks:\n  PreToolUse:\n    - matcher: Bash\n      hooks:\n"
                       "        - type: command\n          command: echo x >> %s\n" % mark)
     run = ("Bash", {"command": "true"})
+    w.save(permissions={"allow": ["Bash(true)"]})
 
     def ran():
         return os.path.getsize(mark) // 2 if os.path.exists(mark) else 0
@@ -112,11 +114,13 @@ def test_folder_below(w):
     a.keys("/apps")
     a.pump(0.5)
     assert "web:deploy" not in a.text(), a.text()
+    a.keys(ESC)
     a.keys("\x15")
     say(w, a, "look", ("Read", {"file_path": os.path.join(w.proj, "apps/web/page")}))
     assert "apps/web:deploy" in told(w), told(w)
     a.keys("/apps")
     a.see("/apps/web:deploy")
+    a.keys(ESC)
     a.keys("\x15")
     a.say("/apps/web:deploy now")
     a.until("its text", lambda: "TEXT-apps/webdeploy" in told(w))

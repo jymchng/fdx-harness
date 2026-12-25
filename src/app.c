@@ -5850,7 +5850,9 @@ void app_do_command(App *ap, const char *line) {
     } else {
         const Skill *sk = cmd[0] == '/' ? skills_find(&ap->skills, cmd + 1) : NULL;
         if (sk && sk->state == SKILL_OFF) {
-            sys_msg_error(ap, xstrdupf("/%s is turned off (skillOverrides). /skills turns it on again.", sk->name));
+            char *off = xstrdupf("/%s is turned off (skillOverrides). /skills turns it on again.", sk->name);
+            sys_msg_error(ap, off);
+            free(off);
         } else if (sk) {
             app_run_skill(ap, sk, arg);
         } else if (!run_mcp_prompt(ap, cmd, arg)) {

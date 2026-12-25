@@ -20,14 +20,16 @@ def use(name):
 
 
 def talk(w, *prompts, args=BYPASS):
-    """One conversation; what fdx printed. Every answer is waited for."""
+    """One conversation; what fdx printed. Every answer is waited for. A prompt
+    may be a function, for what only an earlier answer tells."""
     p = w.start("-p", "--input-format", "stream-json", "--output-format", "stream-json", *args,
                 stdin=base.subprocess.PIPE)
     for one in prompts:
-        p.stdin.write(json.dumps({"type": "user", "message": {"role": "user", "content": one}}) + "\n")
+        p.stdin.write(json.dumps({"type": "user", "message": {"role": "user", "content": one() if callable(one) else one}}) + "\n")
         p.stdin.flush()
         for line in p.stdout:
             if json.loads(line).get("type") == "result":
+                talk.session = json.loads(line)["session_id"]
                 break
     out, err = p.communicate(timeout=60)
     check(p.returncode == 0, "the conversation", p.returncode, err)
@@ -108,7 +110,7 @@ def trust_and_skills(w):
 
 def of_an_agent(w):
     agent(w, "mine", hooks(w, "m", "PreToolUse", "Stop"))
-    child(w, "mine", "JOB-1 " + BASH, *BYPASS, want=2)
+    talk(w, spawn("mine", "JOB-1 " + BASH), 'call: TaskOutput {"timeout": 20000}')
     got = log(w)
     check(got == {"m-PreToolUse": 1, "m-Stop": 1}, "while it works, Stop at its end", got)
     talk(w, spawn("mine", "JOB-2 x"), BASH)
