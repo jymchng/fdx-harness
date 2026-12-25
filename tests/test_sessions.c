@@ -559,6 +559,8 @@ int main(void) {
         fprintf(stderr, "FAIL: ./fdx-session not built\n");
         return 1;
     }
+    char home[] = "/tmp/fdx-test-sessions-home-XXXXXX";
+    CHECK(mkdtemp(home) && setenv("HOME", home, 1) == 0);      /* never the person's: its skills would be offered */
     setenv("FDX_RUNTIME_DIR", rtdir, 1);
     setenv("FDX_SESSION_BIN", binpath, 1);
     system("rm -rf /tmp/fdx-test-sessions-rt");

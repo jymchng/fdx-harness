@@ -286,12 +286,18 @@ void config_load_settings(Config *c, const char *project_root, int project_level
  * depends on whether the user trusts the directory (trust.h):
  *   PROJECT_UNTRUSTED  only what restricts (deny and ask rules, switches
  *                      turned off) and how things look
- *   PROJECT_PRINT      `fdx -p` in a directory that is not trusted: also env,
- *                      model, provider and MCP servers, as in the reference;
- *                      nothing that answers a permission question
+ *   PROJECT_PRINT      `fdx -p` in a directory that nobody has decided about:
+ *                      also env, model, provider, MCP servers, hooks, and the
+ *                      skills with their commands and allowed-tools, as
+ *                      documented for Claude Code; no allow rules, added
+ *                      folders or permission mode
  *   PROJECT_TRUSTED    everything, except that the shared project file never
  *                      starts a session in auto or bypassPermissions mode */
 enum { PROJECT_UNTRUSTED = 0, PROJECT_PRINT, PROJECT_TRUSTED };
+
+/* The level of a folder. With print (`fdx -p`) one that is not trusted is open,
+ * unless the user said no to it or the run is --bare. */
+int project_trust_level(const char *project, int print);
 
 /* The settings files, lowest precedence first: for each scope Claude Code's
  * file, then fdx's own, which therefore wins.

@@ -108,7 +108,9 @@ was allowed.
 - **`--tools`** decides what the model is offered. A tool that is left out cannot
   be called either, whatever the rules allow. MCP tools are not affected. An
   unknown name gives a warning.
-- **`--bare`** still reads settings and rules. There are no background commands.
+- **`--bare`** still reads settings and rules, but in a folder that is not trusted
+  only what they forbid. Use it with `-p` in a folder you do not know: without it
+  `fdx -p` runs the hooks, servers and skills that the folder brings along. There are no background commands.
 - **`--max-turns N`** (with `-p`) counts the answers of the model to one message:
   each one with tool calls, and the final text. `--max-turns 1` is enough for an
   answer without tools. At the limit the run ends with exit code 1.

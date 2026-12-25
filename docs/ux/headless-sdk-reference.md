@@ -411,13 +411,24 @@ result is cut at 50,000 characters, with a note.
 
 ### Settings of a project you have not trusted
 
-`fdx -p` asks no trust question. In a directory that is not trusted it **does
-use**, from the settings files of the project: the provider and its address, the
-model, the name of the variable that holds the key, `env`, and `mcpServers`,
-whose commands it **starts**. It does **not** use what would answer a permission
-question or turn a check off: allow rules, the permission mode, hooks. Deny and
-ask rules always count. So before you run `fdx -p` in a repository that somebody
-else wrote, read its `.fdx/` folder. The README has the whole table.
+`fdx -p` asks no trust question. In a directory that you never trusted it **does
+use** what the project brings along, as documented for Claude Code: its hooks
+**run**, its MCP servers (`.mcp.json`, `mcpServers`) **start**, `env`, the provider
+and its address, the model and the name of the variable that holds the key count,
+commands in its skills run when their `allowed-tools` name them, and its agents
+come before yours. stderr names what of it nobody has approved. It does **not** use
+what would answer a permission question by itself: `allow` rules, added folders and
+the permission mode, also that of an agent; a warning says how many settings those
+are. Deny and ask rules always count. But a hook is a program: a `PreToolUse` hook of
+the project can approve calls, and it can do anything you can.
+
+So in a folder you do not know, do not use `fdx -p`, or use `--bare`: then only what
+the folder forbids counts. Other ways to use less: `--setting-sources user`,
+`--settings '{"disableAllHooks": true}'`, `disabledMcpjsonServers`.
+
+After a no to the folder ("No, exit" or Esc at the question, `fdx trust revoke`)
+`fdx -p` uses nothing of it, says so, and names `fdx trust grant`. The README has the
+whole table; `tests/test_unknown_project.py` tries each item.
 
 ## 10. Parity table
 

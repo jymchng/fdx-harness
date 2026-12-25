@@ -31,7 +31,9 @@ The first place that has the name counts:
    `$CLAUDE_CONFIG_DIR/agents/`)
 4. the built-in kinds
 
-While a project is not trusted, 3 and 4 come before 2.
+While a project is not trusted, 3 and 4 come before 2. `fdx -p` asks nothing and keeps
+the order above, as documented for Claude Code, unless you said no to the folder;
+stderr says how many agents of the project take the place of others.
 
 Folders below are read too; only `name` counts, not the file name. The files are
 read again for each prompt and each start of a subagent. A file without a `name`
@@ -73,7 +75,8 @@ refused; an empty list is an agent without tools.
 - A project that is not trusted, or whose `.claude/` you did not agree to for
   the files in there, cannot set a `permissionMode` other than `plan`
   and `dontAsk`, and its files cannot take the name of an agent of yours or of a
-  built-in kind: yours counts, and fdx says so when it is started. Folders
+  built-in kind: yours counts, and fdx says so when it is started. In `fdx -p` they
+  can, unless you said no to the folder. Folders
   above a trusted one need trust of their own for that.
 - `AskUserQuestion` is never there, `ExitPlanMode` only with
   `permissionMode: plan`, `Agent` not at the deepest level.

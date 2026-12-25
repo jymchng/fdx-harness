@@ -24,6 +24,10 @@ int trust_parent_trusted(const char *project, char *ancestor, size_t n);
  * This trust covers the hooks that come with the project. */
 int trust_set(const char *project, int trusted);
 
+/* Did the user say no to this folder ("No, exit", `fdx trust revoke`)? Then
+ * `fdx -p` uses nothing of it either. The next grant ends it. */
+int trust_refused(const char *project);
+
 /* May the hooks of a trusted directory run, and does what its .claude/ allows
  * count? Trust given by an fdx that did not say so covers neither, and an
  * answer covers what its question named: the user is asked once about each. */

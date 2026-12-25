@@ -418,7 +418,7 @@ char *mcp_unasked(const char *project_root, int untrusted, int started) {
     Sb b; sb_init(&b);
     McpSet *m = mcp_set_new();
     m->print_mode = 1;
-    m->untrusted = untrusted && started;
+    m->untrusted = untrusted;
     LogLevel was = log_set_level(LOG_ERROR);    /* the session's log says the rest */
     mcp_config_load(m, project_root);
     log_set_level(was);
@@ -664,7 +664,7 @@ int mcp_config_load(McpSet *m, const char *project_root) {
     snprintf(shared, sizeof shared, "%s/.mcp.json", project ? project_root : "");
     for (int i = 0; i < nfrom; i++) {
         int own = from[i].scope != HOOK_SRC_PROJECT && from[i].scope != HOOK_SRC_LOCAL;
-        if (from[i].scope == HOOK_SRC_PROJECT && from[i].claude && !m->untrusted)
+        if (from[i].scope == HOOK_SRC_PROJECT && from[i].claude && (!m->untrusted || m->print_mode))
             files[named++] = (Settings){ .path = shared, .scope = "project", .project = 1, .shared = 1,
                                          .source = SETTINGS_PROJECT };
         if (from[i].scope == HOOK_SRC_USER && !from[i].claude) user = named;

@@ -567,7 +567,7 @@ static Config *app_rules_of(const App *ap, const char *project) {
     c->permissions_only = 1;
     config_load_settings(c, project, project && trust_is_trusted(project) ? PROJECT_TRUSTED
                                                                           : PROJECT_UNTRUSTED);
-    agents_announce(project, c->project_level);
+    agents_announce(project, c->project_level, 0);
     return c;
 }
 
@@ -1093,7 +1093,7 @@ static void mention_extras_build(App *ap, MentionExtra **v, size_t *n, size_t *c
     }
     const char *project = ap->cur ? ap->cur->project : ap->root;
     AgentSet set;
-    agents_discover(&set, project, project && trust_is_trusted(project) ? PROJECT_TRUSTED : PROJECT_UNTRUSTED, NULL);
+    agents_discover(&set, project, project && trust_is_trusted(project) ? PROJECT_TRUSTED : PROJECT_UNTRUSTED, 0, NULL);
     for (size_t i = 0; i < set.n; i++) {
         char *name = xstrdupf("%s (agent)", set.v[i].name), *shown = utf8_visible(name);
         char *desc = utf8_visible(set.v[i].desc);
@@ -3262,7 +3262,7 @@ void app_doctor_agents(Sb *b, const char *project, int level) {
     AgentSet set;
     Sb bad;
     sb_init(&bad);
-    agents_discover(&set, project, level, &bad);
+    agents_discover(&set, project, level, 0, &bad);
     int own = 0;
     for (size_t i = 0; i < set.n; i++) {
         if (set.v[i].source == AGENT_SRC_BUILTIN) continue;
