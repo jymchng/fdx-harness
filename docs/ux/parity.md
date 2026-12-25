@@ -39,19 +39,19 @@ events `src/engine/hooks.c`. What is still open stands in
 | `/cd` | partly | moves the terminal program; the open session keeps its project (`app_do_command()` in `src/app.c`) |
 | `/changelog` | partly | shows the project's `CHANGELOG.md`, not the release notes of fdx (`app_do_command()` in `src/app.c`) |
 | `/clear` | same | a new session; `pty_new_conversation`, `docs/evidence/card-425` |
-| `/code-review`, `/review` | partly | a prompt about the working tree with a focus text; no effort level, `--fix`, `--comment` or pull request; `/review` is missing (`app_do_command()` in `src/app.c`) |
+| `/code-review`, `/review` | partly | level (remembered), `--fix`, `--comment`, `--max-findings`, `--include-nits`, `--include-pre-existing`, target; in a background agent, waited for in `-p`; `ultra` runs here, not in the cloud; no `ReportFindings` (`pty_bundled_skills`, `test_skills`) |
 | `/color` | partly | alias of `/theme`; documented is the colour of the prompt bar (`src/ux.c`, alias table) |
 | `/compact` | same | with focus text (`app_do_command()` in `src/app.c`) |
 | `/config` | partly | panel and `key=value`; only the settings fdx has (`SETTINGS` in `src/config.c`) |
 | `/context` | same | grid, hints and `all`; the counts are estimates (`pty_context`, `test_contextview`) |
 | `/copy` | partly | Nth reply; no choice between code blocks (`app_do_command()` in `src/app.c`) |
-| `/debug` | partly | prints paths, versions and the log files; does not switch the log on and does not look for the problem (`cmd_debug()` in `src/app.c`) |
+| `/debug` | same | turns on debug logging and lets the model read the log of the session (`pty_bundled_skills`, `test_skills`) |
 | `/diff` | same | `app_do_command()` in `src/app.c` |
 | `/doctor` | partly | facts, and what is wrong (`src/doctor.c`): files that are no JSON with line and column, rules that match nothing, hooks whose program is missing or whose matcher names no tool, MCP servers that cannot start, agents and skills with a name that is taken; `pty_command_line.py` doctor_names_mistakes. fdx prints it itself; the page has the model report and repair. Not done: unused extensions, slow hooks, CLAUDE.md that repeats the code, `prompt-audit` |
-| `/effort` | partly | levels, `auto`, `status`, saved for the model or for the session only; no `ultracode`, not in `-p` (`tests/test_effort.c`, `tests/test_thinking.py`) |
+| `/effort` | partly | levels, `auto`, `status`, saved for the model or for the session only; with `-p` for that session only; no `ultracode` (`tests/test_effort.c`, `tests/test_thinking.py`, `test_print_run.py` commands) |
 | `/exit` | partly | leaves the session running, as fdx sessions are processes of their own (`app_do_command()` in `src/app.c`) |
 | `/export` | partly | writes a file, replaces an existing one, no dialog (`cmd_export()` in `src/app.c`) |
-| `/fewer-permission-prompts` | missing | |
+| `/fewer-permission-prompts` | same | `src/bundled_skills.c` |
 | `/focus` | same | `app_do_command()` in `src/app.c` |
 | `/fork` | partly | a copy as a session in the background; it is not told to make a worktree of its own (`pty_branch_fork`, `docs/evidence/card-377`) |
 | `/goal` | same | also with `-p`; the judging model gets the newest 300,000 bytes of the conversation; when it cannot be asked, the goal waits for your next message; `test_goal`, `pty_goal`, `docs/evidence/goal` |
@@ -69,7 +69,7 @@ events `src/engine/hooks.c`. What is still open stands in
 | `/memory` | partly | lists what is loaded, what waits, what is not loaded and why; auto memory on and off; opens a file in the editor. No "Open auto-memory folder": its files are in the list |
 | `/model` | partly | picker, also for this session only; `opus`, `sonnet`, `haiku`, `fable`, `best`, `default`; no `opusplan`, no effort slider (goldens 13 and 37) |
 | `/notifications` | same | `app_do_command()` in `src/app.c` |
-| `/output-style` | partly | lists and switches; saved in `.fdx/settings.local.json`; not in `-p`, where the setting counts ([Output styles](output-styles.md), `pty_output_style`) |
+| `/output-style` | partly | lists and switches; saved in `.fdx/settings.local.json`; also with `-p` ([Output styles](output-styles.md), `pty_output_style`) |
 | `/permissions` | partly | shows and adds rules by scope; no dialog (`cmd_permissions()`) |
 | `/plan` | partly | a task, or `open`; the plan is a part of the conversation, not a file, so a change made in the editor is sent as a message (`pty_branch_fork`) |
 | `/plugin` | partly | Discover, Installed, Marketplaces, Errors (`src/plugin_panel.c`, `pty_plugins`); no statistics, favourites or options of a plugin |
@@ -78,15 +78,15 @@ events `src/engine/hooks.c`. What is still open stands in
 | `/powerup`, `/team-onboarding` | missing | |
 | `/recap` | partly | put together from the conversation, not written by the model (`app_do_command()` in `src/app.c`) |
 | `/reload-skills` | same | `app_do_command()` in `src/app.c` |
-| `/rename` | partly | needs a name, makes none up (`app_do_command()` in `src/app.c`) |
+| `/rename` | partly | needs a name, makes none up; at most 200 characters, invisible ones become spaces; also with `-p` (`test_print_run.py` commands) |
 | `/restart` | missing | after an update; `fdx session restart` exists |
 | `/resume` | partly | picker, or an id or name (`pty_new_conversation`); the mode is the one of the conversation, not of the session you come from; a folder that is not trusted has to be opened from the shell |
 | `/rewind`, `/undo` | partly | the same menu; files can go back only while the session runs, and one changed outside of fdx is left alone (`pty_rewind`, `test_checkpoint`, `docs/evidence/card-425`) |
-| `/run`, `/verify`, `/run-skill-generator` | missing | |
+| `/run`, `/verify`, `/run-skill-generator` | partly | no `/run-skill-generator` (`src/bundled_skills.c`) |
 | `/sandbox` | partly | one list with the modes, strict mode and the status, no tabs; writes `.fdx/settings.local.json`; `tests/test_sandbox_run.py` |
 | `/scroll-speed` | missing | |
-| `/security-review` | partly | a prompt about the working tree, not about the branch (`app_do_command()` in `src/app.c`) |
-| `/simplify`, `/batch` | missing | run: unknown command |
+| `/security-review` | same | the branch against the default branch of `origin` (`pty_bundled_skills`, `test_skills`) |
+| `/simplify`, `/batch` | partly | no `/batch` (`src/bundled_skills.c`) |
 | `/skill-doctor` | missing | |
 | `/skills` | partly | Space changes who sees a skill, Esc saves it in `.fdx/settings.local.json`; one list in the order of the folders, no sorting by tokens (`tests/pty_skills.py`) |
 | `/status` | partly | session, task, state, mode; no version, model or account (`app_do_command()` in `src/app.c`) |
@@ -98,7 +98,7 @@ events `src/engine/hooks.c`. What is still open stands in
 | `/theme` | partly | own names and palettes; which of the documented ones are missing was not compared |
 | `/tui` | missing | fdx has one renderer |
 | `/update-config` | missing | |
-| `/usage`, `/cost`, `/stats` | partly | only `/cost`: tokens and cost of the session by model (`cmd_cost` in `src/app.c`) |
+| `/usage`, `/cost`, `/stats` | partly | tokens and cost of the session by model, also with `-p`; no activity, no `/stats` (`src/cmdtext.c`) |
 | `/vim` | same | removed in Claude Code, where the setting `editorMode` took its place; kept in fdx |
 | `/workflows`, `/workflow-authoring`, `/deep-research` | missing | run: `/workflows` is unknown; there are no workflows |
 | `/dataviz`, `/claude-api` | missing | reference skills that come with Claude Code |
@@ -150,6 +150,8 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | Option | Status | Difference, and proof |
 | --- | --- | --- |
 | `--print`, `-p` | same | `test_headless`, `test_print_run.py` |
+| Skills and commands as a prompt of `-p` | same | a skill or a file of `commands/`, `/compact`, `/context`, `/cost`, `/model`, `/effort`, `/config key=value`, `/mcp`, `/output-style`, `/rename`; an unknown name goes to the model with a note; `test_print_run.py` commands |
+| `slash_commands`, `skills`, `agents` in the `init` line | same | `test_print_run.py` commands |
 | `--output-format`, `--input-format` | partly | see [Output of -p](#output-of--p) |
 | `--max-turns` | same: the model's answers to one message | `test_run_options.py` |
 | `--allowedTools`, `--disallowedTools`, `--allowed-tools`, `--disallowed-tools` | same | the rule forms are [below](#permission-modes-and-rules); a rule fdx does not understand is named on stderr; `test_headless` |
@@ -398,6 +400,7 @@ last (`src/managed.c`). `/doctor` names the keys without effect.
 | Setting | Status | Difference, and proof |
 | --- | --- | --- |
 | `permissions.allow`, `.ask`, `.deny`, `.defaultMode` | same | `settings_apply_obj()` in `src/config.c`; the rules are [above](#permission-modes-and-rules) |
+| `disableBundledSkills`, `CLAUDE_CODE_DISABLE_BUNDLED_SKILLS` | same | `pty_bundled_skills`, `test_skills` |
 | `disableSkillShellExecution`, `skillListingBudgetFraction`, `skillListingMaxDescChars` | same | `test_agent_loop` |
 | `permissions.disableBypassPermissionsMode` | same | also in a project's settings; `test_headless` |
 | `env` | same | `settings_apply_obj()` in `src/config.c` |
@@ -440,7 +443,7 @@ last (`src/managed.c`). `/doctor` names the keys without effect.
 | `spinnerTipsEnabled`, `spinnerTipsOverride` | not for fdx | it shows no tips |
 | `bashOutputMaxChars` | same | `tests/test_print_mode.py` |
 | `respectGitignore`, `defaultShell`, `taskOutputMaxChars` | missing | no card |
-| `askUserQuestionTimeout`, `autoContinueAtUsageLimit`, `awaySummaryEnabled`, `axScreenReader`, `bashEditDiffEnabled`, `companyAnnouncements`, `copyFullResponse`, `copyOnSelect`, `crossSessionInbound`, `customHeadersHelper`, `defaultToAgentsView`, `dialogExpiry`, `diffTool`, `disableAgentView`, `disableBundledSkills`, `emojiCompletionEnabled`, `externalEditorContext`, `fileCheckpointingEnabled`, `fileSuggestion`, `footerLinksRegexes`, `idleCompaction`, `includeGitInstructions`, `inputNeededNotifEnabled`, `isolatePeerMachines`, `keybindingFlavor`, `leftArrowOpensAgents`, `maxProseWidth`, `modelOverrides`, `modelPicker`, `permissionExplainerEnabled`, `plansDirectory`, `precomputeCompactionEnabled`, `processWrapper`, `promptCacheTtl`, `promptSuggestionEnabled`, `prStatusFooterEnabled`, `prUrlTemplate`, `respondToBashCommands`, `showClearContextOnPlanAccept`, `showNotificationPreviews`, `skipDangerousModePermissionPrompt`, `spellcheck`, `syntaxHighlightingDisabled`, `teammateDefaultModel`, `teammateMode`, `terminalTitleFromRename`, `timeFormat`, `timeZone`, `tui`, `viewMode`, `vimInsertModeRemaps`, `wheelScrollAccelerationEnabled` | missing | |
+| `askUserQuestionTimeout`, `autoContinueAtUsageLimit`, `awaySummaryEnabled`, `axScreenReader`, `bashEditDiffEnabled`, `companyAnnouncements`, `copyFullResponse`, `copyOnSelect`, `crossSessionInbound`, `customHeadersHelper`, `defaultToAgentsView`, `dialogExpiry`, `diffTool`, `disableAgentView`, `emojiCompletionEnabled`, `externalEditorContext`, `fileCheckpointingEnabled`, `fileSuggestion`, `footerLinksRegexes`, `idleCompaction`, `includeGitInstructions`, `inputNeededNotifEnabled`, `isolatePeerMachines`, `keybindingFlavor`, `leftArrowOpensAgents`, `maxProseWidth`, `modelOverrides`, `modelPicker`, `permissionExplainerEnabled`, `plansDirectory`, `precomputeCompactionEnabled`, `processWrapper`, `promptCacheTtl`, `promptSuggestionEnabled`, `prStatusFooterEnabled`, `prUrlTemplate`, `respondToBashCommands`, `showClearContextOnPlanAccept`, `showNotificationPreviews`, `skipDangerousModePermissionPrompt`, `spellcheck`, `syntaxHighlightingDisabled`, `teammateDefaultModel`, `teammateMode`, `terminalTitleFromRename`, `timeFormat`, `timeZone`, `tui`, `viewMode`, `vimInsertModeRemaps`, `wheelScrollAccelerationEnabled` | missing | |
 | `autoUpdatesChannel`, `minimumVersion`, `requiredMinimumVersion`, `requiredMaximumVersion` | missing | `[update] auto` in `config.toml` |
 | Workflows: `disableWorkflows`, `enableWorkflows`, `workflowKeywordTriggerEnabled`, `workflowSizeGuideline`, `ultracode` | missing | |
 | `enabledPlugins` | same | [Plugins](plugins.md) |

@@ -55,6 +55,17 @@ void log_level_from_env(void) {
     G_LEVEL = log_level_from_str(e);
 }
 
+static char G_PATH[1200];
+
+char *log_file(void) {
+    pthread_mutex_lock(&G_MX);
+    char *path = G_OUT && G_OUT != stderr && *G_PATH ? strdup(G_PATH) : NULL;
+    pthread_mutex_unlock(&G_MX);
+    return path;
+}
+
+LogLevel log_level(void) { return G_LEVEL; }
+
 int log_set_file(const char *path) {
     pthread_mutex_lock(&G_MX);
     FILE *prev = G_OUT;
@@ -64,6 +75,7 @@ int log_set_file(const char *path) {
         FILE *f = fopen(path, "a");
         if (!f) { pthread_mutex_unlock(&G_MX); return -1; }
         G_OUT = f;
+        snprintf(G_PATH, sizeof G_PATH, "%s", path);
     }
     if (prev && prev != stderr) fclose(prev);
     pthread_mutex_unlock(&G_MX);

@@ -23,6 +23,9 @@ void log_level_from_env(void);
 /* direct output to a file (append). NULL path -> stderr. 0 = ok */
 int  log_set_file(const char *path);
 void log_close(void);
+/* that file (malloc'd), or NULL */
+char *log_file(void);
+LogLevel log_level(void);
 
 /* ---- --debug: everything once more, into a file of its own ----
  * Each line begins with the time in UTC. `filter` is "" for everything, "mcp,api" for

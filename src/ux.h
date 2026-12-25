@@ -38,6 +38,9 @@ const char *ux_command_alias(const char *name);
 /* write the comma-separated alias list of a canonical command into buf
  * (e.g. "/reset"); returns how many aliases it has. */
 int ux_command_aliases(const char *name, char *buf, size_t n);
+/* How long the "/name" is that a prompt begins with. 0 when it is no command:
+ * the word begins with punctuation ("/--") or is a path ("/var/log"). */
+size_t ux_command_word(const char *text);
 /* filtered completion: prefix match first, then substring (Claude Code menu
  * rules). Returns malloc'd array of pointers into the combined registry;
  * caller frees the array only. *n receives the match count (>= matches_shown
@@ -85,9 +88,6 @@ char *ux_statusline_format(const char *tmpl, const char *model, const char *mode
 char *ux_bug_report_text(const char *desc, const char *version, const char *system,
                          const char *project, const char *runtime, const char *log,
                          const char *provider, const char *model, const char *session);
-/* Prompt sent to the agent by /code-review and /security-review; focus may be
- * NULL. Caller frees. */
-char *ux_review_prompt(int security, const char *focus);
 /* /init: what the model is asked, for the files that `project` has. */
 char *ux_init_prompt(const char *project, const char *more);
 /* How to make Shift+Enter send a newline in `term` (TERM_PROGRAM or TERM).

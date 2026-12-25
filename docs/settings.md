@@ -37,6 +37,7 @@ of it. `--setting-sources` leaves files out
 | `permissions` | [rules, modes and added folders](permissions.md) |
 | `sandbox` | [the sandbox for commands](sandbox.md) |
 | `hooks`, `disableAllHooks`, `trustProjectHooks` | [hooks](ux/hooks-reference.md) |
+| `disableBundledSkills` | takes away the [skills that come with fdx](ux/skills-reference.md#skills-that-come-with-fdx) |
 | `mcpServers`, `projects` | [MCP servers](mcp.md) |
 | `enabledPlugins` | [plugins](ux/plugins.md) |
 | `outputStyle` | [output styles](ux/output-styles.md) |

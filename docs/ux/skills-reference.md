@@ -137,6 +137,42 @@ controls above `[DOCS]`:
 - Names cannot contain control/zero-width/private-use characters, `<`/`>`,
   or odd whitespace; a refused name simply does not appear.
 
+## Skills that come with fdx
+
+`[FDX]` They are written in fdx's own words (`src/bundled_skills.c`) and stand
+behind yours: a skill of the same name replaces one. `/skills` does not list
+them.
+
+| Skill | What it does |
+| --- | --- |
+| `/code-review [level] [flags] [target]`, `/review` | looks for bugs, in an agent of its own in the background; a second one while the first works is waited for |
+| `/security-review [focus]` | the same for security, about the branch against the default branch of `origin`; needs that remote |
+| `/simplify [target]` | cleans up the changed code with four agents and applies the fixes |
+| `/verify`, `/run` | build and start the app, and look whether a change works |
+| `/fewer-permission-prompts` | allows the read-only commands that you are asked about again and again |
+| `/debug [what goes wrong]` | turns on debug logging and reads the log of the session |
+
+The target of `/code-review` is a pull request, a branch, a range such as
+`main...my-feature`, or a path; without one the branch and the uncommitted
+changes. Flags stand between level and target:
+
+- `--fix` applies the findings, `--comment` posts them on the pull request with
+  `gh`, or on a merge request with `glab`;
+- `--max-findings n`, `all` or `default`;
+- `--include-nits` and `--include-pre-existing` show what Fable models and Opus
+  5.5 or later leave out below `max`.
+
+A level from `low` to `max` and `--max-findings` count for later reviews, too,
+until you type another (`~/.config/fdx/code-review.json`); with `fdx -p` they do
+not. Without any the review has the effort of the session. `ultra` would be a
+review in the cloud, which fdx does not have: it runs here and says so. The
+review follows `REVIEW.md` from the default branch.
+
+`"disableBundledSkills": true` in any settings file, or
+`CLAUDE_CODE_DISABLE_BUNDLED_SKILLS=1`, takes them away; `/security-review` can
+still be typed. `skillOverrides` hides a single one, and `Skill(review)` in a
+permission rule means `/code-review`. `--bare` starts without them.
+
 ## Context injection and progressive disclosure
 
 The Agent Skills standard describes three stages `[DOCS]`:

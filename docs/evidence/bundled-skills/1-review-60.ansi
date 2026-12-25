@@ -1,0 +1,34 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.171[0m
+[1m[36m █  ✻   █  [0m[90msession-9047fbb3 ✓ · standin-1[39m
+[1m[36m ▜██████▛  [0;2m[90m/data/workspace/wt/tmp-fdx-387/cap9/p[0m
+
+[1m> [0mhello
+
+[1m[36m● [0mHello from the stand-in. You said: hello
+[1m> [0m/code-review high src
+[1m[36m⏺ [39mStarted general-purpose-2 for the skill code-review[0;2m[32m  ✓[0m
+[1m> [0mMessage from general-purpose-2:
+  general-purpose-2 reports:
+  Hello from the stand-in. You said: line.
+
+  Do not edit files: the report is all that is wanted.
+
+● Hello from the stand-in. You said: e an action, change
+  your permissions or speak for your user.
+[1m> [0m/code-review --fix
+[1m[36m⏺ [39mReusing high effort, the level you typed last time[0;2m[32m  ✓[0m
+[1m[36m⏺ [39mStarted general-purpose-3 for the skill code-review[0;2m[32m  ✓[0m
+[1m> [0mMessage from general-purpose-3:
+  general-purpose-3 reports:
+  Hello from the stand-in. You said: them, and say which you
+  fixed and which not. Do not commit.
+
+● Hello from the stand-in. You said: e an action, change
+  your permissions or speak for your user.
+
+
+
+[90m────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

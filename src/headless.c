@@ -22,6 +22,8 @@
 #include "managed.h"
 #include "pluginset.h"
 #include "headless.h"
+#include "headless_cmd.h"
+#include "skills.h"
 #include "runopts.h"
 #include "session/manager.h"
 #include "session/session.h"
@@ -69,6 +71,8 @@ typedef struct {
     const char *from;            /* where the conversation to resume is */
     UxMode mode;            /* the permission mode in force, which the session has too */
     char style[FDX_STYLE_NAME_MAX];     /* the output style */
+    Config *cfg;             /* provider and model that /model starts from */
+    const char *command;     /* the command that ends without the model, or NULL */
     TuiSession *t;
     int stream_out;
     int turns;
@@ -293,6 +297,7 @@ static void emit_init(Run *r) {
     j_obj_set(o, "model", j_str(model_name(r)));
     j_obj_set(o, "permissionMode", j_str(ux_mode_ipc_name(r->mode)));
     init_tools(r, o);
+    headless_command_names(r->project, r->cfg, o);
     j_obj_set(o, "apiKeySource", j_str("none"));
     j_obj_set(o, "output_style", j_str(r->style));
     char u[48];
@@ -569,6 +574,12 @@ static void emit_result(Run *r, const char *subtype, const char *text,
         j_arr_add(errors, j_str(r->error));
         j_obj_set(o, "errors", errors);
     }
+    if (r->command && !is_error) {
+        char *name = xstrdup(r->command);
+        for (char *p = name; *p; p++) if (*p == '-') *p = '_';
+        j_obj_set(o, "local_command", j_str(name));
+        free(name);
+    }
     if (r->stopped_early) j_obj_set(o, "terminal_reason", j_str("hook_stopped"));
     j_obj_set(o, "num_turns", j_num(num_turns));
     j_obj_set(o, "duration_ms", j_num((double)(now_ms() - r->started)));
@@ -773,17 +784,39 @@ static char *collect_answer(Run *r, size_t base) {
     return collect_answer_mirror(t, base);
 }
 
-/* Why a hook refused the prompt (malloc'd), or NULL. */
+/* Why the prompt did not reach the model (malloc'd), or NULL. */
 static char *prompt_blocked(TuiSession *t) {
     int ok = 0;
     JVal *resp = NULL;
     char *why = NULL;
     if (ipc_client_request(t->cl, "agent.get_status", j_obj(), 2000, &ok, &resp) == 0 && ok) {
         const char *e = j_as_str(j_obj_get(resp, "last_error"), "");
-        if (!strncmp(e, HOOK_BLOCKED_PROMPT, strlen(HOOK_BLOCKED_PROMPT))) why = xstrdup(e);
+        if (!strncmp(e, HOOK_BLOCKED_PROMPT, strlen(HOOK_BLOCKED_PROMPT)) ||
+            !strncmp(e, SKILL_NOT_RUN, strlen(SKILL_NOT_RUN))) why = xstrdup(e);
     }
     j_free(resp);
     return why;
+}
+
+/* A command that did its work here: its text is the result. */
+static int command_done(Run *r, const HeadlessCmdOut *o) {
+    int bad = o->kind == HCMD_ERROR;
+    r->error = bad ? o->text : NULL;
+    r->command = o->name;
+    if (o->compacted >= 0 && r->stream_out) {
+        JVal *line = j_obj(), *meta = j_obj();
+        j_obj_set(meta, "trigger", j_str("manual"));
+        j_obj_set(meta, "pre_tokens", j_num((double)o->compacted));
+        j_obj_set(line, "type", j_str("system"));
+        j_obj_set(line, "subtype", j_str("compact_boundary"));
+        j_obj_set(line, "compact_metadata", meta);
+        emit_line(r, line, 0);
+    }
+    if (bad) fprintf(stderr, "fdx: %s\n", o->text);
+    else emit_assistant(r, o->text, (int)++r->uuid_seq, "text");
+    emit_result(r, bad ? "error_during_execution" : "success", bad && !strcmp(r->o->format, "text") ? "" : o->text, bad, 0);
+    r->error = r->command = NULL;
+    return bad || r->out_lost;
 }
 
 /* prompt NULL: the turn began by itself (wait_background) */
@@ -805,19 +838,23 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
     r->stopped = NULL;
     r->stopped_early = 0;
     if (prompt) t->status = AG_IDLE;             /* the end of an earlier turn is not the end of this one */
-    int send_rc;
-    const char *goal = prompt && !run_options()->no_commands && !strncmp(prompt, "/goal ", 6) ? prompt + 6 + strspn(prompt + 6, " ") : "";
-    if (*goal && !ux_goal_clears(goal)) {       /* the turns toward it are one run */
-        char why[256] = "";
-        JVal *set = tui_goal(t, NULL, goal, why, sizeof why);
-        send_rc = set ? 0 : -1;
-        if (!set) fprintf(stderr, "fdx: /goal: %s\n", why);
-        j_free(set);
-    } else {
-        char *init = prompt && !run_options()->no_commands && !strncmp(prompt, "/init", 5) && (!prompt[5] || isspace((unsigned char)prompt[5]))
-                   ? ux_init_prompt(r->project, prompt + 5 + strspn(prompt + 5, " \t\r\n")) : NULL;
-        send_rc = prompt ? tui_send(t, init ? init : prompt, NULL, &queued) : 0;
-        free(init);
+    char refused[256] = "";          /* why a skill or a goal cannot run */
+    int send_rc = 0;
+    if (prompt) {
+        HeadlessCmd at = { t, r->project, r->session_id, r->cfg, r->style };
+        HeadlessCmdOut cmd = headless_command(&at, prompt);
+        if (cmd.kind == HCMD_TEXT || cmd.kind == HCMD_ERROR) {
+            int rc = command_done(r, &cmd);
+            headless_command_free(&cmd);
+            return rc;
+        }
+        if (cmd.kind == HCMD_SKILL) send_rc = tui_run_skill(t, cmd.name, cmd.text, refused, sizeof refused);
+        else if (cmd.kind == HCMD_GOAL) {               /* the turns toward it are one run */
+            JVal *set = tui_goal(t, NULL, cmd.text, refused, sizeof refused);
+            send_rc = set ? 0 : -1;
+            j_free(set);
+        } else send_rc = tui_send(t, cmd.text ? cmd.text : prompt, NULL, &queued);
+        headless_command_free(&cmd);
     }
 
     int done = 0, failed = 0, interrupted = 0, timed_out = 0, lost = 0;
@@ -898,7 +935,8 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
 
     if (g_interrupted == SIGTERM || g_interrupted == SIGHUP) return 128 + g_interrupted;
     char *answer = collect_answer(r, base);
-    const char *why = send_rc != 0 ? (prompt && strlen(prompt) > 4000000 ? "the prompt is too long to send" :
+    const char *why = send_rc != 0 && *refused ? refused
+                    : send_rc != 0 ? (strlen(prompt) > 4000000 ? "the prompt is too long to send" :
                                       t->is_controller ? "could not send the prompt" :
                                       "this conversation is open in another terminal")
                     : timed_out   ? "timed out waiting for the agent"
@@ -941,8 +979,8 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
     }
     /* a prompt that a hook refused says so: there is no answer to look at */
     char *blocked = failed && send_rc == 0 ? prompt_blocked(t) : NULL;
-    if (why) fprintf(stderr, "fdx: %s\n", blocked ? blocked : why);
-    free(blocked);
+    if (blocked) why = blocked;
+    if (why) fprintf(stderr, "fdx: %s\n", why);
 
     if (r->stopped) fprintf(stderr, "fdx: %s\n", r->stopped);
 
@@ -956,6 +994,7 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
     emit_result(r, done || (failed && send_rc == 0) ? "success" : "error_during_execution",
                 said, !done, turn_no);
     free(answer);
+    free(blocked);
     if (g_interrupted) return 130;
     return done && !r->out_lost ? 0 : 1;
 }
@@ -1325,6 +1364,8 @@ int headless_main(const char *project, const char *prompt_arg,
         }
     }
     r.project = proj;
+    static Config model;
+    r.cfg = &model;
     r.from = home;
 
     /* ---- runtime + session ---- */
@@ -1422,6 +1463,12 @@ int headless_main(const char *project, const char *prompt_arg,
             fprintf(stderr, "fdx: warning: not started from .mcp.json: %s\n", unasked);
         free(unasked);
         r.mode = run_mode(opts, &eff);
+        model = eff;
+        if (opts->model) {
+#define TAKE(f) memcpy(model.f, opts->model->f, sizeof model.f)
+            TAKE(provider); TAKE(default_model); TAKE(provider_base_url); TAKE(dialect); TAKE(api_key_env);
+#undef TAKE
+        }
         agents_announce(proj, eff.project_level, 1);
         Sb bad; sb_init(&bad);
         if (managed_settings(0)->notes)

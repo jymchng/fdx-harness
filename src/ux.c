@@ -48,10 +48,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/statusline",  "[description|clear]", "Set up the status line: say what it should show", 0 },
     { "/notifications", "",        "List the current session notifications", 0 },
     { "/bug",         "[description]", "Write a bug report with environment details", 0 },
-    { "/code-review", "[focus]",    "Ask the agent to review the working-tree diff", 0 },
-    { "/security-review", "[focus]", "Ask the agent to review the diff for security issues", 0 },
     { "/add-dir",     "[path|remove <path>]", "Add a folder the tools may work in", 0 },
-    { "/debug",       "",          "Show paths and build details for a bug report", 0 },
     { "/cost",        "",          "Show token usage for this session", 0 },
     { "/bg",          "",          "Send the current session to the background", 0 },
     { "/focus",       "",          "Show only the last prompt, tool summary and reply", 0 },
@@ -120,14 +117,22 @@ static const struct { const char *alias, *target; } COMMAND_ALIASES[] = {
     { "/detach",        "/exit" },
     { "/settings",      "/config" },
     { "/color",         "/theme" },
+    { "/usage",         "/cost" },
     { "/checkup",       "/doctor" },
     { "/allowed-tools", "/permissions" },
     { "/list-agents",   "/agents" },
     { "/peers",         "/agents" },
     { "/plugins",       "/plugin" },
     { "/marketplace",   "/plugin" },
+    { "/review",        "/code-review" },   /* a skill that comes with fdx */
     { NULL, NULL }
 };
+
+size_t ux_command_word(const char *text) {
+    size_t n = text[0] == '/' ? strcspn(text, " \t\r\n") : 0;
+    unsigned char first = n > 1 ? (unsigned char)text[1] : 0;
+    return !first || (first < 0x80 && !isalnum(first)) || memchr(text + 1, '/', n - 1) ? 0 : n;
+}
 
 const char *ux_command_arg_hint(const char *name) {
     const UxCmd *c = ux_command_find(name);
@@ -735,23 +740,6 @@ char *ux_bug_report_text(const char *desc, const char *version, const char *syst
             provider && provider[0] ? provider : "?", model && model[0] ? model : "?");
     sb_addf(&b, "- session: %s\n\n", session && session[0] ? session : "(none attached)");
     sb_add(&b, "## Steps to reproduce\n1.\n\n## Expected\n\n## Actual\n");
-    return b.s;
-}
-char *ux_review_prompt(int security, const char *focus) {
-    Sb b; sb_init(&b);
-    if (security)
-        sb_add(&b, "Review the current working-tree changes (`git diff`) for "
-                   "security problems: injection, path traversal, unsafe "
-                   "deserialization, secret leakage, TOCTOU, missing bounds or "
-                   "error checks. For each issue give the file and line, the "
-                   "concrete risk and a suggested fix, most severe first. "
-                   "Do not edit files.");
-    else
-        sb_add(&b, "Review the current working-tree changes (`git diff`) for "
-                   "correctness, edge cases, error handling and style. For each "
-                   "issue give the file and line, why it matters and a suggested "
-                   "fix, most severe first. Do not edit files.");
-    if (focus && focus[0]) sb_addf(&b, " Focus on: %s.", focus);
     return b.s;
 }
 

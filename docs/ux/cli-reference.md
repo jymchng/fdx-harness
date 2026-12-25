@@ -120,7 +120,7 @@ was allowed.
 - **`--debug`** writes what a session does into `~/.fdx/debug/<session>.txt`: the
   settings files that count, each hook with its result, its time and what it
   wrote, what MCP servers do and say on stderr, each request to the provider with
-  its status. Nothing of it goes to the terminal; `/debug` names the file.
+  its status. Nothing of it goes to the terminal; `/debug` lets the model read the file.
   `--debug=mcp,hooks` keeps only these lines (`mcp`, `hooks`, `api`, `startup`),
   `--debug='!mcp'` all others. `DEBUG=1` does the same as `--debug`.
   `CLAUDE_CODE_DEBUG_LOG_LEVEL` is `verbose`, `debug`, `info`, `warn` or `error`,

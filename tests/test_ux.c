@@ -112,6 +112,9 @@ static void test_command_registry(void) {
     CHECK(clear != NULL && ux_command_find("/reset") == clear);
     CHECK(strcmp(ux_command_alias("/quit"), "/exit") == 0);
     CHECK(ux_command_alias("/help") == NULL);
+    CHECK(strcmp(ux_command_alias("/usage"), "/cost") == 0);
+    CHECK(ux_command_word("/cost") == 5 && ux_command_word("/a:b c\nd") == 4);
+    CHECK(!ux_command_word("/") && !ux_command_word("/-- x") && !ux_command_word("/var/log x") && !ux_command_word("x /y"));
     char abuf[96];
     CHECK(ux_command_aliases("/agents", abuf, sizeof abuf) == 2);
     CHECK(strstr(abuf, "/peers") && strstr(abuf, "/list-agents"));
@@ -1739,19 +1742,6 @@ static void test_bug_report_text(void) {
     CHECK(r && strstr(r, "(describe the problem here)"));
     CHECK(r && strstr(r, "- project: (none)") && strstr(r, "- session: (none attached)"));
 }
-/* /code-review and /security-review prompts differ and take a focus */
-static void test_review_prompts(void) {
-    char *r = ux_review_prompt(0, NULL);
-    CHECK(r && strstr(r, "git diff") && strstr(r, "Do not edit files"));
-    CHECK(r && !strstr(r, "security"));
-    free(r);
-    r = ux_review_prompt(1, "the paste path");
-    CHECK(r && strstr(r, "security") && strstr(r, "Focus on: the paste path."));
-    free(r);
-    r = ux_review_prompt(0, "");
-    CHECK(r && !strstr(r, "Focus on:"));
-    free(r);
-}
 /* user keybinding specs parse into the Key fields the dispatch compares */
 static void test_keybindings(void) {
     int code = 0; unsigned cp = 0;
@@ -1977,7 +1967,6 @@ int main(void) {
     test_statusline_format();
     test_toast_list_text();
     test_bug_report_text();
-    test_review_prompts();
     test_terminal_setup_text();
     test_todo_list_text();
     test_insights_html();

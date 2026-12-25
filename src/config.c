@@ -706,6 +706,7 @@ static void settings_apply_restrictions(Config *c, const JVal *o, int source) {
     c->perm_disable_auto |= is_disable(j_obj_get(o, "disableAutoMode")) ||
                             is_disable(j_obj_get(perms, "disableAutoMode"));
     c->skill_shell_off |= j_as_bool(j_obj_get(o, "disableSkillShellExecution"), 0);
+    c->bundled_skills_off |= j_as_bool(j_obj_get(o, "disableBundledSkills"), 0);
     c->perm_block_reads |= j_as_bool(j_obj_get(perms, "blockReadsOutsideWorkingDirectories"), 0);
     c->perm_block_writes |= j_as_bool(j_obj_get(perms, "blockWritesOutsideWorkingDirectories"), 0);
     if (!from_project)               /* it would keep the person from answering */
@@ -1225,6 +1226,7 @@ static void settings_apply_skills(Config *c, const JVal *o, int source) {
     const JVal *v;
     if ((v = j_obj_get(o, "disableSkillShellExecution")))   /* no file can undo another's */
         c->skill_shell_off |= j_as_bool(v, 0);
+    c->bundled_skills_off |= j_as_bool(j_obj_get(o, "disableBundledSkills"), 0);
     long chars = j_as_long(j_obj_get(o, "skillListingMaxDescChars"), 0);
     if (chars > 0 && chars <= 100000) c->skill_desc_max = (int)chars;
     v = j_obj_get(o, "skillListingBudgetFraction");
@@ -1237,7 +1239,7 @@ static void settings_apply_skills(Config *c, const JVal *o, int source) {
  * in /status and /doctor: they are not fdx's keys of the same name. */
 static const char *const CLAUDE_KEYS[] = {
     "$schema", "model", "agent", "env", "theme", "permissions", "hooks", "disableAllHooks", "allowedHttpHookUrls",
-    "httpHookAllowedEnvVars", "trustProjectHooks", "disableSkillShellExecution", "skillListingMaxDescChars",
+    "httpHookAllowedEnvVars", "trustProjectHooks", "disableSkillShellExecution", "disableBundledSkills", "skillListingMaxDescChars",
     "skillListingBudgetFraction", "skillOverrides", "disableAutoMode", "allowedMcpServers", "deniedMcpServers",
     "enabledMcpjsonServers", "disabledMcpjsonServers", "enableAllProjectMcpServers",
     "effortLevel", "maxEffortLevel", "modelSettings", "alwaysThinkingEnabled", "showThinkingSummaries",

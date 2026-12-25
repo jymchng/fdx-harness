@@ -84,6 +84,7 @@ class Model(http.server.BaseHTTPRequestHandler):
         text = last.get("content") or ""
         if isinstance(text, list):          # with pictures
             text = " ".join(p.get("text", "") for p in text)
+        text = re.sub(r"(?m)^- run: .*$", "", text)     # the skill of that name, in the list of skills
         if "busy" in text:
             body = b'{"error": {"message": "slow down"}}'
             self.send_response(429)
