@@ -242,17 +242,17 @@ def test_screen(w):
         return text, typed, a.raw
     text, typed, raw = one()
     assert re.search(r"Worked for \ds · done \d\d:\d\d", text), text
-    assert "+6 lines" in text and "abcx" in typed and b"\x1b]9;4" not in raw, typed
+    assert "result:" not in text and "abcx" in typed and b"\x1b]9;4" not in raw, typed
     w.env.update(TERM_PROGRAM="ghostty", TERM_PROGRAM_VERSION="1.2.0")
     w.env.pop("TMUX", None)
     text, typed, raw = one(editorMode="vim", showTurnDuration=False, verbose=True,
                            spinnerVerbs={"mode": "replace", "verbs": ["Frobnicating"]})
     assert "to expand)" not in text and not re.search(r"^\[\d\d:\d\d\]", text, re.M), text
-    assert "Worked for" not in text and re.search(r"^ +8$", text, re.M), text
+    assert "Worked for" not in text and "⇒ args: run" in text and "result:" in text, text
     assert "abcx" not in typed and re.search(r"> ab\b", typed), typed
     assert b"\x1b]9;4;3\x07" in raw and b"\x1b]9;4;0\x07" in raw
     text, _, raw = one("--verbose", terminalProgressBarEnabled=False)
-    assert re.search(r"^ +8$", text, re.M) and b"\x1b]9;4" not in raw, text
+    assert "⇒ args: run" in text and "result:" in text and b"\x1b]9;4" not in raw, text
 
 
 def test_cleanup(w):

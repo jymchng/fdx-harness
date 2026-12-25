@@ -1,7 +1,7 @@
+> create report.md
+
 ● I'll create report.md with a starter template. This will ask for your approval
   first.
-⏺ Working  ·
-  ⎿ Creating file
 ⏺ Created report.md  ✓
   ⎿ 1 # report.md
     2

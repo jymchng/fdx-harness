@@ -1,10 +1,11 @@
-[31m    6[39m
-[31m    7[39m
-[31m    8[39m
-[31m    9[39m
-[2m[90m    … +1 lines (ctrl+o to expand)[0m
+[2m[90m    4[0m
+[2m[90m    5[0m
+[2m[90m    6[0m
+[2m[90m    7[0m
+[2m[90m    8[0m
+[2m[90m    9[0m
 
-[1m[36m● [0mThe command said: Error: 1
+[1m[36m● [0mThe command said: 1
   2
   3
   4
@@ -13,31 +14,30 @@
   7
   8
   9
-  (command timed out after 2 s)
-[2m[90m[01:32] Worked for 2s · done 01:32[0m
-[2m[90m[01:33] session-80c8e2f8 · ✓ Completed[0m
-[2m[90m        Task: run: seq 1 9; sleep 2[0m
-[2m[90m        Current: -[0m
-[2m[90m        Session state: READY[0m
-[2m[90m        Project: /home/user/proj[0m
-[2m[90m        Mode: manual[0m
-[2m[90m        Settings files: ~/.claude/settings.json[0m
-[2m[90m        No effect in fdx:[0m
-[2m[90m        ~/.claude/settings.json: spinnerTipsOverride[0m
-[2m[90m[01:33] ✓ fdx runtime: /home/user/rt[0m
-[2m[90m        ✓ runtime directory present[0m
-[2m[90m        · sessions discovered: 1[0m
-[2m[90m        · model: stand-in (provider: openai)[0m
-[2m[90m        · theme: dark · animation: on[0m
-[2m[90m        · config: (defaults) (none loaded)[0m
-[2m[90m        · settings files: ~/.claude/settings.json[0m
-[2m[90m        · no effect in fdx, from the settings files:[0m
-[2m[90m        ~/.claude/settings.json: spinnerTipsOverride[0m
-[2m[90m        ✗ settings that restrict something and have no[0m
-[2m[90m        effect in fdx:[0m
-[2m[90m        sandbox.enabled (~/.claude/settings.json): fdx has[0m
-[2m[90m        no sandbox, commands run without one; use deny[0m
-[2m[90m        rules, or run fdx in a container[0m
+[2m[90m· Worked for 2s · done 02:01[0m
+[2m[90m· session-ed908276 · ✓ Completed[0m
+[2m[90m  Task: run: seq 1 9; sleep 2[0m
+[2m[90m  Current: -[0m
+[2m[90m  Session state: READY[0m
+[2m[90m  Project: /home/user/proj[0m
+[2m[90m  Mode: manual[0m
+[2m[90m  Settings files: ~/.claude/settings.json[0m
+[2m[90m  No effect in fdx:[0m
+[2m[90m  ~/.claude/settings.json: spinnerTipsOverride[0m
+[2m[90m· ✓ fdx runtime: /home/user/rt[0m
+[2m[90m  ✓ runtime directory present[0m
+[2m[90m  · sessions discovered: 1[0m
+[2m[90m  · model: stand-in (provider: openai)[0m
+[2m[90m  · theme: dark · animation: on[0m
+[2m[90m  · config: (defaults) (none loaded)[0m
+[2m[90m  · settings files: ~/.claude/settings.json[0m
+[2m[90m  · no effect in fdx, from the settings files:[0m
+[2m[90m  ~/.claude/settings.json: spinnerTipsOverride[0m
+[2m[90m  ✗ settings that restrict something and have no effect in[0m
+[2m[90m  fdx:[0m
+[2m[90m  sandbox.enabled (~/.claude/settings.json): fdx has no[0m
+[2m[90m  sandbox, commands run without one; use deny rules, or run[0m
+[2m[90m  fdx in a container[0m
 [90m────────────────────────────────────────────────────────────
 [1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
 [90m────────────────────────────────────────────────────────────

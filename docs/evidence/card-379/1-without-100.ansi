@@ -1,15 +1,11 @@
-[1m[36m ▟██████▙  [39mfdx 4.0.156[0m
-[1m[36m █  ✻   █  [0m[90msession-ab7b753c ✓ · stand-in[39m
+[1m[36m ▟██████▙  [39mfdx 4.0.160[0m
+[1m[36m █  ✻   █  [0m[90msession-69093758 ✓ · stand-in[39m
 [1m[36m ▜██████▛  [0;2m[90m/home/user/proj[0m
 
 [1m> [0mrun: seq 1 9; sleep 2
-[1m[31m⏺ Ran seq 1 9; sleep 2 · command timed out after 2 s  ✗[0m
-[31m  ⎿ Error: command timed out after 2 s[39m
-[31m    1[39m
-[31m    2[39m
-[2m[90m    … +8 lines (ctrl+o to expand)[0m
+[1m[36m⏺ [39mRan `seq 1 9; sleep 2`[0;2m[32m  ✓ 2s[0m
 
-[1m[36m● [0mThe command said: Error: 1
+[1m[36m● [0mThe command said: 1
   2
   3
   4
@@ -18,8 +14,12 @@
   7
   8
   9
-  (command timed out after 2 s)
-[2m[90m· Worked for 2s · done 01:32[0m
+[2m[90m· Worked for 2s · done 02:01[0m
+
+
+
+
+
 
 
 

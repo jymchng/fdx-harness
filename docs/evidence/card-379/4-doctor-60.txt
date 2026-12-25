@@ -1,10 +1,11 @@
+    4
+    5
     6
     7
     8
     9
-    … +1 lines (ctrl+o to expand)
 
-● The command said: Error: 1
+● The command said: 1
   2
   3
   4
@@ -13,31 +14,30 @@
   7
   8
   9
-  (command timed out after 2 s)
-[01:32] Worked for 2s · done 01:32
-[01:33] session-80c8e2f8 · ✓ Completed
-        Task: run: seq 1 9; sleep 2
-        Current: -
-        Session state: READY
-        Project: /home/user/proj
-        Mode: manual
-        Settings files: ~/.claude/settings.json
-        No effect in fdx:
-        ~/.claude/settings.json: spinnerTipsOverride
-[01:33] ✓ fdx runtime: /home/user/rt
-        ✓ runtime directory present
-        · sessions discovered: 1
-        · model: stand-in (provider: openai)
-        · theme: dark · animation: on
-        · config: (defaults) (none loaded)
-        · settings files: ~/.claude/settings.json
-        · no effect in fdx, from the settings files:
-        ~/.claude/settings.json: spinnerTipsOverride
-        ✗ settings that restrict something and have no
-        effect in fdx:
-        sandbox.enabled (~/.claude/settings.json): fdx has
-        no sandbox, commands run without one; use deny
-        rules, or run fdx in a container
+· Worked for 2s · done 02:01
+· session-ed908276 · ✓ Completed
+  Task: run: seq 1 9; sleep 2
+  Current: -
+  Session state: READY
+  Project: /home/user/proj
+  Mode: manual
+  Settings files: ~/.claude/settings.json
+  No effect in fdx:
+  ~/.claude/settings.json: spinnerTipsOverride
+· ✓ fdx runtime: /home/user/rt
+  ✓ runtime directory present
+  · sessions discovered: 1
+  · model: stand-in (provider: openai)
+  · theme: dark · animation: on
+  · config: (defaults) (none loaded)
+  · settings files: ~/.claude/settings.json
+  · no effect in fdx, from the settings files:
+  ~/.claude/settings.json: spinnerTipsOverride
+  ✗ settings that restrict something and have no effect in
+  fdx:
+  sandbox.enabled (~/.claude/settings.json): fdx has no
+  sandbox, commands run without one; use deny rules, or run
+  fdx in a container
 ────────────────────────────────────────────────────────────
 > Try "how does this project work?"
 ────────────────────────────────────────────────────────────

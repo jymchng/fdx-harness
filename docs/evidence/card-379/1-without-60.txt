@@ -1,15 +1,11 @@
- ▟██████▙  fdx 4.0.156
- █  ✻   █  session-1e595a69 ✓ · stand-in
+ ▟██████▙  fdx 4.0.160
+ █  ✻   █  session-175275fc ✓ · stand-in
  ▜██████▛  /home/user/proj
 
 > run: seq 1 9; sleep 2
-⏺ Ran seq 1 9; sleep 2 · command timed out after 2 s  ✗
-  ⎿ Error: command timed out after 2 s
-    1
-    2
-    … +8 lines (ctrl+o to expand)
+⏺ Ran `seq 1 9; sleep 2`  ✓ 2s
 
-● The command said: Error: 1
+● The command said: 1
   2
   3
   4
@@ -18,8 +14,12 @@
   7
   8
   9
-  (command timed out after 2 s)
-· Worked for 2s · done 01:32
+· Worked for 2s · done 02:01
+
+
+
+
+
 
 
 

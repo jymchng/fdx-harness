@@ -1,13 +1,14 @@
- ▟██████▙  fdx 4.0.156
- █  ✻   █  session-e0097182 ✓ · stand-in
+ ▟██████▙  fdx 4.0.160
+ █  ✻   █  session-e6c47442 ✓ · stand-in
  ▜██████▛  /home/user/proj
 
-[01:32] > run: seq 1 9; sleep 2
+> run: seq 1 9; sleep 2
 ✗ These settings restrict something and have no effect in fdx:
   sandbox.enabled (~/.claude/settings.json): fdx has no sandbox, commands run without one; use deny
   rules, or run fdx in a container
-[01:32] ⏺ Ran seq 1 9; sleep 2 · command timed out after 2 s  ✗
-  ⎿ Error: command timed out after 2 s
+⏺ Ran `seq 1 9; sleep 2`  ✓ 2s
+  ⇒ args: run seq 1 9; sleep 2
+    result:
     1
     2
     3
@@ -17,9 +18,8 @@
     7
     8
     9
-    … +1 lines (ctrl+o to expand)
 
-● The command said: Error: 1
+● The command said: 1
   2
   3
   4
@@ -28,8 +28,8 @@
   7
   8
   9
-  (command timed out after 2 s)
-[01:32] Worked for 2s · done 01:32
+· Worked for 2s · done 02:01
+
 
 
 
