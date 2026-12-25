@@ -20,6 +20,7 @@ enum {      /* contexts, as bits */
     /* not contexts of the file: one action of Chat that also counts elsewhere */
     KC_KILL_AGENTS = 1 << 29, KC_EDITOR = 1 << 30
 };
+#define KC_SELECTION (1u << 31)     /* Scroll while text is selected */
 
 typedef enum {
     KA_NONE = 0,        /* nothing of ours: the key means what it always does */

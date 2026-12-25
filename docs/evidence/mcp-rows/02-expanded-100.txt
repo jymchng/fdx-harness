@@ -1,0 +1,34 @@
+✻ fdx / Transcript (ctrl+o to close)                                                all 15 lines fit
+[06:48] > Look at three notes
+[06:48] Auto-approved by bypass permissions mode.
+[06:48] ⏺ Called notes 3 times  ✓
+  ⇒ args: mcp__notes__tool_0 {"x":"one"}
+    result:
+    called tool_0 {"x": "one"}
+    args: mcp__notes__tool_1 {"x":"two"}
+    result:
+    called tool_1 {"x": "two"}
+    args: mcp__notes__tool_2 {"x":"three"}
+    result:
+    called tool_2 {"x": "three"}
+[06:48] Auto-approved by bypass permissions mode.
+[06:48] Auto-approved by bypass permissions mode.
+● The command said: called tool_2 {"x": "three"}
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                    notices paused
+
+  ↑↓ scroll · { } prompts · ? help · Q close

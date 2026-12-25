@@ -112,11 +112,11 @@ says how the ones that exist work. Code: `src/agent/tool_schema.c`
 
 ### Web tool notes
 
-The `prompt` argument is accepted but not used inside the tool: fdx returns
-the fetched page text and the calling model applies its own prompt to it, so
-no second model call is hidden inside a tool. HTML is reduced to text, output
-is capped at 100k, and results are cached per process so a session re-reading
-a URL does not hit the network again.
+WebFetch gives the page to the small fast model, as a stranger's text, with the
+`prompt` of the call; only its answer goes into the conversation. That is one more
+model request for each part of a page. HTML is reduced to text, a long page is read
+100,000 characters at a time (`offset`), and a page is kept for 15 minutes.
+`CLAUDE_CODE_DISABLE_WEB_FETCH=1` turns the tool off.
 
 WebFetch reaches public hosts only, over http and https. The addresses of a
 name are looked up and checked first, and the request goes to exactly those
@@ -130,15 +130,17 @@ addresses.
   hosts in `no_proxy`. It looks names up itself, so a name that this machine
   cannot resolve still works; one that resolves to an internal address here is
   refused. `~/.curlrc` is not read.
-- One page may have 2 MB and take 25 seconds, redirects included.
+- One page may have 2 MB, and one download take 5 minutes, redirects included (`CLAUDE_CODE_WEBFETCH_DEADLINE_MS`).
 
-WebSearch takes its endpoint from the environment/config, never from the
+WebSearch uses the search tool of the API with the provider `anthropic` at
+Anthropic's own address, with `allowed_domains` or `blocked_domains` of the call.
+Otherwise it takes its endpoint from the environment/config, never from the
 model, and form-encodes the query. Results are normalized to
 `N. title / url / snippet` blocks, deduped by URL and capped at 10; domain
 filters come from `FDX_WEB_SEARCH_ALLOW_DOMAINS` /
 `FDX_WEB_SEARCH_DENY_DOMAINS` (or `[web] search_allow_domains` /
 `search_deny_domains`; deny wins, an empty allow list means all). Successful
-searches cache for 5 minutes, unlike WebFetch's session-long cache, and HTTP,
+searches cache for 5 minutes, and HTTP,
 timeout and empty-result failures are reported with an actionable message.
 
 ## Truncation and error semantics

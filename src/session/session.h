@@ -77,6 +77,7 @@ typedef struct FdxSession {
     int64_t last_attached;             /* now_ms() when somebody was last attached */
     int background;            /* the person sent it there (/background): it goes on without a window */
     time_t sched_checked;      /* the second in which the scheduled prompts were looked at */
+    unsigned goal_told;        /* the goal_version() the terminals know */
     int leaving;                       /* /clear left it: it stops when its work is done */
     int print_mode;            /* started for one `fdx -p`: ends when that is gone */
     int64_t print_gone;        /* since when it is */
@@ -121,12 +122,10 @@ int  sagent_sender_valid(const char *s);
 /* from: NULL or "" for the session's own user. Otherwise the message comes from
  * another session or program: the model is told so, and that it carries no
  * authority of the user. reply_to (optional) is where an answer goes. */
-/* goal (may be NULL) goes to the model with the text, not into the visible
- * conversation. */
 /* The person runs a skill (/name args): checks it and queues it. -1 with err. */
-int  sagent_run_skill(FdxSession *s, const char *name, const char *args, const char *goal,
+int  sagent_run_skill(FdxSession *s, const char *name, const char *args,
                       char *err, size_t errn, int *queued);
-int  sagent_send_message(FdxSession *s, const char *text, const char *goal, JVal *attachments,
+int  sagent_send_message(FdxSession *s, const char *text, JVal *attachments,
                          const char *from, const char *reply_to, int *queued);
 /* What a status line shows and the provider does not know, into out. */
 void sagent_status_facts(FdxSession *s, JVal *out);
@@ -159,6 +158,11 @@ void sagent_restore_model(FdxSession *s);
 int  sess_attended(FdxSession *s);      /* a window is attached, or it was sent to the background */
 /* Between turns: sends the scheduled prompt that is due, if somebody is there. For the main loop. */
 void sagent_scheduled(FdxSession *s);
+/* /goal: tells the terminals when it changed, and goes on toward it when a retry or a check-in is due. For the main loop. */
+void sagent_goal(FdxSession *s);
+/* Sets one, and the work begins. -1 and err. */
+int  sagent_goal_set(FdxSession *s, const char *text, int *queued, char *err, size_t errn);
+JVal *sagent_goal_json(FdxSession *s);
 /* Between turns: what monitored commands wrote starts one. For the main loop. */
 void sagent_monitors(FdxSession *s);
 int  sagent_stop_wakeup(FdxSession *s);      /* 1 = a self-paced loop waited for its next iteration */

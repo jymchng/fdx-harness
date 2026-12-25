@@ -1,5 +1,7 @@
 # fdx UX Reference — Claude Code Overview
 
+> History: how Claude Code was studied in December 2026. The comparison of today: [parity.md](parity.md).
+
 Reference application: **Claude Code CLI v2.1.353** (official npm package
 `@anthropic-ai/claude-code`, installed in this sandbox via
 `npm install -g @anthropic-ai/claude-code`). Verified this session with

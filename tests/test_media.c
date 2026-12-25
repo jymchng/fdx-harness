@@ -81,6 +81,35 @@ static void test_images(void) {
 }
 
 #define PAGE "<< /Type /Page >>\n"
+/* Pictures in the results of other tools. */
+static void test_tool_pictures(void) {
+    static const char PNG[] = "iVBORw0K\nGgp4 eXo=";
+    char *keep = path_join(dir, "kept"), *said = media_tool_picture(&slot, PNG, 0, keep);
+    j_free(slot.blocks);
+    slot.blocks = NULL;
+    free(said);
+    said = media_tool_picture(&slot, PNG, 0, keep);
+    CHECK(said && strstr(said, "[image/png, 11 bytes, shown below; saved as ") && said[strlen(said) - 1] == ']');
+    CHECK(j_arr_len(slot.blocks) == 1 && !strcmp(source(0, "data"), "iVBORw0KGgp4eXo="));
+    char *path = said ? xstrdup(strstr(said, " as ") + 4) : xstrdup("]"), *data = NULL;
+    path[strlen(path) - 1] = 0;
+    size_t n = 0;
+    struct stat st;
+    CHECK(fs_read_file(path, &data, &n) == 0 && n == 11 && !memcmp(data, "\x89PNG\r\n\x1a\nxyz", 11));
+    CHECK(stat(path, &st) == 0 && (st.st_mode & 0777) == 0600 && stat(keep, &st) == 0 && (st.st_mode & 0777) == 0700);
+    free(data); free(path); free(said); free(keep);
+    said = media_tool_picture(&slot, PNG, 20, NULL);
+    CHECK(said && strstr(said, "too many") && !strstr(said, "saved") && j_arr_len(slot.blocks) == 1);
+    free(said);
+    slot.images = 0;
+    said = media_tool_picture(&slot, PNG, 0, NULL);
+    CHECK(said && strstr(said, "takes none") && j_arr_len(slot.blocks) == 1);
+    free(said);
+    slot.images = 1;
+    CHECK(!media_tool_picture(&slot, "aGVsbG8=", 0, NULL) && !media_tool_picture(&slot, "iVBORw0KGgp%", 0, NULL));
+    CHECK(!media_tool_picture(&slot, "", 0, NULL));
+}
+
 static void test_pdf(void) {
     PUT("two.pdf", "%PDF-1.4\n<< /Type /Pages /Count 2 >>\n" PAGE PAGE);
     PUT("twelve.pdf", "%PDF-1.4\n" PAGE PAGE PAGE PAGE PAGE PAGE PAGE PAGE PAGE PAGE PAGE PAGE);
@@ -211,6 +240,7 @@ int main(void) {
     slot.images = 1;
     test_types();
     test_images();
+    test_tool_pictures();
     test_pdf();
     test_notebook();
     test_other();

@@ -32,9 +32,6 @@ Every merge is a release of its own; the number in brackets is the pull request.
   every conversation, as notes and not as instructions. `/memory`,
   `autoMemoryEnabled: false` or `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` turns it off.
 - `/memory` opens an instruction file or a note in your editor.
-- Output styles: `/output-style` lists and switches them. Five are built in, and
-  your own Markdown files in `.claude/output-styles/` or `.fdx/output-styles/`
-  work. A project's own styles wait for your trust. (#351)
 - `/rewind` restores code and conversation, only one of them, or summarizes from
   or up to the prompt you choose. It names the files that would go back first.
   (#357)
@@ -69,6 +66,16 @@ Every merge is a release of its own; the number in brackets is the pull request.
   searches, counted in `/cost`), at most 200 calls a session, and takes
   `allowed_domains` or `blocked_domains`. Where nothing can search, the tool is
   no longer offered.
+- MCP servers can ask you something during a call, with a form or a link; the hooks
+  `Elicitation` and `ElicitationResult` can answer. Only `http://` and `https://`
+  links are opened.
+- The model sees pictures that MCP servers return.
+- fdx rings the bell or sends a desktop notification when a question or an answer
+  waits for you: `preferredNotifChannel`, or "Local notifications" in `/config`.
+- `keybindings.json` also has the actions for selected text, pages, the pickers and
+  `/diff`.
+- `WaitForMcpServers` lets the model wait for a server that still connects, when
+  tool search is off.
 
 ### Changed
 - `/export <file>` refuses a file that exists already instead of replacing it.
@@ -76,6 +83,23 @@ Every merge is a release of its own; the number in brackets is the pull request.
   the page and only its answer goes into the conversation. A long page is read in
   parts of 100,000 characters, a page is kept for 15 minutes, and Esc ends a
   download.
+- Documentation: a short README for new users; settings, permissions, sandbox, MCP
+  servers, themes, worktrees, auto memory and architecture have pages of their own;
+  the pages on the command line, commands, keys, providers, print mode, skills and
+  web search describe the program as it is now. (#368)
+- An MCP call that takes more than two minutes goes on in the background, and one
+  without a sign of life ends after a limit (5 minutes for remote servers, 30 for
+  local ones). `timeout` in the entry of a server limits each call.
+- MCP calls name their server and tool, and several in a row are one line.
+- `/init` lets the model read the project and write or improve `CLAUDE.md`, also in
+  `fdx -p`. Before, it wrote a template of `AGENTS.md`.
+- `/goal` works on until its condition is met: after each turn another model
+  judges by the conversation, and "not yet" starts the next turn with what is
+  missing. Also with `fdx -p "/goal ..."`. Before, the text only went along with
+  your messages.
+- `/autocompact 1M` compacts at 967,000 tokens, and every window from 400,000 on
+  33,000 below its size. When the provider counts more tokens than fdx had
+  estimated, its count decides.
 - Claude's current models: `opus`, `sonnet`, `haiku`, `fable` and `best` mean
   Opus 5.6, Sonnet 5.6, Haiku 5.5 and Fable 5.2, and `/model default` goes back.
   At Anthropic's own address the models with 1M tokens have that window, and fdx
@@ -94,11 +118,22 @@ Every merge is a release of its own; the number in brackets is the pull request.
   the last change at once. (#357)
 
 ### Fixed
+- The model learns that it can start a session on another machine over SSH
+  (`spawn_ssh`), which its tool could do without saying so. (#368)
 - `/rewind` could go back to a later prompt than the chosen one, or fail, when
   fdx had shown notices of its own. A file edited in several turns stayed as it
   was when going back to a later one of them. (#357)
 - A server's MCP tools after the 64th were dropped without a word. The limit is
   1024 now. (#357)
+
+### Security
+- `deny` and `ask` rules such as `Bash(rm *)` missed the command behind `doas`,
+  `watch`, `ionice`, `flock`, `eval` and `find -exec`, and behind options with a
+  value of their own (`sudo -u bob rm`, `xargs -n 1 rm`, `env -u X rm`). They
+  find it now, also with several in a row.
+- `allow` rules such as `Bash(find *)` and `Bash(watch *)` no longer cover
+  `find` with `-exec`, `-delete` and the like, nor what `watch`, `setsid`,
+  `ionice` and `flock` run. A rule with the whole command does.
 
 ## 4.0.171 - 2026-12-25
 
