@@ -493,6 +493,9 @@ int tui_pump(TuiSession *t, int timeout_ms) {
         } else if (!strcmp(ev, "agent.report")) {       /* of /btw or /subtask */
             conv_add_system(&t->conv, j_as_str(j_obj_get(pl, "text"), ""))->mirrored = 1;
             changed = 1;
+        } else if (!strcmp(ev, "agent.notice")) {
+            conv_add_system(&t->conv, j_as_str(j_obj_get(pl, "text"), ""))->mirrored = 1;
+            changed = 1;
         } else if (!strcmp(ev, "agent.compacted")) {
             Msg *mark = conv_add_system(&t->conv, j_as_str(j_obj_get(pl, "text"), ""));
             msg_set_detail(mark, j_as_str(j_obj_get(pl, "detail"), ""));
@@ -878,16 +881,16 @@ JVal *tui_todos(TuiSession *t) {
     return resp;
 }
 
-JVal *tui_loop(TuiSession *t, long seconds, const char *prompt, char *err, size_t errn) {
+JVal *tui_loop(TuiSession *t, TuiLoop what, long seconds, const char *prompt, char *err, size_t errn) {
+    static const char *const METHOD[] = { "schedule.loop", "schedule.stop_loops", "schedule.stop_wakeup" };
     if (!t || !t->cl || !t->attached) { snprintf(err, errn, "no session attached"); return NULL; }
     JVal *pl = j_obj(), *resp = NULL;
     int ok = 0;
-    if (seconds > 0) {
+    if (what == TUI_LOOP_START) {
         j_obj_set(pl, "seconds", j_num((double)seconds));
         j_obj_set(pl, "prompt", j_str(prompt));
     }
-    int rc = ipc_client_request(t->cl, seconds > 0 ? "schedule.loop" : seconds < 0 ? "schedule.stop_loops" : "schedule.list",
-                                pl, 3000, &ok, &resp);
+    int rc = ipc_client_request(t->cl, METHOD[what], pl, 3000, &ok, &resp);
     if (rc == 0 && ok) return resp;
     snprintf(err, errn, "%s", rc ? "the session does not answer" : j_as_str(j_obj_get(resp, "message"), "refused"));
     j_free(resp);

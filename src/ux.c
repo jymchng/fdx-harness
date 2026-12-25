@@ -43,7 +43,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/diff",        "",          "Review working-tree changes", 0 },
     { "/undo",        "",          "Undo the last file change", 0 },
     { "/memory",      "",          "Show memory files and session notes", 0 },
-    { "/loop",        "<interval> <prompt>", "Repeat a prompt on an interval (/loop stop)", 0 },
+    { "/loop",        "[<interval>] [<prompt>]", "Repeat a prompt, on an interval or self-paced (/loop stop)", 0 },
     { "/findings",      "[id|waive <id>]", "List, show or waive code-review findings", 0 },
     { "/statusline",  "[template|clear]", "Set the footer status line template", 0 },
     { "/notifications", "",        "List the current session notifications", 0 },

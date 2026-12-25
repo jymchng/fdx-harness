@@ -519,7 +519,7 @@ static void classify_tool(const char *name, PermClass *cls, const char **verb,
     else if (!strcmp(name, "wait_agent")) { *cls = PC_READ; *verb = "Waited"; *title = "Wait for subagent"; *single_line = 1; }
     else if (!strcmp(name, "stop_agent")) { *cls = PC_READ; *verb = "Stopped"; *title = "Stop subagent"; *single_line = 1; }
     else if (!strcmp(name, "todo.write")) { *cls = PC_READ; *verb = "Updated"; *title = "Todo list"; *single_line = 1; }
-    else if (!strncmp(name, "Cron", 4)) { *cls = PC_READ; *verb = "Scheduled"; *title = "Scheduled prompt"; *single_line = 1; }
+    else if (!strncmp(name, "Cron", 4) || !strcmp(name, "ScheduleWakeup")) { *cls = PC_READ; *verb = "Scheduled"; *title = "Scheduled prompt"; *single_line = 1; }
     else if (!strcmp(name, "AskUserQuestion")) { *cls = PC_READ; *verb = "Asked"; *title = "User question"; *single_line = 1; }
     else if (!strcmp(name, "Skill")) { *cls = PC_READ; *verb = "Loaded"; *title = "Skill"; *single_line = 1; }
     else { *cls = PC_READ; *verb = "Did"; *title = "Operation"; }
@@ -1055,7 +1055,7 @@ static int eng_todo_tool(EngCtx *c, const char *args, char **out, size_t *outlen
     return 0;
 }
 
-/* CronCreate, CronList, CronDelete. They only write down what the session sends
+/* CronCreate, CronList, CronDelete, ScheduleWakeup. They only write down what the session sends
  * itself later; what comes of it goes through the permissions of then. */
 static int eng_cron_tool(EngCtx *c, const char *name, const char *args, char **out, size_t *outlen, int *fail) {
     Engine *e = c->a->mgr->eng;
@@ -1081,6 +1081,18 @@ static int eng_cron_tool(EngCtx *c, const char *name, const char *args, char **o
             j_free(l);
             row = xstrdupf("Scheduled %s · %s · next run %s", id, cron, when);
         }
+    } else if (!strcmp(name, "ScheduleWakeup")) {
+        long delay = j_as_long(j_obj_get(in, "delay_seconds"), 0);
+        int stop = j_as_bool(j_obj_get(in, "stop"), 0);
+        const char *why = j_as_str(j_obj_get(in, "reason"), "");
+        time_t at;
+        if (!stop && delay <= 0) snprintf(err, sizeof err, "delay_seconds (60 to 3600) or stop is needed");
+        else if (sched_wakeup(e->sched, delay, stop, now, &at, err, sizeof err) == 0) {
+            if (at) sched_when(at, now, when, sizeof when);
+            row = !at ? xstrdupf("Loop stopped%s%.300s", *why ? ": " : "", why)
+                      : xstrdupf("Next iteration in %ld min, at %s%s%.300s", (long)(at - now + 59) / 60, when, *why ? ": " : "", why);
+            sb_add(&b, at ? "The next iteration is scheduled. End your turn now." : "The loop is stopped.");
+        }
     } else if (!strcmp(name, "CronDelete")) {
         const char *want = j_as_str(j_obj_get(in, "id"), "");
         if (sched_delete(e->sched, want) != 0) snprintf(err, sizeof err, "no scheduled task '%.40s'", want);
@@ -1095,8 +1107,9 @@ static int eng_cron_tool(EngCtx *c, const char *name, const char *args, char **o
             const JVal *t = j_arr_get(l, i);
             sched_when((time_t)j_as_long(j_obj_get(t, "next"), 0), now, when, sizeof when);
             sb_addf(&b, "%s%s · %s · %s · next run %s · %.500s", i ? "\n" : "", j_as_str(j_obj_get(t, "id"), ""),
-                    j_as_str(j_obj_get(t, "schedule"), ""), j_as_bool(j_obj_get(t, "recurring"), 0) ? "repeated" : "once",
-                    when, j_as_str(j_obj_get(t, "prompt"), ""));
+                    j_as_str(j_obj_get(t, "schedule"), ""), j_as_bool(j_obj_get(t, "self_paced"), 0) ? "self-paced loop"
+                    : j_as_bool(j_obj_get(t, "recurring"), 0) ? "repeated" : "once",
+                    when, sched_prompt_shown(j_as_str(j_obj_get(t, "prompt"), "")));
         }
         if (!n) sb_add(&b, "No scheduled prompts.");
         j_free(l);
@@ -1760,7 +1773,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     int todo = !strcmp(name, "todo.write"), skill = !strcmp(name, "Skill");
     int question = !strcmp(name, "AskUserQuestion");
     int plan = !strcmp(name, "ExitPlanMode");   /* outside plan mode it says so */
-    int cron = !strncmp(name, "Cron", 4);
+    int cron = !strncmp(name, "Cron", 4) || !strcmp(name, "ScheduleWakeup");
     if (todo || skill || question || plan || cron) {
         if (pd == PERM_DENY) return rule_refused(c, name, title, p, out, outlen, fail);
         char *feedback = NULL;
@@ -3221,7 +3234,7 @@ static JVal *session_crons(Engine *e) {
     JVal *arr = j_arr(), *l = e && e->sched ? sched_list(e->sched) : NULL;
     for (size_t i = 0; i < j_arr_len(l); i++) {
         const JVal *t = j_arr_get(l, i);
-        const char *prompt = j_as_str(j_obj_get(t, "prompt"), "");
+        const char *prompt = sched_prompt_shown(j_as_str(j_obj_get(t, "prompt"), ""));
         size_t n = strlen(prompt), keep = n > 1000 ? 1000 : n;
         while (keep < n && ((unsigned char)prompt[keep] & 0xC0) == 0x80) keep--;     /* whole characters */
         char *cut = keep < n ? xstrdupf("%.*s… [+%zu chars]", (int)keep, prompt, n - keep) : xstrdup(prompt);

@@ -191,14 +191,31 @@ void   sched_free(Sched *s);
 /* 0 and the new id, or -1 and err. `loop`: made by /loop */
 int    sched_add(Sched *s, const char *cron, const char *prompt, int recurring, int loop, time_t now,
                  char id[9], char *err, size_t errn);
+/* A self-paced loop, due at once. There is one: a new one takes its place. The
+ * model says when it goes on (sched_wakeup) or stops it. */
+int    sched_pace(Sched *s, const char *prompt, time_t now, char id[9], char *err, size_t errn);
+/* 0 and the time of the next iteration (`*at` 0 = stopped), or -1 and err. */
+int    sched_wakeup(Sched *s, long delay, int stop, time_t now, time_t *at, char *err, size_t errn);
+int    sched_cancel_wakeup(Sched *s);      /* 1 = a loop was waiting, and is gone */
+/* An iteration is over, and nothing follows: 1 = the loop is gone, 2 = with
+ * `keepalive` it gets one more iteration. 0 = there was none. */
+int    sched_iteration_over(Sched *s, time_t now, int keepalive);
 int    sched_delete(Sched *s, const char *id);
 int    sched_stop_loops(Sched *s);   /* how many */
 int    sched_count(Sched *s);
 /* The prompt of the task that has waited longest (malloc'd), or NULL when none
- * is due. Its next run is set, or the task is gone. */
-char  *sched_take_due(Sched *s, time_t now, char id[9]);
-/* [{id, schedule, recurring, prompt, loop, created, next}]; what is restored of
- * it are the tasks that can still run. */
+ * is due. Its next run is set, or the task is gone; `*paced`: the model has to
+ * set it. An empty prompt is the one of sched_default_prompt(). */
+char  *sched_take_due(Sched *s, time_t now, char id[9], int *paced);
+/* What a loop without a prompt says: loop.md of the project, or of the home, or
+ * a built-in text. `project`: NULL when nobody trusted it. `*from`: the file as
+ * shown, or NULL. */
+char  *sched_default_prompt(const char *project, const char *home, const char **from);
+static inline const char *sched_prompt_shown(const char *prompt) {
+    return *prompt ? prompt : "(loop.md, or the maintenance prompt)";
+}
+/* [{id, schedule, recurring, prompt, loop, self_paced, created, next}]; what is
+ * restored of it are the tasks that can still run. */
 JVal  *sched_list(Sched *s);
 void   sched_restore(Sched *s, const JVal *arr, time_t now);
 time_t sched_cron_next(const char *cron, time_t after);      /* 0 = not valid, or never */

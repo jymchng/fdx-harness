@@ -868,6 +868,7 @@ static const struct { const char *tool, *name, *field, *params; } TOOL_NAMES[] =
     { "CronCreate",     "CronCreate",      "",              "cron prompt recurring" },
     { "CronList",       "CronList",        "",              "" },
     { "CronDelete",     "CronDelete",      "",              "id" },
+    { "ScheduleWakeup", "ScheduleWakeup",  "",              "delay_seconds reason stop" },
     { "AskUserQuestion", "AskUserQuestion", "",             "" },
     { "ExitPlanMode",   "ExitPlanMode",    "",              "plan" },
     { "local_fdx_session",  "LocalFDXSession",  "", "action handle project task text allow timeout_ms" },

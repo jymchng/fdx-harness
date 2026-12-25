@@ -178,6 +178,16 @@ static const ToolDecl TOOLS[] = {
       "{\"type\":\"object\",\"properties\":{"
       "\"id\":{\"type\":\"string\",\"description\":\"The id from CronCreate or CronList\"}},"
       "\"required\":[\"id\"]}" },
+    { "ScheduleWakeup",
+      "Only in a self-paced loop (/loop without an interval): call it at the "
+      "end of every iteration to choose when the next one runs, or with stop "
+      "when the task is complete. Wait briefly while something is about to "
+      "finish, long when nothing is pending. An iteration that ends without "
+      "this call ends the loop.",
+      "{\"type\":\"object\",\"properties\":{"
+      "\"delay_seconds\":{\"type\":\"integer\",\"description\":\"Seconds until the next iteration, 60 to 3600\"},"
+      "\"reason\":{\"type\":\"string\",\"description\":\"Why then, in a few words; the user sees it\"},"
+      "\"stop\":{\"type\":\"boolean\",\"description\":\"true ends the loop\"}}}" },
     { "Skill",
       "Load a skill's instructions into the conversation. The skills there are "
       "stand in a <system-reminder> of the conversation, with what each is for; "
@@ -277,7 +287,7 @@ JVal *tool_schema_build_only(int anthropic, int print_mode, const char *const *n
         if (print_mode && (!strcmp(d->name, "AskUserQuestion") || !strcmp(d->name, "ExitPlanMode")))
             continue;
         /* a run of `fdx -p` ends with its turn: nothing would come later */
-        if (!strncmp(d->name, "Cron", 4) && (print_mode || !sched_enabled())) continue;
+        if ((!strncmp(d->name, "Cron", 4) || !strcmp(d->name, "ScheduleWakeup")) && (print_mode || !sched_enabled())) continue;
         if (!run_tool_offered(d->name)) continue;
         add_decl(arr, d->name, d->description,
                  j_parse(d->schema, strlen(d->schema)), anthropic);

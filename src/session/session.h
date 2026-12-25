@@ -148,6 +148,7 @@ void sagent_flush(FdxSession *s);
 void sagent_restore_model(FdxSession *s);
 /* Between turns: sends the scheduled prompt that is due. For the main loop. */
 void sagent_scheduled(FdxSession *s);
+int  sagent_stop_wakeup(FdxSession *s);      /* 1 = a self-paced loop waited for its next iteration */
 void sagent_mark_published(FdxSession *s);
 /* The agent, main or subagent, whose published question waits for an answer. */
 Agent *sagent_asking(FdxSession *s);

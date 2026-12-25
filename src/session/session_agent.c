@@ -14,6 +14,7 @@
 #include "../events.h"
 #include "../storage.h"
 #include "../diffutil.h"
+#include "../trust.h"
 #include "../util.h"
 #include "../log.h"
 #include "../ux.h"
@@ -531,6 +532,21 @@ int sagent_send_message(FdxSession *s, const char *text, const char *goal, JVal 
     return 0;
 }
 
+/* A mark that comes while clients watch. */
+static void tell(FdxSession *s, const char *text) {
+    sagent_notice(s, text, NULL);
+    JVal *pl = j_obj();
+    j_obj_set(pl, "text", j_str(text));
+    sess_publish(s, "agent.notice", pl);
+}
+
+int sagent_stop_wakeup(FdxSession *s) {
+    if (!s->eng || !s->eng->sched || !sched_cancel_wakeup(s->eng->sched)) return 0;
+    engine_terms_save(s->eng);
+    tell(s, "Pending wakeup cancelled");
+    return 1;
+}
+
 void sagent_scheduled(FdxSession *s) {
     time_t now = time(NULL);
     Agent *a = s->agent;
@@ -540,19 +556,43 @@ void sagent_scheduled(FdxSession *s) {
     int busy = a->status == AG_WORKING || a->status == AG_WAITING || a->nq || a->paused;
     pthread_mutex_unlock(&a->mx);
     if (busy) return;                                  /* it waits for the end of the turn */
+    const char *keep = getenv("CLAUDE_CODE_LOOP_KEEPALIVE");
+    int over = sched_iteration_over(s->eng->sched, now, keep && !strcmp(keep, "1"));
+    if (over) {
+        engine_terms_save(s->eng);
+        tell(s, over == 2 ? "The loop has nothing scheduled: one more iteration in 20 minutes"
+                          : "The loop is over: its last iteration scheduled no other");
+    }
     char id[9];
-    char *prompt = sched_take_due(s->eng->sched, now, id);
+    int paced = 0;
+    char *prompt = sched_take_due(s->eng->sched, now, id, &paced);
     if (!prompt) return;
     engine_terms_save(s->eng);
     log_msg(LOG_INFO, "scheduled prompt %s", id);
+    const char *file = NULL;
+    char *text = NULL;
+    if (!*prompt) {
+        char *home = fs_home_dir();
+        /* what an untrusted project says is not the person's word */
+        text = sched_default_prompt(trust_is_trusted(s->project) ? s->project : NULL, home, &file);
+        free(home);
+    }
     char *note = xstrdupf("The next prompt comes from the scheduled task %s, set up earlier in this session; the user "
-                          "did not type it now and may not be there.%s", id, prompt[0] == '/'
+                          "did not type it now and may not be there.%s%s", id, prompt[0] == '/'
                           ? " It begins with a slash: if that is a skill you can use, use it. Other commands do not run "
-                            "from a schedule." : "");
+                            "from a schedule." : "", paced
+                          ? " It is one iteration of a self-paced loop. At its end call ScheduleWakeup: with the seconds "
+                            "until the next iteration and the reason, or with stop when the task is complete. Without "
+                            "that call the loop ends." : "");
     agent_hook_context(a, "", note);
     free(note);
     int queued = 0;
-    sagent_send_message(s, prompt, NULL, NULL, NULL, NULL, &queued);
+    if (text) {
+        char *shown = xstrdupf("/loop (%s)", file ? file : "maintenance");
+        accept_prompt(s, shown, text, NULL, shown, NULL, NULL, &queued);
+        free(shown);
+    } else sagent_send_message(s, prompt, NULL, NULL, NULL, NULL, &queued);
+    free(text);
     free(prompt);
 }
 

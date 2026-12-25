@@ -1792,7 +1792,8 @@ static void test_tools_of_the_talk(int anthropic) {
         "[\"ExitPlanMode\",{\"plan\":\"THE PLAN\"}],"
         "[\"TodoWrite\",{\"todos\":\"none\"}],"
         "[\"CronCreate\",{\"cron\":\"3 9 * * 1-5\",\"prompt\":\"look\"}],[\"CronList\",{}],"
-        "[\"CronCreate\",{\"cron\":\"soon\",\"prompt\":\"look\"}],[\"CronDelete\",{\"id\":\"0\"}]]]";
+        "[\"CronCreate\",{\"cron\":\"soon\",\"prompt\":\"look\"}],[\"CronDelete\",{\"id\":\"0\"}],"
+        "[\"ScheduleWakeup\",{\"delay_seconds\":90}]]]";
     Run r;
     run_init(&r, anthropic);
     run_open(&r);
@@ -1808,6 +1809,7 @@ static void test_tools_of_the_talk(int anthropic) {
     CHECK(strstr(res, "3 9 * * 1-5, repeated for 30 days, next run ") != NULL);
     CHECK(strstr(res, "3 9 * * 1-5 · repeated · next run ") != NULL);
     CHECK(strstr(res, "|1|CronCreate: 'soon' is not a cron expression") != NULL);
+    CHECK(strstr(res, "|1|ScheduleWakeup: no self-paced loop runs") != NULL);
     CHECK(strstr(res, "|1|CronDelete: no scheduled task '0'") != NULL);
     free(res);
     j_free(req);
@@ -1907,7 +1909,7 @@ static const char *engine_name(const char *name) {
     static const char *const T[][2] = {
         { "TodoWrite", "todo.write" }, { "Skill", "Skill" },
         { "AskUserQuestion", "AskUserQuestion" }, { "ExitPlanMode", "ExitPlanMode" },
-        { "CronCreate", "CronCreate" },
+        { "CronCreate", "CronCreate" }, { "ScheduleWakeup", "ScheduleWakeup" },
     };
     for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) if (!strcmp(T[i][0], name)) return T[i][1];
     return NULL;

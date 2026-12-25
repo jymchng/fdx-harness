@@ -63,7 +63,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/insights` | same | HTML report of the sessions on this machine (`src/app.c:4118`) |
 | `/keybindings` | partly | prints the keys; there is no keybindings file; card 387 |
 | `/list-agents` | partly | alias of `/agents` |
-| `/loop` | partly | interval and prompt, kept by the session (`pty_schedule`); not self-paced, no built-in prompt, no `loop.md`; card 381 |
+| `/loop` | same | with an interval, or paced by the model; `loop.md` or a maintenance prompt; kept by the session (`pty_schedule`, `test_schedule`) |
 | `/mcp` | partly | list, reconnect, enable, disable; no login (`src/app.c:2953`, goldens 41 and 42); card 386 |
 | `/memory` | partly | lists the files and notes; no editing, no auto memory (`src/app.c:3490`); card 369 |
 | `/model` | partly | picker, also for this session only; no effort slider (goldens 13 and 37) |
@@ -219,8 +219,8 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `TaskCreate`, `TaskGet`, `TaskList`, `TaskUpdate` | missing | card 382 |
 | `Skill` | same | the list, the body on use, the rules (`test_agent_loop`, [captures](../evidence/card-367/README.md)) |
 | `EnterWorktree`, `ExitWorktree` | missing | card 380 |
-| `CronCreate`, `CronList`, `CronDelete` | same | `test_schedule`, `pty_schedule`; no `.claude/scheduled_tasks.json` |
-| `ScheduleWakeup`, `Monitor` | missing | card 381 |
+| `CronCreate`, `CronList`, `CronDelete`, `ScheduleWakeup` | same | `test_schedule`, `pty_schedule`; no `.claude/scheduled_tasks.json` |
+| `Monitor` | missing | card 381 |
 | `ToolSearch`, `WaitForMcpServers` | missing | card 384 |
 | `ListMcpResourcesTool`, `ReadMcpResourceTool` | partly | text only: an image or other data is named, not shown; `test_mcp_resources` |
 | `LSP`, `Workflow`, `REPL`, `PushNotification` | missing | |
@@ -457,7 +457,7 @@ is likely to set.
 | Prompt cache | same | `test_prompt_cache` |
 | Output styles | missing | card 383 |
 | Status line from a command | missing | card 378 |
-| Scheduled prompts | partly | cron tools and `/loop` with an interval, seen and stopped in `/tasks`; self-paced loops: card 381 |
+| Scheduled prompts | same | cron tools and `/loop`, seen and stopped in `/tasks`; in the terminal, not with `fdx -p` |
 | Worktrees for sessions | partly | only for fdx's own workers (`src/engine/workspace.c:207`); card 380 |
 | Many sessions at once | same | the Agents Hub, goldens 25, 26 and 35 to 40 |
 | Images in a prompt | partly | Ctrl+V, the pasted path of the file, or `@picture.png` for one in the project; a PDF file is not attached by `@`, the model reads it; `test_agent_loop`, `docs/evidence/card-375` |
