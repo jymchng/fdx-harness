@@ -270,7 +270,7 @@ char *terminal_activity_detail(const char *name, const char *arg,
     if (!name || strncmp(name, "terminal.", 9)) return NULL;
     Sb d; sb_init(&d);
     if (!strcmp(name, "terminal.start") || !strcmp(name, "terminal.watch"))
-        sb_add(&d, ok ? "Running in the background (/tasks to manage)" : "failed to start");
+        sb_add(&d, ok ? "Running in the background (↓ to manage)" : "failed to start");
     else if (!strcmp(name, "terminal.read"))
         sb_addf(&d, "%s", output && *output ? output : "(no output yet)");
     else if (!strcmp(name, "terminal.stop") || !strcmp(name, "terminal.signal"))

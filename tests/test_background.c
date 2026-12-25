@@ -182,7 +182,7 @@ static void test_end_told(void) {
     pm_tell_end(pm, id, 1);
     char *t = told(pm, 1, &shown);
     CHECK(t && strstr(t, "`echo out; exit 4`: this command has ended with exit code 4. BashOutput shows"));
-    CHECK(shown && !strcmp(shown, "Background command `echo out; exit 4` ended, exit 4"));
+    CHECK(shown && !strcmp(shown, "Background command `echo out; exit 4` failed with exit code 4"));
     free(t); free(shown);
     for (int i = 0; i < 100 && pm_running_count(pm); i++) { pm_pump(pm); msleep(20); }
     CHECK(quiet > 0 && pm_watch_take(pm, "lead", 0, &none) == NULL);

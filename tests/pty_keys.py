@@ -9,6 +9,7 @@ keybindings.json.
   send_now_writing    Ctrl+Enter: an answer that is being written ends
   send_now_idle       ... and with nothing at work it sends the draft
   kill_agents         Ctrl+X Ctrl+K twice stops the subagents
+  agent_rows          the subagents below the prompt: down goes in, Enter opens, x stops
   editor              Ctrl+G opens the prompt in the editor, in the hub too
   hub_guard           the left arrow after a deletion asks for a second press
   file                keybindings.json counts at once: actions, null, chords, commands;
@@ -191,6 +192,41 @@ def test_kill_agents(w):
     assert "subagent stopped" not in a.text(), a.text()
     a.keys("\x18\x0b")
     a.see("1 subagent stopped")
+
+
+def test_agent_rows(w):
+    a = start(w)
+    assert "to manage" not in a.text(), a.text()
+    a.say("/subtask run: sleep 50")
+    a.see("↓ to manage", 10)
+    a.see("● main")
+    a.see("◯ ")
+    a.pump(1)
+    before = a.text()
+    a.pump(2.5)                         # its seconds count on while nothing else moves
+    assert a.text() != before, before
+    a.keys("\x1b[B")
+    a.see("x to stop")
+    a.keys("\r")
+    a.see("read-only")
+    a.keys("\x1b")
+    a.see("↓ to manage")
+    a.keys("\x1b[B\x1b[A")               # main
+    a.see("❯ ● main")
+    a.keys("a FIG")                      # any other key is the prompt's
+    a.see("a FIG")
+    a.keys("\x15\x1b[B")
+    a.see("x to stop")
+    a.keys("x")
+    a.see("stopped · ")
+    a.see("x to remove")
+    a.keys("x")
+    a.gone("● main")
+    a.say("still a PEAR")
+    a.see("ANSWER to still a PEAR")
+    a.say("/subtask say a word")
+    a.see("/tasks to see subagents", 15)
+    a.gone("● main")
 
 
 def test_editor(w):

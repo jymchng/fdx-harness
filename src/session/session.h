@@ -181,6 +181,11 @@ void sagent_goal(FdxSession *s);
 /* Sets one, and the work begins. -1 and err. */
 int  sagent_goal_set(FdxSession *s, const char *text, int by_agent, int *queued, char *err, size_t errn);
 JVal *sagent_goal_json(FdxSession *s);
+/* The subagents at work and those that ended in the last half minute, for the
+ * rows below the prompt. */
+JVal *sagent_rows_json(FdxSession *s);
+/* {commands, monitors, calls} that run in the background. */
+JVal *sagent_running_json(FdxSession *s);
 /* Between turns: what monitored commands wrote starts one. For the main loop. */
 void sagent_monitors(FdxSession *s);
 int  sagent_stop_wakeup(FdxSession *s);      /* 1 = a self-paced loop waited for its next iteration */

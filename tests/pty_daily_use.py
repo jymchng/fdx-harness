@@ -416,7 +416,7 @@ def test_background_question(w):
     a.keys("2")
     a.keys("\r")
     a.until("the command", lambda: os.path.exists(os.path.join(w.proj, "made")))
-    a.see("ended, exit 0")
+    a.see("completed (exit code 0)")
     assert "this command has ended" not in a.text(), a.text()       # that is for the model
     a.gone("esc to interrupt")
     n = len(Model.requests)

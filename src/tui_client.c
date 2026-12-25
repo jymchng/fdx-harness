@@ -55,6 +55,7 @@ void tui_free(TuiSession *t) {
     free(t->dirs);
     free(t->tree);
     j_free(t->todos);
+    j_free(t->agents);
     ux_plan_history_free(&t->plan_hist);
     for (size_t i = 0; i < t->nch; i++) {
         free(t->changes[i].path);
@@ -131,6 +132,17 @@ static void approval_show(TuiSession *t, JVal *pl) {
     t->appr_seq++;
     /* a subagent that asks does not stop the turn shown here */
     if (!j_as_bool(j_obj_get(pl, "worker"), 0)) t->status = AG_WAITING;
+}
+
+static void mirror_agents(TuiSession *t, JVal *of) {
+    j_free(t->agents);
+    t->agents = j_obj_take(of, "agents");
+    t->agents_at = now_ms();
+    const JVal *run = j_obj_get(of, "running");
+    t->bg_commands = (int)j_as_long(j_obj_get(run, "commands"), 0);
+    t->bg_monitors = (int)j_as_long(j_obj_get(run, "monitors"), 0);
+    t->bg_calls = (int)j_as_long(j_obj_get(run, "calls"), 0);
+    if (!j_arr_len(t->agents)) t->agents_gone[0] = 0;
 }
 
 static void mirror_goal(TuiSession *t, const JVal *o) {
@@ -359,6 +371,7 @@ int tui_attach(TuiSession *t, const char *socket_path, char *err, size_t errn) {
     mirror_tree(t, j_as_str(j_obj_get(hello, "tree"), ""));
     j_free(t->todos);
     t->todos = j_obj_take(hello, "todos");
+    mirror_agents(t, hello);
     free(t->skill_dirs);
     t->skill_dirs = xstrdup(j_as_str(j_obj_get(hello, "skill_dirs"), ""));
     mirror_goal(t, j_obj_get(hello, "goal"));
@@ -666,6 +679,9 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             j_free(t->todos);
             t->todos = j_obj_take(pl, "todos");
             if (t->conv.n) t->conv.msgs[t->conv.n - 1]->ends = 1;
+            changed = 1;
+        } else if (!strcmp(ev, "session.agents")) {
+            mirror_agents(t, pl);
             changed = 1;
         } else if (!strcmp(ev, "session.mode_changed")) {
             const char *mode = j_as_str(j_obj_get(pl, "mode"), "default");

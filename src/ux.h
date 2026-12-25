@@ -102,6 +102,20 @@ char *ux_todo_list_text(JVal *resp);
 size_t ux_todo_pick(const JVal *todos, size_t max, size_t *out);
 /* One task as a line: its mark, its text and what it still waits for. */
 char *ux_todo_line(const JVal *todos, size_t i);
+
+/* ---- the subagents below the prompt, as Claude Code documents them ---- */
+#define UX_AGENT_KEEP_MS 30000      /* a failed or stopped one stays so long */
+typedef struct {
+    const JVal *a;              /* its entry in the list */
+    int depth, below;           /* in the tree; how many are below it */
+    int over;                   /* failed or stopped */
+} UxAgentRow;
+/* The rows of the list, a tree in its order, each with those below it. since:
+ * ms since the list came; gone: "\nname\n..." taken away. done: how many ended
+ * well in the last half minute. Returns how many rows. */
+size_t ux_agent_rows(const JVal *list, int64_t since, const char *gone, UxAgentRow *out, size_t max, int *done);
+/* "16s · ↓ 24.7k tokens", "failed · 2m 5s" */
+void ux_agent_state(const UxAgentRow *r, int64_t since, char *buf, size_t n);
 /* One row of the /insights report: a session log on disk. */
 typedef struct {
     char id[64];

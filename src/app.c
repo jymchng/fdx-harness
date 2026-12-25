@@ -7240,8 +7240,59 @@ static void popup_move(App *ap, int by) {
     ap->dirty = 1;
 }
 
+static void open_subagent_named(App *ap, const char *name);
+
+/* The rows of the subagents below the prompt: down from its last row goes in,
+ * then arrows, Enter, x and Esc are theirs. Any other key goes to the prompt. */
+static int agent_rows_key(App *ap, const Key *k) {
+    UxAgentRow r[FOOT_AGENTS_MAX];
+    int done, at = -1;                          /* -1 = main */
+    size_t n = app_agent_rows(ap, r, &done);
+    if (!ap->foot_on) return 0;
+    for (size_t i = 0; i < n; i++)
+        if (!strcmp(j_as_str(j_obj_get(r[i].a, "name"), ""), ap->foot_agent)) at = (int)i;
+    if (!n || (at < 0 && ap->foot_agent[0])) { ap->foot_on = 0; return 0; }     /* it has ended */
+    int up = k->code == K_UP || k->code == CTRL_KEY('p'), down = k->code == K_DOWN || k->code == CTRL_KEY('n');
+    if (up || down) {
+        if (up && at < 0) { ap->foot_on = 0; return 1; }
+        at += down ? 1 : -1;
+        if (at >= (int)n) at = (int)n - 1;
+        snprintf(ap->foot_agent, sizeof ap->foot_agent, "%s", at < 0 ? "" : j_as_str(j_obj_get(r[at].a, "name"), ""));
+        return 1;
+    }
+    if (k->code == K_ESC) { ap->foot_on = 0; return 1; }
+    if (k->code == K_ENTER) {
+        ap->foot_on = 0;
+        if (at < 0) return 1;
+        j_free(ap->team);
+        ap->team = tui_team_fetch(ap->cur);
+        team_refresh_view(ap);
+        ap->team_note[0] = 0;
+        ap->subagent_note[0] = 0;
+        open_subagent_named(ap, ap->foot_agent);
+        if (ap->state == ST_SUBAGENT) ap->from_prompt = 1;
+        else toast(ap, UX_TOAST_ERROR, "Its transcript could not be opened.");
+        return 1;
+    }
+    if (k->code == K_CHAR && k->cp == 'x' && at >= 0) {
+        char *gone = ap->cur->agents_gone;
+        size_t len = strlen(gone), room = sizeof ap->cur->agents_gone;
+        if (!r[at].over) {
+            if (tui_team_op(ap->cur, "agent.stop", ap->foot_agent) != 0)
+                toast(ap, UX_TOAST_ERROR, "The subagent could not be stopped.");
+        } else if (len + strlen(ap->foot_agent) + 3 < room) {
+            snprintf(gone + len, room - len, "\n%s\n", ap->foot_agent);
+            ap->foot_on = 0;
+        }
+        return 1;
+    }
+    if (k->code != K_BTAB && k->code != K_MOUSEMOVE) ap->foot_on = 0;
+    return 0;
+}
+
 static void dispatch_conversation(App *ap, Key *k) {
     if (!ap->cur) { ap->state = ST_AGENTS_HUB; return; }
+    if (ap->popup.kind == POPUP_NONE && !ap->search_active && agent_rows_key(ap, k)) { ap->dirty = 1; return; }
     if (ap->popup.kind != POPUP_NONE || ap->search_active) arrow_only(k);
     Editor *e = &ap->cur->ed;
     int W = term_w();
@@ -7720,7 +7771,7 @@ static void dispatch_conversation(App *ap, Key *k) {
 
     switch (k->code) {
         case K_PGUP: case K_PGDN: {             /* half of what is shown, cp: all of it */
-            int by = (term_h() - rows - 4) / (k->cp ? 1 : 2);
+            int by = (term_h() - rows - ui_agent_rows(ap) - 4) / (k->cp ? 1 : 2);
             if (by < 1) by = 1;
             ap->cur->conv.scroll_off += k->code == K_PGUP ? by : -by;
             if (ap->cur->conv.scroll_off < 0) ap->cur->conv.scroll_off = 0;
@@ -7834,7 +7885,17 @@ static void dispatch_conversation(App *ap, Key *k) {
             return;
         case K_ENTER: if (ed_backslash_newline(e)) return; submit_input(ap); return;
         case K_UP: key_up(ap, e); return;
-        case K_DOWN: key_down(e); return;
+        case K_DOWN: {
+            UxAgentRow r[FOOT_AGENTS_MAX];
+            size_t was = e->cur;
+            int done, last = !e->browsing;
+            key_down(e);
+            if (last && was == e->cur && ui_agent_rows(ap) && app_agent_rows(ap, r, &done)) {
+                ap->foot_on = 1;
+                snprintf(ap->foot_agent, sizeof ap->foot_agent, "%s", j_as_str(j_obj_get(r[0].a, "name"), ""));
+            }
+            return;
+        }
         case CTRL_KEY('p'): key_up(ap, e); return;
         case CTRL_KEY('n'): key_down(e); return;
         case K_BSP:
@@ -9246,6 +9307,13 @@ static void open_subagent_named(App *ap, const char *name) {
     ap->dirty = 1;
 }
 
+size_t app_agent_rows(App *ap, UxAgentRow *out, int *done) {
+    TuiSession *t = ap->cur;
+    *done = 0;
+    if (!t || !t->attached || ap->state != ST_CONVERSATION || ap->opening) return 0;
+    return ux_agent_rows(t->agents, now_ms() - t->agents_at, t->agents_gone, out, FOOT_AGENTS_MAX, done);
+}
+
 static void open_subagent(App *ap) {
     JVal *a = team_selected_agent(ap);
     if (!a) return;
@@ -10529,6 +10597,7 @@ static void dispatch_key(App *ap, Key *k) {
             break;
         case ST_RESUME: resume_key(ap, k); break;
         case ST_TEAM: {
+            ap->from_prompt = 0;
             team_refresh_view(ap);
             size_t n = ap->team_view_n;
             if (ap->team_sel >= (int)n) ap->team_sel = (int)n - 1;
@@ -11217,11 +11286,11 @@ static void dispatch_key(App *ap, Key *k) {
                         ap->subagent_stop_armed = 0;
                         snprintf(ap->subagent_note, sizeof ap->subagent_note, "stop cancelled");
                     } else {
-                        ap->state = ST_TEAM;
+                        ap->state = ap->from_prompt ? ST_CONVERSATION : ST_TEAM;
                     }
                     break;
                 case CTRL_KEY('c'): case CTRL_KEY('g'):
-                    ap->state = ST_TEAM;
+                    ap->state = ap->from_prompt ? ST_CONVERSATION : ST_TEAM;
                     break;
                 default: break;
             }
@@ -11955,6 +12024,14 @@ int app_run(App *ap) {
                 ap->spin++;
                 ap->dirty = 1;
             }
+        }
+
+        if (now - ap->last_agents_draw >= 1000) {
+            UxAgentRow r[FOOT_AGENTS_MAX];
+            int done;
+            int any = app_agent_rows(ap, r, &done) > 0 || done;
+            if (any || ap->last_agents_draw) ap->dirty = 1;     /* once more when they are gone */
+            ap->last_agents_draw = any ? now : 0;
         }
 
         if (term_check_resize()) { term_clear_screen(); ap->dirty = 1; }

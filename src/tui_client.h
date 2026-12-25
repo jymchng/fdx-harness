@@ -70,6 +70,10 @@ typedef struct TuiSession {
     char *tree;            /* the worktree it went into, or NULL */
     char *skill_dirs;      /* folders below the project whose skills it uses, one a line; NULL = none */
     JVal *todos;           /* its task list, an array; NULL = not known */
+    JVal *agents;          /* its subagents (session.agents), an array or NULL */
+    int bg_commands, bg_monitors, bg_calls;   /* what it runs in the background */
+    int64_t agents_at;     /* ms when it said so */
+    char agents_gone[512]; /* rows taken away with x: "\nname\n..." */
     int tree_moved;        /* it changed: the app has to follow */
     char theme[32];           /* session theme from IPC, "" = inherit */
     int theme_override;       /* this session pinned its own theme */

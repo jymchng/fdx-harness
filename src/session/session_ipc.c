@@ -563,6 +563,8 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
     if (!strcmp(method, "system.hello")) {
         j_obj_set(resp, "goal", sagent_goal_json(s));
         j_obj_set(resp, "todos", todos_payload(s));
+        j_obj_set(resp, "agents", sagent_rows_json(s));
+        j_obj_set(resp, "running", sagent_running_json(s));
         char *skill_dirs = skills_nested_list();
         j_obj_set(resp, "skill_dirs", j_str(skill_dirs));
         free(skill_dirs);
