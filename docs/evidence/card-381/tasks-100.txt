@@ -1,6 +1,8 @@
- ▟██████▙  fdx 4.0.161
- █  ✻   █  no session attached
- ▜██████▛  (null)
+✻ fdx / Background tasks                                                                   2 running
+filter: all · agent: all · sort: default · group: off
+› cron-e66c5661  scheduled     lead-1  3 15 * * * · next run 15:03 · push the release branch
+    (no output yet)
+  cron-d0b444ec  scheduled     lead-1  */6 * * * * · next run 02:56 · look at the build
 
 
 
@@ -24,7 +26,5 @@
 
 
 
-────────────────────────────────────────────────────────────────────────────────────────────────────
-> Try "how does this project work?"
-────────────────────────────────────────────────────────────────────────────────────────────────────
-  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
+
+  ↑↓ select · x stop · X stop visible · s status · a agent · o sort · g group · r refresh · esc back
