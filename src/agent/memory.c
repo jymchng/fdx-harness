@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #endif
 #include "memory.h"
+#include "../managed.h"
 #include "../config.h"
 #include "../frontmatter.h"
 #include "../permissions.h"
@@ -484,6 +485,28 @@ static void rule_waits(Memory *m, const char *path, const char *base, MemoryType
 
 /* One file and what it imports. `home`: the folder it was looked for in, which
  * it may be in without a question. 1 when its text is with the model. */
+/* Hands the text over and follows its imports, which begin at dir. */
+static void take_text(Load *l, const char *path, MemoryType type, const char *parent, const char *body,
+                      char *globs, const char *dir, int hops) {
+    char **imp = NULL;
+    size_t nimp = 0;
+    char *text = read_text(body, &imp, &nimp);
+    MemoryFile *f = note(l, path, type, parent);
+    f->globs = globs;
+    char *shown = path_tilde(path);
+    size_t cut = chars_cut(text, l->trigger ? MEMORY_LATE_MAX : MEMORY_FILE_MAX, &f->chars);
+    sb_addf(l->out, "\n## %s\n", shown);
+    sb_addn(l->out, text, cut);
+    if (text[cut])
+        sb_addf(l->out, "\n[Only the first %d characters of %s are here. Read the rest with the Read tool.]",
+                MEMORY_LATE_MAX, shown);
+    if (!cut || text[cut] || text[cut - 1] != '\n') sb_addch(l->out, '\n');
+    free(shown);
+    free(text);
+    for (size_t i = 0; i < nimp; i++) load_import(l, path, dir, imp[i], type, hops + 1);
+    list_drop(imp, nimp);
+}
+
 static int load_file(Load *l, const char *path, MemoryType type, const char *home, const char *parent,
                      int hops, const Rule *rule) {
     Memory *m = l->m;
@@ -495,11 +518,12 @@ static int load_file(Load *l, const char *path, MemoryType type, const char *hom
         return left_out(l, path, type, parent, "where it leads could not be worked out", 0, 1);
     if (is_seen(m, real)) return 1;
     if (l->skip && !strcmp(l->skip, real)) return 0;
-    if (excluded(m, path) || excluded(m, real))
+    int free_place = type == MEMORY_USER || type == MEMORY_MANAGED;
+    if (type != MEMORY_MANAGED && (excluded(m, path) || excluded(m, real)))
         return left_out(l, path, type, parent, "claudeMdExcludes names it", 0, 0);
     int inside = path_is_within(m->root, real) || (home && path_is_within(home, real));
     int agents = !strcmp(path_base(parent ? parent : path), "AGENTS.md");
-    if (type != MEMORY_USER && !inside && !m->outside_ok)
+    if (!free_place && !inside && !m->outside_ok)
         return left_out(l, path, type, parent, outside_why(m, agents), 1, 0);
     if (l->cfg && (perm_read_denied(l->cfg, m->root, path) || perm_read_denied(l->cfg, m->root, real)))
         return left_out(l, path, type, parent, "a Read deny rule covers it", 0, 1);
@@ -523,7 +547,7 @@ static int load_file(Load *l, const char *path, MemoryType type, const char *hom
             body = b;
             fm_list_parse(&paths, fm_get(&fm, 0), 0);
             waits = paths.n && !rule->with_paths;
-            if (waits && type != MEMORY_USER && !inside)
+            if (waits && !free_place && !inside)
                 left_out(l, path, type, parent, "a rule from outside of the project does not work with paths:", 0, 0);
             else if (waits) rule_waits(m, path, rule->base, type, &paths);
             else if (paths.n) {
@@ -539,27 +563,10 @@ static int load_file(Load *l, const char *path, MemoryType type, const char *hom
     }
 
     list_put(&m->seen, &m->nseen, real);
-    char **imp = NULL;
-    size_t nimp = 0;
-    char *text = read_text(body, &imp, &nimp);
-    MemoryFile *f = note(l, path, type, parent);
-    f->globs = globs;
-    char *shown = path_tilde(path);
-    size_t cut = chars_cut(text, l->trigger ? MEMORY_LATE_MAX : MEMORY_FILE_MAX, &f->chars);
-    sb_addf(l->out, "\n## %s\n", shown);
-    sb_addn(l->out, text, cut);
-    if (text[cut])
-        sb_addf(l->out, "\n[Only the first %d characters of %s are here. Read the rest with the Read tool.]",
-                MEMORY_LATE_MAX, shown);
-    if (!cut || text[cut] || text[cut - 1] != '\n') sb_addch(l->out, '\n');
-    free(shown);
-    free(text);
-    free(raw);
-
     char *dir = dir_of(real);
-    for (size_t i = 0; i < nimp; i++) load_import(l, path, dir, imp[i], type, hops + 1);
-    list_drop(imp, nimp);
+    take_text(l, path, type, parent, body, globs, dir, hops);
     free(dir);
+    free(raw);
     return 1;
 }
 
@@ -690,6 +697,7 @@ static void read_settings(Memory *m) {
         j_free(o);
     }
     if (run->settings) take_settings(m, run->settings, 0);
+    if (managed_settings(0)->root) take_settings(m, managed_settings(0)->root, 0);
 }
 
 /* ~/.claude, or where CLAUDE_CONFIG_DIR says */
@@ -743,7 +751,20 @@ Memory *memory_open(const Config *cfg, const char *root, Sb *text) {
         if (has_claude_md(m, dirs[i], own[i])) m->agents_md = 0;
 
     Load l = { .m = m, .cfg = cfg, .out = text, .reason = "session_start" };
-    size_t len = text->len;
+    /* the organization's own words, before all others: nothing of a person or a
+     * project leaves them out */
+    const ManagedSettings *org = managed_settings(0);
+    char *org_dir = dir_of(org->memory_path);
+    const char *key = j_as_str(j_obj_get(org->root, "claudeMd"), "");
+    const char *const words[2][2] = { { org->memory_path, org->memory }, { "claudeMd (managed settings)", key } };
+    for (int i = 0; i < 2; i++) {
+        if (!words[i][1] || !words[i][1][0]) continue;
+        char *clean = utf8_sanitize(words[i][1], strlen(words[i][1]));
+        take_text(&l, words[i][0], MEMORY_MANAGED, NULL, clean, NULL, org_dir, 0);
+        free(clean);
+    }
+    free(org_dir);
+    size_t len = text->len, first = m->n;
     if (run->sources & SETTINGS_USER) {
         char *claude = claude_home(), *home = fs_home_dir(), *fdx = path_join(home, ".config/fdx");
         load_in(&l, claude, "CLAUDE.md", MEMORY_USER);
@@ -755,7 +776,7 @@ Memory *memory_open(const Config *cfg, const char *root, Sb *text) {
     }
     for (size_t i = n; i > 0; i--) load_dir(&l, dirs[i - 1], own[i - 1], m->agents_md);
     if (m->which == FILES_MANAGED) {          /* only the rules with paths: stay */
-        for (size_t i = 0; i < m->n; i++)
+        for (size_t i = first; i < m->n; i++)
             if (!m->v[i].why) m->v[i].why = xstrdup("instructionFiles is \"managed-only\"");
         text->len = len;
         if (text->s) text->s[len] = 0;

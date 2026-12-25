@@ -30,6 +30,10 @@ typedef enum {
 
 typedef FmList SkillList;
 
+/* skillOverrides, each one hides more than the one before */
+typedef enum { SKILL_ON = 0, SKILL_NAME_ONLY, SKILL_USER_ONLY, SKILL_OFF, SKILL_STATES } SkillState;
+const char *skill_state_name(SkillState st);        /* as in the settings */
+
 typedef struct {
     char *name;        /* command name, without the leading '/' */
     char *desc;        /* one-line description for the "/" menu */
@@ -54,6 +58,11 @@ typedef struct {
     int fork;          /* context: fork */
     char *agent;       /* with fork: the kind of agent, or NULL */
     int background;    /* with fork: do not wait for it (default 1) */
+    struct JVal *hooks; /* of its front matter, as in the settings, or NULL */
+    int above;         /* from a folder above the project, up to the repository root */
+    int level;         /* and what that one may do: PROJECT_* */
+    char *nested;      /* from a folder below the project: which, or NULL */
+    SkillState state;  /* skillOverrides */
     char *problems;    /* fields without effect here, "effort, hooks", or NULL */
 } Skill;
 
@@ -67,10 +76,30 @@ void skills_init(SkillSet *s);
 void skills_free(SkillSet *s);
 
 /* Discover skills for this project. Missing directories are a no-op.
- * Same-named skills follow Claude Code precedence (user over project).
+ * Same-named skills follow Claude Code precedence (user over project), and of
+ * two of the project the one nearer to its folder counts: those of the folders
+ * above it, up to the repository root, are looked at as well.
  * Returns the number of
  * skills loaded (s->n). */
 size_t skills_discover(SkillSet *s, const char *project_root);
+/* The same with what the settings say about each (skillOverrides). */
+struct Config;
+size_t skills_for(SkillSet *s, const char *project_root, const struct Config *cfg);
+void skills_override(SkillSet *s, const char *states);
+/* skillOverrides covers it: every one but those of plugins */
+int skills_can_override(const Skill *sk);
+
+/* Folders below the project whose skills this process has begun to use, by
+ * their path from there; skills_discover() looks into them too. Such a skill
+ * whose name is taken is called FOLDER:NAME. */
+int  skills_nested_add(const char *rel);        /* 1: it is new */
+char *skills_nested_list(void);                 /* "apps/web\n...", malloc'd */
+void skills_nested_set(const char *list);       /* in place of all there were */
+/* A file was used: add the folders on the way to it that have skills. How many
+ * are new. */
+int  skills_nested_note(const char *project_root, const char *file);
+/* One folder that somebody names; 1 when it is below the project and has skills. */
+int  skills_nested_dir(const char *project_root, const char *dir);
 
 /* What one plugin brings, as /plugin:name. */
 void skills_of_plugin(SkillSet *s, const PluginEntry *e);

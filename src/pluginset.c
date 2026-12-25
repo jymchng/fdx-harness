@@ -1,4 +1,5 @@
 /* fdx - pluginset.c: see pluginset.h. */
+#include "managed.h"
 #include "pluginset.h"
 #include "sha256.h"
 #include "config.h"
@@ -200,7 +201,12 @@ static PluginEntry *add(PluginSet *s, const char *dir, PluginFrom from, const JV
     free(shown);
     e.data = plugin_data_folder(e.id);
     const JVal *said = j_obj_get(enabled, e.id);
-    if (!ok) {
+    const ManagedSettings *org = managed_settings(0);
+    if (managed_plugin(org, e.id) == 0) {
+        e.why = xstrdup("turned off by the managed settings of this machine");
+    } else if (!managed_skills_plugins(org) && (from == PLUGIN_USER || from == PLUGIN_PROJECT)) {
+        e.why = xstrdup("the managed settings of this machine load no plugins from a folder of skills");
+    } else if (!ok) {
         e.why = xstrdupf("%.*s", (int)strcspn(e.p.errors.s, "\n"), e.p.errors.s);
     } else if (!j_as_bool(said, !id && e.p.default_enabled)) {      /* an install writes its yes down */
         e.why = xstrdup("disabled");
@@ -261,10 +267,35 @@ int plugins_of_project(const char *project) {
     return n;
 }
 
+/* Does the organization keep an installed one from loading? The reason, or NULL. */
+static char *org_refuses(const JVal *markets, const char *id) {
+    const ManagedSettings *org = managed_settings(0);
+    const char *market = strrchr(id, '@') + 1;
+    const JVal *record = j_obj_get(markets, market);
+    char *why = managed_market_refused(org, market, j_obj_get(record, "source"));
+    if (why || !managed_no_command_plugins(org)) return why;
+    char *path = path_join(j_as_str(j_obj_get(record, "installLocation"), ""), ".claude-plugin/marketplace.json");
+    JVal *catalog = read_file(path);
+    const JVal *list = j_obj_get(catalog, "plugins");
+    for (size_t i = 0; i < j_arr_len(list) && !why; i++) {
+        const JVal *e = j_arr_get(list, i);
+        const char *name = j_as_str(j_obj_get(e, "name"), "");
+        size_t n = strlen(name);
+        if (!strncmp(id, name, n) && id + n + 1 == market &&
+            !strcmp(j_as_str(j_obj_get(j_obj_get(e, "source"), "source"), ""), "command"))
+            why = xstrdup("the managed settings of this machine load no plugin that a command makes");
+    }
+    j_free(catalog);
+    free(path);
+    return why;
+}
+
 /* installed_plugins.json of fdx or of Claude Code: the format is the same */
 static void installed(PluginSet *s, const char *root, const char *project, int trusted, const JVal *enabled, int claude) {
     char *path = path_join(root, "installed_plugins.json"), *mine = claude ? answers_file() : NULL, real[PATH_MAX] = "";
-    JVal *file = read_file(path), *answers = mine ? read_file(mine) : NULL;
+    char *known = path_join(root, "known_marketplaces.json");
+    JVal *file = read_file(path), *answers = mine ? read_file(mine) : NULL, *markets = read_file(known);
+    free(known);
     const JVal *all = j_obj_get(file, "plugins");
     if (project && !realpath(project, real)) snprintf(real, sizeof real, "%s", project);
     for (size_t i = 0; all && all->t == J_OBJ && i < all->n; i++) {
@@ -281,6 +312,12 @@ static void installed(PluginSet *s, const char *root, const char *project, int t
         PluginEntry *e = add(s, dir, claude ? PLUGIN_CLAUDE : PLUGIN_INSTALLED, enabled, id, j_obj_get(best, "entry"));
         if (!e) continue;
         e->scope = xstrdup(j_as_str(j_obj_get(best, "scope"), "user"));
+        char *no = e->on ? org_refuses(markets, id) : NULL;
+        if (no) {
+            e->on = 0;
+            free(e->why);
+            e->why = no;
+        }
         if (!claude || !e->on) continue;
         int said = claude_answer(answers, id, e->p.root);
         if (said == 1) continue;
@@ -289,16 +326,16 @@ static void installed(PluginSet *s, const char *root, const char *project, int t
         e->why = xstrdup(said < 0 ? "installed in Claude Code, not used: nobody has said yes to it in fdx"
                                   : "installed in Claude Code, not used: you said no");
     }
+    j_free(markets);
     j_free(answers);
     j_free(file);
     free(mine);
     free(path);
 }
 
-void plugins_discover(PluginSet *s, const char *project) {
+static void discover(PluginSet *s, const char *project) {
     const RunOptions *run = run_options();
     memset(s, 0, sizeof *s);
-    if (run->safe) return;
     /* what .claude/ brings has an answer of its own */
     int trusted = project && *project && trust_is_trusted(project) && trust_claude(project) == TRUST_HOOKS_ON;
     JVal *enabled = config_enabled_plugins(project, trusted);
@@ -346,6 +383,11 @@ void plugins_discover(PluginSet *s, const char *project) {
     j_free(enabled);
 }
 
+void plugins_discover(PluginSet *s, const char *project) {
+    if (run_options()->safe) memset(s, 0, sizeof *s);
+    else discover(s, project);
+}
+
 void plugins_free(PluginSet *s) {
     for (size_t i = 0; i < s->n; i++) {
         plugin_free(&s->v[i].p);
@@ -377,11 +419,13 @@ char *plugin_expand(const PluginEntry *e, const char *text) {
 }
 
 void plugins_hooks(HookSet *hs, const char *project) {
-    if (run_options()->plain) return;
+    if (run_options()->bare) return;
+    const ManagedSettings *org = managed_settings(0);
+    int safe = run_options()->safe;         /* then, as documented, only of those that the organization turns on */
     PluginSet s;
-    plugins_discover(&s, project);
+    discover(&s, project);
     for (size_t i = 0; i < s.n; i++)
-        for (size_t k = 0; s.v[i].on && k < s.v[i].p.hooks->n; k++)
+        for (size_t k = 0; s.v[i].on && managed_plugin_hooks(org, s.v[i].id) && (!safe || managed_plugin(org, s.v[i].id) == 1) && k < s.v[i].p.hooks->n; k++)
             hooks_parse_plugin(hs, s.v[i].p.hooks->items[k], s.v[i].p.name, s.v[i].p.root, s.v[i].data);
     plugins_free(&s);
 }

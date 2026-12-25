@@ -1,0 +1,40 @@
+ ▟██████▙  fdx 4.0.171
+ █  ✻   █  session-841299f7 ✓ · stand-in
+ ▜██████▛  /home/user/proj
+
+> run: for i in 1 2 3 4; do echo step $i; sleep 3; done;
+  exit 2
+⏺ Ran `for i in 1 2 3 4; do echo step $i; sleep 3; done; exi
+
+● ANSWER to t it again.
+  Output so far:
+  step 1
+  step 2
+· Worked for 4s · done 07:14
+⏺ Background command `for i in 1 2 3 4; do echo step $i; sle
+  ⎿ proc-1, `for i in 1 2 3 4; do echo step $i; sleep 3...
+    … +1 lines (ctrl+o to expand)
+
+● ANSWER to  shows its output.
+
+  </system-reminder>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

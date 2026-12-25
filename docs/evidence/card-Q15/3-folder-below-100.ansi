@@ -1,0 +1,30 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.171[0m
+[1m[36m █  ✻   █  [0m[90msession-c8848d59 ✓ · claude-opus-5-5[39m
+[1m[36m ▜██████▛  [0;2m[90m/work[0m
+
+[1m> [0mhello
+
+[2;3m[90m∴ Thinking[0m
+
+[1m[36m● [0mdone
+[2m[90m· 2 skills changed · saved in .fdx/settings.local.json[0m
+[1m> [0mlook at the start page
+
+[2;3m[90m∴ Thinking[0m
+
+[1m[36m● [0mI look.
+[1m[36m⏺ [39mRead apps/web/index.html[0;2m[32m  ✓[0m
+
+[1m[36m● [0mdone
+
+
+
+
+
+
+[36m  ❯ [1m[39m/apps/web:deploy[0m                 command · Deploys the shop front (for apps/web/) (project)
+[90m    [39m/style                           [2m[90mcommand · The style of the shop's pages (for apps/web/) (proj…[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[36m> [0m/web[7m [0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab/enter accept · esc close[0m

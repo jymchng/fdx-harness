@@ -22,7 +22,7 @@ question is open, the time of the command does not run.
 |---|---|
 | `allowedDomains` | hosts that need no question: `example.com` (only this one), `*.example.com` (what is below it), an address, each also with `:port`. `allow` rules `WebFetch(domain:...)` count too, in `fdx -p` also those of `--allowed-tools` |
 | `deniedDomains` | hosts that are always refused, also when another entry allows them; `deny` rules `WebFetch(domain:...)` count too |
-| `strictAllowlist` | in your own file or `--settings`: no question, all other hosts are refused, and what a project allows does not count. fdx has no managed settings; `allowManagedDomainsOnly` in your own file does the same |
+| `strictAllowlist` | in your own file or `--settings`: no question, all other hosts are refused, and what a project allows does not count. `allowManagedDomainsOnly` counts only in [managed settings](managed-settings.md) |
 | `httpProxyPort`, `socksProxyPort` | a proxy of your own on this computer. It decides then: fdx does not check that traffic. The port of a project does not count when you use `strictAllowlist`, `allowUnsandboxedCommands: false` or `deniedDomains` |
 | `allowUnixSockets`, `allowLocalBinding` | macOS only, as with Claude Code. On Linux each command has a loopback of its own, on which it can listen |
 

@@ -17,7 +17,18 @@ says how the ones that exist work. Code: `src/agent/tool_schema.c`
   interactive; variables from it are not taken over.
 - `timeout` is in milliseconds: 2 minutes by default, at most 10.
   `BASH_DEFAULT_TIMEOUT_MS` and `BASH_MAX_TIMEOUT_MS` change that; the larger
-  of the two is the limit. The process group is killed on timeout or cancel.
+  of the two is the limit. The process group is killed on cancel.
+- At its limit a command goes on in the background: the result has the id, the
+  file that gets the output, and what it wrote so far, and the model is told of
+  the end. In a session with a person a subagent's command moves after 3 minutes,
+  and the subagent answers again when it ends, for up to 10 minutes.
+  `CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS` moves those of the main agent earlier.
+  With `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` or `--bare` the limit ends it.
+- With `fdx -p` commands in the background have a time limit: 10 minutes, or 30
+  with `--input-format stream-json`, or the `timeout` of a `run_in_background`, up
+  to 2 hours. The run waits for them, and up to 10 minutes for a Monitor
+  (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`); the model answers once more when one
+  ends. `json` output has the answers before that in `earlier_results`.
 - A `cd` of the main agent holds for its next commands when the command ends
   with exit code 0 in the project or a folder added to it. Anywhere else the
   result says `Shell cwd was reset to <dir>`.
@@ -26,7 +37,8 @@ says how the ones that exist work. Code: `src/agent/tool_schema.c`
   `cd '<dir>' && <command>`, so a rule for a path means the same file as before.
   The file tools still start from the project.
 - stdout and stderr are merged. Up to 30,000 bytes come back
-  (`BASH_MAX_OUTPUT_LENGTH`, at most 150,000). A longer output goes to
+  (`bashOutputMaxChars` in the settings, 4,000 to 128,000, else
+  `BASH_MAX_OUTPUT_LENGTH`, at most 150,000). A longer output goes to
   `~/.local/share/fdx/tool-results/<session>/`, up to 64 MiB, and the model gets
   the path and the first 2,000 bytes; Read and Grep may open files there. Of a
   failed command the model gets 10,000 bytes, head and tail, and no file. More
@@ -39,7 +51,7 @@ says how the ones that exist work. Code: `src/agent/tool_schema.c`
 - `run_in_background` starts the command as a background process, with
   `/bin/sh`, and returns its id at once; `BashOutput` reads its output,
   `KillShell` stops it.
-- Gaps: `bashOutputMaxChars`; fdx does not clear out `tool-results`.
+- Gaps: fdx does not clear out `tool-results`.
 
 ### Read
 

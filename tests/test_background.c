@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <unistd.h>
 
@@ -126,6 +127,50 @@ static void test_end_with_output_closed(void) {
     CHECK(late == 1 && pm_stop(pm, id) == 0 && late == 2);
     pm_free(pm);
     CHECK(over == 1 && late == 2);
+}
+
+/* A command in the background of a run that nobody watches has a time limit;
+ * what was taken over writes to its file. */
+static void test_limit(void) {
+    ProcMgr *pm = pm_new();
+    char err[256] = "", *shown = NULL, file[] = "/tmp/fdx-test-file-XXXXXX", *data = NULL;
+    int fd = mkstemp(file), out[2], moved = 0, watches = 0;
+    CHECK(fd >= 0 && write(fd, "before\n", 7) == 7 && pipe(out) == 0);
+    close(fd);
+    pid_t pid = fork();
+    if (pid == 0) {
+        setsid();
+        dup2(out[1], 1);
+        close(out[0]); close(out[1]);
+        execl("/bin/sh", "sh", "-c", "echo after; exec sleep 60", (char *)NULL);
+        _exit(127);
+    }
+    close(out[1]);
+    fcntl(out[0], F_SETFL, O_NONBLOCK);
+    int id = pm_adopt(pm, "make all", "lead", pid, out[0], "before\n", 7, file);
+    CHECK(id > 0 && pm_owes(pm, "lead", &moved, &watches) == 1 && moved == 1 && watches == 0 && pm_owes(pm, "coder", NULL, NULL) == 0);
+    pm_limit(pm, id, 1500);
+    char *t = told(pm, 1, &shown);
+    CHECK(t && strstr(t, "Background command \"make all\" was stopped after reaching its background time limit"));
+    CHECK(shown && strstr(shown, "was stopped at its time limit") && pm_running_count(pm) == 0);
+    size_t len = 0;
+    CHECK(fs_read_file(file, &data, &len) == 0 && !strcmp(data, "before\nafter\n") && pm_owes(pm, "lead", &moved, NULL) == 0 && !moved);
+    free(t); free(shown); free(data);
+    unlink(file);
+    /* one that ends before is told as ever, and one that does not want to end is killed */
+    id = pm_start(pm, "/tmp", "exit 3", "lead", err, sizeof err);
+    pm_tell_end(pm, id, 1);
+    pm_limit(pm, id, 60000);
+    t = told(pm, 1, &shown);
+    CHECK(t && strstr(t, "exit code 3"));
+    free(t); free(shown);
+    id = pm_start(pm, "/tmp", "trap '' TERM; while :; do sleep 0.1; done", "lead", err, sizeof err);
+    pm_tell_end(pm, id, 1);
+    pm_limit(pm, id, 200);
+    t = told(pm, 1, &shown);
+    CHECK(t && strstr(t, "time limit") && pm_running_count(pm) == 0);
+    free(t); free(shown);
+    pm_free(pm);
 }
 
 /* The end of a command is told once, to the agent that started it. */
@@ -407,6 +452,7 @@ int main(void) {
     test_procmgr_lifecycle();
     test_end_told();
     test_end_with_output_closed();
+    test_limit();
     test_watch();
     test_terminal_tools();
     test_task_view();

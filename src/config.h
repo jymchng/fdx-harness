@@ -53,7 +53,8 @@ enum {
     PERM_SRC_LOCAL,        /* <project>/.fdx/settings.local.json */
     PERM_SRC_ENV,          /* $FDX_SETTINGS */
     PERM_SRC_FLAG,         /* --settings */
-    PERM_SRC_RUNTIME       /* added at runtime (/permissions, "don't ask again") */
+    PERM_SRC_RUNTIME,      /* added at runtime (/permissions, "don't ask again") */
+    PERM_SRC_MANAGED       /* the organization's: nobody else's outranks it (managed.h) */
 };
 
 typedef struct PermRule {
@@ -132,6 +133,9 @@ enum { BOX_ALLOW_WRITE = 1, BOX_DENY_WRITE, BOX_DENY_READ, BOX_ALLOW_READ, BOX_S
 typedef struct {
     int auto_allow, strict;        /* autoAllowBashIfSandboxed; allowUnsandboxedCommands is false */
     int strict_of_person;          /* no file of a project lifts that */
+    int managed_hosts, managed_reads;   /* only the organization opens hosts, allowManagedDomainsOnly; or what
+                                           is closed for reading, allowManagedReadPathsOnly */
+    int project_adds_none;         /* what a project opens does not count, see sandbox-admin-config */
     int weak_proc, nested_userns, unix_sockets, open_files, show_credentials;
     int only_listed;               /* strictAllowlist, of the person: no question, and no host that a project adds */
     int http_port, socks_port;     /* the person's own proxies on this computer, 0 = fdx's */
@@ -142,6 +146,7 @@ typedef struct {
     int npaths, ncommands, nvars, nhosts;
     struct { char path[400]; unsigned char what, of_project; } paths[FDX_BOX_PATHS];
     struct { char name[200]; unsigned char denies, of_project; } hosts[FDX_BOX_HOSTS];   /* allowedDomains, deniedDomains */
+    char bwrap[400];                        /* bwrapPath, of the organization only */
     char commands[FDX_BOX_COMMANDS][200];   /* excludedCommands */
     char vars[FDX_BOX_VARS][64];            /* credentials.envVars */
 } BoxSettings;
@@ -193,6 +198,7 @@ typedef struct Config {
     int  autocompact_pct;             /* [agent] autocompact, percent; 0 = off */
 
     int  autocompact_off;             /* autoCompactEnabled: false */
+    long bash_output_chars;           /* bashOutputMaxChars, 0 = not set */
     long autocompact_window;          /* autoCompactWindow, tokens; 0 = the model's */
     long autocompact_fixed;           /* of the environment or --autocompact: before any setting */
     int  autocompact_env;             /* it is of the environment */
@@ -233,6 +239,7 @@ typedef struct Config {
 
     /* Phase 3: coding agent execution engine (PRD section 16) */
     int  agents_max_concurrent;        /* [agents] max_concurrent */
+    int  agents_max_subagents;         /* the same for the Agent tool; CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS */
     int  agents_dynamic_spawn;         /* [agents] dynamic_spawn */
     int  agents_max_delegation_depth;  /* [agents] max_delegation_depth */
     char orch_strategy[24];            /* [orchestration] strategy:
@@ -267,6 +274,9 @@ typedef struct Config {
     PermRuleSet perm_ask;              /* permissions.ask rules */
     int  nperm_refused;                /* may be more than are kept */
     PermRefused perm_refused[FDX_PERM_MAX_REFUSED];
+    int  managed_rules_only;           /* allowManagedPermissionRulesOnly: no allow rule of anybody else, and
+                                          no deny or ask rule of a file */
+    int  managed_again;                /* (config.c) its lists have been read already */
     int  restrict_only;                /* the file is left out: only what forbids counts */
     int  permissions_only;             /* config_load_settings() reads nothing else */
     int  ui_only;                      /* nothing but the documented keys, without a word: a second
@@ -288,6 +298,7 @@ typedef struct Config {
     char agent[257];                 /* "agent": what a session runs as, or "" */
     char output_style[FDX_STYLE_NAME_MAX];   /* "outputStyle", or "" (styles.h) */
     int auto_memory_off;             /* autoMemoryEnabled: false (agent/automem.h) */
+    int auto_memory_locked;          /* and by the managed settings: nothing turns it on */
     char auto_memory_dir[1024];      /* autoMemoryDirectory of fdx's own files */
     char auto_memory_claude[1024];   /* and of those of Claude Code: read, never written */
     int project_level;
@@ -308,6 +319,7 @@ typedef struct Config {
     char wt_links[2048];           /* worktree.symlinkDirectories, a line for each */
     double rate_multiplier;        /* modelPricing.multiplier, 0 = 1 */
     double skill_budget;           /* skillListingBudgetFraction, 0 = 0.01 */
+    char skill_states[16384];      /* skillOverrides: "off NAME\n...", the last line for a name counts */
     int project_held;
 
     /* where each /config row's effective value came from (CONFIG_SCOPE_*) */
@@ -321,6 +333,7 @@ enum {
     CONFIG_SCOPE_PROJECT,
     CONFIG_SCOPE_LOCAL,
     CONFIG_SCOPE_ENV,
+    CONFIG_SCOPE_MANAGED,
 };
 
 /* Name the settings that restrict something and have no effect in fdx, one
@@ -365,6 +378,14 @@ int project_trust_level(const char *project, int print);
  * project up to the root of its repository, the nearest first, each with what
  * the user's trust says of it. The home folder is left out: what is there is
  * the person's own. */
+/* The state of a skill in Config.skill_states: 0 on, 1 name-only, 2
+ * user-invocable-only, 3 off (SkillState), -1: nothing is said. */
+int config_skill_state(const char *states, const char *name);
+/* Set these, as in Config.skill_states, in "skillOverrides" of one file. */
+int config_skill_states_save(const char *path, const char *states);
+/* The person changed these for the session: more lines, but no managed one gives way; -1: no room. */
+int config_skill_states_add(Config *c, const char *more);
+
 void config_project_folders(const char *project, const char *kind, int level, int print,
                             void (*each)(void *ud, const char *dir, int level), void *ud);
 

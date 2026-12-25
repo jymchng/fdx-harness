@@ -132,7 +132,9 @@ was allowed.
   servers, output styles, themes, key bindings and the status line, also those
   that the command line gives. Sign-in, model, permission rules and all built-in
   tools work as ever, so a hook that forbids something is off as well. If the
-  trouble is gone, one of these caused it.
+  trouble is gone, one of these caused it. Of the [managed
+  settings](../managed-settings.md) rules, hooks, the hooks of plugins that they
+  turn on and the status line stay; their skills, MCP servers and CLAUDE.md do not.
 - **`--bare`** still reads settings and rules, but in a folder that is not trusted
   only what they forbid. Use it with `-p` in a folder you do not know: without it
   `fdx -p` runs the hooks, servers and skills that the folder brings along. There are no background commands.

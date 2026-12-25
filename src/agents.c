@@ -3,11 +3,13 @@
 #define _GNU_SOURCE
 #endif
 #include "agents.h"
+#include "managed.h"
 #include "agent/effort.h"
 #include "config.h"
 #include "permissions.h"
 #include "runopts.h"
 #include "trust.h"
+#include "yaml.h"
 #include "ux.h"
 
 #include <ctype.h>
@@ -74,6 +76,7 @@ static void def_clear(AgentDef *d) {
     fm_list_free(&d->denied);
     fm_list_free(&d->skills);
     fm_list_free(&d->mcp);
+    j_free(d->hooks);
     memset(d, 0, sizeof *d);
 }
 
@@ -137,14 +140,14 @@ static const char *name_problem(const char *name) {
 /* ---- files ---- */
 
 enum { A_NAME, A_DESC, A_TOOLS, A_DENIED, A_MODEL, A_MODE, A_TURNS, A_SKILLS, A_MCP, A_BACKGROUND, A_ISOLATION,
-       A_COLOR, A_INITIAL, A_NO_MEMORY, A_EFFORT };
+       A_COLOR, A_INITIAL, A_NO_MEMORY, A_EFFORT, A_HOOKS };
 static const FmField FIELDS[] = {
     { "name", A_NAME, 0 }, { "description", A_DESC, 0 }, { "tools", A_TOOLS, 1 },
     { "disallowedTools", A_DENIED, 1 }, { "model", A_MODEL, 0 }, { "permissionMode", A_MODE, 0 },
     { "maxTurns", A_TURNS, 0 }, { "skills", A_SKILLS, 1 }, { "mcpServers", A_MCP, 1 },
     { "background", A_BACKGROUND, 0 }, { "isolation", A_ISOLATION, 0 }, { "color", A_COLOR, 0 },
     { "initialPrompt", A_INITIAL, 0 }, { "omitClaudeMd", A_NO_MEMORY, 0 },
-    { "effort", A_EFFORT, 0 },
+    { "effort", A_EFFORT, 0 }, { "hooks", A_HOOKS, FM_RAW },
 };
 
 /* mcpServers: "- name" is a server of the session; "- name:" with lines below
@@ -175,6 +178,17 @@ static int whole_number(const char *s) {
     char *end = NULL;
     long v = s ? strtol(s, &end, 10) : 0;
     return s && *s && !*end && v > 0 && v <= 1000000 ? (int)v : 0;
+}
+
+/* The hooks of a definition; takes v over. `bad`: why v could not be read. */
+static void take_hooks(AgentDef *d, JVal *v, const char *bad) {
+    if (v && v->t == J_OBJ) { d->hooks = v; return; }
+    if (bad[0] || (v && v->t != J_NULL)) {
+        char *said = xstrdupf("hooks (%s)", bad[0] ? bad : "no map of events");
+        problem(d, said);
+        free(said);
+    }
+    j_free(v);
 }
 
 /* 1: *d is filled. 0: the file is none, *why says it when it is worth it. */
@@ -231,13 +245,19 @@ static int def_from_file(AgentDef *d, const char *path, const char *plugin, char
         d->no_memory = fm_bool(fm_get(&fm, A_NO_MEMORY), 0);
         const char *first = fm_get(&fm, A_INITIAL);
         if (first) d->initial = xstrdup(first);
+        const char *hooks = fm_get(&fm, A_HOOKS);
+        char wrong[200] = "";
+        if (hooks) take_hooks(d, yaml_read(hooks, strlen(hooks), wrong, sizeof wrong), wrong);
         if (fm.unknown.len) problem(d, fm.unknown.s);
         if (plugin) {
             if (d->mode >= 0) problem(d, "permissionMode (not for agents of plugins)");
             if (d->mcp.n) problem(d, "mcpServers (not for agents of plugins)");
+            if (d->hooks) problem(d, "hooks (not for agents of plugins)");
             if (d->initial) problem(d, "initialPrompt (not for agents of plugins)");
             d->mode = -1;
             fm_list_free(&d->mcp);
+            j_free(d->hooks);
+            d->hooks = NULL;
             free(d->initial);
             d->initial = NULL;
         }
@@ -267,11 +287,11 @@ static const char *str_or_null(const JVal *o, const char *key) {
     return *s ? s : NULL;
 }
 
-static const struct { const char *key; char type; } KEYS[] = {      /* s text, l list, n number, b switch */
+static const struct { const char *key; char type; } KEYS[] = {      /* s text, l list, n number, b switch, o object */
     { "description", 's' }, { "prompt", 's' }, { "tools", 'l' }, { "disallowedTools", 'l' }, { "model", 's' },
     { "permissionMode", 's' }, { "maxTurns", 'n' }, { "skills", 'l' }, { "mcpServers", 'm' },
     { "background", 'b' }, { "isolation", 's' }, { "initialPrompt", 's' }, { "omitClaudeMd", 'b' },
-    { "effort", 's' },
+    { "effort", 's' }, { "hooks", 'o' },
 };
 
 static void def_from_json(AgentDef *d, const char *name, const JVal *o, int own) {
@@ -301,6 +321,11 @@ static void def_from_json(AgentDef *d, const char *name, const JVal *o, int own)
     d->max_turns = (int)j_as_long(j_obj_get(o, "maxTurns"), 0);
     d->background = j_as_bool(j_obj_get(o, "background"), 0);
     d->no_memory = j_as_bool(j_obj_get(o, "omitClaudeMd"), 0);
+    if (j_obj_get(o, "hooks")) {
+        char *text = j_dump(j_obj_get(o, "hooks"));
+        take_hooks(d, j_parse(text, strlen(text)), "");
+        free(text);
+    }
     if (str_or_null(o, "initialPrompt")) d->initial = xstrdup(str_or_null(o, "initialPrompt"));
     for (size_t i = 0; !own && i < o->n; i++) {
         const char *k = o->keys[i];
@@ -333,6 +358,11 @@ JVal *agentdef_json(const AgentDef *d) {
     if (d->worktree) j_obj_set(o, "isolation", j_str("worktree"));
     if (d->color) j_obj_set(o, "color", j_str(d->color));
     if (d->initial) j_obj_set(o, "initialPrompt", j_str(d->initial));
+    if (d->hooks) {
+        char *text = j_dump(d->hooks);
+        j_obj_set(o, "hooks", j_parse(text, strlen(text)));
+        free(text);
+    }
     if (d->no_memory) j_obj_set(o, "omitClaudeMd", j_bool(1));
     if (d->problems) j_obj_set(o, "problems", j_str(d->problems));
     if (d->path) j_obj_set(o, "path", j_str(d->path));
@@ -391,6 +421,7 @@ int agents_check_json(const JVal *o, Sb *errors, Sb *warn) {
             if (KEYS[k].type == 'l' && v->t != J_ARR && v->t != J_STR) type = "a list of names";
             for (size_t e = 0; KEYS[k].type == 'l' && e < j_arr_len(v); e++)
                 if (j_arr_get(v, e)->t != J_STR) type = "a list of names";
+            if (KEYS[k].type == 'o' && v->t != J_OBJ) type = "an object";
             if (KEYS[k].type == 'm' && v->t != J_ARR) type = "a list";
             if (!strcmp(KEYS[k].key, "permissionMode") && v->t == J_STR && ux_mode_from_name(v->str) < 0)
                 type = "default, manual, acceptEdits, plan, auto, dontAsk or bypassPermissions";
@@ -567,7 +598,8 @@ static void project_folder(void *ud, const char *dir, int level) {
 
 static void user_places(Scan *c, const char *home) {
     const char *moved = getenv("CLAUDE_CONFIG_DIR");
-    if (run_options()->bare || !(run_options()->sources & SETTINGS_USER)) return;
+    if (run_options()->bare || !(run_options()->sources & SETTINGS_USER) ||
+        managed_locks(managed_settings(0), "agents")) return;
     c->source = AGENT_SRC_USER;
     scan_place(c, home, ".config/fdx/agents");
     scan_place(c, home, ".fdx/agents");
@@ -593,7 +625,7 @@ int agents_claude_acting(const char *project) {
     for (size_t i = 0; i < s.n; i++) {
         int taken = agent_name_builtin(s.v[i].name);
         for (size_t k = 0; k < own.n; k++) taken |= !strcasecmp(own.v[k].name, s.v[i].name);
-        n += taken || mode_loosens(s.v[i].mode);
+        n += taken || s.v[i].hooks || mode_loosens(s.v[i].mode);
     }
     agents_free(&own);
     agents_free(&s);
@@ -673,7 +705,8 @@ void agents_discover(AgentSet *s, const char *project, int level, int print, Sb 
     Scan mine = { .set = &own, .problems = problems };
     if (!run->plain) user_places(&mine, real);
     c.own = &own;
-    if (!run->plain && project && *project && (run->sources & SETTINGS_PROJECT)) {
+    if (!run->plain && project && *project && (run->sources & SETTINGS_PROJECT) &&
+        !managed_locks(managed_settings(0), "agents")) {
         c.source = AGENT_SRC_PROJECT;
         config_project_folders(project, "agents", level, print, project_folder, &c);
     }
@@ -720,7 +753,8 @@ static int in_entries(const FmList *l, const char *tool, int denies) {
 int agentdef_offers(const AgentDef *d, const char *tool) {
     /* what only serves another tool comes and goes with it */
     static const char *const WITH[][2] = { { "BashOutput", "Bash" }, { "KillShell", "Bash" },
-                                           { "TaskOutput", "Agent" }, { "TaskStop", "Agent" }, { "LS", "Glob" } };
+                                           { "TaskOutput", "Agent" }, { "TaskStop", "Agent" }, { "LS", "Glob" },
+                                           { "SendMessage", "Agent" }, { "ListAgents", "Agent" } };
     if (!strcasecmp(tool, "Task")) tool = "Agent";
     const char *with = NULL;
     for (size_t i = 0; i < sizeof WITH / sizeof *WITH; i++) if (!strcasecmp(WITH[i][0], tool)) with = WITH[i][1];

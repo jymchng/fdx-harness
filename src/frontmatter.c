@@ -132,7 +132,11 @@ static void fm_line(Fm *fm, const char *line, size_t n) {
 
             fm_key(fm, line, klen);
             if (fm->field < 0) return;
-            if (vlen && (val[0] == '>' || val[0] == '|')) {
+            if (fm->list == FM_RAW) {
+                fm->mode = 4;
+                sb_addn(&fm->v[fm->field], val, vlen);
+                if (vlen) sb_addch(&fm->v[fm->field], '\n');
+            } else if (vlen && (val[0] == '>' || val[0] == '|')) {
                 fm->mode = val[0] == '>' ? 2 : 3;
             } else {
                 fm->mode = 1;   /* without a value, lines with it follow */
@@ -144,7 +148,10 @@ static void fm_line(Fm *fm, const char *line, size_t n) {
 
     if (fm->field < 0) return;
     Sb *dst = &fm->v[fm->field];
-    if (fm->mode == 3) {                     /* literal block */
+    if (fm->mode == 4) {                     /* for yaml_read() */
+        sb_addn(dst, line, n);
+        sb_addch(dst, '\n');
+    } else if (fm->mode == 3) {              /* literal block */
         sb_addn(dst, line + ind, n - ind);
         sb_addch(dst, '\n');
     } else if (fm->mode == 2) {              /* folded block */

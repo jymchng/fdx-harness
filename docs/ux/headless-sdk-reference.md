@@ -110,7 +110,7 @@ new `message_start` follows. How often and how long:
 
 `multiplier` (up to 10) scales every cost, and a row can have `longPrompt` with
 `abovePromptTokens` and the same four prices. In Claude Code this key is for
-managed settings only; fdx has none and reads it from your own settings
+managed settings only; fdx reads it from there and, without that, from your own settings
 (`~/.config/fdx/settings.json`, `$FDX_SETTINGS`), never from a project. The
 cost is an estimate, not a bill.
 
@@ -259,6 +259,11 @@ A turn may take as long as it needs, but it is given up when nothing at all was
 heard from the session for 15 minutes. `FDX_PRINT_TIMEOUT_MS` sets a limit for
 the whole turn instead. Both interrupt the turn, emit an
 `error_during_execution` result and exit 1.
+
+- A run waits for commands in the background, and up to 10 minutes for a
+  `Monitor` ([time limits](tool-suite-parity.md)). The model answers once more
+  when one ends: `text` prints every answer, `stream-json` has a result for each,
+  `json` the last one, with those before it in `earlier_results`.
 
 ## 5. Tool permissions
 

@@ -678,6 +678,7 @@ int cli_run_options(const CliArgs *a) {
         for (int i = 0; !rc && i < 3; i++)
             if (OUT[i].given) fprintf(stderr, "fdx: warning: safe mode leaves out %s\n", OUT[i].name);
     }
+    if (a->input_format && !strcmp(a->input_format, "stream-json")) j_obj_set(doc, "streamInput", j_bool(1));
     if (a->snapshot) j_obj_set(doc, "promptSnapshot", j_bool(a->snapshot > 0));
     if (!rc && doc->n) {
         char *text = j_dump(doc);

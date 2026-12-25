@@ -11,6 +11,7 @@
 #include "engine.h"
 #include "../util.h"
 #include "../log.h"
+#include "../storage.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -147,13 +148,22 @@ int mail_send(struct Engine *e, const char *from, const char *to,
     Sb prompt; sb_init(&prompt);
     sb_addf(&prompt, FDX_DIRECTIVE " message from %s (%s)\n%s",
             m->from, m->kind, body);
+    int person = !from || !strcmp(from, "user");
+    char *row = person ? xstrdup(body) : xstrdupf("From %s: %s", from, body);
     pthread_mutex_lock(&a->mx);
     int busy = (a->status == AG_WORKING || a->status == AG_WAITING);
-    int idle = (a->status == AG_IDLE || a->status == AG_DONE);
+    /* its conversation shows it, and a session that is opened again knows it */
+    Msg *said = a->parent_id ? conv_add_user(&a->conv, row, NULL, 0) : NULL;
     agent_push_queue(a, prompt.s);
+    if (person) a->by_user = 0;
+    int paused = a->paused;
+    a->again = !paused && a->cancel && a->thread_state == 1;
     pthread_mutex_unlock(&a->mx);
+    if (said) storage_save_message(a, said);
+    free(row);
     sb_free(&prompt);
-    if (idle && !a->paused) engine_start(e->mgr, a);
+    /* one that was stopped or has failed goes on, too */
+    if (!busy && !paused) engine_start(e->mgr, a);
     else if (busy) log_msg(LOG_DEBUG, "message queued for busy agent %s", to);
     return 0;
 }

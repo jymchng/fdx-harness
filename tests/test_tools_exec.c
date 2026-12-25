@@ -603,6 +603,82 @@ static int bash_says(const char *home, const char *cmd, const char *want) {
     return ok;
 }
 
+/* ---- a command that goes on in the background ---- */
+
+typedef struct { pid_t pid; int fd, full; char file[PATH_MAX], out[100]; } Taken;
+
+static int take(void *ud, pid_t pid, int fd, const char *out, size_t n, const char *file) {
+    Taken *t = ud;
+    if (t->full) return -1;
+    *t = (Taken){ .pid = pid, .fd = fd };
+    snprintf(t->file, sizeof t->file, "%s", file ? file : "");
+    snprintf(t->out, sizeof t->out, "%.*s", (int)n, out);
+    return 6;
+}
+
+static void drop_taken(Taken *t) {
+    if (t->pid <= 0) return;
+    kill(-t->pid, SIGKILL);
+    waitpid(t->pid, NULL, 0);
+    close(t->fd);
+    t->pid = 0;
+}
+
+static void test_moves(const char *home) {
+    char *results = path_join(home, "results"), *data = NULL;
+    size_t len = 0;
+    Taken got = { .pid = 0 };
+    BashCall b = { .root = home, .cwd = home, .cmd = "echo so far; cd sub; sleep 20", .results = results, .timeout_ms = 1000,
+                   .move_at_limit = 1, .adopt = take, .adopt_ud = &got };
+    ToolResult t = tool_bash(&b);
+    CHECK(t.ok && t.out && !strncmp(t.out, "Command did not complete within its 1s timeout and was moved to the background. ID: proc-6.", 91));
+    CHECK(got.pid > 0 && kill(got.pid, 0) == 0 && !strcmp(got.out, "so far\n") && got.file[0] && strstr(t.out, got.file));
+    CHECK(fs_read_file(got.file, &data, &len) == 0 && !strcmp(data, "so far\n") && strstr(t.out, "Output so far:\nso far\n"));
+    char *cwd = xstrdupf("Session cwd remains %s; directory changes made by the backgrounded command do not apply to subsequent commands.", home);
+    CHECK(strstr(t.out, cwd) && strstr(t.out, "without a time limit") && !b.ended_in);
+    free(cwd); free(data);
+    tr_free(&t);
+    drop_taken(&got);
+    /* earlier than its limit */
+    b.cmd = "sleep 20";
+    b.move_after_ms = 1000;
+    b.goes_on_ms = 600000;
+    b.timeout_ms = 60000;
+    int64_t from = now_ms();
+    t = tool_bash(&b);
+    CHECK(t.ok && strstr(t.out, "Command was moved to the background (ID: proc-6) after running for 1s.") && now_ms() - from < 15000);
+    CHECK(strstr(t.out, "at most 10 more minutes") && !strstr(t.out, "Session cwd") && !strstr(t.out, "so far"));
+    tr_free(&t);
+    drop_taken(&got);
+    /* no room there: it is stopped as before */
+    got.full = 1;
+    b.move_after_ms = 0;
+    b.timeout_ms = 500;
+    t = tool_bash(&b);
+    CHECK(!t.ok && t.err && strstr(t.err, "timed out after 1 s"));
+    tr_free(&t);
+    /* one that ends in time stays here */
+    got.full = 0;
+    b.cmd = "echo quick";
+    b.timeout_ms = 20000;
+    t = tool_bash(&b);
+    CHECK(t.ok && !strcmp(t.out, "quick\n") && got.pid <= 0);
+    tr_free(&t);
+    free(b.ended_in);
+    free(results);
+
+    CHECK(bash_background_ms(0, 0, 0) == 1800000 && bash_background_ms(0, 0, 1) == 600000 && bash_background_ms(5000, 0, 1) == 5000);
+    CHECK(bash_background_ms(9999999, 0, 1) == 7200000 && bash_background_ms(5000, 1, 1) == 600000 && bash_background_ms(900000, 1, 1) == 900000);
+    setenv("BASH_DEFAULT_TIMEOUT_MS", "700000", 1);
+    setenv("BASH_MAX_TIMEOUT_MS", "7300000", 1);
+    CHECK(bash_background_ms(0, 0, 1) == 700000 && bash_background_ms(0, 0, 0) == 1800000 && bash_background_ms(9999999, 0, 1) == 7300000);
+    setenv("BASH_DEFAULT_TIMEOUT_MS", "1000", 1);
+    setenv("BASH_MAX_TIMEOUT_MS", "1000", 1);
+    CHECK(bash_background_ms(0, 0, 1) == 600000 && bash_background_ms(9999999, 0, 1) == 7200000);
+    unsetenv("BASH_DEFAULT_TIMEOUT_MS");
+    unsetenv("BASH_MAX_TIMEOUT_MS");
+}
+
 static void test_bash(void) {
     char tmp[] = "/tmp/fdx-test-bash-XXXXXX", home[PATH_MAX], *ended;
     CHECK(mkdtemp(tmp) && realpath(tmp, home));
@@ -675,7 +751,13 @@ static void test_bash(void) {
     t = bash(home, "head -c 40000 /dev/zero | tr '\\0' a", NULL);
     CHECK(t.ok && t.out && strlen(t.out) == 40000);
     tr_free(&t);
+    bash_output_setting(4000);          /* "bashOutputMaxChars" comes before the variable */
+    t = bash(home, "head -c 40000 /dev/zero | tr '\\0' a", NULL);
+    CHECK(t.ok && t.out && strlen(t.out) < 2600 && strstr(t.out, "40000 bytes"));
+    tr_free(&t);
+    bash_output_setting(0);
     unsetenv("BASH_MAX_OUTPUT_LENGTH");
+    test_moves(home);
 
     setenv("HOME", old, 1);
     if (sh) setenv("SHELL", sh, 1); else unsetenv("SHELL");

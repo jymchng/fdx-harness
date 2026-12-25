@@ -104,7 +104,7 @@ The tools (all arguments and limits: [tool-suite-parity.md](tool-suite-parity.md
 | files | `Read` (text, pictures, PDF, notebooks), `Write`, `Edit`, `NotebookEdit`, `LS`, `Glob`, `Grep` (regular expressions) |
 | commands | `Bash`, `BashOutput`, `KillShell`, `Monitor` |
 | the web | `WebFetch`, `WebSearch` ([setting it up](../searxng-user-guide.md)) |
-| subagents | `Agent`, `TaskOutput`, `TaskStop` |
+| subagents | `Agent`, `SendMessage`, `ListAgents`, `TaskOutput`, `TaskStop` |
 | planning and asking | `EnterPlanMode`, `ExitPlanMode` (offered in plan mode), `AskUserQuestion` |
 | the task list | `TaskCreate`, `TaskGet`, `TaskList`, `TaskUpdate`, or `TodoWrite` |
 | later | `CronCreate`, `CronList`, `CronDelete`, `ScheduleWakeup` |

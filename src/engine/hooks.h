@@ -25,7 +25,7 @@
 #include "../ipc/json.h"
 #include "../util.h"
 
-#define FDX_HOOK_MAX          512          /* handlers of all files together */
+#define FDX_HOOK_MAX          1024         /* handlers of all settings files together, and of one skill */
 #define FDX_HOOK_MAX_WARNINGS 16
 #define FDX_HOOK_MAX_ALLOWED 64
 #define FDX_HOOK_DEFAULT_TIMEOUT 600       /* seconds */
@@ -38,6 +38,7 @@ typedef enum {
     HOOK_SRC_PROJECT,   /* settings.json of the project */
     HOOK_SRC_LOCAL,     /* settings.local.json there    */
     HOOK_SRC_EXPLICIT,  /* $FDX_SETTINGS                */
+    HOOK_SRC_MANAGED,   /* the organization's (managed.h) */
     HOOK_SRC_PLUGIN     /* a plugin that loads          */
 } HookSource;
 const char *hook_source_str(HookSource s);
@@ -86,6 +87,7 @@ typedef struct HookHandler {
     int timeout_seconds;            /* 0 = default of the event */
     int async, async_rewake;        /* async_rewake implies async */
     int block_on_failure;           /* "onFailure": "block" */
+    int once;                       /* counts only in the scope of a skill */
     const char *plugin, *plugin_root, *plugin_data;   /* of a plugin, or NULL */
     const char *key;                /* the same handler has the same key */
     const struct HookHandler *next; /* (hooks.c) */
@@ -104,14 +106,35 @@ typedef struct HookSet {
     const char *of_plugin[3];       /* while one is read: name, folder, data folder */
     int trust_project;              /* project/local hooks may run */
     HookConsent consent;            /* and if not, why */
-    int disabled;                   /* "disableAllHooks" */
+    int disabled;                   /* "disableAllHooks": none but the organization's */
+    int managed_off;                /* the same in the managed settings: none at all */
+    int managed_only;               /* "allowManagedHooksOnly", or that surface is locked */
     const char *warning[FDX_HOOK_MAX_WARNINGS];
     /* "allowedHttpHookUrls" and "httpHookAllowedEnvVars" */
     const char *http_urls[FDX_HOOK_MAX_ALLOWED], *http_env[FDX_HOOK_MAX_ALLOWED];
     int n_http_urls, n_http_env;
-    int http_urls_limited, http_env_limited;    /* the setting is there */
+    int http_urls_limited, http_env_limited;    /* the setting is there; 2: in the managed settings, and only
+                                                 * then it holds for the organization's own hooks */
     size_t nwarnings;
 } HookSet;
+
+/* The hooks of one skill or agent file, which run only for a while. Scopes of
+ * one kind form a list; they are never freed, so whoever reads the list needs
+ * no lock. */
+typedef enum { HOOKS_OF_SKILL, HOOKS_OF_AGENT, HOOKS_OF_MAIN_AGENT } HookScopeKind;
+typedef struct HookScope {
+    HookSet hs;                     /* only its handlers and warnings count */
+    HookScopeKind kind;
+    const char *name;               /* of the skill or agent */
+    size_t matchers;                /* characters of all of them, for the limit */
+    volatile char spent[FDX_HOOK_MAX];      /* a "once" hook that did its work */
+    volatile int gone;              /* the whole scope has ended */
+    struct HookScope *next, *all;   /* `all`: (hooks.c) */
+} HookScope;
+/* plugin: { name, folder, data folder } or NULL. A Stop hook of a subagent
+ * becomes one of SubagentStop. */
+HookScope *hooks_scope(const JVal *hooks, HookScopeKind kind, const char *name, HookSource src,
+                       const char *const plugin[3]);
 
 /* how the error of a run begins whose prompt a hook refused */
 #define HOOK_BLOCKED_PROMPT "The prompt was blocked by a hook"
@@ -130,6 +153,12 @@ void hooks_swap_plugins(HookSet *hs, const HookSet *now);
 /* The settings that limit HTTP hooks; the lists of several files add up. */
 void hooks_parse_http_limits(HookSet *hs, const JVal *urls, const JVal *env);
 int hooks_trusted(const HookSet *hs, HookSource src);
+/* Do the settings switch off the hooks of this source? */
+int hooks_off(const HookSet *hs, HookSource src);
+/* Does a JavaScript pattern match anywhere in `value`? -1: it cannot be evaluated. */
+int hooks_js_regex(const char *pattern, const char *value);
+/* Drop the handlers of everybody but the organization (--bare). */
+void hooks_keep_managed(HookSet *hs);
 /* Can this handler ever run in fdx? */
 int hooks_can_run(const HookHandler *h);
 /* Is there a handler for this event that may run? Cheap: ask it before the
@@ -161,6 +190,7 @@ typedef struct HookOutcome {
     char *stop_reason;
     HookDecision decision;
     char *decision_reason;
+    const char *asked_by;   /* with HOOK_ASK: "settings", "skill" or "plugin:NAME" */
     JVal *updated_input;    /* object, or NULL */
     JVal *updated_output;   /* any value, or NULL */
     char *context;          /* additionalContext and plain output, joined */
@@ -210,11 +240,14 @@ typedef struct HookCall {
     int (*condition)(void *ud, const char *rule);
     void *ud;
     char *const *env;       /* more variables, "NAME=value", or NULL */
+    HookScope *scopes[2];   /* hooks beside the settings: of the agent, of skills in use */
 } HookCall;
 
 /* Gets a line for each hook that has ended, and for what it wrote; from any
  * thread. NULL: nobody wants to know. */
 extern void (*hooks_tell)(const char *line);
+/* hooks_wanted() with the scopes of a call; "disableAllHooks" is for all. */
+int hooks_wanted_with(const HookSet *hs, HookScope *const scopes[2], HookEvent ev);
 
 /* Run every handler that matches, side by side, and wait for them. Returns 1
  * when the event is blocked. Fills *out; never hangs. */
@@ -244,9 +277,12 @@ char *hooks_reminder(const char *label, const char *text);
  * that a hook may have written to the terminal. */
 int hooks_terminal_sequence_ok(const char *s);
 
+#define NO_HOOKS "No hooks configured."
 /* human-readable configuration listing for /hooks */
 /* what a handler does, in one line (malloc'd) */
 char *hooks_text(const HookHandler *h);
 void hooks_describe(const HookSet *hs, Sb *out);
+/* The scopes that are active, below it; nothing when there is none. */
+void hooks_describe_scopes(const HookSet *hs, HookScope *list, Sb *out);
 
 #endif /* FDX_HOOKS_H */

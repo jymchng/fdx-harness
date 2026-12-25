@@ -34,6 +34,20 @@ files when it starts.
   in a trusted project; `true` there (or `FDX_TRUST_PROJECT_HOOKS=1`) runs them
   in every project. A project file cannot give itself this permission.
 
+### In skills and agents
+
+The front matter of a skill or an agent file may have `hooks:`, the same as YAML.
+`src/yaml.c` reads maps, lists, quoted and plain text and the blocks `|` and `>`; for
+anything else (anchors, tags) the hooks do not run, and `/skills` or `/doctor` says why.
+
+- **Skill:** from its use until `/clear` or the end of the session, listed in `/hooks`
+  meanwhile. `"once": true` takes a hook away after its first run that worked. One that a
+  subagent uses, or with `context: fork`, has them in that agent only. Trust as for a
+  settings file; a skill of a folder above the project takes trust in that folder.
+- **Agent:** while it works. `Stop` becomes `SubagentStop`, and stays `Stop` for `--agent`.
+  A project's file takes trust in just its folder; `fdx -p` does not count as a yes.
+- `--bare` and `"disableAllHooks": true` leave them all out.
+
 Something fdx does not know (an event, a field, a handler type) is a warning in
 `/hooks` and in the session's log. The rest of the file still counts.
 
@@ -306,5 +320,6 @@ changes the file it drops the other lists, so the question comes again.
 - `SessionEnd` says `other` when a session is stopped: the session goes on when
   you leave the terminal.
 - `FileChanged` looks once a second.
-- Hooks in the front matter of skills and agents and of managed settings are not
-  read. Those of [plugins](plugins.md) are.
+- Hooks of managed settings and of [plugins](plugins.md) are read. With
+  `allowManagedHooksOnly` in the managed settings those of the person, the
+  project, skills and agents do not run.

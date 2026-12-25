@@ -54,6 +54,8 @@ def blocks(message):
 
 
 class World:
+    more = {}                       # variables
+
     def __init__(self, settings=None):
         self.top = tempfile.mkdtemp(prefix="fdxprint")
         self.proj, self.home = self.top + "/p", self.top + "/home"
@@ -326,7 +328,8 @@ def test_added_folder():
     r = w.run("--resume", sid, "--allowed-tools", "Agent", calls=[AGENT, WAIT])
     check("IN-LIB" in json.dumps([q["messages"] for q in w.requests]), "subagent: %r" % r)
     w.sub = [("Write", {"file_path": "own", "content": "x"}), ("Write", {"file_path": lib + "/sub", "content": "x"})]
-    r = w.run("--resume", sid, "--allowed-tools", "Agent", calls=[AGENT, WAIT])
+    coder = ("Agent", dict(AGENT[1], subagent_type="coder"))       # a copy of the project, not the project
+    r = w.run("--resume", sid, "--allowed-tools", "Agent", calls=[coder, WAIT])
     check(any("own" in files for _, _, files in os.walk(w.proj)), "subagent, its own workspace: %r" % r)
     check(not os.path.exists(lib + "/sub"), "a subagent wrote to the added folder and nobody was asked")
     r = w.run(calls=[read])
@@ -387,6 +390,57 @@ def test_long_output():
     w.next_call = two
     w.run()
     check(":77777:77777" in w.results(), "Grep in the file: " + w.results()[-600:])
+    w.close()
+
+
+def test_goes_on_in_the_background():
+    """At its time limit a command goes on; the run waits for it, and the model answers once more."""
+    w = World({"permissions": {"allow": ["Bash"]}})
+    slow = ("Bash", {"command": "echo begun; sleep 4; echo over; touch ended; exit 7", "timeout": 1000})
+    result = "Command did not complete within its 1s timeout and was moved to the background"
+
+    def run(call, *flags):                      # one call, and what comes later is only answered
+        w.next_call = lambda messages: call if len(w.requests) == 1 else None
+        return w.run(*flags)
+
+    def said():
+        return json.dumps(w.requests[-1]["messages"][-1])
+
+    r = run(slow, "--output-format", "json")
+    out = json.loads(r.stdout)
+    file = re.search(r"/[^ ]*/tool-results/[^ ]*\.txt", w.results())
+    check(result in w.results() and file and "at most 10 more minutes" in w.results(), "the result: " + w.results())
+    check(os.path.exists(w.proj + "/ended") and len(w.requests) == 3 and "exit code 7" in said(), "its end: %s %r" % (said()[-900:], r.stderr))
+    check(r.returncode == 0 and out["result"] == "done" and out.get("earlier_results") == ["done"], "json: " + r.stdout)
+    with open(file.group(0)) as f:
+        check(f.read() == "begun\nover\n", "the file")
+    r = run(slow)
+    check(r.stdout == "done\ndone\n", "text: %r" % r.stdout)
+    r = run(slow, "--output-format", "stream-json", "--verbose")
+    lines = [json.loads(x) for x in r.stdout.splitlines()]
+    check([x["type"] for x in lines if x["type"] == "result"] == ["result"] * 2 and
+          len([x for x in lines if x["type"] == "assistant" and x["message"]["content"][0]["type"] == "text"]) == 2, "stream-json: " + r.stdout)
+    # one that it started there
+    os.unlink(w.proj + "/ended")
+    run(("Bash", {"command": "sleep 2; touch ended", "run_in_background": True}))
+    check(os.path.exists(w.proj + "/ended") and "exit code 0" in said() and "stopped after 10 minutes" in w.results(), "run_in_background: " + said()[-600:])
+    # its own limit there
+    run(("Bash", {"command": "sleep 60", "run_in_background": True, "timeout": 1000}))
+    check("was stopped after reaching its background time limit" in said(), "the limit: " + said()[-600:])
+    # nothing moves when that is off
+    for flags, more in ((["--bare"], {}), ([], {"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"})):
+        w.more = more
+        run(slow, *flags, "--allowed-tools", "Bash")
+        check("timed out after 1 s" in w.results() and result not in w.results() and len(w.requests) == 2, "%s %s: %s" % (flags, more, w.results()))
+    w.more = {}
+    w.close()
+
+
+def test_output_setting():
+    """bashOutputMaxChars: more of a good result, before BASH_MAX_OUTPUT_LENGTH."""
+    w = World({"permissions": {"allow": ["Bash"]}, "bashOutputMaxChars": 100000, "env": {"BASH_MAX_OUTPUT_LENGTH": "5000"}})
+    w.run(calls=[("Bash", {"command": "seq 15000"})])
+    check("14999" in w.results() and "tool-results" not in w.results(), "not whole: " + w.results()[-300:])
     w.close()
 
 

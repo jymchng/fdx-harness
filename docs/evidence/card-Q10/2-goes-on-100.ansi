@@ -1,0 +1,30 @@
+[1m[36m● [0mdone
+[1m> [0mfind the login code
+
+[2;3m[90m∴ Thinking[0m
+
+[1m[36m● [0mI look.
+[1m[36m⏺ [39mSpawning subagent Explore · Find the login code[0;2m[32m  ✓[0m
+
+[1m[36m● [0mI look.
+[1m[36m⏺ [39mWaiting for subagent all[0;2m[32m  ✓[0m
+
+[1m[36m● [0mdone
+[1m> [0mnow ask it about logout
+
+[2;3m[90m∴ Thinking[0m
+
+[1m[36m● [0mI look.
+[1m[36m⏺ [39mMessage to subagent Explore-2[0;2m[32m  ✓[0m
+
+[1m[36m● [0mI look.
+[1m[36m⏺ [39mWaiting for subagent all[0;2m[32m  ✓[0m
+
+[1m[36m● [0mI look.
+[1m[36m⏺ [39mListing subagents[0;2m[32m  ✓[0m
+
+[1m[36m● [0mdone
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m
