@@ -63,12 +63,12 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/insights` | same | HTML report of the sessions on this machine (`src/app.c:4118`) |
 | `/keybindings` | same | makes `keybindings.json` when it is not there and opens it; `tests/pty_keys.py` keybindings_command |
 | `/list-agents` | partly | alias of `/agents` |
-| `/loop` | partly | interval and prompt; not self-paced, no built-in prompt, no `loop.md` (`src/app.c:4265`); card 381 |
+| `/loop` | partly | interval and prompt, kept by the session (`pty_schedule`); not self-paced, no built-in prompt, no `loop.md`; card 381 |
 | `/mcp` | partly | list, sign in and out, reconnect, enable, disable, as commands: no menu for one server; `mcp_login_in_session`, goldens 41 and 42 |
 | `/memory` | partly | lists what is loaded, what waits, what is not loaded and why, and the notes; no editing, no auto memory |
 | `/model` | partly | picker, also for this session only; no effort slider (goldens 13 and 37) |
 | `/notifications` | same | `src/app.c:4053` |
-| `/output-style` | missing | run: unknown command; card 383 |
+| `/output-style` | partly | lists and switches; saved in `.fdx/settings.local.json`; not in `-p`, where the setting counts ([Output styles](output-styles.md), `pty_output_style`) |
 | `/permissions` | partly | shows and adds rules by scope; no dialog (`src/app.c:3355`); also card 373 |
 | `/plan` | partly | a task, or `open`; the plan is a part of the conversation, not a file, so a change made in the editor is sent as a message (`pty_branch_fork`) |
 | `/plugin`, `/reload-plugins`, `/plugin-authoring` | missing | no plugins in fdx |
@@ -220,7 +220,8 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `TaskCreate`, `TaskGet`, `TaskList`, `TaskUpdate` | missing | card 382 |
 | `Skill` | same | the list, the body on use, the rules (`test_agent_loop`, [captures](../evidence/card-367/README.md)) |
 | `EnterWorktree`, `ExitWorktree` | partly | the settings stay those of the folder the session was started in; the conversation stays listed there; only the main conversation has them; `test_print_mode.py` worktree_tools, worktree_rules |
-| `CronCreate`, `CronList`, `CronDelete`, `ScheduleWakeup`, `Monitor` | missing | card 381 |
+| `CronCreate`, `CronList`, `CronDelete` | same | `test_schedule`, `pty_schedule`; no `.claude/scheduled_tasks.json` |
+| `ScheduleWakeup`, `Monitor` | missing | card 381 |
 | `ToolSearch`, `WaitForMcpServers` | missing | card 384 |
 | `ListMcpResourcesTool`, `ReadMcpResourceTool` | partly | text only: an image or other data is named, not shown; `test_mcp_resources` |
 | `LSP`, `Workflow`, `REPL`, `PushNotification` | missing | |
@@ -395,7 +396,7 @@ managed settings, and `/doctor` names the keys without effect.
 | `showThinkingSummaries` | same | `tests/pty_thinking.py` folded |
 | `fallbackModel` | same | `test_print_mode.py` fallback |
 | `modelPricing` | partly | read from the settings of the person, fdx has no managed ones (`test_config`, `test_prompt_cache`) |
-| `outputStyle` | missing | card 383 |
+| `outputStyle` | same | `test_output_styles.py` |
 | `autoMemoryEnabled`, `autoMemoryDirectory`, `claudeMd` | missing | |
 | `claudeMdExcludes` | same | `take_settings()` in `src/agent/memory.c` |
 | `agent` | same | in a project only when it is trusted; `test_own_agents.py` |
@@ -471,9 +472,9 @@ is likely to set.
 | Compaction by itself, and by hand | same | golden 44; a resume keeps it: `test_resume_compacted.py` |
 | Extended thinking, effort | partly | asked for, sent back unchanged, dropped when refused (`test_thinking.py`), folded on the screen (`pty_thinking.py`); a thought is shown when it is complete, not while it streams |
 | Prompt cache | same | `test_prompt_cache` |
-| Output styles | missing | card 383 |
-| Status line from a command | partly | not in the JSON: `prompt_cache`, `rate_limits`, `pr`, `worktree`, `agent`, `output_style`, `thinking`, `fast_mode`, `transcript_path`; cost and duration start again when a session is resumed |
-| Scheduled prompts | partly | `/loop` with an interval; card 381 |
+| Output styles | partly | the five built-in ones in fdx's own words, own files with their three fields; none from plugins or managed settings; an untrusted project's file waits, also with `-p` ([Output styles](output-styles.md), `test_output_styles.py`, `docs/evidence/card-383`) |
+| Status line from a command | partly | not in the JSON: `prompt_cache`, `rate_limits`, `pr`, `worktree`, `agent`, `thinking`, `fast_mode`, `transcript_path`; cost and duration start again when a session is resumed |
+| Scheduled prompts | partly | cron tools and `/loop` with an interval, seen and stopped in `/tasks`, sent only while a window is attached or after `/background`; self-paced loops: card 381 |
 | Worktrees for sessions | partly | only for fdx's own workers (`src/engine/workspace.c:207`); card 380 |
 | Many sessions at once | same | the Agents Hub, goldens 25, 26 and 35 to 40 |
 | Images in a prompt | partly | Ctrl+V, the pasted path of the file, or `@picture.png` for one in the project; a PDF file is not attached by `@`, the model reads it; `test_agent_loop`, `docs/evidence/card-375` |
@@ -506,7 +507,7 @@ Each line is one pull request.
 | 380 | Worktrees |
 | 381 | Scheduled prompts and `Monitor` |
 | 382 | Task tools and `EnterPlanMode` |
-| 383 | Output styles |
+| 383 | Output styles (done) |
 | 384 | Tool search |
 | 385 | Sandbox for commands |
 | 386 | MCP login |

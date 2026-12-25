@@ -39,6 +39,7 @@ int engine_init(Engine *e, AgentMgr *mgr, const Config *cfg,
     sctx_init(&e->sctx);
     mail_init(&e->mail);
     e->pm = pm_new();
+    e->sched = sched_new();
     pthread_mutex_init(&e->mx, NULL);
     pthread_mutex_init(&e->spawn_mx, NULL);
     pthread_cond_init(&e->cv, NULL);
@@ -67,6 +68,8 @@ void engine_free(Engine *e) {
     orch_stop(e);
     for (int i = 0; i < 3; i++) pm_pump(e->pm);
     pm_free(e->pm);
+    sched_free(e->sched);
+    e->sched = NULL;
     agent_trees_end(e);
     tb_free(&e->board);
     wsm_free(&e->wsm);

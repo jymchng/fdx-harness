@@ -1103,6 +1103,7 @@ static int cmd_doctor(void) {
     sb_init(&b);
     app_doctor_text(&b, &cfg, &cfg, root, ok ? mgr.rt.base : "", live);
     app_doctor_agents(&b, root, cfg.project_level);
+    app_doctor_styles(&b, root, cfg.project_level);
     printf("%s\n", b.s);
     sb_free(&b);
     if (ok) smgr_free(&mgr);
@@ -1567,6 +1568,8 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
     if (tree_said) printf("%s\n", tree_said);
     free(tree_said);
     if (!ap.trust_declined) print_running_sessions(&ap.smgr, &ap.cfg);
+    if (ap.sched_note) printf("%s", ap.sched_note);
+    free(ap.sched_note);
     smgr_free(&ap.smgr);
     free(ap.root);
     free(ap.extra_dirs);

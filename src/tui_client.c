@@ -646,7 +646,7 @@ int tui_interrupt(TuiSession *t) {
     return (rc == 0 && ok) ? 0 : -1;
 }
 
-int tui_background(TuiSession *t) {
+int tui_move_work(TuiSession *t) {
     if (!t->cl || !t->attached) return -1;
     int ok = 0;
     JVal *resp = NULL;
@@ -921,6 +921,45 @@ JVal *tui_todos(TuiSession *t) {
     return resp;
 }
 
+int tui_background(TuiSession *t) {
+    JVal *resp = NULL;
+    int ok = 0, n = -1;
+    if (!t || !t->cl || !t->attached) return -1;
+    if (ipc_client_request(t->cl, "session.background", j_obj(), 2000, &ok, &resp) == 0 && ok)
+        n = (int)j_as_long(j_obj_get(resp, "scheduled"), 0);
+    j_free(resp);
+    return n;
+}
+
+int tui_scheduled(TuiSession *t, int *background) {
+    JVal *resp = NULL;
+    int ok = 0, n = 0;
+    *background = 0;
+    if (!t || !t->cl || !t->attached || t->hung) return 0;
+    if (ipc_client_request(t->cl, "schedule.list", j_obj(), 1000, &ok, &resp) == 0 && ok) {
+        n = (int)j_arr_len(j_obj_get(resp, "tasks"));
+        *background = j_as_bool(j_obj_get(resp, "background"), 0);
+    }
+    j_free(resp);
+    return n;
+}
+
+JVal *tui_loop(TuiSession *t, long seconds, const char *prompt, char *err, size_t errn) {
+    if (!t || !t->cl || !t->attached) { snprintf(err, errn, "no session attached"); return NULL; }
+    JVal *pl = j_obj(), *resp = NULL;
+    int ok = 0;
+    if (seconds > 0) {
+        j_obj_set(pl, "seconds", j_num((double)seconds));
+        j_obj_set(pl, "prompt", j_str(prompt));
+    }
+    int rc = ipc_client_request(t->cl, seconds > 0 ? "schedule.loop" : seconds < 0 ? "schedule.stop_loops" : "schedule.list",
+                                pl, 3000, &ok, &resp);
+    if (rc == 0 && ok) return resp;
+    snprintf(err, errn, "%s", rc ? "the session does not answer" : j_as_str(j_obj_get(resp, "message"), "refused"));
+    j_free(resp);
+    return NULL;
+}
+
 JVal *tui_context_stats(TuiSession *t) { return tui_context_stats_within(t, 1500); }
 
 JVal *tui_context_stats_within(TuiSession *t, int timeout_ms) {
@@ -974,6 +1013,16 @@ static int effort_request(TuiSession *t, const char *level, int turn_thinking, T
         out->can_stop = j_as_bool(j_obj_get(resp, "can_stop"), 0);
         out->stop = j_as_bool(j_obj_get(resp, "stop"), 0);
     }
+    j_free(resp);
+    return rc == 0 && ok ? 0 : -1;
+}
+
+int tui_style(TuiSession *t, const char *style, char *now, size_t n) {
+    if (!t || !t->cl || !t->attached) return -1;
+    JVal *pl = j_obj(), *resp = NULL;
+    if (style) j_obj_set(pl, "style", j_str(style));
+    int ok = 0, rc = ipc_client_request(t->cl, "session.set_style", pl, 1500, &ok, &resp);
+    if (rc == 0 && ok) snprintf(now, n, "%s", j_as_str(j_obj_get(resp, "style"), ""));
     j_free(resp);
     return rc == 0 && ok ? 0 : -1;
 }

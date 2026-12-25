@@ -88,6 +88,10 @@ typedef struct TuiSession {
     int lost_told;            /* ... and the conversation says so */
 } TuiSession;
 
+/* Make `style` the output style of the attached session, from its next message
+ * on (NULL: only ask), and fill in the one that counts. -1: no answer. */
+int tui_style(TuiSession *t, const char *style, char *now, size_t n);
+
 /* what session.set_effort answers */
 typedef struct {
     char model[128];
@@ -125,7 +129,7 @@ int  tui_send(TuiSession *t, const char *text, JVal *attachments, int *queued);
 int  tui_run_skill(TuiSession *t, const char *name, const char *args, char *err, size_t errn);
 int  tui_interrupt(TuiSession *t);
 /* What the agent waits for goes to the background: 1, 0 = nothing can, -1 failed. */
-int  tui_background(TuiSession *t);
+int  tui_move_work(TuiSession *t);
 /* The queued messages now: how many there were, -1 failed. */
 int  tui_send_now(TuiSession *t, int *moved);
 void tui_approve(TuiSession *t, int always);
@@ -147,6 +151,13 @@ JVal *tui_context_stats_within(TuiSession *t, int timeout_ms);
  * Returns the owned response, or NULL with err filled. */
 JVal *tui_review_request(TuiSession *t, const char *method, JVal *params,
                         char *err, size_t errn);
+/* The session goes on without a window: its scheduled prompts, too. How many
+ * it has, or -1. */
+int   tui_background(TuiSession *t);
+int   tui_scheduled(TuiSession *t, int *background);
+/* /loop: a prompt every `seconds`; 0 = {"tasks":[…]} as sched_list() has them,
+ * -1 = stop the loops ({"stopped": n}). NULL and err when it fails. */
+JVal *tui_loop(TuiSession *t, long seconds, const char *prompt, char *err, size_t errn);
 /* The model's todo checklist ({"todos":[{content,status,activeForm}]}) or NULL. */
 JVal *tui_todos(TuiSession *t);
 /* compact the provider history for /compact [focus]; owned stats or NULL */
