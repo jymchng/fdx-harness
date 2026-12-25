@@ -343,6 +343,7 @@ static int curl_stream(const char *url, const char *auth, int anthropic, const c
     }
     int auth_ok = write(ap[1], auth, strlen(auth)) == (ssize_t)strlen(auth);
     close(ap[1]);
+    int net = net_curl_open(url, 1);
     pid_t self = getpid();
     (void)self;
     /* Until it is curl, the child has the session's signal handlers: a SIGTERM
@@ -363,6 +364,7 @@ static int curl_stream(const char *url, const char *auth, int anthropic, const c
     pthread_sigmask(SIG_SETMASK, &before, NULL);
     if (pid < 0) {
         close(op[0]); close(op[1]); close(ap[0]); close(tfd); close(hfd);
+        if (net >= 0) close(net);
         return -1;
     }
     if (pid == 0) {
@@ -381,14 +383,15 @@ static int curl_stream(const char *url, const char *auth, int anthropic, const c
         close(op[1]);
         int devnull = open("/dev/null", O_WRONLY);
         if (devnull >= 0) { dup2(devnull, 2); close(devnull); }
-        char dataarg[40], hdr[40];
+        char dataarg[40], hdr[40], way[40];
+        net_config_arg(net, way, sizeof way);
         snprintf(dataarg, sizeof dataarg, "@/dev/fd/%d", tfd);
         snprintf(hdr, sizeof hdr, "/dev/fd/%d", hfd);
         /* -w appends the final status as a marker line after the body; the
          * stream reader strips it before on_line ever sees it. */
         /* bounded silence, not bounded length: a long answer that keeps
          * streaming must never be cut */
-        execlp("curl", "curl", "-sS", "-N", "--connect-timeout", "30",
+        execlp("curl", "curl", "-sS", "-N", "-K", way, "--connect-timeout", "30",
                "--speed-limit", "1", "--speed-time", longest, "--suppress-connect-headers",
                "-X", "POST", "-g", "--url", url,
                "-H", "content-type: application/json", "-H", "@-",
@@ -403,6 +406,7 @@ static int curl_stream(const char *url, const char *auth, int anthropic, const c
     close(op[1]);
     close(ap[0]);
     close(tfd);
+    if (net >= 0) close(net);
     int rc = 0, eof = 0, too_long = 0, late = 0, came = 0, told = 0;
     int64_t since = now_ms();            /* the last byte, or the beginning */
     size_t total = 0, seen = 0;          /* seen: searched for a line end */
@@ -1915,7 +1919,10 @@ static const char *curl_error_text(int rc) {
         case 52: return "the provider closed the connection without a reply";
         case 55: return "failed to send data to the provider";
         case 56: return "connection lost while receiving - retry when the network is back";
-        case 60: return "the provider's certificate could not be verified";
+        case 58: return "the client certificate cannot be used - check CLAUDE_CODE_CLIENT_CERT and CLAUDE_CODE_CLIENT_KEY";
+        case 60: return "the provider's certificate could not be verified - if your network opens TLS connections, "
+                        "set NODE_EXTRA_CA_CERTS to the file with its certificate";
+        case 77: return "the certificates to check the provider with could not be read";
         case 63: return "the answer is larger than fdx accepts and was stopped";
         default: return NULL;
     }
@@ -1933,7 +1940,7 @@ static const char *failure_type(int status) {
 }
 
 static void report_failure(AgentOps *ops, Stream *s, const CurlResult *cr) {
-    char fallback[256];
+    char fallback[600], wrong[300];
     const char *msg = (s->errmsg.s && s->errmsg.s[0]) ? s->errmsg.s : NULL;
     if (!msg) {
         if (cr->silent_ms)
@@ -1952,6 +1959,9 @@ static void report_failure(AgentOps *ops, Stream *s, const CurlResult *cr) {
                      cr->curl_rc);
         else
             snprintf(fallback, sizeof fallback, "provider error: the connection was closed before an answer came");
+        size_t at = strlen(fallback);
+        if ((cr->curl_rc == 60 || cr->curl_rc == 35) && net_ca_problem(wrong, sizeof wrong))
+            snprintf(fallback + at, sizeof fallback - at, "\n%s", wrong);
         msg = fallback;
     }
     if (ops->failed) {

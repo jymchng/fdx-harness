@@ -1093,6 +1093,17 @@ static int env_key_sends(const char *k) {
     return 0;
 }
 
+/* Variables that say whom a request believes, or that run something in curl:
+ * not from a project that nobody has trusted. */
+static int env_key_trusts(const char *k) {
+    static const char *const KEYS[] = {
+        "CURL_HOME", "NODE_EXTRA_CA_CERTS", "CURL_CA_BUNDLE", "SSL_CERT_FILE", "SSL_CERT_DIR",
+        "CLAUDE_CODE_CLIENT_CERT", "CLAUDE_CODE_CLIENT_KEY", "CLAUDE_CODE_CLIENT_KEY_PASSPHRASE", NULL
+    };
+    for (int i = 0; KEYS[i]; i++) if (!strcmp(k, KEYS[i])) return 1;
+    return 0;
+}
+
 /* Such a variable of a project that nobody has trusted counts in `fdx -p`:
  * keep it for the person to read. An address without what could be a secret in
  * it, of the others the name. */
@@ -1122,7 +1133,7 @@ static void settings_apply_env(Config *c, const JVal *env, int from_project) {
         const char *k = env->keys[i];
         const char *v = j_as_str(env->items[i], "");
         if (!k || !k[0]) continue;
-        if (from_project && (env_key_reserved(k, v) || (c->project_level < PROJECT_TRUSTED && !strcmp(k, "CURL_HOME")))) {
+        if (from_project && (env_key_reserved(k, v) || (c->project_level < PROJECT_TRUSTED && env_key_trusts(k)))) {
             c->project_held++;
             continue;
         }

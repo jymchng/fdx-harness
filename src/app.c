@@ -3740,6 +3740,17 @@ void app_doctor_text(Sb *b, const Config *c, const Config *rules, const char *pr
     sb_addf(b, "\n· config: %s", fs_exists(path) ? path : "(defaults) (none loaded)");
     free(path);
     free(home);
+    char wrong[300];
+    const char *way = net_proxy(c->provider_base_url[0] ? c->provider_base_url : "https://api.anthropic.com/");
+    if (way) {
+        const char *login = strrchr(way, '@'), *host = strstr(way, "://");
+        char *shown = utf8_visible(login ? login + 1 : host ? host + 3 : way);
+        sb_addf(b, "\n· proxy to the provider: %s%s", shown, login ? " (with a login)" : "");
+        free(shown);
+    }
+    if (net_ca_problem(wrong, sizeof wrong)) sb_addf(b, "\n✗ certificates: %s", wrong);
+    else if (getenv("NODE_EXTRA_CA_CERTS") && *getenv("NODE_EXTRA_CA_CERTS"))
+        sb_addf(b, "\n· certificates: the system's and those of %s", getenv("NODE_EXTRA_CA_CERTS"));
     sb_add(b, "\n· settings files: ");
     config_sources_report(rules, project, b);
     sb_add(b, sandbox_problem(rules) ? "\n✗ sandbox: " : "\n· sandbox: ");

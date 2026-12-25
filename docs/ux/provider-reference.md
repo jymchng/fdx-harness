@@ -159,6 +159,32 @@ resolves outside its own directory through a symlink is ignored and logged.
 `@import` lines are sent as text, not expanded. Memory is read when the agent
 starts; changes apply to new sessions.
 
+## A company's network
+
+Requests to the provider, for the list of models, a sign-in, remote MCP
+servers, WebFetch and `http` hooks go out the same way:
+
+- **Proxy.** For an `https://` address the first that is set of `https_proxy`,
+  `HTTPS_PROXY`, `http_proxy`, `HTTP_PROXY`; for `http://` the last two. fdx also
+  knows `all_proxy` and `ALL_PROXY`. A login stands in the address
+  (`http://name:password@proxy.example.com:8080`). `NO_PROXY` lists names,
+  domains and addresses, with spaces or commas between them, also with a port;
+  `*` means all. This machine (`localhost`, `127.*`, `::1`) is always reached
+  directly.
+- **Certificates.** When the company opens TLS connections, set
+  `NODE_EXTRA_CA_CERTS` to a PEM file with its certificate. It counts beside those
+  of the system; fdx joins both in a file below `~/.fdx/ca`. `/doctor` and the
+  error say what is wrong with the file.
+- **A certificate of your own** (mTLS), for the provider only:
+  `CLAUDE_CODE_CLIENT_CERT`, `CLAUDE_CODE_CLIENT_KEY` and, for an encrypted key,
+  `CLAUDE_CODE_CLIENT_KEY_PASSPHRASE`. The files are read for each request, so
+  they can be replaced while fdx runs.
+
+All of it can stand in `env` of your settings. From a project that you have not
+trusted the certificates never count, also with `-p`. Passwords do not show in
+the list of processes. The commands that the agent runs get the variables as they
+are, and in the sandbox the proxy of the sandbox.
+
 ## Transient failures and retries
 
 `provider_http.c` captures the HTTP status of every curl attempt and retries

@@ -52,6 +52,10 @@ Every merge is a release of its own; the number in brackets is the pull request.
 - The status line says when nothing comes from the provider and counts down to the
   next try. `API_TIMEOUT_MS`, `CLAUDE_STREAM_IDLE_TIMEOUT_MS` and their relatives
   set the times; `fdx -p` tells of each retry with `system`/`api_retry`.
+- Behind a company's proxy: `NODE_EXTRA_CA_CERTS` adds its certificate to those of
+  the system, `CLAUDE_CODE_CLIENT_CERT` and its relatives show one of yours to the
+  provider. Every request of fdx takes the same proxy, now also from `HTTP_PROXY`;
+  this machine is reached without one. `/doctor` names proxy and certificates.
 
 ### Changed
 - Claude's current models: `opus`, `sonnet`, `haiku`, `fable` and `best` mean

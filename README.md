@@ -363,7 +363,7 @@ Off by default. With `"sandbox": {"enabled": true}` in a settings file, or `/san
 | `allowUnixSockets`, `allowLocalBinding` | macOS only, as with Claude Code. On Linux each command has a loopback of its own, on which it can listen |
 
 - An allowed name that leads to this computer or into a private network is refused, unless its address is an entry too: `["app.test:3000", "127.0.0.1:3000"]`. The address that was checked is the one that is used.
-- When fdx itself needs a proxy (`HTTPS_PROXY`, `http_proxy`, `NO_PROXY`; only `http://` addresses), allowed connections go through it. That proxy looks names up by itself, so there the check of the address is only as good as the lookup on your computer.
+- When fdx itself needs a proxy (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`; only `http://` addresses), allowed connections go through it. That proxy looks names up by itself, so there the check of the address is only as good as the lookup on your computer.
 - When fdx ends, the proxy ends with it, and the network of a command that still runs stays closed.
 - Programs find the proxy in `HTTPS_PROXY` and its relatives; it speaks HTTP and SOCKS5. `git` over SSH works too. Plain `ssh`, `dig` and most database clients ignore these variables and cannot connect: put such a command into `excludedCommands`. Node needs `NODE_USE_ENV_PROXY=1`.
 

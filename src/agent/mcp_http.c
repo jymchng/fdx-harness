@@ -143,6 +143,9 @@ static int stream_open(McpHttp *h, Stream *s, const char *method, const char *ur
     const char *proxy = NULL;
     int bad = h->public_only ? web_url_pin(&u, deadline, &pin, &proxy) : 0;
     config_line(&cfg, "url", "", u.url);
+    char *way = net_curl_config(u.url, 0);
+    sb_add(&cfg, way);
+    free(way);
     free(u.url);
     if (bad) {
         snprintf(h->err, sizeof h->err, "%s", bad == 1

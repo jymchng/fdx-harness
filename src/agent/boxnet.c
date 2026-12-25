@@ -508,9 +508,10 @@ static int without_proxy(const char *host, int port) {
 /* 0: none, 1: *u, -1: one that fdx cannot use */
 static int upstream(const char *host, int port, Upstream *u) {
     memset(u, 0, sizeof *u);
-    /* HTTP_PROXY in capitals can be a header of a CGI request; curl does not read it either */
-    const char *v = port == 80 ? getenv("http_proxy") : either("https_proxy", "HTTPS_PROXY");
-    if (!v || !*v) v = either("all_proxy", "ALL_PROXY");
+    /* in the order of net_proxy() */
+    const char *v = port == 80 ? NULL : either("https_proxy", "HTTPS_PROXY");
+    if (!v) v = either("http_proxy", "HTTP_PROXY");
+    if (!v) v = either("all_proxy", "ALL_PROXY");
     if (!v || without_proxy(host, port)) return 0;
     const char *at = strstr(v, "://");
     if (at && strncasecmp(v, "http://", 7)) return -1;

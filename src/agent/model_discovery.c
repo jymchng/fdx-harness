@@ -161,9 +161,11 @@ static int http_get(const char *url, const char *auth,
         return -1;
     }
 
+    int net = net_curl_open(url, 1);
     pid_t pid = fork();
     if (pid < 0) {
         close(op[0]); close(op[1]); close(ap[0]);
+        if (net >= 0) close(net);
         return -1;
     }
     if (pid == 0) {
@@ -176,13 +178,16 @@ static int http_get(const char *url, const char *auth,
         if (devnull >= 0) { dup2(devnull, 2); close(devnull); }
         char timeout[16];
         snprintf(timeout, sizeof timeout, "%d", timeout_s);
-        execlp("curl", "curl", "-sS", "--max-time", timeout, "-X", "GET", "-g", "--url", url,
+        char way[40];
+        net_config_arg(net, way, sizeof way);
+        execlp("curl", "curl", "-sS", "-K", way, "--max-time", timeout, "-X", "GET", "-g", "--url", url,
                "-H", "@-", "-H", "accept: application/json",
                "-w", "\n" MODELS_STATUS_MARKER "%{http_code}\n", (char *)NULL);
         _exit(127);
     }
     close(op[1]);
     close(ap[0]);
+    if (net >= 0) close(net);
 
     Sb b;
     sb_init(&b);
