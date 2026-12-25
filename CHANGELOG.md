@@ -294,6 +294,10 @@ Every merge is a release of its own; the number in brackets is the pull request.
 ### Fixed
 - A damaged or unreadable file with credentials is reported and never written over.
   Before, the next stored key replaced it, and all others were lost.
+- Files with keys and passwords stay closed when the project is your home folder or
+  you add it: no tool opens those of fdx, and those of other programs, such as
+  `~/.aws` or `~/.vault-token`, need a yes or a rule. Searches, instruction
+  files and copies for subagents leave them out.
 - A stored key or token with more than 2047 characters is no longer cut off.
 - Commands in the sandbox cannot read a key that is stored while they run, and a
   project's settings cannot set an `FDX_AUTH_...` variable.

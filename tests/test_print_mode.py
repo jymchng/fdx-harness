@@ -414,7 +414,9 @@ def test_outside():
     go("deny wins", [read(out + "/sub/b"), grep(out)], ("OUT-A",), ("OUT-B",), bypass, allow=["Read"], deny=["Read(/%s/sub/**)" % out])
     go("deny, through a link", [read("away"), read(out + "/link")], (), ("OUT-A",), bypass, allow=["Read"], deny=["Read(/%s/a)" % out])
     go("ask", [read(out + "/a")], (), ("OUT-A",), allow=["Read"], ask=["Read(/%s/**)" % out])
-    go("folder of the project", every[:4], ("OUT-A", "OUT-B"), ("denied",), additionalDirectories=[out])
+    # settings may be read in such a folder, keys may not; the pattern is not to find itself in the log of the session later
+    search = ("Grep", {"pattern": "OUT-|KEY-[23]", "path": out, "output_mode": "content"})
+    go("folder of the project", every[:3] + [search], ("OUT-A", "OUT-B"), ("denied", "KEY-3"), additionalDirectories=[out])
     go("plan", [read(out + "/a"), write(out + "/new")], ("OUT-A",), (), PLAN, allow=["Read", "Edit"])
     check(not os.path.exists(out + "/new"), "plan mode wrote")
 
@@ -449,6 +451,69 @@ def test_outside():
     w.run(calls=[read(out + "/link"), read(out + "/sub/b")])
     check("resolution changed after permission was checked" in w.results() and "OUT-H" not in w.results() and
           "OUT-B" in w.results(), "changed: " + w.results())
+    w.close()
+
+
+def test_keys_in_the_project():
+    """The project may be the home folder: no tool shows the keys of fdx, those of others need a yes or a rule."""
+    w = World({"theme": "mono"})
+    home, away = os.path.realpath(w.home), os.path.realpath(w.proj)
+    files = {".fdx/auth.json": "KEY-1", ".fdx/auth.json.tmpAbC123": "KEY-1", ".fdx/auth/credentials.json": "KEY-2",
+             ".vault-token": "OTHER-1", ".claude/.credentials.json": "OTHER-2", ".ssh/id_x": "OTHER-3", ".ssh/id_x.pub": "PUBLIC",
+             "notes": "NOTES"}
+    for name, text in files.items():
+        os.makedirs(os.path.dirname(os.path.join(home, name)), exist_ok=True)
+        with open(os.path.join(home, name), "w") as f:
+            f.write(json.dumps({"key": text}) + "\n")
+    os.link(home + "/.fdx/auth.json", home + "/hard")
+    os.symlink(".fdx/auth.json", home + "/soft")
+    os.symlink(".fdx", home + "/folder")
+    with open(home + "/AGENTS.md", "w") as f:
+        f.write("RULES\n\n@.fdx/auth.json\n@.vault-token\n")
+    keys = (".fdx/auth.json", home + "/.fdx/auth.json", ".fdx/auth.json.tmpAbC123", ".fdx/auth/credentials.json", "hard", "soft",
+            "folder/auth.json", "./x/../.fdx/auth.json")
+    others = (".vault-token", ".claude/.credentials.json", ".ssh/id_x")
+    search = [("Grep", {"pattern": "KEY-|OTHER-|NOTES|PUBLIC", "output_mode": "content"}),
+              ("Grep", {"pattern": "KEY-|OTHER-", "path": ".fdx", "output_mode": "content"}),
+              ("Bash", {"command": "grep -r key ."}), ("Bash", {"command": "cat .v*"}), ("Bash", {"command": "cat hard"}),
+              ("Bash", {"command": "cat .vault-token"}), ("Bash", {"command": "wc -l < .vault-token"})]
+    change = [("Write", {"file_path": ".fdx/auth.json", "content": "x"}),
+              ("Edit", {"file_path": "hard", "old_string": "key", "new_string": "x"})]
+    secret = ("KEY-1", "KEY-2", "OTHER-1", "OTHER-2", "OTHER-3")
+
+    def reads(names):
+        return [("Read", {"file_path": n}) for n in names]
+
+    def go(what, calls, yes, no, *flags):
+        r = w.run(*flags, calls=calls)
+        sent = json.dumps(w.requests)                  # with the instructions, not only what the tools say
+        for t in yes:
+            check(t in sent, "%s: no %s in %s %r" % (what, t, w.results(), r.stderr))
+        for t in no:
+            check(t not in sent, "%s: %s in %s" % (what, t, w.results()))
+        with open(home + "/.fdx/auth.json") as f:
+            check("KEY-1" in f.read(), what + ": the keys were changed")
+
+    bypass = ("--permission-mode", "bypassPermissions", "--allowed-tools", "Read,Edit,Write,Grep")
+    w.proj = home
+    go("home", reads(keys + others) + search + change, ("holds keys of fdx", "NOTES", "PUBLIC", "RULES"), secret)
+    go("home, everything allowed", reads(keys) + search[:2] + change, ("holds keys of fdx", "NOTES"), secret[:2], *bypass)
+    go("auto mode", reads(keys[:1] + others[:1]), ("holds keys of fdx",), secret, "--permission-mode", "auto")
+    w.sub = reads(keys[:2] + others[:1])
+    go("subagent", [AGENT, WAIT], ("holds keys of fdx",), secret, "--allowed-tools", "Agent")
+    coder = ("Agent", dict(AGENT[1], subagent_type="coder"))
+    go("a copy of the project", [coder, WAIT], (), secret, "--allowed-tools", "Agent")
+    copies = [os.path.join(d, f) for d, _, fs in os.walk(home + "/.fdx/workspaces") for f in fs]
+    check(any(c.endswith("/notes") for c in copies) and not any(c.endswith((".vault-token", "id_x", "/hard", "/soft", ".credentials.json"))
+                                                                for c in copies), "copied: %r" % copies)
+    w.sub = []
+    w.proj = away
+    full = [home + "/" + n for n in keys[2:] + (".fdx/auth.json",)]
+    go("home as an added folder", reads(full + [home + "/" + n for n in others]) + [
+        ("Grep", {"pattern": "KEY-|OTHER-|NOTES", "path": home, "output_mode": "content"}),
+        ("Bash", {"command": "grep -r key " + home})], ("holds keys of fdx", "NOTES"), secret, "--add-dir", home)
+    w.proj = home                        # last: from here on a session has OTHER-1 in its log
+    go("a rule", reads(others + (".ssh/id_x.pub",)), ("OTHER-1", "PUBLIC"), ("OTHER-2", "OTHER-3"), "--allowed-tools", "Read(.vault-token)")
     w.close()
 
 

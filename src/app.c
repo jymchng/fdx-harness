@@ -6966,7 +6966,8 @@ static int attach_image(App *ap, Editor *e, const char *path) {
     const char *type;
     const char *project = ap->cur ? ap->cur->project : ap->root;
     Config *rules = app_rules_of(ap, project);
-    if (perm_read_denied(rules, project, path)) snprintf(err, sizeof err, "a permission rule denies reading it");
+    if (perm_path_secret(project, path)) snprintf(err, sizeof err, "it holds keys or passwords");
+    else if (perm_read_denied(rules, project, path)) snprintf(err, sizeof err, "a permission rule denies reading it");
     else free(media_load_image(path, &type, err, sizeof err));
     free(rules);
     if (err[0]) {

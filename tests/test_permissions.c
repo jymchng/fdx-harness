@@ -735,6 +735,16 @@ static void test_outside(void) {
     }
     snprintf(at, sizeof at, "%s/.fdx/skills/a/SKILL.md", keys_home);
     CHECK(!perm_path_closed(root, at, NULL));
+    /* the home folder as the project */
+    CHECK(perm_path_secret(keys_home, ".fdx/auth.json") == 2 && perm_path_secret(keys_home, ".config/fdx/auth/x") == 2);
+    CHECK(perm_path_secret(keys_home, ".vault-token") == 1 && perm_path_secret(keys_home, ".aws/credentials") == 1);
+    CHECK(!perm_path_secret(keys_home, ".fdx/settings.json") && !perm_path_secret(keys_home, ".config/fdx/settings.json"));
+    CHECK(!perm_path_secret(keys_home, ".ssh/known_hosts") && !perm_path_secret(keys_home, "x/.vault-token"));
+    CHECK(!perm_secrets_below(keys_home, "."));
+    snprintf(at, sizeof at, "%s/.aws", keys_home);
+    CHECK(mkdir(at, 0700) == 0);
+    CHECK(!perm_path_secret(at, "credentials"));             /* the project is that folder */
+    CHECK(rmdir(at) == 0);
     if (was) setenv("HOME", was, 1);
     else unsetenv("HOME");
     free(was);
