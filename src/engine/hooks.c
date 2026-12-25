@@ -82,7 +82,7 @@ static const EventDef EVENTS[HOOK_EVENT_COUNT] = {
     [HOOK_CONFIG_CHANGE]           = { "ConfigChange", BLOCKS, 1, 0, 0, 0,
                                        "a session reads its settings files only when it starts" },
     [HOOK_CWD_CHANGED]             = { "CwdChanged", TELLS_USER, 0, 0, 0, 0,
-                                       "every command in fdx starts in the project directory" },
+                                       "fdx does not tell hooks about a cd of the agent" },
     [HOOK_DIRECTORY_ADDED]         = { "DirectoryAdded", IGNORED, 1, 0, 0, 0, NULL },
     [HOOK_FILE_CHANGED]            = { "FileChanged", TELLS_USER, 1, 0, 0, 0, NULL },
     [HOOK_WORKTREE_CREATE]         = { "WorktreeCreate", BLOCKS, 0, 0, 0, 0,
