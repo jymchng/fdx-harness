@@ -136,14 +136,22 @@ def test_security_review(w):
 
 
 def test_debug(w):
-    _, qs, _ = run(w, "/debug it hangs")
+    first, qs, _ = run(w, "/debug it hangs")
     text = said(qs[0])
     assert "it hangs" in text and "FDX_DEBUG" not in text and "Debug logging was off until now" in text, text
     path = text.split("Log of this session: ")[1].split("\\n")[0]
     assert os.path.isfile(path), path
-    w.api.calls = [("Read", {"file_path": path})]
-    _, qs, _ = run(w, "/debug", FDX_LOG_LEVEL="debug")
+    w.api.calls = [("Read", {"file_path": path}), ("Grep", {"pattern": "INFO|DEBUG", "path": path}),
+                   ("Read", {"file_path": os.path.join(os.path.dirname(path), "other.log")}), ("Write", {"file_path": path, "content": "x"})]
+    write(os.path.join(os.path.dirname(path), "other.log"), "not for it\n")
+    _, qs, _ = run(w, "-r", first["session_id"], "/debug", FDX_LOG_LEVEL="debug")
     assert "Debug logging is on." in said(qs[0]), said(qs[0])
+    results = [b for m in qs[-1]["messages"] if isinstance(m["content"], list) for b in m["content"] if b["type"] == "tool_result"][-4:]
+    assert [bool(r.get("is_error")) for r in results] == [False, False, True, True], results
+    assert "INFO" in str(results[0]["content"]) or "DEBUG" in str(results[0]["content"]), results[0]
+    w.api.calls = [("Read", {"file_path": path})]            # only for /debug
+    _, qs, _ = run(w, "-r", first["session_id"], "hello")
+    assert "invalid path" in said(qs[-1]), said(qs[-1])
 
 
 def test_own_and_off(w):

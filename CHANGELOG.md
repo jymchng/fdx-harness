@@ -254,11 +254,15 @@ Every merge is a release of its own; the number in brackets is the pull request.
   the last change at once. (#357)
 
 ### Fixed
+- After Esc in the middle of an answer the model still knows what it had said, also
+  after a restart. The text was on the screen, but the next request left it out.
 - `fdx -p --input-format stream-json` answers a subagent that asks for a permission
   between two messages; it waited for the next message. `permission_denials` has the
   id and the whole input of every call.
 - Conversations in a folder with an apostrophe in its name, or with a very long
   path, are saved.
+- `/debug` can read the log of the session, and Read the files that fdx keeps of long
+  results. Both are outside the project, and Read refused them.
 - The model learns that it can start a session on another machine over SSH
   (`spawn_ssh`), which its tool could do without saying so. (#368)
 - `/rewind` could go back to a later prompt than the chosen one, or fail, when
