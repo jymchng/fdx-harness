@@ -1,0 +1,30 @@
+ ▟██████▙  fdx 4.0.162
+ █  ✻   █  session-37978249 ✓ · stand-in
+ ▜██████▛  /tmp/demo/proj
+
+> hello
+
+● ANSWER to hello
+· Loop e0f223aa starts; the model chooses when each
+  iteration runs: call: ScheduleWakeup {"delay_seconds":
+  300, "reason": "the build is nearly done"}
+  Esc while it waits, or /loop stop, ends it. /tasks lists
+  it.
+> call: ScheduleWakeup {"delay_seconds": 300, "reason": "the
+  build is nearly done"}
+⏺ Next iteration in 5 min, at 02:23: the build is nearly don
+
+● ANSWER to The next iteration is scheduled. End your turn
+  now.
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
