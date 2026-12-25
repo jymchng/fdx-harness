@@ -122,8 +122,9 @@ static void set_effort(AgentDef *d, const char *v) {
 }
 
 static void set_model(AgentDef *d, const char *v) {
-    d->inherit = v && !strcasecmp(v, "inherit");
-    if (v && *v && !d->inherit) d->model = xstrdup(v);
+    if (!v || !*v) return;
+    if (strcasecmp(v, "inherit")) d->model = xstrdup(v);
+    else d->inherit = 1;
 }
 
 static const char *name_problem(const char *name) {

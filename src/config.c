@@ -38,7 +38,7 @@ void config_defaults(Config *c) {
      * the reply and the next tool round. */
     c->context_window = 200000;
     c->context_window_set = 0;
-    c->autocompact_pct = 85;
+    c->autocompact_pct = FDX_AUTOCOMPACT_PCT;
     c->animation = 1;
     c->show_activity = 1;
     c->auto_approve_reads = 1;
@@ -202,9 +202,9 @@ static void apply(Config *c, const char *section, const char *key, const char *v
             if (!strcmp(val, "false") || !strcmp(val, "off") || ival == 0)
                 c->autocompact_pct = 0;
             else if (!strcmp(val, "true") || !strcmp(val, "auto"))
-                c->autocompact_pct = 85;
+                c->autocompact_pct = FDX_AUTOCOMPACT_PCT;
             else
-                c->autocompact_pct = ival > 0 && ival <= 100 ? ival : 85;
+                c->autocompact_pct = ival > 0 && ival <= 100 ? ival : FDX_AUTOCOMPACT_PCT;
         }
     } else if (!strcmp(section, "update")) {
         if (!strcmp(key, "auto")) {

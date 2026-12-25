@@ -6,7 +6,7 @@ model ids; any id the endpoint serves is accepted.
 
 | provider | model entry | dialect | default base URL | API-key env | prompt caching |
 |---|---|---|---|---|---|
-| Anthropic | `claude-opus-5-5`, `claude-sonnet-5` | Anthropic Messages (`/v1/messages`) | `https://api.anthropic.com` | `ANTHROPIC_API_KEY` | explicit `cache_control: {type: ephemeral}` breakpoints (max 4) |
+| Anthropic | `claude-opus-5-6`, `claude-sonnet-5-6`, `claude-haiku-5-5`, `claude-fable-5-2`, and the earlier `claude-opus-5-5`, `claude-sonnet-5` | Anthropic Messages (`/v1/messages`) | `https://api.anthropic.com` | `ANTHROPIC_API_KEY` | explicit `cache_control: {type: ephemeral}` breakpoints (max 4) |
 | xAI | `grok-4` | OpenAI-compatible (`/chat/completions`) | `https://api.x.ai/v1` | `XAI_API_KEY` | automatic server-side prefix cache |
 | OpenCode | `default` | OpenAI-compatible | **not set** - configure with `baseUrl`/`FDX_BASE_URL` | `OPENCODE_API_KEY` | automatic server-side prefix cache |
 | OpenAI | `gpt-5` | OpenAI-compatible | `https://api.openai.com/v1` | `OPENAI_API_KEY` | automatic server-side prefix cache |
@@ -19,6 +19,27 @@ A provider outside the catalog (a gateway or local server) works with a
 catalog lists for another dialect; set `"dialect": "anthropic"` for an
 Anthropic-format gateway. For a catalog provider, `baseUrl` is optional and any
 model id may be used; without a model, its first entry is.
+
+### Claude models: short names and context window
+
+`opus` (also `best`), `sonnet`, `haiku` and `fable` mean the first four models
+above; `ANTHROPIC_DEFAULT_OPUS_MODEL` and its like name others.
+`/model default` goes back to the first one, or to `ANTHROPIC_DEFAULT_MODEL`.
+A `[1m]` behind a short name or a model of the table changes nothing: these
+models have that window anyway. `opusplan` is not known.
+
+| At `https://api.anthropic.com` | Window | fdx compacts at |
+|---|---|---|
+| Fable, Sonnet 5 and later, Haiku 5.5, Opus 4.7 and later | 1M | 367,000 tokens; `auto` is a window of 400,000 |
+| other Claude models | 200,000 | 170,000 tokens, 85 % |
+
+`/autocompact 1M` takes the whole window, and fdx compacts at 85 % of it, as of every
+window you set. `CLAUDE_CODE_DISABLE_1M_CONTEXT=1`
+makes the window 200,000 for all of them.
+
+**Behind any other address** a Claude model has 200,000 tokens, as fdx cannot
+know what a gateway passes on. If yours serves the large window, set
+`context_window = 1000000` under `[agent]` in `~/.config/fdx/config.toml`.
 
 The simulator runs only when the provider is `mock`, which is the default when
 nothing is configured; `fdx -p` then says so on stderr. Any other incomplete

@@ -763,27 +763,6 @@ static int may_start(Engine *e, const Agent *parent, const char *kind, char *err
     return ok;
 }
 
-/* An alias of the family the agent above runs on is that very model. */
-static int same_family(const char *alias, const char *model) {
-    static const char *const FAMILY[] = { "opus", "sonnet", "haiku", "fable" };
-    for (size_t i = 0; i < sizeof FAMILY / sizeof *FAMILY; i++)
-        if (!strcasecmp(alias, FAMILY[i])) return model && strcasestr(model, FAMILY[i]) != NULL;
-    return 0;
-}
-
-/* The model a subagent is given, in the documented order: the call, its file,
- * CLAUDE_CODE_SUBAGENT_MODEL; NULL is that of the agent above. */
-static const char *model_wanted(const AgentDef *def, const SpawnAsk *ask) {
-    const char *all = getenv("CLAUDE_CODE_SUBAGENT_MODEL"), *force = getenv("CLAUDE_CODE_SUBAGENT_MODEL_FORCE");
-    if (all && (!*all || !strcasecmp(all, "inherit"))) all = NULL;
-    if (force && (!strcmp(force, "1") || !strcasecmp(force, "true"))) return all;
-    if (ask && ask->model) return ask->model;
-    if (def && (def->model || def->inherit)) return def->model;
-    if (def && def->source == AGENT_SRC_BUILTIN && (!strcmp(def->name, "Explore") || !strcmp(def->name, "Plan")))
-        return NULL;
-    return all;
-}
-
 static int agent_spawn(Engine *e, Agent *parent, const char *prompt, const JVal *item,
                        const char *role, const char *label, const SpawnAsk *ask,
                        char *name_out, size_t n, char *err, size_t errn) {
@@ -825,9 +804,8 @@ static int agent_spawn(Engine *e, Agent *parent, const char *prompt, const JVal 
         return -1;
     }
     char why[200] = "";
-    const char *spec = model_wanted(def, ask);
-    if (spec && same_family(spec, pmodel ? pmodel : e->cfg->default_model)) spec = NULL;
-    char *model = spec ? engine_model_for(e->cfg, spec, why, sizeof why) : NULL;
+    char *model = engine_subagent_model(e->cfg, def, ask ? ask->model : NULL,
+                                        pmodel ? pmodel : e->cfg->default_model, why, sizeof why);
     char name[32] = "";
     /* serialized: several workers may delegate at the same time */
     pthread_mutex_lock(&e->spawn_mx);

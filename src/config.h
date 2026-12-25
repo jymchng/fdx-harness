@@ -189,6 +189,7 @@ typedef struct Config {
     /* context management: provider history auto-compaction */
     long context_window;              /* [agent] context_window, tokens; 0 = off */
     int  context_window_set;          /* 1 when context_window came from config */
+#define FDX_AUTOCOMPACT_PCT 85        /* the default */
     int  autocompact_pct;             /* [agent] autocompact, percent; 0 = off */
 
     int  autocompact_off;             /* autoCompactEnabled: false */

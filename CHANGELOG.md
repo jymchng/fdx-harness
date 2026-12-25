@@ -51,8 +51,7 @@ Every merge is a release of its own; the number in brackets is the pull request.
   rule for its settings files; hooks of its agents always take your trust.
 - `/skills` changes who sees a skill: Space, then Esc saves it as `skillOverrides`
   in the project's local settings.
-- `model` and `effort` for one `Agent` call, and `CLAUDE_CODE_SUBAGENT_MODEL`. The
-  aliases `haiku` and `fable` work for the provider `anthropic`.
+- `model` and `effort` for one `Agent` call.
 - `SendMessage`: the model goes on with a subagent that has finished, with all it
   knew, or tells one at work something; also after `--resume`. One that you stopped
   takes messages from you only. `ListAgents` names them.
@@ -65,6 +64,14 @@ Every merge is a release of its own; the number in brackets is the pull request.
 - A project's skill with hooks, and an agent file with hooks, count as something that
   asks for trust. In a folder nobody has decided about, `fdx -p` runs such hooks of
   skills and says so on stderr.
+- Claude's current models: `opus`, `sonnet`, `haiku`, `fable` and `best` mean
+  Opus 5.6, Sonnet 5.6, Haiku 5.5 and Fable 5.2, and `/model default` goes back.
+  At Anthropic's own address the models with 1M tokens have that window, and fdx
+  compacts at 367,000 tokens; `/autocompact 1M` uses more of it. Behind another
+  address it stays at 200,000 until `context_window` says more. (#363)
+- `CLAUDE_CODE_SUBAGENT_MODEL` (and `_FORCE`) sets the model of subagents. Hooks
+  of type `prompt` and `agent` without a model use Haiku where it is known to be
+  there.
 - Ctrl+T shows the task list. The board of agents is `/tasks`. (#356)
 - Keys as Claude Code documents them: Ctrl+B sends what runs to the background,
   Ctrl+Enter or Ctrl+X Ctrl+S sends queued messages now, Ctrl+X Ctrl+K twice

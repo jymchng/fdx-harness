@@ -31,8 +31,8 @@ typedef enum { AGENT_SRC_FLAG, AGENT_SRC_PROJECT, AGENT_SRC_USER, AGENT_SRC_PLUG
 typedef struct AgentDef {
     char *name, *desc;
     char *prompt;               /* may be "" */
-    char *model;                /* NULL: that of the agent that starts it, or CLAUDE_CODE_SUBAGENT_MODEL */
-    int inherit;                /* model: inherit was written: not that variable */
+    char *model;                /* NULL: that of the agent that starts it */
+    int inherit;                /* "model: inherit" was written */
     char *color;                /* one of the documented names, or NULL */
     char *initial;              /* initialPrompt, or NULL */
     char *path;                 /* the file, or NULL */
