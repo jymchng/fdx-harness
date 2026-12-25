@@ -5,6 +5,7 @@
 #define _GNU_SOURCE
 #endif
 #include "skills.h"
+#include "bundled_skills.h"
 #include "managed.h"
 #include "agent/effort.h"
 #include "config.h"
@@ -597,8 +598,31 @@ void skills_override(SkillSet *s, const char *states) {
     }
 }
 
+static void add_bundled(SkillSet *s, int off) {
+    const char *env = getenv("CLAUDE_CODE_DISABLE_BUNDLED_SKILLS");
+    off |= env && !strcmp(env, "1");
+    for (const BundledSkill *b = BUNDLED_SKILLS; b->name; b++) {
+        int own = 0;
+        for (size_t i = 0; i < s->n; i++) own |= !strcmp(s->v[i].name, b->name);
+        if (own || (off && !b->command)) continue;
+        size_t before = s->n;
+        load_text(s, "", "", xstrdup(b->file), strlen(b->file), b->name, SKILL_SRC_BUNDLED);
+        if (s->n == before) continue;
+        s->v[before].alias = b->alias;
+        if (off) s->v[before].no_model = 1;     /* a command: it can still be typed */
+    }
+}
+
+size_t skills_own(const SkillSet *s) {
+    size_t n = 0;
+    while (n < s->n && s->v[n].source != SKILL_SRC_BUNDLED) n++;
+    return n;
+}
+
 size_t skills_for(SkillSet *s, const char *project_root, const Config *cfg) {
+    const RunOptions *run = run_options();
     skills_discover(s, project_root);
+    if (!run->no_commands && !run->bare) add_bundled(s, cfg && cfg->bundled_skills_off);
     if (cfg) skills_override(s, cfg->skill_states);
     return s->n;
 }
@@ -621,6 +645,8 @@ const Skill *skills_find(const SkillSet *s, const char *name) {
     if (!s || !name) return NULL;
     for (size_t i = 0; i < s->n; i++)
         if (strcmp(s->v[i].name, name) == 0) return &s->v[i];
+    for (size_t i = 0; i < s->n; i++)
+        if (s->v[i].alias && !strcmp(s->v[i].alias, name)) return &s->v[i];
     const char *colon = strrchr(name, ':');         /* FOLDER:NAME always finds the one from there */
     for (size_t i = 0; colon && i < s->n; i++) {
         const Skill *sk = &s->v[i];
@@ -632,13 +658,14 @@ const Skill *skills_find(const SkillSet *s, const char *name) {
 
 char *skills_list_text(const SkillSet *s) {
     Sb b; sb_init(&b);
-    if (!s || s->n == 0) {
+    size_t own = s ? skills_own(s) : 0;
+    if (!own) {
         sb_add(&b, "No skills found (looked in ~/.config/fdx/skills, "
                    "~/.claude/skills, <project>/.fdx/skills and <project>/.claude/skills).");
         return b.s;
     }
-    sb_addf(&b, "Skills (%zu):\n", s->n);
-    for (size_t i = 0; i < s->n; i++) {
+    sb_addf(&b, "Skills (%zu):\n", own);
+    for (size_t i = 0; i < own; i++) {
         const Skill *sk = &s->v[i];
         sb_addf(&b, "  /%s (%s)%s%s\n", sk->name, skills_source_label(sk->source),
                 sk->desc && sk->desc[0] ? " - " : "",
@@ -658,7 +685,7 @@ char *skills_list_text(const SkillSet *s) {
 }
 
 const char *skills_source_label(SkillSource src) {
-    return src == SKILL_SRC_PROJECT ? "project" : "user";
+    return src == SKILL_SRC_BUNDLED ? "bundled" : src == SKILL_SRC_PROJECT ? "project" : "user";
 }
 
 char *skills_menu_desc(const Skill *sk) {

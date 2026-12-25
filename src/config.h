@@ -305,6 +305,7 @@ typedef struct Config {
     char project_sends[900];       /* PROJECT_PRINT: its variables that say where requests go, with the address */
     int claude_covered;            /* the trust covers what .claude/ allows, too (trust_hooks()) */
     int print_mode;                /* the session of an `fdx -p`: nobody to ask. Set before config_load_settings() */
+    int bundled_skills_off;        /* disableBundledSkills */
     int skill_shell_off;           /* disableSkillShellExecution */
     int skill_desc_max;            /* skillListingMaxDescChars, 0 = 1536 */
     int nfallback;                 /* fallbackModel / --fallback-model */

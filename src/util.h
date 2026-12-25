@@ -52,6 +52,8 @@ char *utf8_visible(const char *s);
 /* the name of a session: control and invisible characters are spaces, at most
  * 200 characters, "" when nothing is left */
 char *name_clean(const char *s);
+/* A control character, or one that takes no room or changes the direction. */
+int utf8_invisible(unsigned cp);
 
 /* ---- filesystem ---- */
 int  fs_exists(const char *path);

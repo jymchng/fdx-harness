@@ -45,6 +45,7 @@
 #include "../diffutil.h"
 #include "../ux.h"
 #include "../skills.h"
+#include "../bundled_skills.h"
 #include "../notebook.h"
 #include "../auth.h"
 #include "../shellwords.h"
@@ -1671,12 +1672,16 @@ static SkillVars skill_vars(EngCtx *c) {
                         effort_name(provider_effort_now(c->a->prov)) };
 }
 
+static int is_bundled(const Skill *sk, const char *name) {
+    return sk->source == SKILL_SRC_BUNDLED && !strcmp(sk->name, name);
+}
+
 /* May what this skill says loosen a rule or start a command? What comes with
  * a project does so only when the person trusts the directory. */
 static int skill_trusted(EngCtx *c, const Skill *sk) {
     if (sk->above && sk->level < (c->cfg->print_mode ? PROJECT_PRINT : PROJECT_TRUSTED))
         return 0;               /* the trust in a folder says nothing of those above it */
-    return sk->source == SKILL_SRC_USER ||
+    return sk->source != SKILL_SRC_PROJECT ||
            (c->cfg->project_level >= PROJECT_PRINT && (!sk->claude || c->cfg->claude_covered));
 }
 
@@ -1960,7 +1965,8 @@ static int skill_command_hooks(SkillUse *u, const char *cmd, char **err) {
     agent_hook_set(&h, "tool_input", in);
     agent_hook_str(&h, "tool_use_id", id);
     agent_hook_str(&h, "command_name", u->sk->name);
-    agent_hook_str(&h, "command_source", u->sk->plugin_root ? "plugin" : u->sk->source == SKILL_SRC_USER ? "userSettings" : "projectSettings");
+    agent_hook_str(&h, "command_source", u->sk->plugin_root ? "plugin" : u->sk->source == SKILL_SRC_BUNDLED ? "builtin"
+                  : u->sk->source == SKILL_SRC_USER ? "userSettings" : "projectSettings");
     agent_hook_str(&h, "invoked_by", u->by_user ? "user" : "claude");
     int blocked = agent_hook_fire(&h);
     HookOutcome *o = &h.o;
@@ -1984,7 +1990,7 @@ static int skill_command_hooks(SkillUse *u, const char *cmd, char **err) {
 static char *skill_command(void *ud, const char *cmd, int run, char **err) {
     SkillUse *u = ud;
     EngCtx *c = u->c;
-    if (c->cfg->skill_shell_off) return xstrdup("[shell command execution disabled by policy]");
+    if (c->cfg->skill_shell_off && u->sk->source != SKILL_SRC_BUNDLED) return xstrdup("[shell command execution disabled by policy]");
     if (!run) {
         const char *why = skill_command_refused(u, cmd);
         if (!why) return skill_command_hooks(u, cmd, err) ? xstrdup("") : NULL;
@@ -2053,6 +2059,65 @@ static void skill_hooks(EngCtx *c, JVal *o, Sb *notes) {
     j_free(o);
 }
 
+/* The text of /code-review: no part of it is looked at for commands or
+ * placeholders, as the target may be from the model. *effort is set. */
+static char *review_open(EngCtx *c, const char *args, int by_user, int *effort, Sb *notes, char **err) {
+    ReviewKept kept = review_kept();
+    ReviewAsk a;
+    review_parse(args, &kept, &a);
+    if (a.bad) {
+        *err = xstrdup(a.bad);
+        review_free(&a);
+        return NULL;
+    }
+    if (a.ultra) skill_row(c, "ultra is a review in the cloud, which fdx does not have; this one runs here", NULL, ACT_DONE);
+    if (a.level && !a.typed_level) {
+        char *s = xstrdupf("Reusing %s effort, the level you typed last time", effort_name(a.level));
+        skill_row(c, s, NULL, ACT_DONE);
+        free(s);
+    }
+    if (by_user && !c->cfg->print_mode && (a.typed_level || a.typed_max)) {
+        if (a.typed_level) kept.level = a.level;
+        if (a.typed_max) kept.max = a.max;
+        if (review_keep(&kept) != 0) note(notes, "the level could not be kept for the next time");
+    }
+    *effort = a.level;
+    int level = a.level ? a.level : provider_effort_now(c->a->prov);
+    const char *model = c->model ? c->model : c->cfg->default_model;
+    char *body = review_text(&a, level, level != EFFORT_MAX && review_quiet_model(model));
+    char *text = xstrdupf("Skill: code-review\n\n%s", body);
+    free(body);
+    review_free(&a);
+    return text;
+}
+
+/* What fdx knows of this session, for /debug, in the place that its text has
+ * for it. From now on the log says everything. */
+static char *debug_facts(EngCtx *c, char *text, TurnRules *own) {
+    char *at = strstr(text, BUNDLED_FACTS), *log = log_file();
+    if (!at) { free(log); return text; }
+    LogLevel was = log_level();
+    if (was < LOG_DEBUG) log_set_level(LOG_DEBUG);
+    Sb b; sb_init(&b);
+    sb_addn(&b, text, (size_t)(at - text));
+    if (log) {
+        sb_addf(&b, "Log of this session: %s\n", log);
+        char *rule = xstrdupf("Read(/%s)", log);
+        config_perm_add(&own->allow, rule, PERM_SRC_RUNTIME);
+        free(rule);
+    } else {
+        sb_add(&b, "This session writes its log to the standard error output, not to a file.\n");
+    }
+    sb_add(&b, was < LOG_DEBUG ? "Debug logging was off until now; it is on from here.\n" : "Debug logging is on.\n");
+    sb_addf(&b, "fdx %s, project %s, provider %s, model %s", FDX_VERSION, a_root(c), c->cfg->provider,
+            c->cfg->default_model);
+    if (c->mgr->eng) sb_addf(&b, ", session %s", c->mgr->eng->session_id);
+    sb_add(&b, at + strlen(BUNDLED_FACTS));
+    free(log);
+    free(text);
+    return b.s;
+}
+
 /* Put a skill together. Its permission rules hold from its own commands to the
  * end of the prompt; for a skill that runs in an agent of its own they go into
  * *item with the text, and hold there. NULL with *err when it did not work. */
@@ -2071,14 +2136,20 @@ static char *skill_open(EngCtx *c, const Skill *sk, const char *args, int by_use
 
     SkillUse use = { .c = c, .sk = sk, .by_user = by_user };
     SkillVars vars = skill_vars(c);
-    char *text = skills_render_run(sk, args, &vars, skill_command, &use, err);
+    int review = is_bundled(sk, "code-review"), effort = sk->effort;
+    char *text = review ? review_open(c, args, by_user, &effort, notes, err)
+                        : skills_render_run(sk, args, &vars, skill_command, &use, err);
+    if (text && is_bundled(sk, "debug")) {
+        text = debug_facts(c, text, own);
+        rules_append(&c->rules->allow, &own->allow);
+    }
     for (size_t i = 0; i < use.n; i++) free(use.said[i]);
     free(use.said);
     if (text && sk->fork) {
         *item = prompt_item(text, &own->allow, &c->rules->deny);
         char *model = sk->model ? skill_model(c, sk->model, notes) : NULL;
         if (model) j_obj_set(*item, "model", j_str(model));
-        if (sk->effort) j_obj_set(*item, "effort", j_num(sk->effort));
+        if (effort) j_obj_set(*item, "effort", j_num(effort));
         JVal *hooks = skill_hooks_item(c, sk, notes);
         if (hooks) j_obj_set(*item, "hooks", hooks);
         free(model);
@@ -2089,6 +2160,20 @@ static char *skill_open(EngCtx *c, const Skill *sk, const char *args, int by_use
     return text;
 }
 
+/* An agent works on it now. */
+static int skill_running(EngCtx *c, const char *label) {
+    int n = 0;
+    pthread_mutex_lock(&c->mgr->eng->spawn_mx);
+    for (size_t i = 1; i < c->mgr->n; i++) {
+        Agent *a = c->mgr->a[i];
+        eng_lock(a);
+        n += a->task && !strcmp(a->task, label) && a->status != AG_DONE && a->status != AG_FAILED && a->status != AG_STOPPED;
+        eng_unlock(a);
+    }
+    pthread_mutex_unlock(&c->mgr->eng->spawn_mx);
+    return n;
+}
+
 /* Start the agent of a context: fork skill. Its name is put in nm; with *wait
  * its result (malloc'd) is returned. NULL otherwise; err says why it failed. */
 static char *skill_fork(EngCtx *c, const Skill *sk, const JVal *item, int *wait,
@@ -2096,8 +2181,9 @@ static char *skill_fork(EngCtx *c, const Skill *sk, const JVal *item, int *wait,
     Engine *e = c->mgr->eng;
     nm[0] = err[0] = 0;
     if (!e) { snprintf(err, errn, "a skill with context: fork needs the execution engine"); return NULL; }
-    *wait = !sk->background || c->cfg->print_mode;
     char *label = xstrdupf("skill %s", sk->name);
+    *wait = !sk->background || c->cfg->print_mode ||
+            (sk->source == SKILL_SRC_BUNDLED && (!background_allowed() || skill_running(c, label)));
     int rc = engine_agent_spawn_item(e, c->a, item, sk->agent, label,
                                      nm, n, err, errn);
     free(label);
@@ -2188,7 +2274,7 @@ static int eng_skill_tool(EngCtx *c, const char *args, char **out, size_t *outle
         said = xstrdupf("Only the user can run the skill '%s' (%s). "
                         "When it is needed, ask them to type /%s.", sk->name,
                         sk->no_model ? "disable-model-invocation" : "skillOverrides", sk->name);
-    } else if (sk->nested && skill_denied(c, sk)) {
+    } else if ((sk->nested || sk->alias) && skill_denied(c, sk)) {
         said = xstrdupf("A permission rule denies the skill '%s'.", sk->name);
     } else if (!skill_agreed(c, sk, args, &feedback)) {
         said = xstrdupf("Operation denied by the user.%s%s", feedback ? " User feedback: " : "",
@@ -2287,6 +2373,12 @@ static char *prompt_from_item(EngCtx *c, const char *json) {
         char *s = xstrdupf("The skill %.100s did not run", name);
         skill_row(c, s, why, ACT_FAIL);
         free(s);
+        if (c->cfg->print_mode && is_lead(c)) {     /* there the run has failed */
+            eng_lock(c->a);
+            free(c->a->last_error);
+            c->a->last_error = xstrdupf(SKILL_NOT_RUN ": %s: %s", name, why);
+            eng_unlock(c->a);
+        }
         free(why);
     }
     const char *frame = j_as_str(j_obj_get(in, "frame"), "\x03"), *at = strchr(frame, 3);
@@ -2328,10 +2420,12 @@ static int skill_name_denied(EngCtx *c, const char *name) {
     return denied;
 }
 
-/* A deny rule for a name is also one for FOLDER:NAME. */
+/* A deny rule for a name is also one for FOLDER:NAME, and one for the other
+ * name of a skill that comes with fdx is one for that skill. */
 static int skill_denied(EngCtx *c, const Skill *sk) {
     const char *plain = sk->nested ? strrchr(sk->name, ':') : NULL;
-    return skill_name_denied(c, sk->name) || (plain && skill_name_denied(c, plain + 1));
+    return skill_name_denied(c, sk->name) || (plain && skill_name_denied(c, plain + 1)) ||
+           (sk->alias && skill_name_denied(c, sk->alias));
 }
 
 static int skill_offered(void *ud, const Skill *sk) {
@@ -4417,7 +4511,7 @@ static char *open_prompt(EngCtx *c, char *prompt, int *blocked) {
             skills_init(&set);
             skills_for(&set, a_root(c), c->cfg);
             const Skill *sk = skills_find(&set, name);
-            if (sk) source = sk->plugin_root ? "plugin" : sk->source == SKILL_SRC_USER ? "user" : "project";
+            if (sk) source = sk->plugin_root ? "plugin" : sk->source == SKILL_SRC_BUNDLED ? "builtin" : sk->source == SKILL_SRC_USER ? "user" : "project";
             skills_free(&set);
         }
         j_free(in);
@@ -4468,6 +4562,14 @@ static char *open_prompt(EngCtx *c, char *prompt, int *blocked) {
                 a->last_error = xstrdupf(HOOK_BLOCKED_PROMPT ": %s", why);
                 eng_unlock(a);
             }
+        }
+        /* `fdx -p` sends a name that nobody knows as a message */
+        size_t word = !cmd && !refused && c->cfg->print_mode && !run_options()->no_commands ? ux_command_word(typed) : 0;
+        if (word) {
+            char *none = xstrdupf("There is no command or skill %.*s in this session, so nothing was run for it. "
+                                  "Take the message as it is.", (int)word, typed);
+            add_reminder(&extra, "", none);
+            free(none);
         }
         free(typed);
     }
@@ -5196,7 +5298,7 @@ next_prompt:
         if (prompt && c.a->skills_due) prompt = with_skills(&c, prompt);
         if (!prompt) {
             if (c.a->cancel) break;
-            run_rc = refused && c.mgr->eng && c.mgr->eng->print_mode ? -1 : 0;
+            run_rc = c.a->last_error && c.mgr->eng && c.mgr->eng->print_mode ? -1 : 0;
             continue;
         }
         c.ops.model = c.model ? c.model : c.a->model;

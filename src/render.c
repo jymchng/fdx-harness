@@ -3319,7 +3319,7 @@ static void draw_skills(App *ap, int y0, int rows) {
         "Hidden from the model; it is in the / menu.",
         "Hidden from the model and from the / menu.",
     };
-    int maxw = term_w() - 4, y = y0 + 1, n = (int)ap->skills.n;
+    int maxw = term_w() - 4, y = y0 + 1, n = (int)skills_own(&ap->skills);
     char head[80];
     snprintf(head, sizeof head, "Skills (%d)", n);
     put_text(2, y, head, FG_DEFAULT, AT_BOLD, maxw);

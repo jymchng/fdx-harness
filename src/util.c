@@ -587,37 +587,45 @@ char *utf8_sanitize(const char *s, size_t n) {
     return out.s;
 }
 
-/* A repository can put anything into this text: nothing of it may act on the
- * terminal or be left out without a word. */
+int utf8_invisible(unsigned cp) {
+    return cp < 0x20 || (cp >= 0x7F && cp < 0xA0) || (cp >= 0x200B && cp <= 0x200F) ||
+           (cp >= 0x202A && cp <= 0x202E) || (cp >= 0x2060 && cp <= 0x206F) || cp == 0xFEFF || cp == 0xAD;
+}
+
 static size_t visible_char(const char *p, unsigned *cp, int *hidden) {
     unsigned char c = (unsigned char)*p;
     size_t len = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
     *cp = len == 1 ? c : c & (0x7Fu >> len);
     for (size_t k = 1; k < len; k++) *cp = *cp << 6 | ((unsigned char)p[k] & 0x3F);
-    *hidden = *cp < 0x20 || (*cp >= 0x7F && *cp < 0xA0) || (*cp >= 0x200B && *cp <= 0x200F) ||
-              (*cp >= 0x202A && *cp <= 0x202E) || (*cp >= 0x2060 && *cp <= 0x206F) || *cp == 0xFEFF || *cp == 0xAD;
+    *hidden = utf8_invisible(*cp);
     return len;
 }
 
 char *name_clean(const char *in) {
     char *clean = utf8_sanitize(in, strlen(in));
     Sb b; sb_init(&b);
-    int chars = 0;
-    for (const char *p = clean; p && *p && chars < 200; ) {
+    int chars = 0, space = 0;
+    for (const char *p = clean; p && *p; ) {
         unsigned cp;
         int hidden;
         size_t len = visible_char(p, &cp, &hidden);
-        hidden |= cp == ' ' || cp == 0x2028 || cp == 0x2029 || (cp >= 0xE0000 && cp <= 0xE0FFF);
-        if (!hidden) sb_addn(&b, p, len);
-        else if (b.len) sb_addch(&b, ' ');
-        chars += !hidden || b.len;
+        if (hidden || cp == ' ' || cp == 0xA0 || cp == 0x2028 || cp == 0x2029 || (cp >= 0xE0000 && cp <= 0xE0FFF))
+            space = b.len > 0;
+        else {
+            if (chars + space >= 200) break;
+            if (space) sb_addch(&b, ' ');
+            sb_addn(&b, p, len);
+            chars += 1 + space;
+            space = 0;
+        }
         p += len;
     }
     free(clean);
-    while (b.len && b.s[b.len - 1] == ' ') b.s[--b.len] = 0;
     return b.s ? b.s : xstrdup("");
 }
 
+/* A repository can put anything into this text: nothing of it may act on the
+ * terminal or be left out without a word. */
 char *utf8_visible(const char *in) {
     char *clean = utf8_sanitize(in, strlen(in));
     Sb b; sb_init(&b);

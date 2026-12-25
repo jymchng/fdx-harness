@@ -203,7 +203,7 @@ def test_which_prompt(w):
     a.keys(ESC)
     a.see("the last words")
     for _ in range(3):
-        a.say("/debug")
+        a.say("/doctor")
     turn(a, "one after the notices")
     a.say("/rewind")
     a.see("Rewind")

@@ -17,13 +17,13 @@
 #endif
 #include "agent/sandbox.h"
 #include "agents.h"
+#include "cmdtext.h"
 #include "managed.h"
 #include "pluginset.h"
 #include "worktree.h"
 #include "session/sidecar.h"
 #include "plugin_panel.h"
 #include "plugin_store.h"
-#include "contextview.h"
 #include "styles.h"
 #include "app.h"
 #include "runopts.h"
@@ -50,7 +50,6 @@
 #include "agent/media.h"
 #include "permissions.h"
 #include "copyblocks.h"
-#include "usagelog.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -88,6 +87,13 @@ static void sys_msg_error(App *ap, const char *text) {
     conv_add_error(&ap->cur->conv, text);
     toast(ap, UX_TOAST_ERROR, text);
     ap->dirty = 1;
+}
+
+/* What a command answered. Takes text. */
+static void say(App *ap, char *text, int bad) {
+    if (bad) sys_msg_error(ap, text);
+    else sys_msg(ap, text);
+    free(text);
 }
 
 /* transient notice helper: bounded stack, newest first */
@@ -1440,7 +1446,7 @@ static void mention_extras_build(App *ap, MentionExtra **v, size_t *n, size_t *c
         free(desc);
     }
     agents_free(&set);
-    for (size_t i = 0; i < ap->skills.n; i++) {
+    for (size_t i = 0; i < skills_own(&ap->skills); i++) {
         const Skill *sk = &ap->skills.v[i];
         char *dir = xstrdupf("%s/", sk->dir);
         mention_extra_push(v, n, cap, dir, NULL, MENT_DIR);
@@ -2001,66 +2007,9 @@ static void app_style_now(App *ap, char *buf, size_t n) {
 /* Switch to a style, and keep it for this project. */
 static void app_set_style(App *ap, const char *name) {
     StyleSet s;
+    int bad = 0;
     app_styles(ap, &s);
-    const Style *want = styles_find(&s, name);
-    if (!want) {
-        char *why = styles_missing(&s, name);
-        char *text = styles_held(&s, name) ? xstrdupf("The style was not changed: %s", why)
-                                           : xstrdupf("There is no output style '%s'. /output-style lists them.", name);
-        sys_msg_error(ap, text);
-        free(text);
-        free(why);
-        styles_free(&s);
-        return;
-    }
-    char path[1100], now[FDX_STYLE_NAME_MAX];
-    snprintf(path, sizeof path, "%s/.fdx/settings.local.json", app_project(ap));
-    int saved = config_style_save(path, want->name) == 0;
-    int told = tui_style(ap->cur, want->name, now, sizeof now) == 0;
-    snprintf(ap->cfg.output_style, sizeof ap->cfg.output_style, "%s", want->name);
-    char *shown = utf8_visible(want->name);
-    char *text = xstrdupf("Output style: %s · %s%s", shown,
-                          told ? "from your next message on" : "this session keeps its own until it is restarted",
-                          saved ? " · saved in .fdx/settings.local.json" : " · it could not be saved in .fdx/settings.local.json");
-    if (saved || told) sys_msg(ap, text);
-    else sys_msg_error(ap, text);
-    free(text);
-    free(shown);
-    styles_free(&s);
-    ap->dirty = 1;
-}
-
-/* A style in a list: what it does, and where it comes from unless built in. */
-static char *style_about(const Style *s) {
-    char *desc = utf8_visible(s->desc);
-    char *text = s->source == STYLE_SRC_BUILTIN ? xstrdup(desc)
-               : xstrdupf("%s%s(%s)", desc, *desc ? " " : "", styles_source_label(s->source));
-    free(desc);
-    return text;
-}
-
-static void app_list_styles(App *ap) {
-    StyleSet s;
-    char now[FDX_STYLE_NAME_MAX];
-    app_styles(ap, &s);
-    app_style_now(ap, now, sizeof now);
-    const Style *cur = styles_find(&s, now);
-    Sb b;
-    sb_init(&b);
-    sb_add(&b, "Output styles (/output-style <style> switches):");
-    for (size_t i = 0; i < s.n; i++) {
-        char *name = utf8_visible(s.v[i].name), *about = style_about(&s.v[i]);
-        sb_addf(&b, "\n%s %s%s%s", &s.v[i] == cur ? "✓" : "·", name, *about ? " · " : "", about);
-        free(name);
-        free(about);
-    }
-    for (size_t i = 0; i < s.nheld; i++) {
-        char *name = utf8_visible(s.held[i].name);
-        sb_addf(&b, "\n✗ %s · waits for your trust in its folder (fdx trust grant)", name);
-        free(name);
-    }
-    sys_msg(ap, b.s);
-    sb_free(&b);
+    say(ap, cmdtext_style(ap->cur, app_project(ap), &s, name, ap->cfg.output_style, sizeof ap->cfg.output_style, &bad), bad);
     styles_free(&s);
 }
 
@@ -2076,7 +2025,7 @@ static void app_open_styles(App *ap) {
     for (size_t i = 0; i < s.n; i++) {
         if (&s.v[i] == cur) sel = (int)i;
         items[i] = utf8_visible(s.v[i].name);
-        descs[i] = style_about(&s.v[i]);
+        descs[i] = cmdtext_style_about(&s.v[i]);
     }
     popup_set_owned(ap, POPUP_STYLE, items, descs, s.n);
     ap->popup.sel = sel;
@@ -2510,39 +2459,6 @@ static void popup_reopen_command(App *ap, Editor *e) {
     if (ap->popup.n == 0) app_popup_close(ap);
 }
 
-/* Fill a Config copy with the provider/model choice. While the provider stays
- * the same its base URL, dialect and key variable are kept: it may be a
- * gateway, and its key must not be sent to the provider's public endpoint.
- * Another provider brings its own, from its "providers" definition or the
- * catalog. */
-static void resolve_model_config(Config *c, const char *prov, const char *model) {
-    char p[sizeof c->provider], m[sizeof c->default_model];
-    snprintf(p, sizeof p, "%s", prov);
-    snprintf(m, sizeof m, "%s", model);
-    if (strcmp(c->provider, p) != 0 || !c->provider_base_url[0]) {
-        const CustomProvider *cp = config_provider_find(c, p);
-        const ProviderModel *pm = provider_catalog_match(p, m);
-        if (pm && strcmp(pm->provider, p) != 0) pm = NULL;
-        const char *own = provider_env_base(p);
-        const char *base = cp && cp->base_url[0] ? cp->base_url : own ? own
-                         : pm ? pm->base_url : "";
-        if (base[0])
-            snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", base);
-        snprintf(c->dialect, sizeof c->dialect, "%s",
-                 cp && cp->dialect[0] ? cp->dialect
-                 : provider_dialect_resolve(p, m, NULL) == PROV_DIALECT_ANTHROPIC
-                 ? "anthropic" : "openai");
-        if (cp && cp->api_key_env[0])
-            snprintf(c->api_key_env, sizeof c->api_key_env, "%s", cp->api_key_env);
-        else if (pm && pm->key_env)
-            snprintf(c->api_key_env, sizeof c->api_key_env, "%s", pm->key_env);
-        else
-            auth_key_env(p, c->api_key_env, sizeof c->api_key_env);
-    }
-    snprintf(c->provider, sizeof c->provider, "%s", p);
-    snprintf(c->default_model, sizeof c->default_model, "%s", m);
-}
-
 /* publish the model choice to the environment new sessions inherit */
 static void app_export_model_env(const Config *c) {
     setenv("FDX_PROVIDER", c->provider, 1);
@@ -2552,43 +2468,11 @@ static void app_export_model_env(const Config *c) {
     if (c->api_key_env[0]) setenv("FDX_API_KEY_ENV", c->api_key_env, 1);
 }
 
-static void model_spec_split(const Config *c, const char *spec, char *prov, size_t pn,
-                             const char **model) {
-    const ProviderModel *pm = provider_catalog_find(spec);
-    const char *slash = strchr(spec, '/');
-    *model = spec;
-    if (!strcmp(spec, "default") && (!pm || strcmp(pm->provider, c->provider))) {   /* the first one of this provider */
-        const char *own = strcmp(c->provider, "anthropic") ? NULL : getenv("ANTHROPIC_DEFAULT_MODEL");
-        const char *first = own && *own ? provider_claude_model(c->provider, own) : NULL;
-        pm = provider_catalog_match(c->provider, spec);
-        *model = first ? first : pm ? pm->model : c->default_model;
-        snprintf(prov, pn, "%s", c->provider);
-        return;
-    }
-    snprintf(prov, pn, "%s", c->provider);
-    const char *meant = !pm && provider_model_alias(spec) ? provider_claude_model(c->provider, spec) : NULL;
-    if (meant) {
-        *model = meant;
-    } else if (pm) {
-        snprintf(prov, pn, "%s", pm->provider);
-        *model = pm->model;
-    } else if (slash && slash != spec) {
-        /* "vendor/model" is a model id unless the vendor is a provider */
-        char vendor[FDX_PROVIDER_ID_MAX];
-        snprintf(vendor, sizeof vendor, "%.*s", (int)(slash - spec), spec);
-        if (!strcmp(vendor, c->provider) || auth_provider_valid(vendor) ||
-            config_provider_find(c, vendor)) {
-            snprintf(prov, pn, "%s", vendor);
-            *model = slash + 1;
-        }
-    }
-}
-
 void app_choose_model(Config *c, const char *spec) {
     char prov[FDX_PROVIDER_ID_MAX];
     const char *model;
-    model_spec_split(c, spec, prov, sizeof prov, &model);
-    resolve_model_config(c, prov, model);
+    cmdtext_model_split(c, spec, prov, sizeof prov, &model);
+    cmdtext_model_config(c, prov, model);
     app_export_model_env(c);
 }
 
@@ -2599,7 +2483,7 @@ static void app_set_model_ex(App *ap, const char *prov, const char *model, int s
                              const char *source) {
     if (!prov[0] || !model[0]) return;
     Config next = ap->cfg;
-    resolve_model_config(&next, prov, model);
+    cmdtext_model_config(&next, prov, model);
     char refused[512] = "";
     int live = ap->cur ? tui_set_model(ap->cur, &next, source, model, refused, sizeof refused) : -1;
     if (refused[0]) {
@@ -2623,7 +2507,7 @@ static void app_set_model_ex(App *ap, const char *prov, const char *model, int s
 /* Hub picker: change only the model new sessions from this window use. */
 static void app_set_model_default(App *ap, const char *prov, const char *model) {
     if (!prov[0] || !model[0]) return;
-    resolve_model_config(&ap->cfg, prov, model);
+    cmdtext_model_config(&ap->cfg, prov, model);
     app_export_model_env(&ap->cfg);
 }
 
@@ -2777,34 +2661,10 @@ static void sys_msg_owned(App *ap, char *text) { sys_msg(ap, text); free(text); 
 /* Set the effort of this session and, unless it is only for the session, save
  * it for the model. `level` 0: auto. */
 static void app_set_effort(App *ap, int level, int session_only) {
-    TuiEffort e;
-    const char *name = level ? effort_name(level) : "auto";
-    if (!ap->cur || tui_effort(ap->cur, name, &e) != 0) {
-        sys_msg_error(ap, "The effort level was not set: no session is attached, or it is an older one.");
-        return;
-    }
-    if (!e.levels) {
-        sys_msg_owned(ap, xstrdupf("%s has no effort levels.", e.model[0] ? e.model : "This model"));
-        return;
-    }
-    Sb b; sb_init(&b);
-    if (!level) sb_addf(&b, "Effort level: auto (currently %s)", e.level ? effort_name(e.level) : "the API's default");
-    else sb_addf(&b, "Effort level: %s", name);
-    if (e.from == FROM_ENV) sb_add(&b, " · CLAUDE_CODE_EFFORT_LEVEL is set and goes first");
-    if (level && !e.level) sb_addf(&b, " · %s refused the field, so none is sent", e.model);
-    else if (level && e.level != level) sb_addf(&b, " · the next message gets %s", effort_name(e.level));
-    if (level == EFFORT_MAX || (level && session_only)) {
-        sb_add(&b, " · this session only");
-    } else {
-        char path[1024], model[128];
-        perm_scope_path(ap, "user", path, sizeof path);
-        model_plain_name(e.model, model, sizeof model);
-        if (config_effort_save(path, model, level ? name : NULL) != 0)
-            sb_addf(&b, " · it could not be saved in %s", path);
-        else if (level) sb_addf(&b, " · saved for %s", model);
-    }
-    sys_msg(ap, b.s);
-    sb_free(&b);
+    char path[1024];
+    int bad = 0;
+    perm_scope_path(ap, "user", path, sizeof path);
+    say(ap, cmdtext_effort(ap->cur, level, session_only ? NULL : path, &bad), bad);
 }
 
 /* /effort: the levels the model has. */
@@ -3899,94 +3759,12 @@ static void cmd_doctor(App *ap) {
     sb_free(&b);
 }
 
-/* /debug: where things live, for a bug report or a stuck session. */
-static void cmd_debug(App *ap) {
-    Sb b; sb_init(&b);
-    pthread_mutex_lock(&ap->smgr_mx);
-    const char *rt = ap->smgr.rt.base[0] ? ap->smgr.rt.base : "(unset)";
-    char logpath[1200];
-    snprintf(logpath, sizeof logpath, "%s/fdx.log", ap->smgr.rt.logs);
-    pthread_mutex_unlock(&ap->smgr_mx);
-    const char *level = getenv("FDX_LOG_LEVEL");
-    sb_addf(&b, "fdx %s · pid %d\n", FDX_VERSION, (int)getpid());
-    sb_addf(&b, "  project:  %s\n", ap->root ? ap->root : "(none)");
-    sb_addf(&b, "  runtime:  %s\n", rt);
-    sb_addf(&b, "  log:      %s (%s)\n", logpath, fs_exists(logpath) ? "present" : "not created yet");
-    sb_addf(&b, "  log level: %s\n", level && *level ? level : "info (default)");
-    sb_addf(&b, "  provider: %s · model: %s · dialect: %s\n", ap->cfg.provider,
-            ap->cfg.default_model, ap->cfg.dialect[0] ? ap->cfg.dialect : "auto");
-    if (ap->cur) sb_addf(&b, "  session:  session-%s (%s)\n", ap->cur->id, ap->cur->state);
-    else sb_add(&b, "  session:  none attached\n");
-    sb_addf(&b, "  terminal: %dx%d · color: %s\n", term_w(), term_h(),
-            term_has_color() ? "yes" : "no");
-    sys_msg(ap, b.s);
-    sb_free(&b);
-}
-
-/* All requests since the session started; what is not known is said, not 0. */
-static void cost_total(Sb *b, const JVal *total) {
-    const JVal *models = j_obj_get(total, "models"), *usd = j_obj_get(total, "total_cost_usd");
-    for (size_t i = 0; models && models->t == J_OBJ && i < models->n; i++) {
-        const JVal *m = models->items[i], *in = j_obj_get(m, "inputTokens"), *cost = j_obj_get(m, "costUSD");
-        sb_addf(b, "  %s  ", models->keys[i]);
-        if (in && in->t == J_NUM)
-            sb_addf(b, "%ld input · %ld output · %ld cache read · %ld cache write", j_as_long(in, 0),
-                    j_as_long(j_obj_get(m, "outputTokens"), 0), j_as_long(j_obj_get(m, "cacheReadInputTokens"), 0),
-                    j_as_long(j_obj_get(m, "cacheCreationInputTokens"), 0));
-        else sb_add(b, "tokens not known");
-        if (cost && cost->t == J_NUM) sb_addf(b, " · $%.4f\n", cost->num);
-        else sb_add(b, " · no price known\n");
-    }
-    if (usd && usd->t == J_NUM) sb_addf(b, "  total cost    $%.4f (estimated)\n", usd->num);
-    else if (total) sb_add(b, "  total cost    not known (modelPricing in your settings sets prices)\n");
-}
-
-/* /usage: tokens as the provider reported them, and the cost where the price
- * is known (usage.c). */
-static void cmd_usage(App *ap) {
-    TuiSession *t = ap->cur;
-    if (!t) { sys_msg(ap, "No session attached."); return; }
-    Sb b; sb_init(&b);
-    JVal *st = tui_context_stats(t);
-    if (!st) sb_add(&b, "No usage reported for this session yet.\n");
-    else {
-        long real = j_as_long(j_obj_get(st, "input_tokens"), 0);
-        long total = j_as_long(j_obj_get(st, "total_tokens"), 0);
-        long used = real > 0 ? real : total;
-        long window = j_as_long(j_obj_get(st, "context_window"), 0);
-        long cp = j_as_long(j_obj_get(st, "cache_prompt_tokens"), 0);
-        long cr = j_as_long(j_obj_get(st, "cache_read_tokens"), 0);
-        long cw = j_as_long(j_obj_get(st, "cache_write_tokens"), 0);
-        sb_add(&b, "Usage\n");
-        sb_addf(&b, "  last request  %ld input tokens%s\n", used,
-                real > 0 ? " (provider-reported)" : " (estimated)");
-        if (cp || cr || cw)
-            sb_addf(&b, "  prompt cache  %ld prompt · %ld read · %ld written\n", cp, cr, cw);
-        if (window > 0)
-            sb_addf(&b, "  context       %ld of %ld tokens (%ld%%)\n", used, window,
-                    used * 100 / window);
-        cost_total(&b, j_obj_get(st, "total_usage"));
-        j_free(st);
-    }
-    sb_add(&b, "\n");
-    usagelog_report(time(NULL), &b);
-    str_trim(b.s);
-    sys_msg(ap, b.s);
-    sb_free(&b);
-}
-
 static void cmd_context(App *ap, const char *arg) {
     TuiSession *t = ap->cur;
     if (!t) { sys_msg(ap, "No session attached."); return; }
-    if (arg[0] && strcmp(arg, "all")) { sys_msg_error(ap, "Usage: /context [all]"); return; }
-    JVal *st = tui_context_detail(t);
-    if (!st || !j_obj_get(st, "total_tokens")) {
-        sys_msg(ap, "The model of this session does not say what is in its context.");
-        j_free(st);
-        return;
-    }
-    char *text = context_view(st, term_w() - 2, arg[0] != 0);
-    j_free(st);
+    int bad = 0;
+    char *text = cmdtext_context(t, arg, term_w() - 2, &bad);
+    if (bad) { say(ap, text, 1); return; }
     conv_add_system(&t->conv, text)->act.detail_kind = ACT_DETAIL_GRID;
     free(text);
     ap->dirty = 1;
@@ -4287,84 +4065,8 @@ static void cmd_mcp(App *ap, const char *arg) {
             j_free(resp);
         }
     }
-    int ok = 0;
-    JVal *st = NULL, *tl = NULL, *rs = NULL, *pm = NULL;
-    if (ipc_client_request(t->cl, "mcp.status", j_obj(), 1500, &ok, &st) != 0 || !ok) {
-        j_free(st);
-        sys_msg_error(ap, "MCP: could not read server status.");
-        return;
-    }
-    ok = 0;
-    if (ipc_client_request(t->cl, "tool.list", j_obj(), 1500, &ok, &tl) != 0 || !ok) {
-        j_free(tl); tl = NULL;
-    }
-    ok = 0;
-    if (ipc_client_request(t->cl, "mcp.resources", j_obj(), 1500, &ok, &rs) != 0 || !ok) {
-        j_free(rs); rs = NULL;
-    }
-    ok = 0;
-    if (ipc_client_request(t->cl, "mcp.prompts", j_obj(), 1500, &ok, &pm) != 0 || !ok) {
-        j_free(pm); pm = NULL;
-    }
-    JVal *tools = tl ? j_obj_get(tl, "mcp_tools") : NULL;
-    size_t ns = j_arr_len(st), nt = j_arr_len(tools), nr = j_arr_len(rs), np = j_arr_len(pm);
-    Sb b; sb_init(&b);
-    if (ns == 0) {
-        sb_add(&b, "MCP: no servers configured.");
-    } else {
-        sb_addf(&b, "MCP servers: %zu · %zu tools · %zu resources · %zu prompts\n",
-                ns, nt, nr, np);
-        for (size_t i = 0; i < ns; i++) {
-            JVal *s = j_arr_get(st, i);
-            const char *name = j_as_str(j_obj_get(s, "name"), "?");
-            const char *scope = j_as_str(j_obj_get(s, "scope"), "user");
-            int disabled = j_as_bool(j_obj_get(s, "disabled"), 0);
-            int alive = j_as_bool(j_obj_get(s, "alive"), 0);
-            int init = j_as_bool(j_obj_get(s, "initialized"), 0);
-            const char *problem = j_as_str(j_obj_get(s, "problem"), "");
-            const char *state = j_as_bool(j_obj_get(s, "pending"), 0) ? "pending approval"
-                              : j_as_bool(j_obj_get(s, "rejected"), 0) ? "rejected"
-                              : disabled ? "disabled"
-                              : j_as_bool(j_obj_get(s, "connecting"), 0) ? "connecting"
-                              : j_as_bool(j_obj_get(s, "needs_auth"), 0) ? "needs authentication"
-                              : alive ? (init ? "connected" : "starting")
-                              : "disconnected";
-            sb_addf(&b, "\n%s [%s] %s · %ld tools · %ld resources · %ld prompts\n", name, scope,
-                    state, j_as_long(j_obj_get(s, "tools"), 0),
-                    j_as_long(j_obj_get(s, "resources"), 0),
-                    j_as_long(j_obj_get(s, "prompts"), 0));
-            const char *cmd = j_as_str(j_obj_get(s, "command"), "");
-            const char *origin = j_as_str(j_obj_get(s, "origin"), "");
-            if (cmd[0]) sb_addf(&b, "  %s: %s\n", origin[0] ? "address" : "command", cmd);
-            if (problem[0]) sb_addf(&b, "  problem: %s\n", problem);
-            for (size_t k = 0; k < nt; k++) {
-                JVal *tool = j_arr_get(tools, k);
-                if (strcmp(j_as_str(j_obj_get(tool, "server"), ""), name) != 0) continue;
-                sb_addf(&b, "  tool %s - %.160s\n",
-                        j_as_str(j_obj_get(tool, "name"), "?"),
-                        j_as_str(j_obj_get(tool, "description"), ""));
-            }
-            for (size_t k = 0; k < nr; k++) {
-                JVal *r = j_arr_get(rs, k);
-                if (strcmp(j_as_str(j_obj_get(r, "server"), ""), name) != 0) continue;
-                sb_addf(&b, "  topic %s - %s\n", j_as_str(j_obj_get(r, "uri"), "?"),
-                        j_as_str(j_obj_get(r, "name"), ""));
-            }
-            for (size_t k = 0; k < np; k++) {
-                JVal *pr = j_arr_get(pm, k);
-                if (strcmp(j_as_str(j_obj_get(pr, "server"), ""), name) != 0) continue;
-                sb_addf(&b, "  prompt %s - %.160s\n", j_as_str(j_obj_get(pr, "name"), "?"),
-                        j_as_str(j_obj_get(pr, "description"), ""));
-            }
-        }
-        sb_add(&b, "\n/mcp reconnect|disable|enable <server> · disable/enable persist to .fdx/settings.local.json (FDX_MCP_PERSIST=0 = this session only).");
-    }
-    sys_msg(ap, b.s);
-    sb_free(&b);
-    j_free(st);
-    j_free(tl);
-    j_free(rs);
-    j_free(pm);
+    int bad = 0;
+    say(ap, cmdtext_mcp(t, &bad), bad);
 }
 
 /* ---- /export and /copy: a text for the clipboard or a file ---- */
@@ -4862,14 +4564,15 @@ static void cmd_permissions(App *ap, const char *arg) {
 /* ---- /skills ---- */
 
 static void skills_open(App *ap) {
-    if (!ap->skills.n) {
+    size_t n = skills_own(&ap->skills);
+    if (!n) {
         char *text = skills_list_text(&ap->skills);
         sys_msg(ap, text);
         free(text);
         return;
     }
-    ap->skills_state = xrealloc(ap->skills_state, ap->skills.n);
-    for (size_t i = 0; i < ap->skills.n; i++) ap->skills_state[i] = (unsigned char)ap->skills.v[i].state;
+    ap->skills_state = xrealloc(ap->skills_state, n);
+    for (size_t i = 0; i < n; i++) ap->skills_state[i] = (unsigned char)ap->skills.v[i].state;
     ap->skills_sel = 0;
     ap->state = ST_SKILLS;
     ap->dirty = 1;
@@ -4879,7 +4582,7 @@ static void skills_open(App *ap) {
 static void skills_close(App *ap) {
     Sb now; sb_init(&now);
     int n = 0;
-    for (size_t i = 0; i < ap->skills.n; i++) {
+    for (size_t i = 0; i < skills_own(&ap->skills); i++) {
         if (ap->skills_state[i] == ap->skills.v[i].state) continue;
         sb_addf(&now, "%s %s\n", skill_state_name((SkillState)ap->skills_state[i]), ap->skills.v[i].name);
         n++;
@@ -4902,7 +4605,7 @@ static void skills_close(App *ap) {
 }
 
 static void dispatch_skills(App *ap, Key *k) {
-    int n = (int)ap->skills.n;
+    int n = (int)skills_own(&ap->skills);
     unsigned char *st = &ap->skills_state[ap->skills_sel];
     ap->dirty = 1;
     switch (k->code) {
@@ -5499,6 +5202,8 @@ void app_do_command(App *ap, const char *line) {
     }
     /* aliases dispatch as their target (/reset -> /clear, /quit -> /exit …) */
     const char *canon = ux_command_alias(cmd);
+    const Skill *mine = canon && !strcmp(canon, "/code-review") ? skills_find(&ap->skills, cmd + 1) : NULL;
+    if (mine && mine->source != SKILL_SRC_BUNDLED) canon = NULL;      /* a skill of one's own called review */
     if (canon) snprintf(cmd, sizeof cmd, "%s", canon);
 
     if (run_options()->no_commands)
@@ -5538,7 +5243,7 @@ void app_do_command(App *ap, const char *line) {
         if (arg[0]) {
             char prov[FDX_PROVIDER_ID_MAX];
             const char *model;
-            model_spec_split(&ap->cfg, arg, prov, sizeof prov, &model);
+            cmdtext_model_split(&ap->cfg, arg, prov, sizeof prov, &model);
             app_set_model(ap, prov, model);
         } else {
             app_build_model_popup(ap);
@@ -5984,11 +5689,6 @@ void app_do_command(App *ap, const char *line) {
         char *text = ux_toast_list_text(&ap->toasts);
         sys_msg(ap, text);
         free(text);
-    } else if (!strcmp(cmd, "/code-review") || !strcmp(cmd, "/security-review")) {
-        if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
-        char *prompt = ux_review_prompt(!strcmp(cmd, "/security-review"), arg);
-        app_send_user_message(ap, ap->cur, prompt, NULL, 0);
-        free(prompt);
     } else if (!strcmp(cmd, "/add-dir")) {
         cmd_add_dir(ap, arg);
     } else if (!strcmp(cmd, "/terminal-setup")) {
@@ -6150,19 +5850,12 @@ void app_do_command(App *ap, const char *line) {
         int level = effort_parse(arg);
         if (!arg[0]) { app_open_effort(ap); return; }
         if (!strcmp(arg, "status")) {
-            TuiEffort e;
-            if (!ap->cur || tui_effort(ap->cur, NULL, &e) != 0) { sys_msg_error(ap, "No session attached."); return; }
-            if (!e.levels) sys_msg_owned(ap, xstrdupf("%s has no effort levels.", e.model[0] ? e.model : "This model"));
-            else if (e.from == FROM_NOWHERE && !e.level) sys_msg(ap, "Effort level: auto");
-            else if (e.from == FROM_DEFAULT || e.from == FROM_NOWHERE)
-                sys_msg_owned(ap, xstrdupf("Effort level: auto (currently %s)", e.level ? effort_name(e.level) : "none is sent"));
-            else sys_msg_owned(ap, xstrdupf("Effort level: %s", e.level ? effort_name(e.level) : "auto"));
-        } else if (!strncmp(arg, "ultracode", 9)) {
-            sys_msg_error(ap, "fdx has no ultracode. /effort xhigh gives the same effort without its workflows.");
+            int bad = 0;
+            say(ap, cmdtext_effort_status(ap->cur, &bad), bad);
         } else if (level || !strcmp(arg, "auto")) {
             app_set_effort(ap, level, 0);
         } else {
-            sys_msg_error(ap, "Usage: /effort [low|medium|high|xhigh|max|auto|status]");
+            say(ap, cmdtext_effort_usage(arg), 1);
         }
     } else if (!strcmp(cmd, "/goal")) cmd_goal(ap, arg);
     else if (!strcmp(cmd, "/plan")) cmd_plan(ap, arg);
@@ -6212,7 +5905,14 @@ void app_do_command(App *ap, const char *line) {
     }
     else if (!strcmp(cmd, "/output-style")) {
         if (arg[0]) app_set_style(ap, arg);
-        else app_list_styles(ap);
+        else {
+            StyleSet s;
+            char now[FDX_STYLE_NAME_MAX];
+            app_styles(ap, &s);
+            app_style_now(ap, now, sizeof now);
+            say(ap, cmdtext_styles(&s, now), 0);
+            styles_free(&s);
+        }
     }
     else if (!strcmp(cmd, "/statusline")) {
         int clear = !strcmp(arg, "clear") || !strcmp(arg, "delete") || !strcmp(arg, "remove") ||
@@ -6244,8 +5944,10 @@ void app_do_command(App *ap, const char *line) {
         else sys_msg(ap, clear ? "Status line removed." : "Status line updated.");
         ap->dirty = 1;
     }
-    else if (!strcmp(cmd, "/debug")) cmd_debug(ap);
-    else if (!strcmp(cmd, "/usage")) cmd_usage(ap);
+    else if (!strcmp(cmd, "/usage")) {
+        if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
+        say(ap, cmdtext_usage(ap->cur), 0);
+    }
     else if (!strcmp(cmd, "/bg")) send_to_background(ap);
     else if (!strcmp(cmd, "/recap")) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
@@ -6259,7 +5961,7 @@ void app_do_command(App *ap, const char *line) {
         skills_load(ap);
         char note[96];
         snprintf(note, sizeof note, "Reloaded %zu skill%s.",
-                 ap->skills.n, ap->skills.n == 1 ? "" : "s");
+                 skills_own(&ap->skills), skills_own(&ap->skills) == 1 ? "" : "s");
         sys_msg(ap, note);
     } else if (!strcmp(cmd, "/skills")) {
         skills_open(ap);
@@ -6273,14 +5975,11 @@ void app_do_command(App *ap, const char *line) {
             free(said);
             return;
         }
-        int rc = rename_session(ap, ap->cur, arg);
-        if (rc == 0) {
-            sys_msg_owned(ap, xstrdupf("Session renamed to: %s", ap->cur->task));
-        } else if (rc == NAME_EMPTY) {
-            sys_msg_error(ap, "That name is empty once invisible characters are removed. Usage: /rename <name>");
-        } else {
-            sys_msg_error(ap, "Could not rename the session.");
-        }
+        char *name = cmdtext_name(arg);
+        if (!name) sys_msg_error(ap, CMDTEXT_NAME_EMPTY);
+        else if (rename_session(ap, ap->cur, name) == 0) sys_msg_owned(ap, xstrdupf("Session renamed to: %s", name));
+        else sys_msg_error(ap, "Could not rename the session.");
+        free(name);
     } else if (!strcmp(cmd, "/resume")) {
         if (arg[0]) cmd_resume(ap, arg);
         else app_open_resume_picker(ap);   /* Tab in the picker opens the live hub */

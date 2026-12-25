@@ -2,6 +2,9 @@
  * duplicate precedence, malformed files, body truncation and dynamic
  * slash-command registration. */
 #include "../src/skills.h"
+#include "../src/bundled_skills.h"
+#include "../src/config.h"
+#include "../src/agent/effort.h"
 #include "../src/ux.h"
 #include "../src/util.h"
 #include "../src/ipc/json.h"
@@ -641,6 +644,99 @@ static void test_hooks_field(void) {
     skills_free(&set);
 }
 
+/* The skills that come with fdx: behind one's own, which wins by its name. */
+static void test_bundled(void) {
+    reset_dirs();
+    unsetenv("CLAUDE_CODE_DISABLE_BUNDLED_SKILLS");
+    static Config cfg;
+    memset(&cfg, 0, sizeof cfg);
+    SkillSet set;
+    skills_init(&set);
+    write_skill(g_proj, ".claude/skills/verify", "---\ndescription: x\n---\nMY OWN\n");
+    skills_for(&set, g_proj, &cfg);
+    const Skill *sk = skills_find(&set, "code-review");
+    CHECK(sk && sk->source == SKILL_SRC_BUNDLED && sk->fork && sk->background && !sk->problems);
+    CHECK(skills_find(&set, "review") == sk);
+    sk = skills_find(&set, "verify");
+    CHECK(sk && sk->source == SKILL_SRC_PROJECT && skills_own(&set) == 1);
+    static const char *const REST[] = { "security-review", "simplify", "run", "fewer-permission-prompts", "debug" };
+    for (int i = 0; i < 5; i++) {
+        sk = skills_find(&set, REST[i]);
+        CHECK(sk && sk->source == SKILL_SRC_BUNDLED && !sk->truncated && !sk->problems && *sk->desc);
+    }
+    char *text = skills_list_text(&set);
+    CHECK(strstr(text, "Skills (1):") && !strstr(text, "simplify"));
+    free(text);
+    skills_free(&set);
+
+    /* a skill of one's own takes the other name, and settings hide one */
+    write_skill(g_proj, ".claude/skills/review", "---\ndescription: x\n---\nMINE\n");
+    snprintf(cfg.skill_states, sizeof cfg.skill_states, "off simplify\n");
+    skills_init(&set);
+    skills_for(&set, g_proj, &cfg);
+    sk = skills_find(&set, "review");
+    CHECK(sk && !strcmp(sk->name, "review"));
+    sk = skills_find(&set, "simplify");
+    CHECK(sk && sk->state == SKILL_OFF && !skills_menu_visible(sk));
+    skills_free(&set);
+
+    /* turned off, by either of the two; what is a command stays for the person */
+    for (int env = 0; env < 2; env++) {
+        cfg.bundled_skills_off = !env;
+        if (env) setenv("CLAUDE_CODE_DISABLE_BUNDLED_SKILLS", "1", 1);
+        skills_init(&set);
+        skills_for(&set, g_proj, &cfg);
+        CHECK(!skills_find(&set, "code-review") && !skills_find(&set, "debug") && skills_find(&set, "verify"));
+        sk = skills_find(&set, "security-review");
+        CHECK(sk && sk->no_model && skills_menu_visible(sk));
+        skills_free(&set);
+    }
+    unsetenv("CLAUDE_CODE_DISABLE_BUNDLED_SKILLS");
+}
+
+static void test_review_words(void) {
+    ReviewKept kept = { EFFORT_HIGH, 7 };
+    ReviewAsk a;
+    review_parse(" low --fix --max-findings 3 main...my-feature ", &kept, &a);
+    CHECK(a.level == EFFORT_LOW && a.typed_level && a.fix && !a.comment && a.max == 3 && a.typed_max && !a.bad);
+    CHECK(!strcmp(a.target, "main...my-feature"));
+    char *text = review_text(&a, a.level, 0);
+    CHECK(strstr(text, "main...my-feature") && strstr(text, "At most 3;") && strstr(text, "fix the findings"));
+    CHECK(!strstr(text, "Do not edit files"));
+    free(text);
+    review_free(&a);
+    review_parse("--comment 1234", &kept, &a);
+    CHECK(a.level == EFFORT_HIGH && !a.typed_level && a.comment && a.max == 7 && !strcmp(a.target, "1234"));
+    review_free(&a);
+    review_parse("/fix-issue 123", NULL, &a);       /* a target, not a command */
+    CHECK(!a.level && !strcmp(a.target, "/fix-issue 123") && !a.bad);
+    review_free(&a);
+    review_parse("src/auth high", NULL, &a);        /* the level comes first */
+    CHECK(!a.level && !strcmp(a.target, "src/auth high"));
+    review_free(&a);
+    review_parse("ultra develop", &kept, &a);
+    CHECK(a.ultra && !a.level && !strcmp(a.target, "develop"));
+    review_free(&a);
+    review_parse("--max-findings all", &kept, &a);
+    CHECK(a.max == -1 && !*a.target);
+    text = review_text(&a, EFFORT_MEDIUM, 1);
+    CHECK(strstr(text, "Report all of them") && strstr(text, "Leave out nits and pre-existing bugs") && strstr(text, "Do not edit files"));
+    free(text);
+    review_free(&a);
+    static const char *const BAD[] = { "--max-findings", "--max-findings 0", "--max-findings 3x", "--fixx", "high --nosuch src" };
+    for (int i = 0; i < 5; i++) {
+        review_parse(BAD[i], &kept, &a);
+        CHECK(a.bad != NULL);
+        review_free(&a);
+    }
+    CHECK(review_quiet_model("claude-opus-5-5") && review_quiet_model("us.anthropic.claude-fable-5") && review_quiet_model("claude-opus-6"));
+    CHECK(!review_quiet_model("claude-opus-5") && !review_quiet_model("claude-opus-4-5-20251101") && !review_quiet_model("gpt-5.1"));
+    reset_dirs();
+    CHECK(review_kept().level == 0 && review_kept().max == 0);
+    kept.max = -1;
+    CHECK(review_keep(&kept) == 0 && review_kept().level == EFFORT_HIGH && review_kept().max == -1);
+}
+
 int main(void) {
     snprintf(g_home, sizeof g_home, "/tmp/fdx-test-skills-home-%ld", (long)getpid());
     snprintf(g_proj, sizeof g_proj, "/tmp/fdx-test-skills-proj-%ld", (long)getpid());
@@ -661,6 +757,8 @@ int main(void) {
     test_other_folders();
     test_overrides();
     test_hooks_field();
+    test_bundled();
+    test_review_words();
 
     char cmd[2200];
     snprintf(cmd, sizeof cmd, "rm -rf '%s' '%s'", g_home, g_proj);
