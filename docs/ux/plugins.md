@@ -31,7 +31,8 @@ my-plugin/
   is not trusted has no say in it.
 - `/reload-plugins` brings a running session up to date. When the MCP servers of
   plugins would change in the middle of a conversation it says so and waits for
-  `--force`, because the model then reads the whole conversation again.
+  `--force`, because the model then reads the whole conversation again. Hooks,
+  servers and `bin/` wait for the reload; skills and agents are read at each message.
 - `--bare` loads only what `--plugin-dir` names, and no hooks.
 - `fdx plugin list` shows all of them and why one does not load,
   `fdx plugin details <name>` what it brings, `fdx plugin validate <folder>`

@@ -110,13 +110,15 @@ def test_servers(w):
     a = w.app()
     a.new_session("begin")
     a.see("ANSWER to begin")
-    assert "Successfully" in w.cli("plugin", "marketplace", "add", at).stdout
+    assert "Successfully" in w.cli("plugin", "marketplace", "add", at)
     a.say("/plugin install gamma@shop")
     a.see("MCP server db: ")
     a.keys("\x1b")
     a.see("This reload changes MCP tools (plugin:gamma:db)")
     a.say("without it")
-    a.see("ANSWER to without it")
+    # the skills are read at each message, so its list comes along with this one
+    a.until("the prompt", lambda: any("without it" in str(m[-1].get("content")) for m in day.Model.requests))
+    a.gone("esc to interrupt")
     assert not mark(w, "gamma"), "nothing of the reload was applied"
     a.say("/reload-plugins --force")
     a.see("1 plugin MCP server")
@@ -148,9 +150,11 @@ def test_question(w):
             a.pump(0.5)
             a.keys(answer)
             a.gone("Plugins of Claude Code")
+        n = len(day.Model.requests)
         a.new_session("hello")
         assert "Plugins of Claude Code" not in a.text()
-        a.see("ANSWER to hello")
+        a.until("the prompt", lambda: len(day.Model.requests) > n)
+        a.gone("esc to interrupt")
         a.close()
     start("\x1b")
     start("\r")                                  # asked again after esc

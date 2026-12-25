@@ -819,7 +819,8 @@ static char *version_folder(const char *version) {
 }
 
 static void brings(const Plugin *p, Sb *out) {
-    sb_add(out, "It runs programs with your rights where it has them:\n");
+    size_t start = out->len;
+    sb_add(out, "These run with your rights:\n");
     size_t before = out->len;
     for (size_t i = 0; i < p->hooks->n; i++)
         for (size_t k = 0; k < p->hooks->items[i]->n; k++) {
@@ -857,7 +858,10 @@ static void brings(const Plugin *p, Sb *out) {
     }
     if (n) sb_add(out, "\n");
     if (bin) fs_free_list(bin, n);
-    if (out->len == before) sb_add(out, "  no hooks, no MCP servers, no programs\n");
+    if (out->len == before) {
+        out->s[out->len = start] = 0;
+        sb_add(out, "It brings no hooks, MCP servers or programs.\n");
+    }
     if (p->unsupported.len) sb_addf(out, "Without effect in fdx: %s\n", p->unsupported.s);
 }
 
