@@ -1,0 +1,32 @@
+
+[38;5;173m ▟██████▙[39m  [1mfdx [0m[90mv4.0.184[39m
+[38;5;173m █  ✻   █[39m  [90mNew sessions: Opus 5.6 · medium effort · ~/fdx[39m
+[38;5;173m ▜██████▛[39m  [90m1 completed[39m
+
+  [1mCompleted[0m
+  [32m∙[39m I'm a local mock of the…  [90mfdx[39m                                                                 [90m3s
+[39m
+
+
+
+
+
+
+[38;5;147m  ❯ /code-review[39m                     [38;5;147mskill · Look for bugs in the changes of this branch, a pull[39m
+                                     [38;5;147mrequest, a branch, a range or a path (bundled)[39m
+    /debug                           [90mskill · Find out what is wrong in this session, from its log …[39m
+    /exit                            [90mcommand · Detach from fdx (sessions keep running)[39m
+    /fewer-permission-prompts        [90mskill · Allow the read-only commands that you are asked about…[39m
+    /help                            [90mcommand · Show help and available commands[39m
+    /model                           [90mcommand · Show or switch the AI model[39m
+    /resume                          [90mcommand · Open an earlier conversation, or the picker[39m
+    /run                             [90mskill · Start the app of this project and use it, to see some…[39m
+    /security-review                 [90mskill · Look for security problems in the changes of this bra…[39m
+    /simplify                        [90mskill · Clean up the changed code without changing what it do…[39m
+    /trust                           [90mcommand · Show, revoke and reset trusted folders[39m
+    /verify                          [90mskill · Build the app, run it and see whether a change does w…[39m
+
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m❯ /[7m [0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m

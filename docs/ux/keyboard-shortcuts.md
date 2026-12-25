@@ -134,7 +134,7 @@ Lists and panels:
 | Agents (`/tasks`) | `Enter` more about it, `V` its conversation, `M` a message, `R` resume, `S` stop, `A` seen, `/` search, `B` commands in the background |
 | Commands in the background | `x` stop, `X` stop all shown, `s`/`a` filter by state or agent, `o` sort, `g` group, `r` refresh |
 | Changes (`/diff`) | `Up`/`Down` or `k`/`j` file, `Enter` its diff, `A` accept, `R` revert, which `Ctrl+X` confirms |
-| Conversations (`/resume`) | type to filter, `Ctrl+R` rename, `Ctrl+D` archive, `Tab` hub |
+| Conversations (`/resume`) | type to search, `Space` show, `Ctrl+R` rename, `Ctrl+E` archive, `Tab` agents view ([all](claude-code-session-lifecycle.md#the-list-of-past-conversations)) |
 | Models (`/model`) | `Up`/`Down` or `1`-`9`, `Left`/`Right` effort, `Enter` to save, `s` (or `Ctrl+S`) for this session only |
 | Question of an MCP server | `Up`/`Down` or `Tab` field, `Left`/`Right` or `Space` choose, `Enter` next, `Esc` cancel |
 | Permission question | the number of an answer, `Tab` for a comment |

@@ -114,7 +114,9 @@ of a folder you have not trusted is not opened from here.
 
 ## The list of past conversations
 
-`/resume` or `fdx --resume` without a value. Enter opens the chosen one.
+`/resume` or `fdx --resume` without a value. Enter opens the chosen one. Each has
+its title and a line with its age, branch and number of messages, and its folder
+when the list is wider than this folder.
 
 | Key | |
 | --- | --- |

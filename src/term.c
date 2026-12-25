@@ -10,6 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <ctype.h>
 #include <errno.h>
 #include <poll.h>
 #include <termios.h>
@@ -78,6 +79,75 @@ static void keys_report(int on) {
     reports = on;
 }
 
+/* ---- the ground of the terminal, for the theme "auto" ---- */
+static int ground = -1, ground_wanted;
+#define ASK_GROUND "\033]11;?\033\\"
+
+/* "rgb:RRRR/GGGG/BBBB" with one to four digits each, or "#RRGGBB" */
+static void ground_said(const char *s, size_t n) {
+    double v[3] = { 0 };
+    int parts = 0;
+    char text[64];
+    snprintf(text, sizeof text, "%.*s", (int)(n < sizeof text ? n : sizeof text - 1), s);
+    char *p = strchr(text, ':');
+    if (p) {
+        for (p++; parts < 3 && *p; parts++) {
+            size_t digits = strspn(p, "0123456789abcdefABCDEF");
+            if (digits < 1 || digits > 4) return;
+            v[parts] = (double)strtol(p, NULL, 16) / (double)((1L << 4 * digits) - 1);
+            p += digits;
+            if (*p == '/') p++;
+        }
+    } else if (text[0] == '#' && strspn(text + 1, "0123456789abcdefABCDEF") >= 6) {
+        long rgb = strtol(text + 1, NULL, 16);
+        for (; parts < 3; parts++) v[parts] = (double)(rgb >> (16 - 8 * parts) & 255) / 255;
+    }
+    if (parts == 3) ground = 0.299 * v[0] + 0.587 * v[1] + 0.114 * v[2] > 0.5;
+}
+
+/* An answer of the terminal at s, "\033]11;...": its length, 0 = not all of it
+ * is here, -1 = something else. */
+static long ground_answer(const char *s, size_t n) {
+    size_t head = n < 5 ? n : 5;
+    if (memcmp(s, "\033]11;", head)) return -1;
+    for (size_t i = 5; i < n && i < 128; i++) {
+        size_t end = s[i] == 7 ? 1 : s[i] == '\033' && i + 1 < n && s[i + 1] == '\\' ? 2 : 0;
+        if (end) { ground_said(s + 5, i - 5); return (long)(i + end); }
+    }
+    return n >= 128 ? -1 : 0;
+}
+
+int term_ground(void) {
+    if (ground >= 0) return ground;
+    /* COLORFGBG "15;0": the last number is the ground */
+    const char *said = getenv("COLORFGBG"), *last = said ? strrchr(said, ';') : NULL;
+    return last && isdigit((unsigned char)last[1]) ? atoi(last + 1) == 7 || atoi(last + 1) == 15 : -1;
+}
+
+void term_ask_ground(int wait_ms) {
+    if (!inited || !have_color) return;
+    term_write_str(ground_wanted ? ASK_GROUND : "\033[?2031h" ASK_GROUND);
+    ground_wanted = 1;
+    int64_t until = now_ms() + wait_ms;
+    while (ground < 0 && !eof_flag && now_ms() < until) {
+        struct pollfd p = { .fd = 0, .events = POLLIN, .revents = 0 };
+        if (poll(&p, 1, (int)(until - now_ms())) <= 0) break;
+        char buf[512];
+        ssize_t n = read(0, buf, sizeof buf);
+        if (n <= 0) { if (n < 0 && errno == EINTR) continue; eof_flag = 1; break; }
+        sb_addn(&PEND, buf, (size_t)n);
+        /* it can stand behind keys that were typed early: they stay */
+        char *at = memmem(PEND.s, PEND.len, "\033]11;", 5);
+        long len = at ? ground_answer(at, PEND.len - (size_t)(at - PEND.s)) : 0;
+        if (len > 0) {
+            size_t from = (size_t)(at - PEND.s);
+            memmove(at, at + len, PEND.len - from - (size_t)len);
+            PEND.len -= (size_t)len;
+            PEND.s[PEND.len] = 0;
+        }
+    }
+}
+
 int term_init(void) {
     if (!isatty(0) || !isatty(1)) return -1;
     tcgetattr(0, &ORIG);
@@ -118,6 +188,7 @@ static void term_on_fatal_signal(int sig) {
     static const char seq[] =
         "\033[0m\033[?25h\033[?2004l\033[?1006l\033[?1004l\033[?1003l\033[?1000l\033[?1049l";
     ssize_t ignored = reports ? write(STDOUT_FILENO, KEYS_OFF, sizeof KEYS_OFF - 1) : 0;
+    if (ground_wanted) ignored = write(STDOUT_FILENO, "\033[?2031l", 8);
     ignored = write(STDOUT_FILENO, seq, sizeof seq - 1);
     (void)ignored;
     if (raw_on) tcsetattr(STDIN_FILENO, TCSANOW, &ORIG);
@@ -157,6 +228,7 @@ void term_set_title(const char *title) {
 void term_restore(void) {
     if (!inited) return;
     keys_report(0);
+    if (ground_wanted) term_write_str("\033[?2031l");
     term_write_str("\033[0m\033[?25h\033[?2004l\033[?1006l\033[?1004l\033[?1003l\033[?1000l\033[?1049l\033]0;\007");
     if (raw_on) { tcsetattr(0, TCSANOW, &ORIG); raw_on = 0; }
     inited = 0;
@@ -168,6 +240,7 @@ void term_restore(void) {
 void term_suspend(void) {
     if (!inited) return;
     keys_report(0);
+    if (ground_wanted) term_write_str("\033[?2031l");
     term_write_str("\033[0m\033[?25h\033[?2004l\033[?1006l\033[?1004l\033[?1003l\033[?1000l\033[?1049l");
     if (raw_on) { tcsetattr(0, TCSANOW, &ORIG); raw_on = 0; }
 }
@@ -180,6 +253,7 @@ void term_resume(void) {
     raw_on = 1;
     term_write_str("\033[?1049h\033[?25l\033[?2004h\033[?1000h\033[?1006h\033[?1003h\033[?1004h");
     keys_report(1);
+    if (ground_wanted) term_write_str("\033[?2031h" ASK_GROUND);
     term_write_str("\033[2J\033[H");
     /* the editor may have changed the size: term_check_resize() in the main
      * loop reallocates if needed; repaint with the current grid either way */
@@ -525,6 +599,21 @@ static int parse_one(Key *k, int allow_lone_esc) {
         char c1 = PEND.s[1];
         if (c1 == '\r') { pend_take(2); k->code = K_ALTENTER; k->cp = 0; return 1; }
         if (c1 == 0x1b) { pend_take(1); k->code = K_ESC; k->cp = 0; return 1; }
+        if (c1 == ']' && ground_wanted) {
+            long len = ground_answer(PEND.s, n);
+            if (len > 0) { pend_take((size_t)len); return 0; }
+            if (!len && !allow_lone_esc) return 0;
+        }
+        /* light or dark has changed: ESC [ ? 997 ; 1 (dark) or 2 (light) n */
+        if (c1 == '[' && n > 2 && PEND.s[2] == '?') {
+            size_t j = 3;
+            while (j < n && (unsigned char)PEND.s[j] < 0x40) j++;
+            if (j >= n) { if (allow_lone_esc || n > 32) pend_take(n); return 0; }
+            int what = 0, value = 0;
+            if (PEND.s[j] == 'n' && sscanf(PEND.s + 3, "%d;%d", &what, &value) == 2 && what == 997) ground = value == 2;
+            pend_take(j + 1);
+            return 0;
+        }
         if (c1 == '[' || c1 == 'O') {
             size_t j = 2;
             while (j < n) {
@@ -541,6 +630,7 @@ static int parse_one(Key *k, int allow_lone_esc) {
             char fin = PEND.s[j];
             if (c1 == '[' && j == 2 && (fin == 'I' || fin == 'O')) {
                 focus = fin == 'I';
+                if (focus && ground_wanted) term_write_str(ASK_GROUND);      /* not every terminal tells a change */
                 pend_take(3);
                 return 0;
             }
@@ -659,6 +749,7 @@ static int parse_one(Key *k, int allow_lone_esc) {
 void term_discard_input(void) {
     tcflush(0, TCIFLUSH);
     sb_clear(&PEND);
+    if (ground_wanted && ground < 0) term_write_str(ASK_GROUND);     /* the answer may have been among it */
 }
 
 int term_read_key(Key *k, int timeout_ms) {

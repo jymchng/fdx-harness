@@ -11,7 +11,7 @@ import os, pty, re, select, shutil, signal, struct, subprocess, sys, tempfile, t
 from pty_trust import time_limit, trust_env
 
 BIN = os.path.join(os.path.dirname(__file__), "..", "fdx")
-COLS, ROWS = 100, 30
+COLS, ROWS = 100, 44      # the logo at the top stays on the screen
 
 COLOR_NAMES = {"36": "cyan", "34": "blue", "32": "green", "31": "red", "33": "yellow", "35": "magenta", "90": "gray", "39": "default", "0": "default"}
 

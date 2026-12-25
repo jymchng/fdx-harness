@@ -157,7 +157,8 @@ def test_keys_before_the_first_screen(w):
 
 
 def test_early_y_is_no_trust(w):
-    os.unlink(w.env["FDX_TRUST_FILE"])
+    with open(w.env["FDX_TRUST_FILE"], "w") as f:        # not the very first start: no question about the theme
+        f.write("{}")
     a = w.app()
     os.write(a.master, b"yes")
     a.see("I trust this folder")

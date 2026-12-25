@@ -1,0 +1,24 @@
+
+ ▟██████▙  fdx v4.0.184
+ █  ✻   █  Opus 5.6 · API Usage Billing
+ ▜██████▛  ~/fdx
+
+❯ /clear
+  ⎿  New conversation · /resume 768e2e18 goes back to the earlier one
+
+❯ hello
+
+● I'm a local mock of the Anthropic API, so this response is scripted but
+
+
+
+
+
+
+✻ Brewing… (0s · ↓ 18 tokens)
+  ⎿  Tip: Press ctrl+o to see every tool call with all of its output
+
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · esc to interrupt

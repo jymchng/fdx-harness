@@ -9,6 +9,22 @@ Every merge is a release of its own; the number in brackets is the pull request.
 ## Unreleased
 
 ### Changed
+- A command typed at the prompt has a row of its own above what it says, as in
+  Claude Code. `/compact` shows its row at once, then `Compacting conversation…`
+  with the time, and row and result are there again after a resume.
+- While an answer arrives, its Markdown is shown only as far as it is certain: no
+  open backtick or asterisk, no half link, and a table from its first whole row.
+- Code in answers and diffs has syntax colours, and the theme `auto` follows the
+  background of the terminal, also when it changes. Ctrl+T in `/theme` turns the
+  syntax colours off.
+- The very first start asks for the theme, with a sample of its colours. It is
+  asked once, not when a theme is set or a folder was trusted before, and never
+  in `fdx -p`.
+- The agents view lists its commands and the skills after `/`, shows its keys below
+  the prompt after `?` instead of on a page of their own, and names the effort of
+  new sessions from the start.
+- The footer says `manual mode on` without a key, and no hint about the agents
+  view while an answer is written.
 - Other keys in the list of past conversations, as in Claude Code: Ctrl+E archives
   (was Ctrl+D), Ctrl+S shows the archived ones (was Ctrl+A). `j` and `k` move;
   any other letter, or `/`, begins a search, and Esc ends it first.
@@ -66,6 +82,8 @@ Every merge is a release of its own; the number in brackets is the pull request.
 - Up on the first line of the input takes back the messages you queued, one per
   line, ahead of what you had typed, with their pictures and pasted texts. Until the
   model reads a message, it stays at the end of the conversation.
+- `/resume` looks like Claude Code's: a screen of its own with the title, age,
+  branch and number of messages of each conversation, and the keys below.
 - `Agent` without a type starts `general-purpose`, which works in the project itself,
   not `coder` in a copy. 64 subagents may work at once (32 with 4 GB of memory or
   less), three levels deep; `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` and
@@ -177,6 +195,10 @@ Every merge is a release of its own; the number in brackets is the pull request.
   `CwdChanged`, `ConfigChange`, `MessageDisplay`, which can replace what the
   screen shows of an answer, and `PermissionDenied` for what auto mode refuses
   in `fdx -p`.
+- Settings that Claude Code documents, each with a row in `/config`:
+  `askUserQuestionTimeout`, `respectGitignore`, `timeFormat`, `viewMode`,
+  `maxProseWidth`, `vimInsertModeRemaps`, `showClearContextOnPlanAccept` and
+  `plansDirectory`. Plans are kept as files, by default in `~/.config/fdx/plans`.
 - `/loop` without an interval: the model says after each iteration when the next
   one runs, 1 minute to 1 hour later, or ends the loop; Esc on an empty prompt
   stops one that waits. Without a prompt it takes `loop.md` or a built-in
@@ -292,6 +314,10 @@ Every merge is a release of its own; the number in brackets is the pull request.
   tool search is off.
 
 ### Fixed
+- Asterisks and underscores with blanks around them stay in an answer: `0 5 * * *`
+  was shown as `0 5   *`.
+- `/background` says so when the session does not answer and it is not known
+  whether its scheduled prompts go on.
 - A damaged or unreadable file with credentials is reported and never written over.
   Before, the next stored key replaced it, and all others were lost.
 - Files with keys and passwords stay closed when the project is your home folder or

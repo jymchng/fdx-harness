@@ -1,0 +1,36 @@
+
+ ▟██████▙  fdx v4.0.185
+ █  ✻   █  stand-in · API Usage Billing
+ ▜██████▛  /tmp/demo
+
+❯ remember the shed
+
+● ANSWER to remember the shed
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Config
+
+    Auto-approve reads                  on · default
+    Auto-approve writes                 off · default
+    Auto-approve commands               off · default
+    Network access                      off · default
+    Default permission mode             plan · default
+    Persist shell state                 off · default
+    Local notifications                 auto · default
+    Question auto-continue timeout      60s · user
+    Respect .gitignore in file picker   on · default
+    Time format                         12-hour · user
+    View at the start                   unset · default
+    Width of prose                      50 · user
+    Offer to clear context with a plan  on · user
+    Plans directory                     home · default
+  ❯ Vim: keys that mean Escape          none · default
+    Output style                        default
+    ↓ 4 more
+
+  Enter to select · Esc to cancel

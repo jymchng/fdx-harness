@@ -9,6 +9,7 @@ stand-in model."""
 import glob
 import json
 import os
+import re
 import subprocess
 import sys
 
@@ -16,6 +17,7 @@ import pty_command_line as line
 import pty_daily_use as day
 from pty_status_usage import clipboard
 
+MARKED = re.compile(r"archived · (just now|\d)")      # in the line of a conversation, not in the keys
 ESC, DOWN = "\x1b", "\x1b[B"
 CTRL = {c: chr(ord(c) & 31) for c in "abersvw"}
 
@@ -72,10 +74,10 @@ def test_widen(w):
     three(w)
     a = w.app("--resume")
     a.see("alpha here")
-    assert "beta tree" not in a.text() and "1 saved" in a.text(), a.text()
+    assert "beta tree" not in a.text() and "Resume session (1 of 1)" in a.text(), a.text()
     a.keys(CTRL["w"])
     a.see("beta tree")
-    assert "gamma other" not in a.text() and "tree · side" in a.text(), a.text()
+    assert "gamma other" not in a.text() and "· side · " in a.text() and "/tree" in a.text(), a.text()
     a.keys(CTRL["a"])
     a.see("gamma other")
     assert "alpha here" in a.text() and "beta tree" in a.text(), a.text()
@@ -85,7 +87,7 @@ def test_widen(w):
     a.close()
     b = w.at(w.other).app("--resume")        # no repository: no worktrees to show
     b.see("gamma other")
-    assert "ctrl+w" not in b.text() and "ctrl+a all projects" in b.text(), b.text()
+    assert "Ctrl+W" not in b.text() and "Ctrl+A to show all projects" in b.text(), b.text()
 
 
 def test_branch(w):
@@ -97,7 +99,7 @@ def test_branch(w):
     a.see("on trunk")
     a.keys(CTRL["b"])
     a.gone("on trunk")
-    a.see("Only the branch feature")
+    a.see("only the branch feature")
     assert "on feature" in a.text()
     a.keys(CTRL["b"])
     a.see("on trunk")
@@ -111,10 +113,10 @@ def test_show(w):
     a.keys(" ")
     a.see("> tell me")
     a.see("ANSWER to")
-    a.see("esc back to the list")
+    a.see("Esc to go back")
     assert "\u202e" not in a.raw.decode("utf-8", "replace")
     a.keys(ESC)
-    a.see("ctrl+r rename")
+    a.see("Ctrl+R to")
     a.keys(CTRL["v"])
     a.see("> tell me")
     a.keys("\r")
@@ -130,18 +132,18 @@ def test_search(w):
     a = w.app("--resume")
     a.see("second one")
     a.keys("j")
-    assert "Search:" not in a.text()
+    assert "⌕ type to search" in a.text()
     a.keys("/")
     a.keys("join")
-    a.see("Search: join")
+    a.see("⌕ join")
     a.gone("second one")
     a.keys(ESC)
     a.see("second one")
-    assert "Search:" not in a.text()
+    assert "⌕ type to search" in a.text()
     a.keys("sec")
     a.gone("join tables")
     a.keys(" on")                             # a space belongs to the search now
-    a.see("Search: sec on")
+    a.see("⌕ sec on")
     a.see("second one")
 
 
@@ -154,9 +156,9 @@ def test_archive_and_name(w):
     a.keys(CTRL["w"])
     a.see("beta tree")
     for key in "jk":
-        if "❯ session-" + tree not in a.text():
+        if "❯ beta tree" not in a.text():
             a.keys(key)
-    a.see("❯ session-" + tree)
+    a.see("❯ beta tree")
     a.keys(CTRL["r"])
     a.see("Rename:")
     a.keys("\x15")
@@ -166,14 +168,14 @@ def test_archive_and_name(w):
     a.gone("the beta")
     a.keys(CTRL["s"])
     a.see("the beta")
-    a.see("archived · just now")
+    a.until("the mark", lambda: MARKED.search(a.text()))
     a.close()
     b = w.at(w.tree).app("--continue")
     assert b.p.wait(10) == 1, "an archived conversation was continued"
     w.answer("--resume", tree, "again")
     c = w.app("--resume")
     c.see("the beta")
-    assert "archived · just now" not in c.text(), c.text()
+    assert not MARKED.search(c.text()), c.text()
 
 
 def test_other_worktree(w):
@@ -253,9 +255,9 @@ def test_name_in_a_worktree(w):
     rc, _, err = w.run("-p", "--resume", "beta tree", "x")
     assert rc == 1 and "more than one" in err, (rc, err)
     b = w.app("--resume", "beta tree")
-    b.see("Search: beta tree")
-    b.see("in all worktrees")
-    assert "2 saved" in b.text(), b.text()
+    b.see("⌕ beta tree")
+    b.see("all worktrees")
+    assert "of 2)" in b.text(), b.text()
 
 
 def test_file(w):

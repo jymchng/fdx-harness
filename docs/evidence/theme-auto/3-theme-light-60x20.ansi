@@ -1,0 +1,20 @@
+[38;5;63m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+[39m  [1m[38;5;63mTheme[0m
+  [90mChoose the text style that looks best with your terminal[39m
+  [38;5;63m❯ ✔ Auto (match terminal)[39m
+      Dark mode
+      Light mode
+      Dark mode (colorblind-friendly)
+      Light mode (colorblind-friendly)
+  [90m  ↓ 2 more[39m
+
+  [90m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌[39m
+   1  [35mfunction[39m [38;5;73mgreet[39m() {
+   [48;5;224m2 -  console.[38;5;73mlog[39m([34m"Hello, World!"[39m);                     [49m
+   [48;5;194m2 +  console.[38;5;73mlog[39m([34m"Hello, fdx!"[39m);                       [49m
+   3  }
+  [90m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌[39m
+   [90mSyntax colors on (ctrl+t to disable)[39m
+
+  [90mEnter to select · / to search · n for a new theme · Esc [39m
+  [90mto cancel[39m

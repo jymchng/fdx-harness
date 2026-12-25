@@ -71,7 +71,7 @@ events `src/engine/hooks.c`. What is still open stands in
 | `/notifications` | same | `app_do_command()` in `src/app.c` |
 | `/output-style` | partly | lists and switches; saved in `.fdx/settings.local.json`; also with `-p` ([Output styles](output-styles.md), `pty_output_style`) |
 | `/permissions` | partly | tabs Allow, Ask, Deny and Workspace, rules added and deleted by file; no tabs Recently blocked and Auto mode; `pty_panels.py` a_rule_comes_and_goes, other_files_stay, workspace |
-| `/plan` | partly | a task, or `open`; the plan is a part of the conversation, not a file, so a change made in the editor is sent as a message (`pty_branch_fork`) |
+| `/plan` | partly | a task, or `open`; the plan is kept as a file too (`plansDirectory`), but a change made in the editor is sent as a message (`pty_branch_fork`) |
 | `/plugin` | partly | Discover, Installed, Marketplaces, Errors (`src/plugin_panel.c`, `pty_plugins`); no statistics, favourites or options of a plugin |
 | `/reload-plugins` | same | `pty_plugins.py` servers; no LSP |
 | `/plugin-authoring` | missing | |
@@ -96,7 +96,7 @@ events `src/engine/hooks.c`. What is still open stands in
 | `/subtask` | partly | a subagent with the conversation as text, not a real copy of the context (`cmd_side_agent()` in `src/app.c`) |
 | `/tasks` | partly | the board of agents (`app_do_command()` in `src/app.c`); run: `/bashes` is unknown |
 | `/terminal-setup` | partly | explains, changes nothing (`app_do_command()` in `src/app.c`) |
-| `/theme` | partly | own names and palettes; which of the documented ones are missing was not compared |
+| `/theme` | same | `Auto (match terminal)` and the six styles by the same names, asked for at the very first start; Ctrl+T turns syntax colours off; `pty_start.py` theme_question, auto_theme |
 | `/tui` | missing | fdx has one renderer |
 | `/update-config` | missing | |
 | `/usage`, `/cost`, `/stats` | partly | one text: tokens and cost of the session by model, and of all sessions on this computer by day, 30 days back; also with `-p`; no limits of a plan and no recommendations; `test_usage` (`src/cmdtext.c`) |
@@ -416,7 +416,8 @@ last (`src/managed.c`). `/doctor` names the keys without effect.
 | `env` | same | `settings_apply_obj()` in `src/config.c` |
 | `hooks`, `disableAllHooks`, `allowedHttpHookUrls`, `httpHookAllowedEnvVars` | partly | also from the settings files of Claude Code (`config_settings_files()` in `src/config.c`) |
 | `model` | partly | in a file of Claude Code only when the provider is `anthropic`; not `opusplan`; `[1m]` only where the model has that window anyway, so not for Opus and Sonnet 4.6 |
-| `theme` | partly | own names; `auto` and `custom:` have no effect |
+| `theme` | partly | also `auto`; own themes stand in the settings (`themes`), no files in `~/.claude/themes` and no `custom:` |
+| `syntaxHighlightingDisabled`, `CLAUDE_CODE_SYNTAX_HIGHLIGHT` | same | Ctrl+T in `/theme`; the variable counts for diffs; `test_conversation` syntax |
 | `statusLine` | same | with `padding`, `refreshInterval`, `hideVimModeIndicator`; `config_status_load()`, `tests/test_statusline.c`, `docs/evidence/card-378` |
 | `permissions.additionalDirectories` | partly | read when a session starts, not again while it runs; `test_added_folder_of_a_project` |
 | `disableAutoMode`, `permissions.denyInsteadOfPrompting`, `permissions.blockReadsOutsideWorkingDirectories`, `permissions.blockWritesOutsideWorkingDirectories` | partly | added folders count as working directories; a refusal in place of a question needs an open interface; `tests/test_print_mode.py`, `tests/pty_daily_use.py` |
@@ -452,8 +453,14 @@ last (`src/managed.c`). `/doctor` names the keys without effect.
 | `showTurnDuration` | same | shown from one second on |
 | `spinnerTipsEnabled` | same | fdx has tips of its own; `spinnerTipsOverride` is not read |
 | `bashOutputMaxChars` | same | `tests/test_print_mode.py` |
-| `respectGitignore`, `defaultShell`, `taskOutputMaxChars` | missing | no card |
-| `askUserQuestionTimeout`, `autoContinueAtUsageLimit`, `awaySummaryEnabled`, `axScreenReader`, `bashEditDiffEnabled`, `companyAnnouncements`, `copyFullResponse`, `copyOnSelect`, `crossSessionInbound`, `customHeadersHelper`, `defaultToAgentsView`, `dialogExpiry`, `diffTool`, `disableAgentView`, `emojiCompletionEnabled`, `externalEditorContext`, `fileCheckpointingEnabled`, `fileSuggestion`, `footerLinksRegexes`, `idleCompaction`, `includeGitInstructions`, `inputNeededNotifEnabled`, `isolatePeerMachines`, `keybindingFlavor`, `leftArrowOpensAgents`, `maxProseWidth`, `modelOverrides`, `modelPicker`, `permissionExplainerEnabled`, `plansDirectory`, `precomputeCompactionEnabled`, `processWrapper`, `promptCacheTtl`, `promptSuggestionEnabled`, `prStatusFooterEnabled`, `prUrlTemplate`, `respondToBashCommands`, `showClearContextOnPlanAccept`, `showNotificationPreviews`, `skipDangerousModePermissionPrompt`, `spellcheck`, `syntaxHighlightingDisabled`, `teammateDefaultModel`, `teammateMode`, `terminalTitleFromRename`, `timeFormat`, `timeZone`, `tui`, `viewMode`, `vimInsertModeRemaps`, `wheelScrollAccelerationEnabled` | missing | |
+| `defaultShell`, `taskOutputMaxChars` | missing | no card |
+| `autoContinueAtUsageLimit`, `awaySummaryEnabled`, `axScreenReader`, `bashEditDiffEnabled`, `companyAnnouncements`, `copyFullResponse`, `copyOnSelect`, `crossSessionInbound`, `customHeadersHelper`, `defaultToAgentsView`, `dialogExpiry`, `diffTool`, `disableAgentView`, `emojiCompletionEnabled`, `externalEditorContext`, `fileCheckpointingEnabled`, `fileSuggestion`, `footerLinksRegexes`, `idleCompaction`, `includeGitInstructions`, `inputNeededNotifEnabled`, `isolatePeerMachines`, `keybindingFlavor`, `leftArrowOpensAgents`, `modelOverrides`, `modelPicker`, `permissionExplainerEnabled`, `precomputeCompactionEnabled`, `processWrapper`, `promptCacheTtl`, `prStatusFooterEnabled`, `prUrlTemplate`, `respondToBashCommands`, `showNotificationPreviews`, `skipDangerousModePermissionPrompt`, `spellcheck`, `teammateDefaultModel`, `teammateMode`, `terminalTitleFromRename`, `timeZone`, `tui`, `wheelScrollAccelerationEnabled` | missing | |
+| `respectGitignore`, `timeFormat`, `viewMode`, `maxProseWidth` | same | each with a row in `/config`; [captures](../evidence/screen-settings/README.md), `tests/pty_screen_settings.py`, `test_config`, `test_conversation`, `test_fileindex` |
+| `vimInsertModeRemaps` | same | only `<Esc>` as the target; `/config` shows and sets `jj`, `jk`, `kj`; `test_input` |
+| `askUserQuestionTimeout` | partly | a half-typed answer is not sent, the agent hears that nobody answered; the questions of a session in the background wait |
+| `showClearContextOnPlanAccept` | same | the new conversation starts in accept edits |
+| `plansDirectory` | partly | fdx keeps the plan there when it is shown, one file for each conversation; it does not read a change of the file back |
+| `promptSuggestionEnabled` | missing | on purpose: the documentation sends a request with the whole conversation to the session's model after each turn and leaves it off for providers other than Anthropic |
 | `autoUpdatesChannel`, `minimumVersion`, `requiredMinimumVersion`, `requiredMaximumVersion` | missing | `[update] auto` in `config.toml` |
 | Workflows: `disableWorkflows`, `enableWorkflows`, `workflowKeywordTriggerEnabled`, `workflowSizeGuideline`, `ultracode` | missing | |
 | `autoMode`, also `classifyAllShell` | same | [auto mode](auto-mode.md); `test_config`, `tests/pty_auto_mode.py` |

@@ -47,6 +47,7 @@ typedef struct Msg {
     int cache_w;
     int act_expand;               /* cache built with expand_all */
     int force_expand;             /* per-message expand override (mouse) */
+    unsigned cache_look;          /* and with these colours and settings of the screen */
     int cache_cont;               /* cache built as a continued reply block */
     int cache_sep;                /* cache built with a leading blank line */
     int dirty;
@@ -56,6 +57,8 @@ typedef struct Msg {
     int unsent;                   /* session: an activity that changed since its last event */
     unsigned long sent;           /* and a hash of what that said, 0 = none yet */
     int restarts;                 /* times its text began anew */
+    int ends;                     /* terminal: a tool without a row was called after it, the next text is a new answer */
+    int open;                     /* terminal: its text is still arriving, see msg_set_open */
     int from_id;                  /* terminal: its id in the session, 0 = not known */
 } Msg;
 
@@ -112,6 +115,10 @@ Msg *conv_add_activity(Conv *c, const char *summary, const char *detail, ActStat
 Msg *conv_add_error(Conv *c, const char *text);
 Msg *conv_add_thinking(Conv *c, const char *text);
 /* Behind a message that waits for the running step. */
+/* A command that was typed: a system message that begins with this. What the
+ * command said follows below its line, or is the next message. */
+#define FDX_COMMAND_ROW "❯ /"
+
 #define FDX_QUEUED_NOTE "Queued · ctrl+x ctrl+s to send now"
 void conv_drop_system(Conv *c, const char *text);      /* take these notices away again */
 void conv_before_queued(Conv *c);      /* the last message goes above those that wait */
@@ -122,6 +129,9 @@ void conv_unqueue(Conv *c, size_t nth, int row);
 void conv_remove(Conv *c, int id);
 Msg *conv_add_system(Conv *c, const char *text);
 void msg_append(Msg *m, const char *text, size_t n);
+/* While the text of an answer arrives, half markup (an open backtick, the first
+ * row of a table) is not shown as text. */
+void msg_set_open(Msg *m, int open);
 /* Its text is void and begins anew. */
 void msg_restart(Msg *m);
 void conv_set_activity(Msg *m, const char *summary, const char *detail, ActStatus st);
@@ -147,6 +157,10 @@ void conv_toggle_last_attachment(Conv *c);
    rebuilds the view or by conv_clear/conv_free. spin = current spinner glyph
    or NULL. When expand_all is set (transcript view) nothing is collapsed and
    timestamps are shown. */
+/* maxProseWidth: paragraphs, headings, lists and quotes of an answer are no wider,
+ * tables and code are. 0 = as wide as the screen. Call it, too, when the format
+ * of times has changed: what is drawn already is drawn again. */
+void conv_look(int prose_width);
 /* expand_all: 1 for the transcript, with the time of each row; CONV_VERBOSE
  * for the same without it. */
 #define CONV_VERBOSE 2

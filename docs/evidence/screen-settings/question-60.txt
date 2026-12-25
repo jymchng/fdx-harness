@@ -1,0 +1,36 @@
+
+ ▟██████▙  fdx v4.0.185
+ █  ✻   █  stand-in · API Usage Billing
+ ▜██████▛  /tmp/demo
+
+❯ remember the shed
+
+● ANSWER to remember the shed
+
+❯ call: AskUserQuestion {"questions": [{"question": "Which
+  colour?", "options": [{"label": "Red", "description":
+  "like the door"}, {"label": "Blue", "description": "like
+  the sky"}]}]}
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+ Question
+
+ Which colour?
+   1. Red - like the door
+   2. Blue - like the sky
+
+
+ ❯ █Type something
+
+ No answer: goes on in 15 s · any key starts the time again
+
+ Enter to send · Esc to cancel

@@ -169,6 +169,14 @@ static void test_git(void) {
     CHECK(!fs_exists(pwned));
     fileindex_release(ix, l);
     fileindex_free(ix);
+    /* respectGitignore: false */
+    ix = fileindex_new(root, FILEINDEX_MAX_FILES, NULL, NULL);
+    fileindex_with_ignored(ix);
+    l = index_now(ix);
+    CHECK(has(l, "x.log") && has(l, "ign/deep.c") && has(l, "src/a.c") && !has(l, "leak"));
+    for (size_t i = 0; i < l->n; i++) CHECK(!has(l, ".git/config") && !has(l, ".git/HEAD"));
+    fileindex_release(ix, l);
+    fileindex_free(ix);
     /* a project directory that the parent repository ignores is still listed */
     char *ign = path_join(root, "ign");
     ix = fileindex_new(ign, FILEINDEX_MAX_FILES, NULL, NULL);

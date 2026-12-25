@@ -267,6 +267,35 @@ static void test_editor_keys(void) {
     ed_free(&e);
 }
 
+static int typed(Editor *e, int code, uint32_t cp) {
+    return ed_vim_key(e, code, cp) || ed_key(e, code, cp);
+}
+
+/* vimInsertModeRemaps */
+static void test_vim_remaps(void) {
+    Editor e; ed_init(&e);
+    e.vim = 1;
+    typed(&e, K_CHAR, 'j'); typed(&e, K_CHAR, 'j');
+    CHECK(!strcmp(e.buf.s, "jj") && e.vim_mode == 0);               /* none by default */
+    ed_vim_remaps("jj,jk");
+    ed_set_text(&e, "ab");
+    typed(&e, K_CHAR, 'j');
+    CHECK(!strcmp(e.buf.s, "abj") && e.vim_mode == 0);              /* shown at once */
+    typed(&e, K_CHAR, 'k');
+    CHECK(!strcmp(e.buf.s, "ab") && e.vim_mode == 1);
+    typed(&e, K_CHAR, 'a');
+    typed(&e, K_CHAR, 'j'); typed(&e, K_CHAR, 'x'); typed(&e, K_CHAR, 'k');
+    CHECK(!strcmp(e.buf.s, "abjxk") && e.vim_mode == 0);
+    typed(&e, K_CHAR, 'j');
+    e.remap_ms -= 1500;                                             /* too slow */
+    typed(&e, K_CHAR, 'k');
+    CHECK(!strcmp(e.buf.s, "abjxkjk") && e.vim_mode == 0);
+    typed(&e, K_CHAR, 'j'); typed(&e, K_LEFT, 0); typed(&e, K_CHAR, 'j');
+    CHECK(!strcmp(e.buf.s, "abjxkjkjj") && e.vim_mode == 0);         /* a key between */
+    ed_vim_remaps("");
+    ed_free(&e);
+}
+
 static void test_vim_mode(void) {
     Editor e; ed_init(&e);
     e.vim = 1;
@@ -602,6 +631,7 @@ int main(void) {
     test_submit_history_dedup();
     test_kill_ring_copy();
     test_vim_mode();
+    test_vim_remaps();
     test_shell_completion();
     test_shell_history();
     test_shell_job_parse();

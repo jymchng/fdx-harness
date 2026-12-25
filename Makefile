@@ -41,7 +41,7 @@ SAN ?=
 override CFLAGS += $(SAN)
 
 # ---- shared core (conversation, agent engine, tools, persistence) ----
-CORE = src/util.c src/usagelog.c src/runopts.c src/text.c src/conversation.c src/contextview.c src/diffutil.c src/permissions.c src/shellwords.c \
+CORE = src/util.c src/usagelog.c src/runopts.c src/text.c src/conversation.c src/syntax.c src/contextview.c src/diffutil.c src/permissions.c src/shellwords.c \
        src/input.c src/ux.c src/skills.c src/bundled_skills.c src/frontmatter.c src/yaml.c src/agents.c src/plugins.c src/pluginset.c src/styles.c src/config.c src/managed.c src/shellstate.c src/events.c src/log.c \
        src/auth.c src/mention.c src/notebook.c \
        src/agent/manager.c src/agent/checkpoint.c src/agent/engine.c src/agent/classifier.c src/agent/agent_hooks.c src/agent/elicit.c src/agent/tools.c src/agent/grep.c src/agent/bash.c src/agent/sandbox.c src/agent/boxnet.c src/agent/media.c src/agent/weburl.c src/agent/mcp.c src/agent/mcp_http.c src/agent/mcp_modern.c src/agent/mcp_oauth.c src/sha256.c src/agent/provider_mock.c \
@@ -132,10 +132,10 @@ tests/test_config: tests/test_config.c src/config.c src/managed.c src/engine/hoo
 	$(CC) $(CFLAGS) -o $@ tests/test_config.c src/config.c src/managed.c src/engine/hooks.c src/trust.c src/util.c src/runopts.c src/ipc/json.c src/ux.c src/text.c $(LDLIBS)
 tests/test_permissions: tests/test_permissions.c src/config.c src/managed.c src/engine/hooks.c src/trust.c src/ux.c src/text.c src/permissions.c src/shellwords.c src/util.c src/runopts.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_permissions.c src/config.c src/managed.c src/engine/hooks.c src/trust.c src/ux.c src/text.c src/permissions.c src/shellwords.c src/util.c src/runopts.c src/ipc/json.c $(LDLIBS)
-tests/test_conversation: tests/test_conversation.c src/conversation.c src/text.c src/util.c src/ux.c src/ipc/json.c
-	$(CC) $(CFLAGS) -o $@ tests/test_conversation.c src/conversation.c src/text.c src/util.c src/ux.c src/ipc/json.c $(LDLIBS)
-tests/test_ux: tests/test_ux.c src/ux.c src/input.c src/conversation.c src/text.c src/util.c src/ipc/json.c
-	$(CC) $(CFLAGS) -o $@ tests/test_ux.c src/ux.c src/input.c src/conversation.c src/text.c src/util.c src/ipc/json.c $(LDLIBS)
+tests/test_conversation: tests/test_conversation.c src/conversation.c src/syntax.c src/text.c src/util.c src/ux.c src/ipc/json.c
+	$(CC) $(CFLAGS) -o $@ tests/test_conversation.c src/conversation.c src/syntax.c src/text.c src/util.c src/ux.c src/ipc/json.c $(LDLIBS)
+tests/test_ux: tests/test_ux.c src/ux.c src/input.c src/conversation.c src/syntax.c src/text.c src/util.c src/ipc/json.c
+	$(CC) $(CFLAGS) -o $@ tests/test_ux.c src/ux.c src/input.c src/conversation.c src/syntax.c src/text.c src/util.c src/ipc/json.c $(LDLIBS)
 tests/test_keymap: tests/test_keymap.c src/keymap.c src/term.c src/text.c src/util.c src/log.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_keymap.c src/keymap.c src/text.c src/util.c src/log.c src/ipc/json.c $(LDLIBS)
 tests/test_form: tests/test_form.c src/form.c src/text.c src/util.c src/ipc/json.c src/form.h src/term.h
@@ -191,8 +191,8 @@ tests/test_resume: tests/test_resume.c $(CORE) $(RUNTIME) $(IPC) \
 
 tests/test_tool_search: tests/test_tool_search.c src/agent/tool_search.c src/util.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_tool_search.c src/agent/tool_search.c src/util.c src/ipc/json.c $(LDLIBS)
-tests/test_contextview: tests/test_contextview.c src/contextview.c src/ux.c src/input.c src/conversation.c src/text.c src/util.c src/ipc/json.c
-	$(CC) $(CFLAGS) -o $@ tests/test_contextview.c src/contextview.c src/ux.c src/input.c src/conversation.c src/text.c src/util.c src/ipc/json.c $(LDLIBS)
+tests/test_contextview: tests/test_contextview.c src/contextview.c src/ux.c src/input.c src/conversation.c src/syntax.c src/text.c src/util.c src/ipc/json.c
+	$(CC) $(CFLAGS) -o $@ tests/test_contextview.c src/contextview.c src/ux.c src/input.c src/conversation.c src/syntax.c src/text.c src/util.c src/ipc/json.c $(LDLIBS)
 tests/test_checkpoint: tests/test_checkpoint.c src/agent/checkpoint.c src/diffutil.c src/util.c src/log.c
 	$(CC) $(CFLAGS) -o $@ tests/test_checkpoint.c src/agent/checkpoint.c src/diffutil.c src/util.c src/log.c $(LDLIBS)
 tests/test_rewind: tests/test_rewind.c $(CORE) $(RUNTIME) $(IPC) \
@@ -224,7 +224,7 @@ tests/test_stress: tests/test_stress.c $(RUNTIME) $(IPC) src/session/manager.c s
 	$(CC) $(CFLAGS) -o $@ tests/test_stress.c $(RUNTIME) $(IPC) src/session/manager.c src/session/respawn.c src/session/actions.c src/log.c src/util.c src/runopts.c src/config.c src/managed.c src/engine/hooks.c src/trust.c src/ux.c src/text.c $(LDLIBS)
 
 SWEEP_TEST_SRC = $(RUNTIME) $(IPC) src/session/manager.c src/session/sweep.c src/session/actions.c src/session/respawn.c src/tui_client.c src/form.c \
-	src/conversation.c src/input.c src/ux.c src/text.c src/config.c src/managed.c src/engine/hooks.c src/trust.c src/log.c src/util.c src/runopts.c
+	src/conversation.c src/syntax.c src/input.c src/ux.c src/text.c src/config.c src/managed.c src/engine/hooks.c src/trust.c src/log.c src/util.c src/runopts.c
 tests/test_sweep: tests/test_sweep.c src/session/sweep.h $(SWEEP_TEST_SRC)
 	$(CC) $(CFLAGS) -o $@ tests/test_sweep.c $(SWEEP_TEST_SRC) $(LDLIBS)
 
@@ -297,8 +297,8 @@ tests/test_plugins: tests/test_plugins.c $(AGENTS_SRC)
 	$(CC) $(CFLAGS) -o $@ tests/test_plugins.c $(AGENTS_SRC) $(LDLIBS)
 tests/test_agents: tests/test_agents.c $(AGENTS_SRC)
 	$(CC) $(CFLAGS) -o $@ tests/test_agents.c $(AGENTS_SRC) $(LDLIBS)
-tests/test_cli: tests/test_cli.c src/cli.c $(AGENTS_SRC) src/agent/json_schema.c src/conversation.c
-	$(CC) $(CFLAGS) -o $@ tests/test_cli.c src/cli.c $(AGENTS_SRC) src/agent/json_schema.c src/conversation.c $(LDLIBS)
+tests/test_cli: tests/test_cli.c src/cli.c $(AGENTS_SRC) src/agent/json_schema.c src/conversation.c src/syntax.c
+	$(CC) $(CFLAGS) -o $@ tests/test_cli.c src/cli.c $(AGENTS_SRC) src/agent/json_schema.c src/conversation.c src/syntax.c $(LDLIBS)
 tests/test_effort: tests/test_effort.c src/agent/effort.c src/util.c src/runopts.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_effort.c src/agent/effort.c src/util.c src/runopts.c src/ipc/json.c $(LDLIBS)
 
@@ -340,6 +340,7 @@ SMOKE = tests/pty_smoke.py \
         tests/pty_rewind.py \
         tests/pty_context.py \
         tests/pty_goal.py \
+        tests/pty_screen_settings.py \
         tests/pty_auto_mode.py \
         tests/pty_output_style.py \
         tests/pty_mcp_json.py \

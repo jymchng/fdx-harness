@@ -262,8 +262,14 @@ typedef enum {
     UX_PLAN_MANUAL = 0,   /* approve, ask before each edit (the reference default) */
     UX_PLAN_ACCEPT_EDITS, /* approve and switch to accept edits */
     UX_PLAN_KEEP,         /* reject, keep planning (comment goes to the model) */
-    UX_PLAN_OPTION_COUNT
+    UX_PLAN_OPTION_COUNT,
+    UX_PLAN_CLEAR = UX_PLAN_OPTION_COUNT    /* first, with showClearContextOnPlanAccept */
 } UxPlanOption;
+
+/* The options as they stand on the screen; returns how many. */
+int ux_plan_options(int with_clear, UxPlanOption out[UX_PLAN_OPTION_COUNT + 1]);
+/* What the model hears when nobody answered in time (askUserQuestionTimeout). */
+#define UX_AWAY_NOTE "Nobody answered in time: the user may be away. Go on by your own judgment; you can ask again later."
 
 const char *ux_plan_label(UxPlanOption o);
 
@@ -764,6 +770,11 @@ void ux_theme_scope_notice(const char *theme, const char *scope, char *buf, size
 /* active theme selection (persisted via config in the app layer) */
 void ux_theme_set(size_t idx);
 size_t ux_theme_get(void);
+/* What "auto" follows: a terminal with a light ground. 1: the screen looks different now. */
+int ux_theme_light(int light);
+int ux_look(void);              /* another number when what is drawn has other colours */
+typedef enum { UX_SYN_WORD, UX_SYN_TEXT, UX_SYN_NUMBER, UX_SYN_NAME } UxSyntax;
+int ux_syntax_color(UxSyntax what);
 /* resolve a slot to an FG_* constant honoring the active theme and
  * terminal color availability (term_has_color is consulted in term.c) */
 int ux_color(UxColorSlot slot);

@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #endif
 #include "conversation.h"
+#include "syntax.h"
 #include "ux.h"
 
 #include <stdlib.h>
@@ -193,6 +194,11 @@ void msg_append(Msg *m, const char *text, size_t n) {
     m->text = xrealloc(m->text, old + n + 1);
     memcpy(m->text + old, text, n);
     m->text[old + n] = 0;
+    m->dirty = 1;
+}
+void msg_set_open(Msg *m, int open) {
+    if (m->open == open) return;
+    m->open = open;
     m->dirty = 1;
 }
 void msg_restart(Msg *m) {
@@ -476,7 +482,21 @@ typedef struct {
     SegLines *out;
     int width;
     int first;   /* the next emitted line is the first line of the message */
+    int prose;   /* the width for text, not above `width` */
 } Md;
+
+static int look_prose;
+static unsigned look_rev;
+
+void conv_look(int prose_width) {
+    look_prose = prose_width;
+    look_rev++;
+}
+
+/* what the lines of a message were built with, besides the width */
+static unsigned look_now(void) {
+    return look_rev * 4096 + (unsigned)ux_look() * 2 + (unsigned)syntax_enabled();
+}
 
 static const char *md_skip_ws(const char *s) {
     while (*s == ' ' || *s == '\t') s++;
@@ -554,7 +574,7 @@ static void md_wrap_block(Md *md, const char *text, const char *prefix,
         fp = fbuf;
     }
     SegLines tmp;
-    wrap_text(text, md->width, fp, fg, attr, cont, fg, attr, fg, attr, &tmp);
+    wrap_text(text, md->prose, fp, fg, attr, cont, fg, attr, fg, attr, &tmp);
     for (size_t i = 0; i < tmp.n; i++) {
         push_line(md->out, tmp.lines[i]);
         md->first = 0;
@@ -578,6 +598,12 @@ static void em_ch(Sb *b, Sb *mask, char c, int attrs) {
     if (mask) sb_addch(mask, (char)('0' + attrs));
 }
 
+/* As in CommonMark: what opens has no blank behind it, what closes none in
+ * front, so `0 5 * * *` stays as it is. */
+static int md_blank_at(const char *s, size_t i, size_t to) {
+    return i >= to || s[i] == ' ' || s[i] == '\t' || s[i] == '\n';
+}
+
 static size_t md_find_close(const char *s, size_t from, size_t to, char c, size_t run) {
     size_t i = from;
     while (i < to) {
@@ -588,7 +614,7 @@ static size_t md_find_close(const char *s, size_t from, size_t to, char c, size_
         size_t rl = j - i;
         int enough = run >= 2 ? rl >= 2 : rl >= 1;
         int boundary = j >= to || !md_word_char(s[j]);
-        if (enough && boundary && i > from) return i;
+        if (enough && boundary && i > from && !md_blank_at(s, i - 1, to)) return i;
         i = j;
     }
     return (size_t)-1;
@@ -627,7 +653,7 @@ static void md_inline_range(Sb *b, Sb *mask, int attrs, const char *s,
             size_t j = i;
             while (j < to && s[j] == c) j++;
             size_t run = j - i;
-            int can_open = i == 0 || !md_word_char(s[i - 1]);
+            int can_open = (i == 0 || !md_word_char(s[i - 1])) && !md_blank_at(s, j, to);
             size_t close = can_open ? md_find_close(s, j, to, c, run) : (size_t)-1;
             if (close != (size_t)-1) {
                 size_t cl = close;
@@ -1075,7 +1101,7 @@ static void md_heading_block(Md *md, const char *t) {
 /* One paragraph line with inline bold segments, when it fits unwrapped.
  * Returns 0 so the caller falls back to the plain wrapping path. */
 static int md_push_styled(Md *md, const char *text, const char *mask) {
-    int avail = md->width - 2;
+    int avail = md->prose - 2;
     if (avail < 4) avail = 4;
     if (str_disp_width(text) > avail) return 0;
     SegLine l; memset(&l, 0, sizeof l);
@@ -1241,11 +1267,13 @@ static size_t md_quote_block(Md *md, char **lines, size_t n, size_t i) {
     return i;
 }
 
-static void md_code_line(Md *md, const char *s) {
+static void md_code_line(Md *md, const char *s, const char *lang, int *state) {
     if (md_blank_line(s)) { md_push_blank(md); return; }
     int avail = md->width - 2;
     if (avail < 4) avail = 4;
     size_t len = strlen(s), pos = 0;
+    uint8_t *ink = xcalloc(len + 1, 1);
+    if (lang) syntax_ink(lang, s, len, state, ink);
     while (pos < len) {
         size_t k = pos;
         int w = 0;
@@ -1255,11 +1283,11 @@ static void md_code_line(Md *md, const char *s) {
             if (w + cw > avail && w > 0) break;
             w += cw; k = tmp;
         }
-        char *chunk = xstrndup(s + pos, k - pos);
-        md_push_text(md, chunk, FG_DEFAULT, 0);
-        free(chunk);
+        md_push_text(md, "", FG_DEFAULT, 0);
+        seg_add_ink(&md->out->lines[md->out->n - 1], s + pos, k - pos, ink + pos);
         pos = k;
     }
+    free(ink);
 }
 
 typedef struct { char *label; char *url; } MdLink;
@@ -1296,10 +1324,98 @@ static void md_apply_links(SegLines *out, size_t start, MdLink *links, size_t n)
     }
 }
 
+/* The first line of the table that begins at a row of pipes above `n`, or n. */
+static size_t md_pipes_from(char **lines, size_t n) {
+    while (n && *md_skip_ws(lines[n - 1]) == '|') n--;
+    return n;
+}
+
+/* What of a text that is still arriving can be shown: nothing that would look
+ * different once the next characters are there. The last line loses a marker
+ * that has just begun and gets the closing ones it still lacks; a table shows
+ * from its second line on, by whole rows. Owned. */
+static char *md_arriving(const char *text) {
+    size_t n = 0, len = strlen(text), closers = 0;
+    char **lines = md_split(text, &n);
+    char fence = 0;
+    size_t fence_len = 0;
+    int whole = len && text[len - 1] == '\n';
+    if (whole) free(lines[--n]);                /* the empty one behind it */
+    size_t split = n;
+    for (size_t i = 0; i + (whole ? 0 : 1) < n; i++) {
+        char ch; size_t fl;
+        if (!md_fence(lines[i], &ch, &fl)) continue;
+        if (!fence) { fence = ch; fence_len = fl; }
+        else if (ch == fence && fl >= fence_len) fence = 0;
+    }
+    Sb out;
+    sb_init(&out);
+    char *last = n ? lines[n - 1] : NULL, tail[32] = "";
+    if (last && fence) {
+        const char *s = md_skip_ws(last);
+        if (!whole && *s == fence && !s[strspn(s, fence == '`' ? "`" : "~")]) n--;
+    } else if (last) {
+        /* the line below a heading or the head of a table */
+        if (!whole && *last && *last != ' ' && !last[strspn(last, "-=:| ")]) { whole = 1; n--; }
+        size_t head = md_pipes_from(lines, n);
+        if (n && head < n) {
+            int table = md_table_start(lines, n, head);
+            if (n - head == 1 || (table && !whole)) n--;
+        }
+        if (n && !whole) {
+            last = lines[n - 1];
+            size_t from = strspn(last, " \t>"), end = strlen(last);
+            if (last[from] && strchr("-*+", last[from]) && last[from + 1] == ' ') from += 2;
+            while (end > from && strchr("`*_", last[end - 1]) && !(end - from >= 2 && last[end - 2] == '\\')) end--;
+            /* "*" and "`" behind a word close something: put them back below */
+            char open[8][8];
+            size_t depth = 0, i = from, full = strlen(last), kept = end;
+            while (i < full) {
+                char c = last[i];
+                if (c == '\\' && i + 1 < full) { i += 2; continue; }
+                if (c != '`' && c != '*' && c != '_') { i++; continue; }
+                size_t run = strspn(last + i, c == '`' ? "`" : c == '*' ? "*" : "_");
+                int code = depth && open[depth - 1][0] == '`';
+                if (depth && open[depth - 1][0] == c && strlen(open[depth - 1]) == run && (c == '`' || last[i - 1] != ' ')) {
+                    depth--;
+                    i += run;
+                    if (i > kept) kept = i;
+                    continue;
+                }
+                int opens = i + run < full && last[i + run] != ' ' && (c == '`' || i == from || !md_word_char(last[i - 1]));
+                if (!code && opens && depth < 8 && run < 8) {
+                    memset(open[depth], c, run);
+                    open[depth++][run] = 0;
+                }
+                i += run;
+            }
+            last[kept] = 0;
+            /* [label](address without its end */
+            char *link = depth && open[depth - 1][0] == '`' ? NULL : strrchr(last, '[');
+            char *mid = link ? strstr(link, "](") : NULL;
+            if (mid && !strchr(mid, ')')) {
+                *mid = 0;
+                memmove(link, link + 1, strlen(link));
+            }
+            /* what is closed here must not end in a blank */
+            size_t shown = strlen(last);
+            while (depth && open[depth - 1][0] != '`' && shown && last[shown - 1] == ' ') last[--shown] = 0;
+            while (depth && closers + strlen(open[depth - 1]) < sizeof tail)
+                closers += (size_t)snprintf(tail + closers, sizeof tail - closers, "%s", open[--depth]);
+        }
+    }
+    for (size_t i = 0; i < n; i++) sb_addf(&out, "%s%s", i ? "\n" : "", lines[i]);
+    sb_add(&out, tail);
+    if (whole && n) sb_addch(&out, '\n');
+    for (size_t i = 0; i < split; i++) free(lines[i]);
+    free(lines);
+    return out.s ? out.s : xstrdup("");
+}
+
 static void md_render(SegLines *out, int width, const char *text, int cont) {
     /* A continued reply block keeps the 2-column indent instead of a new
      * ● bullet: the reference marks the start of a reply once (CC 29/32). */
-    Md md = { out, width, cont ? 0 : 1 };
+    Md md = { out, width, cont ? 0 : 1, look_prose > 0 && look_prose < width ? look_prose : width };
     size_t first = out->n;
     MdLink *links = NULL; size_t nlinks = 0;
     if (ux_hyperlinks_supported()) md_collect_links(text ? text : "", &links, &nlinks);
@@ -1318,7 +1434,10 @@ static void md_render(SegLines *out, int width, const char *text, int cont) {
             }
             if (j > body) {              /* an empty fence leaves no trace */
                 md_blank(&md);
-                for (size_t k = body; k < j; k++) md_code_line(&md, lines[k]);
+                const char *lang = strchr(lines[i], ch);
+                int state = 0;
+                lang += strspn(lang, ch == '`' ? "`" : "~");
+                for (size_t k = body; k < j; k++) md_code_line(&md, lines[k], lang, &state);
             }
             i = j < n ? j + 1 : n;
             continue;
@@ -1327,7 +1446,7 @@ static void md_render(SegLines *out, int width, const char *text, int cont) {
             /* raw HTML is passed through line by line (the reference keeps
              * the author's line breaks and indentation) */
             while (i < n && !md_blank_line(lines[i])) {
-                md_code_line(&md, lines[i]);
+                md_code_line(&md, lines[i], NULL, NULL);
                 i++;
             }
             continue;
@@ -1600,7 +1719,12 @@ static void push_result(SegLines *sl, const char *text, int width, int fg, int a
 
 /* The hunks of a change with the numbers of the lines, removed and added ones on
  * their ground. What stands before the first "@@" is the line behind `⎿`. */
-static void push_diff(SegLines *sl, const char *text, int width) {
+static int diff_colours(void) {
+    const char *e = getenv("CLAUDE_CODE_SYNTAX_HIGHLIGHT");
+    return !e || (strcasecmp(e, "false") && strcmp(e, "0"));
+}
+
+static void push_diff(SegLines *sl, const char *text, int width, const char *file) {
     const char *hunk = !strncmp(text, "@@", 2) ? text : strstr(text, "\n@@");
     if (!hunk) { push_result(sl, text, width, FG_DEFAULT, 0, (size_t)-1, 1, 0); return; }
     if (hunk != text) {
@@ -1610,10 +1734,11 @@ static void push_diff(SegLines *sl, const char *text, int width) {
         hunk++;
     }
     long was = 1, is = 1;
-    int hunks = 0;
+    int hunks = 0, state_was = 0, state_is = 0, colours = diff_colours();
     for (const char *p = hunk; *p; ) {
         size_t n = strcspn(p, "\n");
         if (*p == '@') {
+            state_was = state_is = 0;
             sscanf(p, "@@ -%ld%*[,0-9] +%ld", &was, &is);
             const char *plus = memchr(p, '+', n);
             if (plus) is = atol(plus + 1);
@@ -1631,7 +1756,18 @@ static void push_diff(SegLines *sl, const char *text, int width) {
             int ground = add ? BG_ADDED : del ? BG_REMOVED : BG_NONE;
             int fg = !ground || ux_ground(ground) ? FG_DEFAULT : ux_color(add ? UXC_SUCCESS : UXC_ERROR);
             char *line = xstrndup(p, n), *cut = ellipsize(line, width > 20 ? width - 12 : 8);
-            seg_add(&d, cut, fg, 0);
+            /* a ground is needed to tell a change when the text has colours of its own */
+            uint8_t *ink = xcalloc(n + 1, 1);
+            int known = colours && n > 1 && (add || del || same) && (!ground || ux_ground(ground)) &&
+                        syntax_ink(file, line + 1, n - 1, del ? &state_was : &state_is, ink + 1);
+            if (known && same) state_was = state_is;
+            if (known) {                    /* the "…" at the end of a cut line has none */
+                size_t whole = 0;
+                while (cut[whole] && cut[whole] == line[whole]) whole++;
+                seg_add_ink(&d, cut, whole, ink);
+                if (cut[whole]) seg_add(&d, cut + whole, FG_DEFAULT, 0);
+            } else seg_add(&d, cut, fg, 0);
+            free(ink);
             free(cut);
             free(line);
             d.bg = (uint8_t)ground;
@@ -1648,45 +1784,54 @@ static void push_diff(SegLines *sl, const char *text, int width) {
  * the line below a turn. */
 static int is_turn_line(const Msg *m) { return m->type == MSG_SYSTEM && !strncmp(m->text, "✻ ", strlen("✻ ")); }
 
+static int is_command_row(const Msg *m) {
+    return m->type == MSG_SYSTEM && !strncmp(m->text, FDX_COMMAND_ROW, strlen(FDX_COMMAND_ROW));
+}
+
 /* Does an empty row stand before this message? */
 static int blank_before(const Msg *before, const Msg *m) {
     if (!before) return 0;
     if (m->type != MSG_SYSTEM && m->type != MSG_PASTED && m->type != MSG_ERROR) return 1;
-    if (is_turn_line(m) || is_turn_line(before)) return 1;
+    if (is_turn_line(m) || is_turn_line(before) || is_command_row(m)) return 1;
     if (before->type != MSG_AGENT) return 0;
     size_t n = strlen(before->text);
     return strncmp(m->text, "Interrupted", 11) || (n && before->text[n - 1] == '\n');
+}
+
+/* What a person typed, on its own ground */
+static void push_prompt(SegLines *out, int width, const char *time, const char *text) {
+    SegLines said;
+    char *mark = xstrdupf("%s❯ ", time), *rest = xstrdupf("%*s  ", (int)strlen(time), "");
+    wrap_text(text, width, mark, FG_GRAY, 0, rest, FG_GRAY, 0, FG_DEFAULT, 0, &said);
+    for (size_t i = 0; i < said.n; i++) {
+        said.lines[i].bg = BG_USER;
+        push_line(out, said.lines[i]);
+    }
+    if (!said.n) {
+        SegLine l = { 0 };
+        seg_add(&l, mark, FG_GRAY, 0);
+        l.bg = BG_USER;
+        push_line(out, l);
+    }
+    free(said.lines);
+    free(mark);
+    free(rest);
 }
 
 static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
                             int expand_all, int cont, int sep) {
     seglines_free(&m->cache);
     memset(&m->cache, 0, sizeof m->cache);
-    char tsbuf[16] = "";
+    char tsbuf[80] = "";
     if (show_ts) {
-        struct tm tmv;
-        localtime_r(&m->ts, &tmv);
-        strftime(tsbuf, sizeof tsbuf, "[%H:%M] ", &tmv);
+        char at[64];
+        clock_text(at, sizeof at, m->ts, "%H:%M");
+        snprintf(tsbuf, sizeof tsbuf, "[%s] ", at);
     }
     if (sep) { SegLine l = { 0 }; push_line(&m->cache, l); }
     switch (m->type) {
         case MSG_USER: {
-            SegLines said;
-            char *mark = xstrdupf("%s❯ ", tsbuf), *rest = xstrdupf("%*s  ", (int)strlen(tsbuf), "");
-            wrap_text(m->text ? m->text : "", width, mark, FG_GRAY, 0, rest, FG_GRAY, 0, FG_DEFAULT, 0, &said);
-            for (size_t i = 0; i < said.n; i++) {
-                said.lines[i].bg = BG_USER;
-                push_line(&m->cache, said.lines[i]);
-            }
-            if (!said.n) {
-                SegLine l = { 0 };
-                seg_add(&l, mark, FG_GRAY, 0);
-                l.bg = BG_USER;
-                push_line(&m->cache, l);
-            }
-            free(said.lines);
-            free(mark);
-            free(rest);
+            push_prompt(&m->cache, width, tsbuf, m->text ? m->text : "");
             for (size_t a = 0; a < m->natt; a++) {
                 Attachment *at = m->atts[a];
                 SegLine l = { 0 };
@@ -1703,7 +1848,9 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
             /* render into a scratch list so a leading separator blank can be
              * prepended without md_blank() adding a second one */
             SegLines tmp; memset(&tmp, 0, sizeof tmp);
-            md_render(&tmp, width, m->text, cont);
+            char *part = m->open && m->text ? md_arriving(m->text) : NULL;
+            md_render(&tmp, width, part ? part : m->text, cont);
+            free(part);
             seglines_bidi_isolate(&tmp);
             if (tmp.n == 0) {
                 SegLine l; memset(&l, 0, sizeof l);
@@ -1737,7 +1884,7 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
             } else if (detail && m->act.detail_kind == ACT_DETAIL_PLAN)
                 push_plan_box(&m->cache, detail, width, FG_DEFAULT, 0);
             else if (detail && m->act.detail_kind == ACT_DETAIL_DIFF && !failed)
-                push_diff(&m->cache, detail, width);
+                push_diff(&m->cache, detail, width, arg);
             else if (expand_all && kind == ROW_SHELL && !failed && m->act.expanded && *m->act.expanded)
                 ;                       /* the whole of it follows */
             else if (detail || note)
@@ -1799,7 +1946,17 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
         case MSG_SYSTEM: case MSG_PASTED: {
             /* what a notice stands for (a summary) is for the transcript view */
             int more = expand_all && m->act.detail && *m->act.detail, turn = is_turn_line(m);
-            char *all = xstrdupf("%s%s%s", m->text, more ? "\n" : "", more ? m->act.detail : "");
+            const char *said = m->text;
+            if (is_command_row(m)) {             /* as a prompt, and what it said below */
+                size_t len = strcspn(said, "\n"), mark = strlen("❯ ");
+                char *typed = xstrndup(said + mark, len - mark);
+                push_prompt(&m->cache, width, tsbuf, typed);
+                free(typed);
+                said += len + (said[len] == '\n');
+                if (!*said) break;
+            }
+            char *all = xstrdupf("%s%s%s", said, more ? "\n" : "", more ? m->act.detail : "");
+            for (size_t n = strlen(all); n > 1 && all[n - 1] == '\n'; n--) all[n - 1] = 0;    /* the empty row comes from the next one */
             char *first = xstrdupf("%s%s", tsbuf, turn ? "" : "  ⎿  ");
             char *rest = xstrdupf("%*s%s", (int)strlen(tsbuf), "", turn ? "" : "     ");
             SegLines text;
@@ -1816,6 +1973,7 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
         }
     }
     m->cache_w = width;
+    m->cache_look = look_now();
     m->act_expand = expand_all;
     m->cache_cont = cont;
     m->cache_sep = sep;
@@ -2014,6 +2172,7 @@ size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
                         SegLine ***out) {
     size_t total = 0;
     int rebuilt = 0;
+    unsigned look = look_now();
     for (size_t i = 0; i < c->n; i++) {
         Msg *m = c->msgs[i];
         Msg *pv = i ? c->msgs[i - 1] : NULL;
@@ -2022,10 +2181,10 @@ size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
          * as a continuation, and a blank line separates the prompt from the
          * reply. Both depend on the neighbour, so they are part of the cache
          * key. */
-        int cont = pv && m->type == MSG_AGENT && pv->type == MSG_AGENT;
+        int cont = pv && m->type == MSG_AGENT && pv->type == MSG_AGENT && !pv->ends;
         int sep = blank_before(pv, m);
         int ea = m->force_expand ? 1 : expand_all;
-        if (m->dirty || m->cache_w != width || m->act_expand != ea ||
+        if (m->dirty || m->cache_w != width || m->cache_look != look || m->act_expand != ea ||
             m->cache_cont != cont || m->cache_sep != sep) {
             msg_build_cache(m, width, spin, ea == 1, ea, cont, sep);
             rebuilt = 1;

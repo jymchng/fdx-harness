@@ -1,0 +1,32 @@
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Keyboard shortcuts
+
+
+  any text     a task for a new session
+  Up/Down      move the session selection
+  Enter/Right  open the selected session
+  Space        reply in place (composer)
+  Tab          details pane
+  Alt+J/K      select agent (details)
+  Alt+S        stop agent (details, press twice)
+  Alt+A        spawn subagent (details)
+  Ctrl+F       filter by name, task, project, state or section
+  Alt+P        model for new sessions from this window
+  Ctrl+S       compact / section view
+  Ctrl+R       rename the selected session
+  Ctrl+X       stop the selected session (press twice)
+  Ctrl+N       new session
+  Alt+T        trusted directories (also /trust)
+  Alt+D        detach (the session keeps running)
+  Ctrl+C       quit the TUI (press twice)
+  Ctrl+G       write the task in your editor
+  Esc          back to the conversation
+  ?            this help
+
+
+
+
+                                                                                    notices paused
+? close · esc back to the agents view                                  ✓ session-ca408075 finished
+
+  ? or esc close

@@ -1,0 +1,36 @@
+
+ ▟██████▙  fdx v4.0.185
+ █  ✻   █  stand-in · API Usage Billing
+ ▜██████▛  /tmp/demo
+
+❯ /clear
+  ⎿  New conversation · /resume ba2d1a39 goes back to the earlier one, which finishes its turn
+
+❯ Carry out this plan, which the user has approved:
+
+  Paint the shed green.
+
+● ANSWER to ser has approved:
+
+  Paint the shed green.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ accept edits on (shift+tab to cycle)

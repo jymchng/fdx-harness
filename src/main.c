@@ -2,6 +2,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "syntax.h"
 #include "managed.h"
 #include "agents.h"
 #include "app.h"
@@ -1007,15 +1008,30 @@ static int start_question(App *ap, AppState state, int rows) {
     term_discard_input();
     for (;;) {
         ap->dirty = 1;
+        if (state == ST_THEME_ASK) ux_theme_set((size_t)ap->signin_sel);     /* the screen shows it */
+        app_follow_ground(ap);
         ui_render(ap);
         Key k;
-        if (!term_read_key(&k, -1)) { if (term_eof()) return 0; continue; }
+        if (!term_read_key(&k, state == ST_THEME_ASK ? 200 : -1)) { if (term_eof()) return 0; continue; }
+        if (state == ST_THEME_ASK && k.code == CTRL_KEY('t')) { app_toggle_syntax(ap); continue; }
         if (k.code == K_UP) ap->signin_sel = (ap->signin_sel + rows - 1) % rows;
         else if (k.code == K_DOWN || k.code == K_TAB) ap->signin_sel = (ap->signin_sel + 1) % rows;
         else if (k.code == K_ESC || k.code == CTRL_KEY('c')) return 0;
         else if (k.code == K_ENTER) return 1;
         else if (k.code == K_CHAR && k.cp >= '1' && (int)k.cp < '1' + rows) { ap->signin_sel = (int)k.cp - '1'; return 1; }
     }
+}
+
+/* The very first start: nobody has trusted a folder yet or chosen colours. Esc takes
+ * the first row, the colours that follow the terminal; either way this was asked once. */
+static void theme_question(App *ap) {
+    char trust[PATH_MAX];
+    if (ap->cfg.theme_source || strcmp(ap->cfg.theme, "dark") || getenv("NO_COLOR") ||
+        trust_file_path(trust, sizeof trust) != 0 || fs_exists(trust)) return;
+    term_ask_ground(100);
+    int said = start_question(ap, ST_THEME_ASK, START_THEMES);
+    if (!said) ux_theme_set((size_t)(ap->signin_sel = 0));
+    if (said || !term_eof()) app_save_theme(ap, ux_theme_name((size_t)ap->signin_sel));
 }
 
 /* The key itself, never shown. 1: it is stored. */
@@ -1515,6 +1531,9 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
     if (!strcmp(ap.cfg.theme, "mono") || !strcmp(ap.cfg.theme, "none"))
         term_set_color(0);
     load_theme(&ap.cfg, ap.workspace_id, ap.board_id);
+    syntax_enable(!ap.cfg.no_syntax);
+    if (!strcmp(ux_theme_name(ux_theme_get()), "auto")) term_ask_ground(100);
+    app_follow_ground(&ap);
     ed_init(&ap.new_ed);
     ed_init(&ap.rename_ed);
     ed_init(&ap.hub_spawn_ed);
@@ -1588,6 +1607,7 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
     int trust_ok = 1;
     char wanted_id[FDX_SESSION_ID_LEN + 1];      /* outlives app_run() */
     account_renew_behind();
+    theme_question(&ap);
     if (!login_prompt(&ap)) {
         term_restore();
         printf("fdx did not start because no model provider is connected.\n");
