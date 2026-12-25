@@ -51,8 +51,17 @@ Every merge is a release of its own; the number in brackets is the pull request.
   rule for its settings files; hooks of its agents always take your trust.
 - `/skills` changes who sees a skill: Space, then Esc saves it as `skillOverrides`
   in the project's local settings.
+- `model` and `effort` for one `Agent` call, and `CLAUDE_CODE_SUBAGENT_MODEL`. The
+  aliases `haiku` and `fable` work for the provider `anthropic`.
+- `SendMessage`: the model goes on with a subagent that has finished, with all it
+  knew, or tells one at work something; also after `--resume`. One that you stopped
+  takes messages from you only. `ListAgents` names them.
 
 ### Changed
+- `Agent` without a type starts `general-purpose`, which works in the project itself,
+  not `coder` in a copy. 64 subagents may work at once (32 with 4 GB of memory or
+  less), three levels deep; `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` and
+  `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` change that.
 - A project's skill with hooks, and an agent file with hooks, count as something that
   asks for trust. In a folder nobody has decided about, `fdx -p` runs such hooks of
   skills and says so on stderr.
