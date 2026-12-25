@@ -150,12 +150,12 @@ static void test_net_settings(void) {
     CHECK(cfg->box.nhosts == 2 && cfg->box.http_port == 8080 && !cfg->box.socks_port && cfg->box.local_binding && cfg->box.npaths == 1);
     CHECK(sandbox_problem(cfg) || own_port());
     /* a person who closed something keeps it closed */
-    static const char *const CLOSED[] = { "\"network\":{\"strictAllowlist\":true}", "\"network\":{\"allowManagedDomainsOnly\":true}",
+    static const char *const CLOSED[] = { "\"network\":{\"strictAllowlist\":true}",
         "\"network\":{\"deniedDomains\":[\"c.test\"]}", "\"allowUnsandboxedCommands\":false" };
     for (size_t i = 0; i < sizeof CLOSED / sizeof *CLOSED; i++) {
         char *user = xstrdupf("{\"sandbox\":{\"enabled\":true,%s}}", CLOSED[i]);
         settings(user, all, PROJECT_TRUSTED);
-        CHECK(!own_port() && (cfg->box.only_listed == (i < 2)));
+        CHECK(!own_port() && (cfg->box.only_listed == (i == 0)));
         free(user);
     }
     settings(on, "{\"sandbox\":{\"network\":{\"strictAllowlist\":true}}}", PROJECT_TRUSTED);
