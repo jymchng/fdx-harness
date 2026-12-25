@@ -82,7 +82,7 @@ endpoint. `/model <name>` still sets the model directly.
 attached session when it is idle. `s` (or `Ctrl+S`) applies it to the attached session
 only, leaving the process default alone; the conversation notes which one
 happened (`session updated`, `applies to new sessions (...)`, `session only`).
-In the Agents Hub, `Alt+P` opens the same picker with a
+In the agents view, `Alt+P` opens the same picker with a
 `default · Reset to configured default` row and applies the choice only to
 new sessions started from that window (`new sessions: ...` note); it never
 changes the attached session.

@@ -35,14 +35,13 @@ terminal and the agent goes on; `fdx agents`, or `←` on an empty prompt, shows
 sessions.
 
 ```
- ▟██████▙  fdx 4.0
- █  ✻   █  Agents Hub · 1 session
- ▜██████▛  /data/tmp/fdx-hub-demo
+ ▟██████▙  fdx v4.0
+ █  ✻   █  Opus 5.6 · API Usage Billing
+ ▜██████▛  ~/code/my-project
 
-  Completed
-  Finished sessions wait here for review
-  ❯ ✓ session-8fb8923d                                                      DONE
-      audit the agents hub layout
+❯ what does the shop sell?
+
+● Bread, and cakes on Saturday.
 ```
 
 ## Install

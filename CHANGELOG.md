@@ -70,7 +70,7 @@ Every merge is a release of its own; the number in brackets is the pull request.
 - Keys as Claude Code documents them: Ctrl+B sends what runs to the background,
   Ctrl+Enter or Ctrl+X Ctrl+S sends queued messages now, Ctrl+X Ctrl+K twice
   stops the subagents, Ctrl+G opens the editor, and `←` on an empty prompt opens
-  the Agents Hub (before: Ctrl+G and Ctrl+B). `"keybindings": {"hub": "ctrl+g"}`
+  the agents view (before: Ctrl+G and Ctrl+B). `"keybindings": {"hub": "ctrl+g"}`
   in fdx's own settings brings Ctrl+G back.
 - `/code-review` (`/review`) works in the background and takes a level from `low`
   to `max`, which it remembers, `--fix`, `--comment`, `--max-findings` and a pull

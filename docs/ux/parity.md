@@ -30,7 +30,7 @@ events `src/engine/hooks.c`. What is still open stands in
 | Command | Status | Difference, and proof |
 | --- | --- | --- |
 | `/add-dir` | partly | adds a folder to the session, also `remove <path>`; no panel, no trust question, does not write the settings; `test_added_folder`, `docs/evidence/card-370` |
-| `/agents` | partly | opens the Agents Hub; own subagents are files, `/doctor` lists them |
+| `/agents` | partly | opens the agents view; own subagents are files, `/doctor` lists them |
 | `/autocompact` | same | besides on, off and a percentage; `auto` compacts the models with 1M at 367,000 tokens, as documented; one that is set to 1M at 967,000, as documented; for windows below 400,000 nothing is documented, fdx takes 85 %; not saved to an account (`pty_context`, `test_config`) |
 | `/background` | partly | goes to the hub, the session keeps running; takes no prompt (`app_do_command()` in `src/app.c`) |
 | `/branch` | partly | a copy of the conversation, you are in it; work in the background stays with the original, as its turn does (`pty_branch_fork`, `docs/evidence/card-377`) |
@@ -123,7 +123,7 @@ are set with `fdx auth`.
 
 | Call | Status | Difference, and proof |
 | --- | --- | --- |
-| `claude` | partly | `fdx` opens the Agents Hub, not a conversation (golden 01) |
+| `claude` | same | `fdx` opens a conversation (golden 02, `tests/pty_start.py`) |
 | `claude "query"` | same | `tests/pty_command_line.py`; an existing folder as argument is the project, `--` in front makes it a prompt |
 | `claude -p "query"`, also from a pipe | same | `test_headless` |
 | `claude -c`, `-c -p` | same | `test_print_run.py` |
@@ -367,10 +367,10 @@ A `#` at the start of a message is fdx's own: a note for the session.
 | Ctrl+G | same | the prompt in the editor, in the hub too; `tests/pty_keys.py` editor |
 | Ctrl+B | same | the running command, or the wait for an agent, goes to the background and the turn goes on; `tests/pty_keys.py` background_command, background_wait. The model hears of the end of a command as well, `test_background` |
 | Ctrl+T | same | the task list, up to five of them, `/todos` shows all; the board of agents is `/tasks`; `tests/pty_tasks.py` |
-| Ctrl+V for an image | partly | with `wl-paste`, `xclip` or `osascript`, else it names the package; in a session, not yet in the Agents Hub; `docs/evidence/card-375` (macOS and Wayland not run) |
+| Ctrl+V for an image | partly | with `wl-paste`, `xclip` or `osascript`, else it names the package; in a session, not yet in the agents view; `docs/evidence/card-375` (macOS and Wayland not run) |
 | Ctrl+X Ctrl+E | same | `src/keymap.c`, `test_keymap` |
 | Ctrl+X Ctrl+K, Ctrl+X Ctrl+S, Ctrl+Enter, Ctrl+X Enter | same | `tests/pty_keys.py` kill_agents, send_now; Ctrl+Enter needs a terminal that reports it, fdx asks for that (`src/term.c`) |
-| ← on an empty prompt | partly | opens the Agents Hub, with a second press after a deletion or a walk through the history; → does the same; no count of waiting sessions in the footer |
+| ← on an empty prompt | partly | opens the agents view, with a second press after a deletion or a walk through the history; → does the same; no count of waiting sessions in the footer |
 | Esc, Esc Esc | same | `test_rewind` |
 | Shift+Tab | same | manual, accept edits, plan, auto (`MODE_CYCLE` in `src/ux.c`) |
 | Alt+P | same | model picker |
@@ -513,7 +513,7 @@ is likely to set.
 | Status line from a command | partly | not in the JSON: `prompt_cache`, `rate_limits`, `pr`, `worktree`, `agent`, `thinking`, `fast_mode`, `transcript_path`; cost and duration start again when a session is resumed |
 | Scheduled prompts | same | cron tools and `/loop`, seen and stopped in `/tasks`, sent only while a window is attached or after `/background`; in the terminal, not with `fdx -p` |
 | Worktrees for sessions | partly | `--worktree`, `EnterWorktree`, `isolation: worktree`; no pull request as the name and no `WorktreeCreate` hook; `test_worktree`, `docs/evidence/card-380` |
-| Many sessions at once | same | the Agents Hub, goldens 25, 26 and 35 to 40 |
+| Many sessions at once | same | the agents view, goldens 25, 26 and 35 to 40 |
 | Images in a prompt | partly | Ctrl+V, the pasted path of the file, or `@picture.png` for one in the project; a PDF file is not attached by `@`, the model reads it; `test_agent_loop`, `docs/evidence/card-375` |
 | Messages typed while the model works | same | read after the current step, or at once with Ctrl+Enter or Ctrl+X Ctrl+S; `tests/pty_keys.py` send_now |
 | Plugins | partly | installed from marketplaces or from folders: skills, commands, agents, hooks, MCP servers, `bin/`; [Plugins](plugins.md) names what is left out |

@@ -88,7 +88,7 @@ Claude Code, `[FDX]` how fdx does it.
 
 | Command | |
 | --- | --- |
-| `/agents` | the Agents Hub |
+| `/agents` | the agents view |
 | `/background` | go to the hub; the session keeps running. `/bg` is the same |
 | `/cd [dir]` | another project folder for the terminal program; the open session keeps its own |
 | `/exit` | leave fdx; the session keeps running |

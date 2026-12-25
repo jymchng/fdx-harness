@@ -2,7 +2,7 @@
 """fdx - headless PTY smoke test.
 
 Runs the fdx binary in a pseudo-terminal, drives a scripted session (slash
-commands, agent runs, the Agents Hub, file creation with approval, change
+commands, agent runs, the agents view, file creation with approval, change
 review), reconstructs the visible screen from the ANSI stream after every
 step and asserts key UI invariants.
 """
@@ -233,7 +233,7 @@ def run_session(steps, final_wait=1.5):
 
 def main():
     steps = [
-        ("\x0e", 0.5, "newsession"),                     # hub -> New Session screen
+        ("\x0e", 0.5, "newsession"),                     # the prompt for a new session
         ("review the project\r", 6.0, "created"),     # create session + attach + task runs
         ("/permissions mode plan\r\r", 1.5, "permplan"),
         # a write is refused by the ENGINE only if /permissions reached it
@@ -253,7 +253,7 @@ def main():
         ("\x1b", 2.0, "hugedenied"),
         ("!echo hi there\r", 1.0, "bang"),            # shell mode: full command line
         ("!echo 'x  y' | tr xy XY; echo oops >&2\r", 1.0, "bangpipe"),
-        ("\x1b[D", 0.8, "hub1"),                      # left arrow -> Agents Hub of live sessions
+        ("\x1b[D", 0.8, "hub1"),                      # left arrow -> agents view of live sessions
         ("\x0e", 0.5, "newagent"),
         ("check the todo items\r", 6.0, "agent2"),    # second independent session
         ("\x1b", 0.4, "back1"),

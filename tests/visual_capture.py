@@ -67,7 +67,7 @@ class StreamScreen(Screen):
             super().feed(text.encode("utf-8"))
 
 
-def start_app(cols, rows, trusted=True, mcp=False):
+def start_app(cols, rows, trusted=True, mcp=False, view="agents"):
     proj = tempfile.mkdtemp(prefix="fdx_vis_")
     rtdir = tempfile.mkdtemp(prefix="fdx_vis_rt_")
     trust_file = os.path.join(rtdir, "trust.json")
@@ -105,7 +105,7 @@ def start_app(cols, rows, trusted=True, mcp=False):
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
     env = dict(os.environ, TERM="xterm-256color", FDX_CONFIG=cfg.name,
-               FDX_PROVIDER="mock", FDX_START_VIEW="agents",
+               FDX_PROVIDER="mock", FDX_START_VIEW=view,
                HOME=rtdir, FDX_RUNTIME_DIR=rtdir, FDX_TRUST_FILE=trust_file,
                FDX_SESSION_BIN=os.environ.get("FDX_SESSION_BIN_OVERRIDE")
                or os.path.abspath(BIN + "-session"))
@@ -267,7 +267,7 @@ def approve_all(app, seconds=60.0):
 
 
 def new_session(app):
-    """From the first screen to the empty New Session prompt."""
+    """From the agents view to its empty prompt for a new session."""
     see(app, "a new session")
     send(app, "\x0e", 0.1)
     see(app, "a new session")
@@ -418,12 +418,10 @@ def render_main():
         see(app, "❯ Yes, I trust this folder")
         send(app, "\r", 0.1)                            # trust this folder
 
-        # 01 initial application screen (Agents Hub, empty)
+        # 01 initial application screen (agents view, empty)
         shot(app, goldens, "01-initial-screen", "a new session")
 
-        # 02 empty conversation (new-session form)
         send(app, "\x0e", 0.1)
-        shot(app, goldens, "02-empty-conversation", "a new session")
 
         # 30 new-session prompt with typed text (caret follows the text)
         send(app, "refactor the parser", 0.1)
@@ -655,7 +653,7 @@ def render_main():
         settle(app)
         goldens["34-edit-diff"] = frame(app)
 
-        # 25 Agents Hub details pane (Tab) for the selected session
+        # 25 agents view details pane (Tab) for the selected session
         send(app, "\x1b[D", 0.8)                        # ← hub
         send(app, "\x13", 0.5)                          # Ctrl+S compact view
         shot(app, goldens, "35-hub-compact", "hello", "a new session")
@@ -758,9 +756,10 @@ def render_model():
     leaves the process default (used by new sessions) alone. A fresh app keeps
     the frame deterministic."""
     goldens = {}
-    app = start_app(MAIN_COLS, MAIN_ROWS)
+    app = start_app(MAIN_COLS, MAIN_ROWS, view="conversation")
     try:
-        new_session(app)
+        # 02 the start: an empty conversation
+        shot(app, goldens, "02-empty-conversation", 'Try "', "for agents")
         send(app, "hello\r", 0.5)
         assert wait_for(app, "Anything else becomes a plan", 30.0), "greet model run"
         assert wait_idle(app), "idle model run"
