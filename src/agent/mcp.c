@@ -2814,15 +2814,6 @@ static int mcp_call_locked(McpSet *m, const char *full_name, const char *args_js
     return 0;
 }
 
-char *mcp_preview_args(const char *args, size_t max) {
-    if (!args) args = "{}";
-    size_t n = strlen(args);
-    if (n <= max) return xstrdup(args);
-    size_t keep = max;
-    while (keep > 0 && ((unsigned char)args[keep] & 0xC0) == 0x80) keep--;
-    return xstrdupf("%.*s… (%zu bytes)", (int)keep, args, n);
-}
-
 /* As documented: the person's word for the server counts before that of its
  * author, whose "false" still holds for a server of --mcp-config. */
 static int loads_upfront(const McpServerCfg *c, const McpTool *t) {

@@ -296,8 +296,7 @@ typedef struct ApprovalRec {
     char agent[32];
     int agent_id;
     char action[64];
-    char target[512];
-    char reason[512];
+    char *target, *reason;     /* all of it: it is approved from here as well */
     int risk;                  /* 0 low, 1 medium, 2 high */
     ApprovalState state;
     time_t created, expires;

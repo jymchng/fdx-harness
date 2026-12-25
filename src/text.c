@@ -699,3 +699,26 @@ void wrap_text(const char *text, int width,
         i = e + 1;
     }
 }
+
+/* What a question shows is what will be used: a character that would not be seen,
+ * or that acts on the terminal or the writing direction, stands as <XXXX>.
+ * With all, for commands and paths, also a tab, a mark on another letter and
+ * a blank that is not a space. */
+char *plain_sight(const char *text, int all) {
+    char *clean = utf8_sanitize(text, strlen(text));
+    size_t len = strlen(clean), i = 0;
+    Sb b; sb_init(&b);
+    while (i < len) {
+        size_t from = i;
+        int w;
+        uint32_t cp = utf8_next(clean, len, &i, &w);
+        int blank = cp == 0xA0 || cp == 0x1680 || (cp >= 0x2000 && cp <= 0x200A) || cp == 0x202F || cp == 0x205F ||
+                    cp == 0x2800 || cp == 0x3000;
+        if (cp == '\n') sb_addch(&b, '\n');
+        else if (cp == '\t' && !all) sb_add(&b, "    ");
+        else if (utf8_invisible(cp) || (all && (w == 0 || blank))) sb_addf(&b, "<%04X>", cp);
+        else sb_addn(&b, clean + from, i - from);
+    }
+    free(clean);
+    return b.s ? b.s : xstrdup("");
+}

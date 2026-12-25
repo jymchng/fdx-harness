@@ -300,6 +300,10 @@ Every merge is a release of its own; the number in brackets is the pull request.
   1024 now. (#357)
 
 ### Security
+- Questions for approval show more exactly what they are about, and all of it can
+  be read: new files, subagents, the rules of a project's skill, the command of a
+  project's MCP server. `↳` marks a row that only the width of the window broke.
+  `fdx approval list` prints the whole operation.
 - `deny` and `ask` rules such as `Bash(rm *)` missed the command behind `doas`,
   `watch`, `ionice`, `flock`, `eval` and `find -exec`, and behind options with a
   value of their own (`sudo -u bob rm`, `xargs -n 1 rm`, `env -u X rm`). They
