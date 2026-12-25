@@ -61,7 +61,8 @@ warning; its name takes letters, digits, `.`, `_` and `-`.
   are in the same file under `mcp`.
 - Commands in the [sandbox](../sandbox.md) cannot read it, also not when it is
   replaced while they run.
-- `FDX_AUTH_FILE` names another file. The environment of a project's settings
+- `FDX_AUTH_FILE` names another file. Give it a folder of its own and
+  close that folder for commands with `sandbox.filesystem.denyRead`. The environment of a project's settings
   cannot set it, nor any other `FDX_AUTH_...`.
 
 ### From an earlier fdx
@@ -128,7 +129,8 @@ a catalog alias.
 
 A secret is never printed. While you type or paste it, nothing is shown. In
 tables and messages it has its first letters and the last four (`sk-ant-…abcd`),
-a short one only dots. Errors and logs never contain it, nor the answer of a
+a short one only dots. A key given in the place of a name is refused
+without being shown. Errors and logs never contain it, nor the answer of a
 server that refused a sign-in.
 
 ## Your OnlyBash account (`fdx login`)
