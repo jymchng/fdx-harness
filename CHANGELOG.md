@@ -9,19 +9,12 @@ Every merge is a release of its own; the number in brackets is the pull request.
 ## Unreleased
 
 ### Added
-- Prompts for later: the model can schedule them (CronCreate, CronList,
-  CronDelete), once or repeated. `/loop` runs in the session. They are sent only
-  while a window is attached or after `/background`; otherwise they wait, and
-  `/resume` brings them back. `/tasks` lists and stops them. (#350)
 - `/loop` without an interval: the model says after each iteration when the next
   one runs, 1 minute to 1 hour later, or ends the loop; Esc on an empty prompt
   stops one that waits. Without a prompt it takes `loop.md` or a built-in
   maintenance prompt.
 - `Monitor`: the model watches a background command, whose lines reach it as they
   come, for 5 minutes by default and 30 at most. The rules for `Bash` apply.
-- Output styles: `/output-style` lists and switches them. Five are built in, and
-  your own Markdown files in `.claude/output-styles/` or `.fdx/output-styles/`
-  work. A project's own styles wait for your trust. (#351)
 - `/rewind` restores code and conversation, only one of them, or summarizes from
   or up to the prompt you choose. It names the files that would go back first.
   (#357)
@@ -31,6 +24,9 @@ Every merge is a release of its own; the number in brackets is the pull request.
 - Tool search: the model gets the names of the MCP tools and loads the
   definitions it needs, with every provider. `ENABLE_TOOL_SEARCH` and
   `alwaysLoad` count as documented. (#357)
+- The model is told when a command in the background ends, during a turn or with a
+  turn of its own, also one that Ctrl+B moved there or that you stopped in
+  `/tasks`.
 - `~/.claude/keybindings.json` changes keys, and `/keybindings` opens it.
 
 ### Changed
@@ -48,6 +44,17 @@ Every merge is a release of its own; the number in brackets is the pull request.
   was when going back to a later one of them. (#357)
 - A server's MCP tools after the 64th were dropped without a word. The limit is
   1024 now. (#357)
+
+## 4.0.171 - 2026-12-25
+
+### Added
+- Prompts for later: the model can schedule them (CronCreate, CronList,
+  CronDelete), once or repeated. `/loop` runs in the session. They are sent only
+  while a window is attached or after `/background`; otherwise they wait, and
+  `/resume` brings them back. `/tasks` lists and stops them. (#350)
+- Output styles: `/output-style` lists and switches them. Five are built in, and
+  your own Markdown files in `.claude/output-styles/` or `.fdx/output-styles/`
+  work. A project's own styles wait for your trust. (#351)
 
 ## 4.0.170 - 2026-12-25
 

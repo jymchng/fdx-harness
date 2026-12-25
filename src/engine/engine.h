@@ -178,8 +178,11 @@ void pm_pump(ProcMgr *m);
  * `agent`. It ends after `ms`. */
 int  pm_watch(ProcMgr *m, const char *cwd, const char *cmd, const char *agent, const char *desc,
               long ms, char *err, size_t errn);
-/* What the watched commands of an agent have written since the last call, or
- * that they ended; NULL when nothing. `settled`: not while more may follow at
+/* The end of the command is told to its agent, once, by pm_watch_take(). A
+ * command of pm_adopt() starts that way. */
+void pm_tell_end(ProcMgr *m, int id, int on);
+/* What the watched commands of an agent have written since the last call, and
+ * which of its commands ended; NULL when nothing. `settled`: not while more may follow at
  * once. *shown: the same in one line. The caller frees both. */
 char *pm_watch_take(ProcMgr *m, const char *agent, int settled, char **shown);
 void pm_stop_watches(ProcMgr *m, const char *agent);
