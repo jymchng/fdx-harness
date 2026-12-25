@@ -52,6 +52,8 @@ def blocks(message):
 
 
 class World:
+    more = {}                       # variables
+
     def __init__(self, settings=None):
         self.top = tempfile.mkdtemp(prefix="fdxprint")
         self.proj, self.home = self.top + "/p", self.top + "/home"
@@ -136,6 +138,7 @@ class World:
                "FDX_RUNTIME_DIR": self.top + "/run", "FDX_PROVIDER": "anthropic", "FDX_MODEL": "x",
                "ANTHROPIC_API_KEY": "none", "FDX_BASE_URL": "http://127.0.0.1:%d" % self.srv.server_port,
                "TMPDIR": self.top, "FDX_PRINT_TIMEOUT_MS": "40000"}
+        env.update(self.more)
         for k in ("ASAN_OPTIONS", "UBSAN_OPTIONS"):
             if k in os.environ:
                 env[k] = os.environ[k]
