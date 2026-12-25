@@ -1,4 +1,3 @@
-  - list the files — inspect the project structure
   - read @path/file.c — read and outline a file
   - search term — find text across the project
   - create notes.txt — create a file (with approval)
@@ -10,6 +9,7 @@
 > add a comment to @src/main.c
 
 ● I'll add a review comment to the top of src/main.c. This needs your approval.
+⏺ Read src/main.c  ✓
     off                              window · no automatic compaction
     50%                              window · compact at 50% of the window
     60%                              window · compact at 60% of the window

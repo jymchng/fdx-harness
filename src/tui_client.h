@@ -58,6 +58,8 @@ typedef struct TuiSession {
     char *appr_plan_diff;     /* rendered diff, owned */
     char mode[24];            /* session-owned permission mode */
     char *dirs;               /* folders added to the session, one a line; NULL = none */
+    char *tree;            /* the worktree it went into, or NULL */
+    int tree_moved;        /* it changed: the app has to follow */
     char theme[32];           /* session theme from IPC, "" = inherit */
     int theme_override;       /* this session pinned its own theme */
     int theme_dirty;          /* apply theme[ ] to the TUI on the next pump */
@@ -192,6 +194,13 @@ int  tui_hub_stop(TuiSession *t, const char *socket_path, const char *agent_name
  * whether the session queued it behind a running turn. */
 int  tui_hub_reply(TuiSession *t, const char *socket_path, const char *text,
                    int *queued, char *err, size_t errn);
+/* /branch and /fork. The session writes its conversation to disk and says what
+ * a copy goes on with (`messages`: 0 = there is no conversation). NULL with err. */
+JVal *tui_copy_terms(TuiSession *t, const char *socket_path, char *err, size_t errn);
+/* The copy takes them and, with prompt, begins. Both terms and attachments
+ * (NULL: none) are consumed. */
+int  tui_copy_begin(TuiSession *t, const char *socket_path, JVal *terms, const char *prompt,
+                    JVal *attachments, char *err, size_t errn);
 
 AgentStatus tui_status_from_str(const char *s);
 const char *tui_session_socket(TuiSession *t, char *out, size_t n); /* via runtime dir */

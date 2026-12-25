@@ -1,0 +1,40 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.153[0m
+[1m[36m █  ✻   █  [0m[90msession-2ec04100 ✓ · standin-1[39m
+[1m[36m ▜██████▛  [0;2m[90m/data/workspace/wt/tmp-fdx-377/cap/demo[0m
+
+[1m> [0mhello
+
+[1m[36m● [0mHello from the stand-in. You said: hello
+[1m> [0madd a dark theme
+[1m[36m⏺ [39mPlan approved[0;2m[32m  ✓[0m
+[2m[90m  ╭──────────────────────────╮[0m
+  │ # Dark theme             │
+  │ - a palette in theme.css │
+  │ - a switch in the header │
+[2m[90m  ╰──────────────────────────╯[0m
+
+[1m[36m● [0mThe command said: Plan approved; proceeding in default mode.
+[2m[90m· plan updated in the editor.[0m
+[2m[90m· The changed plan is in the prompt; Enter sends it.[0m
+
+
+
+
+
+
+
+
+
+
+
+
+
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[36m> [0mGo on from the plan as I changed it:
+
+  # Dark theme
+  - a palette in theme.css
+  - a switch in the header
+  - tests for both[7m [0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ plan mode on (shift+tab to cycle)[0m

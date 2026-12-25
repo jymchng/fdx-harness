@@ -2,6 +2,7 @@
 #ifndef FDX_UTIL_H
 #define FDX_UTIL_H
 
+#include <limits.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdarg.h>
@@ -121,5 +122,22 @@ uint64_t hash_str(const char *s);
 /* 1 when an environment variable name looks like it holds a secret. One
  * policy shared by persistence (shellstate) and display (ux). */
 int env_name_is_secret(const char *name);
+
+/* Where a folder stands. top: its checkout. main: the main checkout. */
+typedef struct {
+    char top[PATH_MAX];
+    char main[PATH_MAX];
+    char gitdir[PATH_MAX];      /* git's own folder for this checkout */
+    int linked;                 /* 1: top is a worktree of main, and main's git folder says so, too */
+} WtPlace;
+
+/* 0 when path is in a checkout. Reads files only, never runs git. */
+int wt_place(const char *path, WtPlace *p);
+
+/* The main checkout of a folder that is itself a worktree of it. Real paths
+ * are compared: the `.git` file of the folder names a folder of its own below
+ * MAIN/.git/worktrees, and what stands there names this folder. So nothing in
+ * a downloaded folder alone can make it one. 1 = yes. */
+int wt_main_of(const char *path, char *main, size_t n);
 
 #endif

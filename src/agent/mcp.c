@@ -1558,7 +1558,8 @@ int mcp_persist_disabled(const char *project_root, const char *server, int disab
         return 1;                            /* explicit opt-out */
 
     char path[1200];
-    snprintf(path, sizeof path, "%s/.fdx/settings.local.json", project_root);
+    char main_dir[PATH_MAX];
+    snprintf(path, sizeof path, "%s/.fdx/settings.local.json", config_local_root(project_root, main_dir, sizeof main_dir));
     JVal *root = NULL;
     FILE *f = fopen(path, "r");
     if (f) {

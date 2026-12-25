@@ -38,7 +38,7 @@ enum {
     O_INPUT_FORMAT, O_MAX_TURNS, O_ALLOWED, O_DISALLOWED, O_VERBOSE, O_ADD_DIR,
     O_SYSTEM, O_SYSTEM_FILE, O_APPEND, O_APPEND_FILE, O_SNAPSHOT, O_SETTINGS, O_SOURCES,
     O_MCP, O_STRICT_MCP, O_TOOLS, O_NO_COMMANDS, O_BARE,
-    O_BUDGET, O_SCHEMA, O_FALLBACK, O_PARTIAL, O_NO_SAVE, O_AGENT, O_AGENTS, O_EFFORT, O_PLUGIN_DIR, O_COUNT
+    O_BUDGET, O_SCHEMA, O_FALLBACK, O_PARTIAL, O_NO_SAVE, O_AGENT, O_AGENTS, O_WORKTREE, O_EFFORT, O_PLUGIN_DIR, O_COUNT
 };
 
 typedef struct {
@@ -85,6 +85,7 @@ static const Option OPTIONS[] = {
     { O_PARTIAL,           "--include-partial-messages", NULL,         ARG_NONE,     IN_PRINT },
     { O_NO_SAVE,           "--no-session-persistence", NULL,           ARG_NONE,     IN_PRINT },
     { O_AGENT,             "--agent",             NULL,                ARG_VALUE,    IN_ALL },
+    { O_WORKTREE,          "--worktree",          "-w",                ARG_OPTIONAL, IN_ALL },
     { O_AGENTS,            "--agents",            NULL,                ARG_VALUE,    IN_ALL },
     { O_PLUGIN_DIR,        "--plugin-dir",        NULL,                ARG_VALUE,    IN_ALL },
     { O_FALLBACK,          "--fallback-model",    NULL,                ARG_VALUE,    IN_ALL },
@@ -117,7 +118,6 @@ static const struct { const char *name; int limits; } NOT_YET[] = {
     { "--remote-control", 0 }, { "--rc", 0 },
     { "--remote-control-session-name-prefix", 0 }, { "--replay-user-messages", 0 },
     { "--teleport", 0 }, { "--teammate-mode", 0 }, { "--tmux", 0 },
-    { "--worktree", 0 }, { "-w", 0 },
 };
 
 /* 1 when arg is `name` or `name=value`; *value points behind the '=' */
@@ -230,6 +230,10 @@ static int set_option(CliArgs *a, const Option *o, const char *v) {
         case O_FALLBACK:         a->fallback = v; break;
         case O_PARTIAL:          a->partial = 1; break;
         case O_AGENT:            a->agent = v; break;
+        case O_WORKTREE:
+            a->worktree = 1;
+            if (v && *v) a->worktree_name = v;
+            break;
         case O_AGENTS:           a->agents = v; break;
         case O_NO_SAVE:          a->no_save = 1; break;
         case O_EFFORT:
