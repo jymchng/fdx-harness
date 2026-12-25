@@ -388,7 +388,7 @@ int cli_parse(int argc, char **argv, CliArgs *a) {
         fprintf(stderr, "fdx: --include-partial-messages needs --output-format stream-json\n");
         return 2;
     }
-    if (a->verbose && !(a->print && a->output_format && !strcmp(a->output_format, "stream-json")))
+    if (a->verbose && a->print && !(a->output_format && !strcmp(a->output_format, "stream-json")))
         fprintf(stderr, "fdx: note: --verbose changes nothing here\n");
     return 0;
 }

@@ -1146,7 +1146,7 @@ int headless_main(const char *project, const char *prompt_arg,
         if (ph.waiting && trust_hooks(proj) == TRUST_HOOKS_OFF)
             fprintf(stderr, "fdx: not used from this project: %s (%s), as you said no to its hooks; start fdx here "
                             "to decide, or `fdx trust grant` to agree\n", has.s, ph.files);
-        else if (ph.waiting && (!ph.n || strchr(has.s, ',')))
+        else if (ph.waiting && (!ph.n || ph.helper || strchr(has.s, ',')))
             fprintf(stderr, "fdx: used from this project: %s (%s), though it was trusted before that covered this; "
                             "start fdx here to keep it off, or `fdx trust grant` to agree\n", has.s, ph.files);
         else if (ph.waiting)
@@ -1154,8 +1154,8 @@ int headless_main(const char *project, const char *prompt_arg,
                             "hooks; start fdx here to keep them off, or `fdx trust grant` to agree\n",
                     ph.n, ph.n == 1 ? "" : "s", ph.n == 1 ? "s" : "", ph.files);
         else if (!trusted && ph.n && !hooks_trusted(&eff.hooks, HOOK_SRC_PROJECT))
-            fprintf(stderr, "fdx: %d hook%s of this project %s not run (%s): it is not trusted; see `fdx trust grant`\n",
-                    ph.n, ph.n == 1 ? "" : "s", ph.n == 1 ? "does" : "do", ph.files);
+            fprintf(stderr, "fdx: %d %s%s of this project %s not run (%s): it is not trusted; see `fdx trust grant`\n",
+                    ph.n, ph.helper ? "command" : "hook", ph.n == 1 ? "" : "s", ph.n == 1 ? "does" : "do", ph.files);
         sb_free(&has);
         if (!trusted && eff.project_held)
             fprintf(stderr, "fdx: warning: this directory has not been trusted, so %d setting%s "

@@ -1777,6 +1777,14 @@ const McpTool *mcp_find_tool(const McpSet *m, const char *full_name) {
     return NULL;
 }
 
+/* In characters: MAX_MCP_OUTPUT_TOKENS, at about four a token, else what
+ * Claude Code shows of a result before it goes to a file. */
+static long mcp_result_max(void) {
+    long tokens = env_number("MAX_MCP_OUTPUT_TOKENS", 0);
+    if (tokens > 1000000) tokens = 1000000;
+    return !tokens ? FDX_MCP_MAX_RESULT : tokens < 100 ? 400 : tokens * 4;
+}
+
 /* Append one result part under a byte budget; 1 when the part was cut. */
 static int mcp_result_add(Sb *b, const char *s, size_t limit) {
     if (!s || !*s) return 0;
@@ -1904,7 +1912,7 @@ static int mcp_call_locked(McpSet *m, const char *full_name, const char *args_js
     /* mt may be gone behind this: a reconnect rebuilds the catalogue */
     if (ask_server(m, s, "tools/call", params, 0, cancel, &res, err, errn) != 0) return -1;
     Sb text; sb_init(&text);
-    size_t limit = FDX_MCP_MAX_RESULT - 64;   /* room for the truncation notice */
+    size_t limit = (size_t)mcp_result_max() - 64;   /* room for the truncation notice */
     int truncated = 0;
     JVal *content = j_obj_get(res, "content");
     for (size_t i = 0; i < j_arr_len(content); i++) {
@@ -1963,7 +1971,7 @@ static int mcp_call_locked(McpSet *m, const char *full_name, const char *args_js
     j_free(res);
     if (text.len == 0) sb_add(&text, is_error ? "MCP tool reported an error" : "MCP tool returned no content");
     if (truncated) {
-        sb_addf(&text, "\n[MCP result truncated at %d characters]", FDX_MCP_MAX_RESULT);
+        sb_addf(&text, "\n[MCP result truncated at %ld characters]", mcp_result_max());
     }
     if (out) *out = text.s; else sb_free(&text);
     if (is_error) {
@@ -2053,7 +2061,7 @@ int mcp_read_resource(McpSet *m, const char *server, const char *uri, int timeou
     pthread_mutex_unlock(&m->mx);
     if (rc != 0) return -1;
     Sb text; sb_init(&text);
-    size_t limit = FDX_MCP_MAX_RESULT - 64;
+    size_t limit = (size_t)mcp_result_max() - 64;
     int cut = 0;
     JVal *parts = j_obj_get(res, "contents");
     for (size_t i = 0; i < j_arr_len(parts); i++) {
@@ -2070,7 +2078,7 @@ int mcp_read_resource(McpSet *m, const char *server, const char *uri, int timeou
     }
     j_free(res);
     if (!text.len) sb_add(&text, "(the resource is empty)");
-    if (cut) sb_addf(&text, "\n[MCP resource truncated at %d characters]", FDX_MCP_MAX_RESULT);
+    if (cut) sb_addf(&text, "\n[MCP resource truncated at %ld characters]", mcp_result_max());
     *out = text.s;
     return 0;
 }

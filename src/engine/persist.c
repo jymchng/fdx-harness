@@ -631,6 +631,23 @@ size_t epersist_load_events(EPersist *p, long after, char ***out) {
     return n;
 }
 
+void epersist_forget(const char *session_id) {
+    static const char *const SQL[] = {
+        "DELETE FROM engine_snapshots WHERE session_id=?1 OR session_id LIKE ?1||'/%';",
+        "DELETE FROM engine_events WHERE session_id=?1;",
+        "DELETE FROM engine_tools WHERE session_id=?1;",
+    };
+    EPersist *p = epersist_open("", session_id);
+    for (size_t i = 0; p && i < sizeof SQL / sizeof *SQL; i++) {
+        sqlite3_stmt *st = NULL;
+        if (sqlite3_prepare_v2(p->db, SQL[i], -1, &st, NULL) != SQLITE_OK) continue;
+        sqlite3_bind_text(st, 1, session_id, -1, SQLITE_STATIC);
+        sqlite3_step(st);
+        sqlite3_finalize(st);
+    }
+    epersist_close(p);
+}
+
 #else  /* ---- flat-file fallback backend ---- */
 
 EPersist *epersist_open(const char *project, const char *session_id) {
@@ -786,6 +803,17 @@ size_t epersist_load_events(EPersist *p, long after, char ***out) {
     free(json);
     *out = arr;
     return n;
+}
+
+void epersist_forget(const char *session_id) {
+    static const char *const WHAT[] = { "terms.json", "state.json", "events.jsonl", "tools.jsonl" };
+    EPersist *p = epersist_open("", session_id);
+    for (size_t i = 0; i < sizeof WHAT / sizeof *WHAT; i++) {
+        char path[1200];
+        flat_path(p, WHAT[i], path, sizeof path);
+        remove(path);
+    }
+    epersist_close(p);
 }
 
 #endif

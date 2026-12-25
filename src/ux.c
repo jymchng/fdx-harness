@@ -2236,12 +2236,27 @@ static const char *THINK_VERBS[] = {
 #define THINK_VERB_TICKS 8
 #define THINK_VERB_N ((int)(sizeof THINK_VERBS / sizeof THINK_VERBS[0]))
 
+static struct { const char (*v)[24]; int n, only; } MORE;
+
 const char *ux_verb_rot(int agent_status, const char *op, int tick) {
     if (op && *op) return ux_verb(agent_status, op);
+    int own = MORE.only && MORE.n ? 0 : THINK_VERB_N, all = own + MORE.n;
     int i = tick / THINK_VERB_TICKS;
-    i %= THINK_VERB_N;
-    if (i < 0) i += THINK_VERB_N;
-    return THINK_VERBS[i];
+    i %= all;
+    if (i < 0) i += all;
+    return i < own ? THINK_VERBS[i] : MORE.v[i - own];
+}
+
+void ux_verbs_set(const char (*verbs)[24], int n, int only) {
+    MORE.v = verbs;
+    MORE.n = n;
+    MORE.only = only;
+}
+
+void ux_duration(long s, char *buf, size_t n) {
+    if (s < 60) snprintf(buf, n, "%lds", s);
+    else if (s < 3600) snprintf(buf, n, "%ldm %lds", s / 60, s % 60);
+    else snprintf(buf, n, "%ldh %ldm", s / 3600, s / 60 % 60);
 }
 
 int ux_image_path(const char *s, char *out, size_t n) {
@@ -2274,6 +2289,15 @@ const char *ux_image_media_type(const char *path) {
     if (!strcasecmp(dot, ".webp")) return "image/webp";
     if (!strcasecmp(dot, ".bmp")) return "image/bmp";
     return "image/png";
+}
+
+int ux_progress_supported(void) {
+    const char *conemu = getenv("ConEmuANSI"), *term = getenv("TERM_PROGRAM"), *v = getenv("TERM_PROGRAM_VERSION");
+    if (getenv("TMUX")) return 0;                   /* the variables are those of the terminal around it */
+    if (conemu && !strcmp(conemu, "ON")) return 1;
+    int ghostty = term && !strcmp(term, "ghostty"), a = 0, b = 0, c = 0;
+    if ((!ghostty && !(term && !strcmp(term, "iTerm.app"))) || !v || sscanf(v, "%d.%d.%d", &a, &b, &c) < 2) return 0;
+    return ghostty ? a > 1 || (a == 1 && b >= 2) : a > 3 || (a == 3 && (b > 6 || (b == 6 && c >= 6)));
 }
 
 int ux_hyperlinks_supported(void) {

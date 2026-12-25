@@ -70,6 +70,21 @@ char *auth_resolve_key(const char *provider, const char *key_env);
 /* Full key chain: explicit env var > catalog env var > <PROVIDER>_API_KEY
  * (uppercased, non-alphanumerics -> '_') > credentials.json[provider].
  * Empty environment values are skipped. Returns a malloc'd string or NULL. */
+/* What a request says of the person: header lines ("name: value\n"). For the
+ * provider "anthropic" also, behind an environment variable that fdx itself was
+ * told of: ANTHROPIC_AUTH_TOKEN, then the usual keys, then what `helper`
+ * (apiKeyHelper, "" = none) prints; and ANTHROPIC_CUSTOM_HEADERS. */
+typedef struct {
+    char *lines;                 /* auth_headers_free() */
+    int has_key, from_helper;
+    int bad;                     /* ANTHROPIC_CUSTOM_HEADERS cannot be sent: problem says why */
+    char problem[200];           /* of the helper as well */
+} AuthHeaders;
+/* renew: run the helper again, its last answer was refused. */
+void auth_headers(AuthHeaders *out, const char *provider, const char *explicit_env, const char *catalog_env,
+                  const char *helper, int anthropic, int renew);
+void auth_headers_free(AuthHeaders *h);
+
 char *auth_resolve_key_chain(const char *provider, const char *explicit_env,
                              const char *catalog_env);
 

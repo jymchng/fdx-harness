@@ -2,6 +2,8 @@
 #ifndef FDX_SYSPROMPT_H
 #define FDX_SYSPROMPT_H
 
+#include "../config.h"
+
 #include <stddef.h>
 
 /* Largest part of one memory file that is sent to the model. */
@@ -30,5 +32,9 @@ char *sysprompt_build_main(const char *root);
  * there are none. Reads the files once; the project walk is the same one
  * sysprompt_build uses. */
 char *sysprompt_memory_list(const char *root);
+
+/* What the settings say to the model: its language, and what it writes under
+ * commits and pull requests. Nothing when they say nothing. */
+void sysprompt_settings(const Config *c, Sb *out);
 
 #endif

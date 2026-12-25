@@ -1103,6 +1103,7 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
         app_choose_model(&ap.cfg, args->model);
         ap.start_model = 1;
     }
+    ap.verbose_asked = args->verbose;
     snprintf(ap.launch_provider, sizeof ap.launch_provider, "%s", ap.cfg.provider);
     snprintf(ap.launch_model, sizeof ap.launch_model, "%s", ap.cfg.default_model);
     snprintf(ap.launch_base_url, sizeof ap.launch_base_url, "%s", ap.cfg.provider_base_url);

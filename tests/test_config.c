@@ -20,6 +20,67 @@ static void put(const char *path, const char *text) {
     if (f) { fputs(text, f); fclose(f); }
 }
 
+/* The keys that Claude Code documents, from its files and from fdx's own. */
+static void test_documented_keys(void) {
+    char *keep = getenv("HOME") ? strdup(getenv("HOME")) : NULL;
+    unsetenv("FDX_SETTINGS"); unsetenv("CLAUDE_CONFIG_DIR"); unsetenv("FDX_MODEL");
+    setenv("HOME", "/tmp/fdx_doc_home", 1);
+    system("rm -rf /tmp/fdx_doc_home /tmp/fdx_doc_proj; mkdir -p /tmp/fdx_doc_home/.claude "
+           "/tmp/fdx_doc_home/.config/fdx /tmp/fdx_doc_proj/.claude /tmp/fdx_doc_proj/.fdx");
+    static Config c;
+#define ALL "{\"autoCompactEnabled\":false,\"autoCompactWindow\":150000,\"cleanupPeriodDays\":20,\"language\":\"french\"," \
+            "\"editorMode\":\"vim\",\"apiKeyHelper\":\"echo k\",\"showTurnDuration\":false,\"prefersReducedMotion\":true," \
+            "\"terminalProgressBarEnabled\":false,\"verbose\":true,\"spinnerTipsEnabled\":false," \
+            "\"spinnerVerbs\":{\"mode\":\"replace\",\"verbs\":[\"Humming\",\"bad\\u001b[2J\",\"Doing\"]}," \
+            "\"attribution\":{\"commit\":\"By me\"},\"spinnerTipsOverride\":{}}"
+    static const char *const MINE[] = { "/tmp/fdx_doc_home/.claude/settings.json", "/tmp/fdx_doc_home/.config/fdx/settings.json" };
+    static const char *const THEIRS[] = { "/tmp/fdx_doc_proj/.claude/settings.json", "/tmp/fdx_doc_proj/.fdx/settings.json" };
+    for (int i = 0; i < 2; i++) {
+        put(MINE[i], ALL);
+        config_defaults(&c);
+        config_load_settings(&c, NULL, PROJECT_UNTRUSTED);
+        CHECK(c.autocompact_pct == 0 && c.autocompact_window == 150000 && c.cleanup_days == 20);
+        CHECK(c.vim && c.hide_turn_time && c.hide_progress && c.verbose && !c.animation);
+        CHECK(!strcmp(c.language, "french") && !strcmp(c.api_key_helper, "echo k"));
+        CHECK(c.nverbs == 2 && c.verbs_only && !strcmp(c.verbs[1], "Doing"));
+        CHECK(c.attribution_given == ATTRIBUTION_COMMIT && !strcmp(c.attribution_commit, "By me"));
+        if (i == 0) CHECK(strstr(c.unused_keys, "spinnerTipsOverride") && !strstr(c.unused_keys, "verbose"));
+        unlink(MINE[i]);
+        config_load_settings(&c, NULL, PROJECT_UNTRUSTED);      /* a second reading keeps nothing */
+        CHECK(!c.vim && !c.language[0] && !c.api_key_helper[0] && !c.cleanup_days && !c.nverbs && !c.attribution_given);
+        /* a project nobody trusts: no text, no command, and never the person's sessions */
+        put(THEIRS[i], ALL);
+        for (int level = PROJECT_UNTRUSTED; level <= PROJECT_TRUSTED; level++) {
+            config_defaults(&c);
+            config_load_settings(&c, "/tmp/fdx_doc_proj", level);
+            CHECK(!c.api_key_helper[0] && !c.cleanup_days && c.verbose);
+            if (level < PROJECT_TRUSTED) CHECK(!c.language[0] && !c.nverbs && !c.attribution_given);
+        }
+        ProjectHooks ph = config_project_hooks("/tmp/fdx_doc_proj");
+        CHECK(ph.n == 1 && ph.helper == 1);         /* named in the question */
+        Sb has; sb_init(&has);
+        config_project_has(&ph, &has);
+        CHECK(has.s && strstr(has.s, "command that gives the API key") && !strstr(has.s, "hook"));
+        sb_free(&has);
+        unlink(THEIRS[i]);
+    }
+    /* values that are not what the key takes */
+    put(MINE[0], "{\"autoCompactWindow\":99,\"cleanupPeriodDays\":0,\"language\":\"a\\nb\",\"editorMode\":\"emacs\"}");
+    setenv("ANTHROPIC_MODEL", "sonnet", 1);
+    setenv("DISABLE_AUTO_COMPACT", "1", 1);
+    config_defaults(&c);
+    config_load_settings(&c, NULL, PROJECT_UNTRUSTED);
+    CHECK(!c.autocompact_window && !c.cleanup_days && !c.language[0] && !c.vim && c.animation);
+    CHECK(!strcmp(c.claude_model, "sonnet") && c.autocompact_pct == 0);
+    setenv("FDX_MODEL", "other", 1);
+    config_load_settings(&c, NULL, PROJECT_UNTRUSTED);
+    CHECK(!c.claude_model[0] && !strcmp(c.default_model, "other"));
+    unsetenv("ANTHROPIC_MODEL"); unsetenv("DISABLE_AUTO_COMPACT"); unsetenv("FDX_MODEL");
+    system("rm -rf /tmp/fdx_doc_home /tmp/fdx_doc_proj");
+    if (keep) setenv("HOME", keep, 1);
+    free(keep);
+}
+
 /* Claude Code's settings files: their hooks, in one fixed order. */
 static void test_claude_files(void) {
 #define ONE_HOOK(name) "{\"model\":\"m-" name "\",\"hooks\":{\"Stop\":[{\"hooks\":[" \
@@ -268,8 +329,9 @@ static void test_claude_settings(void) {
         CHECK(getenv("FDX_CS_A") && (getenv("FDX_CS_B") != NULL) == trusted);
         CHECK(getenv("FDX_TRUST_FILE") == NULL && (trusted || c.project_held > 0));
         CHECK(!strcmp(c.claude_model, "claude-sonnet-5"));
-        CHECK(!strcmp(c.claude_unused, "~/.claude/settings.json: baseUrl, statusLine\n"
-                                       ".claude/settings.json: apiKeyHelper, bad?[2Jkey\n"));
+        CHECK(!strcmp(c.unused_keys, "~/.claude/settings.json: baseUrl, statusLine\n"
+                                       ".claude/settings.json: bad?[2Jkey\n"));
+        CHECK(!c.api_key_helper[0]);            /* a yes to .claude/ is none to its commands */
         CHECK(c.nunread == 1 && c.sandbox_enabled);
         CHECK(c.nefforts == 1 && c.efforts[0].level == 1);
         Sb b; sb_init(&b);
@@ -292,7 +354,7 @@ static void test_claude_settings(void) {
     config_defaults(&c);
     c.permissions_only = 1;
     config_load_settings(&c, "/tmp/fdx_cs_proj", PROJECT_TRUSTED);
-    CHECK(c.perm_allow.n == 3 && c.perm_deny.n == 1 && c.claude_unused[0] && !strcmp(c.theme, "dark"));
+    CHECK(c.perm_allow.n == 3 && c.perm_deny.n == 1 && c.unused_keys[0] && !strcmp(c.theme, "dark"));
     unsetenv("FDX_CS_A"); unsetenv("FDX_CS_B");
     system("rm -rf /tmp/fdx_cs_home /tmp/fdx_cs_proj");
     if (keep) setenv("HOME", keep, 1);
@@ -504,6 +566,7 @@ int main(void) {
     test_added_dirs_and_deny_list();
     test_project_level();
     test_claude_files();
+    test_documented_keys();
     test_claude_settings();
     test_pricing();
     test_restrictions();

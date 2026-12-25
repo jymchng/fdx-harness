@@ -22,6 +22,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 static void sidecar_dir(char *out, size_t n) {
@@ -97,6 +98,33 @@ int smgr_archive_persisted(const char *project, const char *id, int archived) {
     sidecar_read(project, id, &sc);
     sc.archived = archived;
     return sidecar_write(project, id, &sc);
+}
+
+int smgr_cleanup(const FdxRuntimeDir *rt, const char *project, int days, const char *keep,
+                 void (*gone)(const char *id)) {
+    StoredSession *v = NULL;
+    size_t n = 0;
+    int count = 0;
+    long before = (long)time(NULL) - (long)days * 24 * 60 * 60;
+    if (days < 1 || smgr_list_persisted_ex(NULL, project, 1, &v, &n) < 0) return 0;
+    for (size_t i = 0; i < n; i++) {
+        /* no time: nothing says that it is old */
+        if (v[i].last_active <= 0 || v[i].last_active >= before || (keep && !strcmp(v[i].id, keep))) continue;
+        int fd = session_lock_acquire(rt, v[i].id);
+        if (fd < 0) continue;                   /* it runs, or starts just now */
+        if (storage_delete_session(project, v[i].id) == 0) {
+            char path[1300];
+            sidecar_path(project, v[i].id, path, sizeof path);
+            unlink(path);
+            run_prompt_path(project, v[i].id, path, sizeof path);
+            unlink(path);
+            if (gone) gone(v[i].id);
+            count++;
+        }
+        session_lock_release(fd);
+    }
+    free(v);
+    return count;
 }
 
 /* ---- ids and names given on the command line ---- */

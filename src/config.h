@@ -107,6 +107,10 @@ typedef struct {                   /* one entry of the effort settings (agent/ef
     int file;                      /* entries of one file have the same number */
 } EffortSetting;
 
+#define FDX_MAX_VERBS 40
+/* What the person wants under commits and pull requests ("attribution"). */
+enum { ATTRIBUTION_COMMIT = 1, ATTRIBUTION_PR = 2 };
+
 typedef struct Config {
     char theme[32];
     char statusline[256];          /* footer template, empty = the mode line */
@@ -151,6 +155,22 @@ typedef struct Config {
     int  context_window_set;          /* 1 when context_window came from config */
     int  autocompact_pct;             /* [agent] autocompact, percent; 0 = off */
 
+    int  autocompact_off;             /* autoCompactEnabled: false */
+    long autocompact_window;          /* autoCompactWindow, tokens; 0 = the model's */
+    int  cleanup_days;                /* cleanupPeriodDays; 0 = not given: nothing is deleted */
+    int  attribution_given;           /* ATTRIBUTION_*: these texts count, "" = none at all */
+    int  attribution_old_off;         /* includeCoAuthoredBy: false */
+    char attribution_commit[600], attribution_pr[600];
+    char language[64];                /* what the model answers in */
+    char api_key_helper[1024];        /* a command that prints the credential */
+    int  vim;                         /* editorMode: "vim" */
+    int  reduced_motion;              /* prefersReducedMotion: no animation, whatever else says */
+    int  hide_turn_time;              /* showTurnDuration: false */
+    int  hide_progress;               /* terminalProgressBarEnabled: false */
+    int  verbose;                     /* tool calls with all their input and output */
+    int  nverbs, verbs_only;          /* spinnerVerbs; only: without fdx's own */
+    char verbs[FDX_MAX_VERBS][24];
+
     int  animation;
     int  show_activity;
 
@@ -194,7 +214,7 @@ typedef struct Config {
     int  sandbox_enabled, sandbox_required;   /* sandbox.enabled, sandbox.failIfUnavailable */
     char claude_model[96];             /* "model" of a settings file of Claude Code, if no later
                                           one of fdx has it; provider_follow_claude_model() */
-    char claude_unused[800];           /* its keys without effect here, a line for each file */
+    char unused_keys[800];           /* keys without effect here, a line for each settings file */
     unsigned settings_read;            /* 1 << SettingsFile.index of those that were there */
     int  nunread;                      /* may be more than are kept */
     UnreadSetting unread[FDX_MAX_UNREAD];
@@ -205,6 +225,8 @@ typedef struct Config {
     PermRefused perm_refused[FDX_PERM_MAX_REFUSED];
     int  restrict_only;                /* the file is left out: only what forbids counts */
     int  permissions_only;             /* config_load_settings() reads nothing else */
+    int  ui_only;                      /* nothing but the documented keys, without a word: a second
+                                          reading, for how the terminal looks and behaves */
     int  exec_max_runtime_seconds;     /* [execution] max_runtime_seconds */
     int  exec_detect_stuck;            /* [execution] detect_stuck_agents */
     int  exec_auto_restart;            /* [execution] automatic_restart */
@@ -309,7 +331,8 @@ int config_settings_files(const char *project_root, SettingsFile out[FDX_SETTING
  * counted, and it waits for one answer. A yes to its hooks alone does not cover
  * .claude/: trust.json keeps what the question named. */
 typedef struct {
-    int n;                      /* hooks that can run in fdx */
+    int n;                      /* hooks that can run in fdx, and apiKeyHelper */
+    int helper;                 /* apiKeyHelper alone */
     int allow, dirs, mode;      /* allow rules, additionalDirectories, a defaultMode */
     int env, other;             /* variables, more settings */
     int skills;                 /* in .claude, that run commands or bring rules (skills.h) */
