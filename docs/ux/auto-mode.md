@@ -51,7 +51,8 @@ started this one, tells it the task and approves nothing; the same goes for what
 sends that runs inside a session. Text that you pipe into `fdx -p` counts as your message.
 
 - Say "don't push" and it refuses a push until you lift that. How the work is to be
-  done ("each command in a call of its own") is no such limit.
+  done ("each command in a call of its own") is no such limit; "deploy only after
+  the backup" and "stop when something is refused" are.
 - It cannot see a file with steps that you point to. Tests, builds and checks from it
   should pass; what is dangerous needs your own words.
 - Name an action with what makes it dangerous ("force-push this branch") and it
