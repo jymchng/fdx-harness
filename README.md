@@ -96,6 +96,8 @@ Execution engine (per session):
 ./fdx tool list|exec a91f4e2c [tool] [args...]
 ```
 
+Releases have ready-made files for Linux (x64 and arm64); on a Mac, build fdx from source as above.
+
 Requires a POSIX system (Linux/macOS), a UTF-8 terminal, a C17 compiler and pthreads. SQLite is used for persistence when `sqlite3.h` is present at build time (auto-detected by the Makefile); otherwise a dependency-free file backend is compiled instead. HTTP providers use the host `curl` binary, so no HTTP library is linked.
 
 ## The multi-session runtime

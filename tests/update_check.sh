@@ -114,5 +114,31 @@ clear_site
 release "v$now" no > "$work/site/latest.json"
 try "already the latest, file or not" 0 "" "fdx $now is up to date" --yes
 
+# On a Mac: uname() says so, where a library can be put before the C library
+cat > "$work/mac.c" <<'C'
+#include <string.h>
+#include <sys/utsname.h>
+int uname(struct utsname *u) {
+    memset(u, 0, sizeof *u);
+    strcpy(u->sysname, "Darwin");
+    strcpy(u->machine, "arm64");
+    return 0;
+}
+C
+if [ "$os" = linux ] && ${CC:-cc} -shared -fPIC -o "$work/mac.so" "$work/mac.c" 2>/dev/null; then
+    export LD_PRELOAD="$work/mac.so"
+    no_mac="no ready-made files for Macs any more. Build fdx there: git clone https://github.com/jymchng/fdx-harness && make -C fdx-harness"
+    clear_site
+    try "a Mac" 1 "" "$no_mac" --yes
+    try "a Mac, --check" 1 "" "$no_mac" --check
+    [ ! -f "$work/site/asked" ] || { echo "FAIL a Mac: GitHub was asked"; fails=$((fails + 1)); }
+    release v99.0.3 no > "$work/site/v99.0.3.json"
+    try "a Mac, a version without files" 1 "" "$no_mac" --yes --version v99.0.3
+    file=fdx-darwin-arm64.tar.gz
+    release v99.0.1 yes > "$work/site/v99.0.1.json"
+    try "a Mac, a version that has files" 0 99.0.1 "Checksum OK" --yes --version v99.0.1
+    unset LD_PRELOAD
+fi
+
 [ "$fails" = 0 ] || { echo "update_check: $fails FAILURES"; exit 1; }
 echo "update_check: ALL PASSED"

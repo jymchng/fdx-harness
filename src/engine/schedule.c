@@ -7,7 +7,6 @@
 #define _GNU_SOURCE
 #endif
 #include "engine.h"
-#include "../runtime/runtime.h"
 #include "../util.h"
 
 #include <ctype.h>
@@ -18,6 +17,7 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 
 #define SCHED_LIFE   (30L * 86400)       /* of a recurring task */
 #define SCHED_PROMPT 20000               /* longest prompt */
@@ -261,6 +261,20 @@ static int bad_prompt(const char *prompt, int loop, char *err, size_t errn) {
     return 1;
 }
 
+/* Eight hex digits. No secret: they tell the tasks of a session apart, and
+ * those of many sessions when each one starts. */
+static void new_id(const Sched *s, char id[9]) {
+    static unsigned long long x;
+    if (!x) x = (unsigned long long)now_ms() * 1000003 ^ (unsigned long long)getpid() << 40;
+    do {
+        x += 0x9e3779b97f4a7c15ULL;                    /* splitmix64 */
+        unsigned long long z = x;
+        z = (z ^ z >> 30) * 0xbf58476d1ce4e5b9ULL;
+        z = (z ^ z >> 27) * 0x94d049bb133111ebULL;
+        snprintf(id, 9, "%08x", (unsigned)(z >> 32));
+    } while (find(s, id) >= 0);
+}
+
 int sched_add(Sched *s, const char *cron, const char *prompt, int recurring, int loop, time_t now,
               char id[9], char *err, size_t errn) {
     Cron c;
@@ -274,7 +288,7 @@ int sched_add(Sched *s, const char *cron, const char *prompt, int recurring, int
     snprintf(t.cron, sizeof t.cron, "%s", cron);
     pthread_mutex_lock(&s->mx);
     int rc = -1;
-    do session_id_new(t.id); while (find(s, t.id) >= 0);
+    new_id(s, t.id);
     t.due = due_after(&t, now, 0);
     if (!t.due) snprintf(err, errn, "'%s' never comes", t.cron);
     else if (s->n == SCHED_MAX) snprintf(err, errn, "a session holds at most %d scheduled tasks", SCHED_MAX);
@@ -312,7 +326,7 @@ int sched_pace(Sched *s, const char *prompt, time_t now, char id[9], char *err, 
     if (old < 0 && s->n == SCHED_MAX) snprintf(err, errn, "a session holds at most %d scheduled tasks", SCHED_MAX);
     else {
         if (old >= 0) drop(s, old);
-        do session_id_new(t.id); while (find(s, t.id) >= 0);
+        new_id(s, t.id);
         t.prompt = xstrdup(prompt);
         s->t[s->n++] = t;
         memcpy(id, t.id, 9);

@@ -55,24 +55,29 @@ try() {
 }
 
 L=fdx-linux-x64.tar.gz
-M=fdx-darwin-arm64.tar.gz
-site "$L" "$M"
+A=fdx-linux-arm64.tar.gz
+site "$L" fdx-darwin-arm64.tar.gz
 try "linux" Linux x86_64 installed "Checksum OK"
-try "macOS" Darwin arm64 installed "Checksum OK"
+want=v9.9.9; try "macOS, a version that has files" Darwin arm64 installed "Checksum OK"; want=latest
 try "unknown system" Plan9 x86_64 refused "unsupported OS: Plan9"
 try "unknown processor" Linux riscv64 refused "unsupported architecture: riscv64"
 site "$L"
-try "file missing" Darwin arm64 refused "no recent release has a file for darwin-arm64"
-want=v9.9.9; try "file missing, version named" Darwin arm64 refused "does v9.9.9 have a file for darwin-arm64?"; want=latest
+try "file missing" Linux aarch64 refused "no recent release has a file for linux-arm64"
+want=v9.9.9; try "file missing, version named" Linux aarch64 refused "does v9.9.9 have a file for linux-arm64?"; want=latest
+no_mac="no ready-made files for Macs any more. Build fdx there: git clone https://github.com/jymchng/fdx-harness && make -C fdx-harness"
+try "macOS" Darwin arm64 refused "$no_mac"
+! grep -q "404\|Downloading" "$work/log" || { echo "FAIL macOS: it tried to download"; fails=$((fails + 1)); }
+want=v9.9.9; try "macOS, a version without files" Darwin x86_64 refused "$no_mac"; want=latest
 dl=https://github.com/jymchng/fdx-harness/releases/download
 printf '[{"assets":[{"browser_download_url":"%s"}]},\n{"assets":[{"browser_download_url":"%s"},{"browser_download_url":"%s"}]}]\n' \
-    "$dl/v9.9.9/$L" "$dl/v9.9.8/$L" "$dl/v9.9.8/$M" > "$work/site/releases.json"
-cp "$work/site/$L" "$work/site/older-$M"
-(cd "$work/site" && sha "older-$M" | sed 's/older-//') > "$work/site/older-SHA256SUMS"
-try "file missing, an older release has it" Darwin arm64 installed "taking v9.9.8 instead"
+    "$dl/v9.9.9/$L" "$dl/v9.9.8/$L" "$dl/v9.9.8/$A" > "$work/site/releases.json"
+cp "$work/site/$L" "$work/site/older-$A"
+(cd "$work/site" && sha "older-$A" | sed 's/older-//') > "$work/site/older-SHA256SUMS"
+try "file missing, an older release has it" Linux aarch64 installed "taking v9.9.8 instead"
 grep -q "Checksum OK" "$work/log" || { echo "FAIL older release: not checked"; fails=$((fails + 1)); }
-cp "$work/site/$L" "$work/site/$M"
-try "no entry for the file" Darwin arm64 installed "NOT checked: SHA256SUMS has no entry for $M"
+try "macOS never takes an older release by itself" Darwin arm64 refused "$no_mac"
+cp "$work/site/$L" "$work/site/$A"
+try "no entry for the file" Linux aarch64 installed "NOT checked: SHA256SUMS has no entry for $A"
 echo "x" >> "$work/site/$L"
 try "wrong checksum" Linux x86_64 refused "checksum mismatch"
 site "$L"
