@@ -238,6 +238,7 @@ JVal *engine_agent_history_json(Engine *e, const char *name) {
             case MSG_PASTED: type = "pasted"; break;
             case MSG_ERROR: type = "error"; break;
             case MSG_SYSTEM: type = "system"; break;
+            case MSG_THINKING: type = "thinking"; break;
         }
         j_obj_set(o, "type", j_str(type));
         j_obj_set(o, "text", j_str(m->type == MSG_ACTIVITY

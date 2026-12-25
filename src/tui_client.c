@@ -211,6 +211,8 @@ static void mirror_set_history(TuiSession *t, JVal *hist) {
         else if (!strcmp(type, "agent")) {
             Msg *am = conv_add_agent(&t->conv);
             msg_append(am, text, strlen(text));
+        } else if (!strcmp(type, "thinking")) {
+            conv_add_thinking(&t->conv, text);
         } else if (!strcmp(type, "activity")) {
             const char *sum = j_as_str(j_obj_get(m, "summary"), "");
             const char *det = j_as_str(j_obj_get(m, "detail"), "");
@@ -405,6 +407,11 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             for (size_t i = t->conv.n; i > 0 && !dst; i--)
                 if (t->conv.msgs[i - 1]->type == MSG_AGENT) dst = t->conv.msgs[i - 1];
             if (dst) msg_append(dst, delta, strlen(delta));
+            changed = 1;
+        } else if (!strcmp(ev, "agent.thinking")) {
+            conv_add_thinking(&t->conv, j_as_str(j_obj_get(pl, "delta"), ""));
+            t->retry_note[0] = 0;
+            t->text_open = 0;
             changed = 1;
         } else if (!strcmp(ev, "agent.message.completed")) {
             t->text_open = 0;
@@ -909,12 +916,12 @@ JVal *tui_compact(TuiSession *t, const char *focus, char *err, size_t errn) {
     return resp;
 }
 
-/* Set the effort of the attached session (level NULL: only ask). */
-int tui_effort(TuiSession *t, const char *level, TuiEffort *out) {
+static int effort_request(TuiSession *t, const char *level, int turn_thinking, TuiEffort *out) {
     memset(out, 0, sizeof *out);
     if (!t || !t->cl || !t->attached) return -1;
     JVal *pl = j_obj(), *resp = NULL;
     if (level) j_obj_set(pl, "level", j_str(level));
+    if (turn_thinking) j_obj_set(pl, "toggle_thinking", j_bool(1));
     int ok = 0, rc = ipc_client_request(t->cl, "session.set_effort", pl, 1500, &ok, &resp);
     if (rc == 0 && ok) {
         snprintf(out->model, sizeof out->model, "%s", j_as_str(j_obj_get(resp, "model"), ""));
@@ -922,10 +929,17 @@ int tui_effort(TuiSession *t, const char *level, TuiEffort *out) {
         out->level = effort_parse(j_as_str(j_obj_get(resp, "effort"), ""));
         out->wanted = effort_parse(j_as_str(j_obj_get(resp, "wanted"), ""));
         out->from = (int)j_as_long(j_obj_get(resp, "from"), 0);
+        out->can_stop = j_as_bool(j_obj_get(resp, "can_stop"), 0);
+        out->stop = j_as_bool(j_obj_get(resp, "stop"), 0);
     }
     j_free(resp);
     return rc == 0 && ok ? 0 : -1;
 }
+
+/* Set the effort of the attached session (level NULL: only ask). */
+int tui_effort(TuiSession *t, const char *level, TuiEffort *out) { return effort_request(t, level, 0, out); }
+
+int tui_toggle_thinking(TuiSession *t, TuiEffort *out) { return effort_request(t, NULL, 1, out); }
 
 /* Ask the attached session to switch provider/model (must be idle). */
 int tui_set_model(TuiSession *t, const Config *c, const char *source, const char *requested,

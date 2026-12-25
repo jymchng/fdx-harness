@@ -70,7 +70,7 @@ typedef struct {
     ThinkKind think;
     unsigned levels;          /* what the model has, see ModelThinking */
     char model[128];
-    int stop;                 /* thinking is turned off */
+    int can_stop, stop;       /* thinking can be, and is turned off */
     long budget;              /* for THINK_BUDGET */
     long max_out;             /* the output limit of the request */
     int summaries;            /* the text of the thinking is wanted */

@@ -42,6 +42,7 @@ static JVal *msg_to_json(Msg *m) {
         case MSG_PASTED:   type = "pasted"; break;
         case MSG_ERROR:    type = "error"; break;
         case MSG_SYSTEM:   type = "system"; break;
+        case MSG_THINKING: type = "thinking"; break;
     }
     j_obj_set(o, "type", j_str(type));
     j_obj_set(o, "id", j_num(m->id));
@@ -99,7 +100,7 @@ JVal *sagent_history_so_far(FdxSession *s) {
     pthread_mutex_lock(&a->mx);
     for (size_t i = 0; i < a->conv.n; i++) {
         Msg *m = a->conv.msgs[i];
-        if (m->type == MSG_AGENT && m->id > s->delta_msg_id) continue;   /* see pump_deltas() */
+        if ((m->type == MSG_AGENT || m->type == MSG_THINKING) && m->id > s->delta_msg_id) continue;   /* see pump_deltas() */
         JVal *o = msg_to_json(m);
         if (m->type == MSG_AGENT && m->id == s->delta_msg_id && m->text &&
             strlen(m->text) > s->delta_sent) {
@@ -600,12 +601,13 @@ static void pump_deltas(FdxSession *s, int before) {
         /* copy the text UNDER the lock: msg_append may realloc it
          * concurrently (heap-use-after-free found by ASAN) */
         char *tail = NULL, *text = NULL;
+        int thought = 0;
         pthread_mutex_lock(&a->mx);
         size_t at = a->conv.n;
         while (at > 0 && a->conv.msgs[at - 1]->id >= prev) at--;
         for (size_t i = at; i < a->conv.n && next < 0; i++) {
             const Msg *m = a->conv.msgs[i];
-            if (m->type != MSG_AGENT || m->id >= before || !m->text) continue;
+            if ((m->type != MSG_AGENT && m->type != MSG_THINKING) || m->id >= before || !m->text) continue;
             size_t len = strlen(m->text);
             if (m->id == prev) {
                 if (len > s->delta_sent) tail = xstrndup(m->text + s->delta_sent, len - s->delta_sent);
@@ -613,7 +615,8 @@ static void pump_deltas(FdxSession *s, int before) {
             } else {
                 next = m->id;
                 sent = len;
-                if (len) text = xstrndup(m->text, len);
+                thought = m->type == MSG_THINKING;
+                if (len || thought) text = xstrndup(m->text, len);
             }
         }
         pthread_mutex_unlock(&a->mx);
@@ -622,8 +625,8 @@ static void pump_deltas(FdxSession *s, int before) {
         if (s->delta_open) publish_text(s, "agent.message.completed", prev, NULL);
         s->delta_msg_id = next;
         s->delta_sent = sent;
-        s->delta_open = 1;
-        if (text) publish_text(s, "agent.message.delta", next, text);
+        s->delta_open = !thought;           /* a thought comes whole */
+        if (text) publish_text(s, thought ? "agent.thinking" : "agent.message.delta", next, text);
     }
 }
 
@@ -634,7 +637,7 @@ void sagent_mark_published(FdxSession *s) {
     pthread_mutex_lock(&a->mx);
     for (size_t i = a->conv.n; i > 0; i--) {
         const Msg *m = a->conv.msgs[i - 1];
-        if (m->type != MSG_AGENT || !m->text) continue;
+        if ((m->type != MSG_AGENT && m->type != MSG_THINKING) || !m->text) continue;
         s->delta_msg_id = m->id;
         s->delta_sent = strlen(m->text);
         break;
