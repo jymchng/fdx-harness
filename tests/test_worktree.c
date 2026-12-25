@@ -264,6 +264,8 @@ static void test_sweep(void) {
     wt_background(&w[8]);
     for (int i = 0; i < 9; i++) age(&w[i]);
     g_used = w[6].path;
+    WtWork k;
+    CHECK(!wt_work(&w[6], &k));                 /* looking at it is no use of it */
     CHECK(wt_sweep(r, 0, in_use, NULL) == 0);
     int n = wt_sweep(r, 30, in_use, NULL);
     if (n != 3) { fprintf(stderr, "FAIL %d swept\n", n); fails++; }

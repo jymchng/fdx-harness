@@ -114,14 +114,16 @@ static int git_run(const char *dir, const Args *more, int timeout_ms, Sb *out, S
 
     static const char *const DROP[] = { "GIT_DIR=", "GIT_WORK_TREE=", "GIT_INDEX_FILE=", "GIT_PREFIX=",
                                         "GIT_COMMON_DIR=", "GIT_OBJECT_DIRECTORY=", "GIT_NO_REPLACE_OBJECTS=",
-                                        "GIT_TERMINAL_PROMPT=", "GIT_ASKPASS=", "SSH_ASKPASS_REQUIRE=", "LC_ALL=" };
+                                        "GIT_TERMINAL_PROMPT=", "GIT_ASKPASS=", "SSH_ASKPASS_REQUIRE=", "LC_ALL=",
+                                        "GIT_OPTIONAL_LOCKS=" };
     static const char *const SET[] = { "GIT_NO_REPLACE_OBJECTS=1", "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=true",
-                                       "SSH_ASKPASS_REQUIRE=never", "LC_ALL=C" };
+                                       "SSH_ASKPASS_REQUIRE=never", "LC_ALL=C",
+                                       "GIT_OPTIONAL_LOCKS=0" };       /* a look with git status is no use of a worktree */
     /* a checkout in a partial clone fetches by itself: no protocol is allowed */
     static const char *const ALONE[] = { "GIT_ALLOW_PROTOCOL=none", "GIT_NO_LAZY_FETCH=1" };
     size_t ne = 0, k = 0;
     while (environ[ne]) ne++;
-    char **envp = xmalloc((ne + 8) * sizeof *envp);
+    char **envp = xmalloc((ne + 12) * sizeof *envp);
     for (size_t i = 0; i < ne; i++) {
         int drop = 0;
         for (size_t d = 0; d < sizeof DROP / sizeof *DROP; d++) drop |= !strncmp(environ[i], DROP[d], strlen(DROP[d]));

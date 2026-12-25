@@ -175,7 +175,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `--effort` | partly | `ultracode` works as `xhigh`, with a warning (`test_thinking.py` order_of_levels) |
 | `--agent`, `--agents` | same | `test_own_agents.py`, `test_agents` |
 | `--fork-session` | same | `tests/pty_command_line.py`, `pty_branch_fork` |
-| `--worktree` | same | `test_print_mode.py` worktree_option, worktree_of_a_change, worktree_hook, `test_worktree`, [captures](../evidence/card-380/README.md) |
+| `--worktree` | same | `test_print_mode.py` worktree_option, worktree_of_a_change, worktree_hook, `test_worktree`, captures [380](../evidence/card-380/README.md), [R6](../evidence/card-R6/README.md) |
 | `--tmux` | missing | |
 | `--bg`, `--background`, `--exec` | missing | `fdx session spawn` starts a session in the background |
 | `--allow-dangerously-skip-permissions` | missing | |

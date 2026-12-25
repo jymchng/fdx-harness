@@ -1,0 +1,30 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.174[0m
+[1m[36m █  ✻   █  [0m[90msession-2c3cca77 ✓ · claude-opus-5-5[39m
+[1m[36m ▜██████▛  [0;2m[90m/work/.claud
+[0m
+[1m> [0mwhich change is this?
+
+[2;3m[90m∴ Thinking[0m
+
+[1m[36m● [0mI look.
+[1m[36m⏺ [39mRan `pwd; git log -1 --format=%s`[0;2m[32m  ✓[0m
+
+[1m[36m● [0mdone
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[90m────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

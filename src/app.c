@@ -142,7 +142,7 @@ static void *cleanup_main(void *arg) {
 static void app_cleanup(App *ap) {
     pthread_t th;
     int days = ap->cfg.cleanup_days < 1 ? 0 : ap->cfg.cleanup_days;
-    int trees = ap->cfg.project_level == PROJECT_TRUSTED ? days ? days : 30 : 0;
+    int trees = app_project_level(ap) == PROJECT_TRUSTED ? days ? days : 30 : 0;
     if ((!days && !trees) || run_options()->no_save) return;
     Cleanup *c = xcalloc(1, sizeof *c);
     c->rt = ap->smgr.rt;
