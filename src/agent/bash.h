@@ -4,6 +4,7 @@
 #define FDX_AGENT_BASH_H
 
 #include "tools.h"
+#include "../util.h"
 
 typedef struct {
     const char *root;           /* the project */
@@ -21,7 +22,12 @@ ToolResult tool_bash(BashCall *b);
 /* The shell that runs it: a bash or zsh, else /bin/sh. malloc'd */
 char *bash_shell(const char *root);
 long bash_timeout_ms(long asked);
-size_t bash_output_max(void);   /* bytes of a good result that go to the model */
+/* Bytes of a good result that go to the model. Here, as the providers need it
+ * without the rest of bash.c. */
+static inline size_t bash_output_max(void) {
+    long n = env_number("BASH_MAX_OUTPUT_LENGTH", 30000);
+    return (size_t)(n < 150000 ? n : 150000);
+}
 /* 'it''s' as one word of a shell */
 char *bash_quote(const char *s);
 

@@ -17,28 +17,14 @@
 
 #define BASH_TIMEOUT_MS   120000
 #define BASH_TIMEOUT_MAX  600000
-#define BASH_KEEP         30000         /* bytes of a good result; the variable raises it to at most: */
-#define BASH_KEEP_MAX     150000
 #define BASH_PREVIEW      2000          /* of a result that is in a file */
 #define BASH_FAILED       10000         /* of a failed command: half of it the head, half the tail */
 #define SNAPSHOT_MS       10000
 
-static long env_ms(const char *name, long dflt) {
-    const char *v = getenv(name);
-    char *end;
-    long n = v && *v ? strtol(v, &end, 10) : 0;
-    return n > 0 && !*end && n <= INT_MAX ? n : dflt;
-}
-
 long bash_timeout_ms(long asked) {
-    long dflt = env_ms("BASH_DEFAULT_TIMEOUT_MS", BASH_TIMEOUT_MS), max = env_ms("BASH_MAX_TIMEOUT_MS", BASH_TIMEOUT_MAX);
+    long dflt = env_number("BASH_DEFAULT_TIMEOUT_MS", BASH_TIMEOUT_MS), max = env_number("BASH_MAX_TIMEOUT_MS", BASH_TIMEOUT_MAX);
     if (max < dflt) max = dflt;
     return asked <= 0 ? dflt : asked < max ? asked : max;
-}
-
-size_t bash_output_max(void) {
-    long n = env_ms("BASH_MAX_OUTPUT_LENGTH", BASH_KEEP);
-    return (size_t)(n < BASH_KEEP_MAX ? n : BASH_KEEP_MAX);
 }
 
 char *bash_quote(const char *s) {
