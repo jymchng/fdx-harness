@@ -54,6 +54,19 @@ static void draw_rule_more(int y, const char *label) {
 }
 
 /* working status for the current session (drives spinner + status row) */
+/* One row of the conversation, with its ground up to the edge. */
+static void draw_segline(const SegLine *l, int x, int y, int W) {
+    uint32_t ground = ux_ground(l->bg);
+    int at = x;
+    for (size_t s = 0; s < l->n && at < W; s++) {
+        put_text_link(at, y, l->segs[s].text, l->segs[s].fg, l->segs[s].attr, W - at, l->segs[s].link);
+        at += str_disp_width(l->segs[s].text);
+    }
+    if (!ground || y < 0 || y >= term_h()) return;
+    Cell *row = term_back_buffer() + y * term_w();
+    for (int i = x + l->bg_from; i < W; i++) row[i].xbg = ground;
+}
+
 static int session_working(App *ap) {
     if (ap->shell_busy) return 1;
     if (!ap->cur) return 0;
@@ -254,40 +267,58 @@ static void draw_task_rows(App *ap, int y) {
     }
 }
 
-static void draw_status_row(App *ap, int y) {
+/* The rows of the running turn: an empty one, `✽ Baking… (3s · ↓ 9 tokens)`, a
+ * tip behind `⎿`. The verb and the tip stay the same for a turn. */
+static int turn_seed(const App *ap) {
+    return ap->cfg.animation && ap->cur ? (int)(ap->cur->turn_started / 1000 % 9973) : 0;
+}
+
+static int status_lines(App *ap, SegLines *tip) {
+    memset(tip, 0, sizeof *tip);
+    int H = term_h();
+    if (H >= 20 && !ap->cfg.hide_tips && !ap->shell_busy) {
+        char *text = xstrdupf("Tip: %s", ux_tip(turn_seed(ap)));
+        wrap_text(text, term_w(), "  ⎿  ", FG_GRAY, 0, "     ", FG_GRAY, 0, FG_GRAY, 0, tip);
+        free(text);
+    }
+    return (H >= 14) + 1 + (int)tip->n;
+}
+
+static void draw_status_row(App *ap, int y, const SegLines *tip) {
     int W = term_w();
-    char line[256];
-    const char *spin = ux_spin(ap->spin, ap->cfg.animation);
-    const char *verb;
-    int elapsed = -1;
-    if (ap->shell_busy) {
-        verb = "Running commands";
-    } else if (ap->cur) {
-        verb = ux_verb_rot(ap->cur->status, ap->cur->op, ap->spin);
-        if (ap->cur->turn_started)
-            elapsed = (int)((now_ms() - ap->cur->turn_started) / 1000);
-    } else {
-        verb = "Working";
-    }
-    if (elapsed >= 0)
-        snprintf(line, sizeof line, "%s %s… (%ds)", spin, verb, elapsed);
-    else
-        snprintf(line, sizeof line, "%s %s…", spin, verb);
+    char line[256], more[320] = "";
+    const char *op = ap->cur ? ap->cur->op : "", *verb;
+    if (ap->shell_busy) verb = "Running commands";
+    else if (!strncmp(op, "Waiting", 7) || !strncmp(op, "Checking the goal", 17)) verb = op;
+    else verb = ux_verb_rot(0, NULL, turn_seed(ap) * 8);
+    snprintf(line, sizeof line, "%s %.200s…", ux_spin(ap->spin, ap->cfg.animation), verb);
     if (ap->cur) {
+        char took[32] = "", counter[48] = "";
+        if (ap->cur->turn_started && !ap->shell_busy) ux_duration((long)((now_ms() - ap->cur->turn_started) / 1000), took, sizeof took);
         long tokens = ux_estimate_tokens((size_t)ap->cur->turn_output_chars);
-        if (tokens > 0) {
-            char counter[48];
-            ux_token_counter(tokens, counter, sizeof counter);
-            size_t used = strlen(line);
-            if (used < sizeof line)
-                snprintf(line + used, sizeof line - used, " · %s", counter);
-        }
+        if (tokens > 0) ux_token_counter(tokens, counter, sizeof counter);
+        if (took[0] || counter[0]) snprintf(more, sizeof more, " (%s%s%s)", took, took[0] && counter[0] ? " · " : "", counter);
         if (ap->cur->retry_note[0] && !ap->shell_busy) {
-            size_t used = strlen(line);
-            snprintf(line + used, sizeof line - used, " · %s", ap->cur->retry_note);
+            size_t used = strlen(more);
+            snprintf(more + used, sizeof more - used, " · %s", ap->cur->retry_note);
         }
     }
+    y += term_h() >= 14;
     put_text(0, y, line, ux_color(UXC_ACCENT), 0, W);
+    int x = str_disp_width(line);
+    if (x < W) put_text(x, y, more, FG_GRAY, 0, W - x);
+    for (size_t i = 0; i < tip->n; i++) draw_segline(&tip->lines[i], 0, y + 1 + (int)i, W);
+}
+
+/* `◐ medium · /effort`, on the row above the input until a turn has ended. */
+static void draw_effort_row(const App *ap, int y) {
+    const TuiSession *t = ap->cur;
+    if (!t || t->had_turn || !t->effort[0]) return;
+    const char *mark = !strcmp(t->effort, "low") ? "○" : !strcmp(t->effort, "medium") || !strcmp(t->effort, "auto") ? "◐" : "●";
+    char text[64];
+    snprintf(text, sizeof text, "%s %s · /effort", mark, t->effort);
+    int w = str_disp_width(text), x = term_w() - w - 2;
+    if (x > 0) put_text(x, y, text, FG_GRAY, 0, w);
 }
 
 /* Transient notices above the footer: newest at the bottom, older stacked
@@ -425,13 +456,7 @@ static void draw_conversation(App *ap, int y0, int rows) {
             ap->conv_hit_line[ap->conv_hit_n] = (int)(gi - (size_t)nh);
             ap->conv_hit_n++;
         }
-        int x = 0;
-        for (size_t s = 0; s < l->n; s++) {
-            put_text_link(x, y0 + r, l->segs[s].text, l->segs[s].fg, l->segs[s].attr,
-                          W - x, l->segs[s].link);
-            x += str_disp_width(l->segs[s].text);
-            if (x >= W) break;
-        }
+        draw_segline(l, 0, y0 + r, W);
     }
     for (int i = 0; i < nh; i++) segline_free(&hdr[i]);
 
@@ -473,14 +498,8 @@ static void draw_transcript(App *ap, int y0, int rows) {
     }
     for (int r = 0; r < rows && start + (size_t)r < total; r++) {
         SegLine *l = lines[start + (size_t)r];
-        int x = 0;
-        for (size_t s = 0; s < l->n; s++) {
-            put_text_link(x, y0 + r, l->segs[s].text, l->segs[s].fg, l->segs[s].attr,
-                          W - x, l->segs[s].link);
-            if (ap->pane_copy.len < 65536) sb_add(&ap->pane_copy, l->segs[s].text);
-            x += str_disp_width(l->segs[s].text);
-            if (x >= W) break;
-        }
+        draw_segline(l, 0, y0 + r, W);
+        for (size_t k = 0; k < l->n && ap->pane_copy.len < 65536; k++) sb_add(&ap->pane_copy, l->segs[k].text);
         if (ap->pane_copy.len < 65536) sb_addch(&ap->pane_copy, '\n');
     }
     if (ap->transcript_help) {
@@ -802,7 +821,7 @@ static void render_input_content(Editor *e, int width, InputRender *ir) {
     int saved_col = 2;
     if (cursor_row >= 0 && (size_t)cursor_row < nrow)
         saved_col = 2 + utf8_bidi_col(rows[cursor_row].s, cursor_prefix);
-    /* convert to SegLines: first row gets "> ", others "  " */
+    /* convert to SegLines: first row gets "❯ ", others "  " */
     memset(ir, 0, sizeof *ir);
     ir->cur_row = cursor_row;
     ir->cur_col = saved_col;
@@ -811,8 +830,7 @@ static void render_input_content(Editor *e, int width, InputRender *ir) {
     int ink = ux_color(ux_shell_ink(shell));
     for (size_t r = 0; r < nrow; r++) {
         SegLine l; memset(&l, 0, sizeof l);
-        seg_add(&l, r == 0 ? "> " : "  ", r == 0 ? ink : FG_DEFAULT,
-                r == 0 ? AT_BOLD : 0);
+        seg_add(&l, r == 0 ? "❯ " : "  ", shell && r == 0 ? ink : FG_DEFAULT, 0);
         char *disp = utf8_bidi_display(rows[r].s);
         seg_add(&l, disp, shell ? ink : FG_DEFAULT, 0);
         free(disp);
@@ -880,7 +898,7 @@ static void draw_input(App *ap, int y0, int rows) {
     for (int r = 0; r < rows; r++) {
         int idx = start + r;
         if (idx >= n) {
-            if (r == 0 && n == 0) put_text(0, y0 + r, "> ", ux_color(UXC_ACCENT), AT_BOLD, W);
+            if (r == 0 && n == 0) put_text(0, y0 + r, "❯ ", FG_DEFAULT, 0, W);
             continue;
         }
         SegLine *l = &ir.lines[idx];
@@ -896,7 +914,8 @@ static void draw_input(App *ap, int y0, int rows) {
         }
         /* Empty prompt: show a dim placeholder with the caret on its first
          * glyph, like the reference's rotating "Try ..." hint. */
-        if (r == 0 && idx == ir.cur_row && e->buf.len == 0 && !ap->search_active) {
+        if (r == 0 && idx == ir.cur_row && e->buf.len == 0 && !ap->search_active &&
+            !(ap->cur && ap->cur->conv.n)) {
             const char *ph = "Try \"how does this project work?\"";
             char *cut = ellipsize(ph, W - 2);
             put_text(2, y0, cut, FG_GRAY, AT_DIM, W - 2);
@@ -1174,7 +1193,8 @@ static void draw_footer(App *ap, int y0) {
             snprintf(line, sizeof line, "  %s", sl ? sl : "");
             free(sl);
         } else if (session_working(ap))
-            snprintf(line, sizeof line, "  %s · esc to interrupt", pill ? pill : "");
+            snprintf(line, sizeof line, "  %s%s · esc to interrupt", pill ? pill : "",
+                     pill && !strstr(pill, "shift+tab") ? " (shift+tab to cycle)" : "");
         else if (ap->popup.kind != POPUP_NONE && ap->popup.kind != POPUP_COMMANDS && ap->popup.kind != POPUP_FILES)
             snprintf(line, sizeof line, "  %s · ↑↓ select · tab/enter accept · esc close", pill ? pill : "");
         else if (ap->search_active)
@@ -1278,7 +1298,7 @@ static void draw_footer(App *ap, int y0) {
     {
         int nt = ap->pending_create ? 1 : 0;
         for (size_t i = 0; i < ap->nsess; i++)
-            if (ap->sess[i]->status == AG_WORKING) nt++;
+            if (ap->sess[i]->status == AG_WORKING && (ap->state != ST_CONVERSATION || ap->sess[i] != ap->cur)) nt++;
         int ns = ap->shell_busy ? 1 : 0;
         size_t used = strlen(line);
         if (nt > 0 && used + 32 < sizeof line)
@@ -1287,8 +1307,20 @@ static void draw_footer(App *ap, int y0) {
         if (ns > 0 && used + 16 < sizeof line)
             snprintf(line + used, sizeof line - used, " · %d shell%s", ns, ns == 1 ? "" : "s");
     }
+    /* the other view, until a turn has ended */
+    if (ap->state == ST_CONVERSATION && ap->cur && !ap->cur->had_turn && !ap->cur->ed.buf.len && ap->popup.kind == POPUP_NONE &&
+        !ap->search_active && !ap->cfg.statusline[0] && strlen(line) + 32 < sizeof line)
+        strcat(line, " · ← for agents");
     char *cut = ellipsize(line, W);
-    put_text(0, y0, cut, FG_GRAY, AT_DIM, W);
+    put_text(0, y0, cut, FG_GRAY, 0, W);
+    /* the mode in its color */
+    const char *on = ap->state == ST_CONVERSATION ? ux_mode_pill(ap->mode) : NULL, *at = on ? strstr(cut, on) : NULL;
+    if (at && ap->mode != UX_MODE_MANUAL) {
+        char *before = xstrndup(cut, (size_t)(at - cut));
+        int x = str_disp_width(before);
+        put_text(x, y0, on, ux_mode_color(ap->mode), 0, W - x);
+        free(before);
+    }
     free(cut);
 }
 
@@ -1646,7 +1678,7 @@ static void draw_subagent(App *ap, int y0, int rows) {
         DispLine *line = &d[start + r];
         const char *text = line->text;
         int fg = FG_GRAY, attr = AT_DIM;
-        if (!strncmp(text, "> ", 2) || !strncmp(text, "● ", strlen("● "))) {
+        if (!strncmp(text, "❯ ", strlen("❯ ")) || !strncmp(text, "● ", strlen("● "))) {
             fg = FG_DEFAULT; attr = 0;
         } else if (!strncmp(text, "⏺ ", strlen("⏺ "))) {
             fg = FG_GRAY; attr = 0;
@@ -3541,12 +3573,14 @@ void ui_render(App *ap) {
     int input_rows = ui_input_rows(ap);
     int working = session_working(ap) && ap->state == ST_CONVERSATION;
     int tasks = task_rows(ap);
-    int status_rows = working ? 1 : 0;
+    int gap = ap->state == ST_CONVERSATION && H >= 12;       /* the row above the input */
+    SegLines tip = { 0 };
+    int status_rows = working ? status_lines(ap, &tip) : 0;
     int header = (ap->state == ST_CONVERSATION && ap->cur && ap->cur->conv.n > 0)
                  ? 0 : ui_header_rows(ap);
     int rules = ap->state == ST_CONVERSATION ? 2 : 0;
 
-    int conv_rows = H - header - footer - input_rows - status_rows - rules;
+    int conv_rows = H - header - footer - input_rows - gap - rules;
     if (conv_rows < 0) conv_rows = 0;
 
     int show_conv = ap->state == ST_CONVERSATION || ap->state == ST_AGENTS_HUB ||
@@ -3584,6 +3618,7 @@ void ui_render(App *ap) {
     if (ap->state == ST_CONVERSATION && ap->cur && picker_is_dialog(&ap->popup)) {
         int top = draw_picker(ap);
         if (top > 0) draw_conversation(ap, 0, top);
+        seglines_free(&tip);
         term_flip();
         return;
     }
@@ -3595,14 +3630,15 @@ void ui_render(App *ap) {
             draw_welcome(ap, header, conv_rows - status_rows - tasks);
         else
             draw_conversation(ap, header, conv_rows - status_rows - tasks);
-        if (working) draw_status_row(ap, header + conv_rows - status_rows - tasks);
+        if (working) draw_status_row(ap, header + conv_rows - status_rows - tasks, &tip);
         if (tasks) draw_task_rows(ap, header + conv_rows - tasks);
         /* menu overlays the conversation; the input stays anchored between
          * its two rules (measured: Claude Code never moves the input) */
-        draw_popup(ap, header + conv_rows);
+        if (gap) draw_effort_row(ap, header + conv_rows);
+        draw_popup(ap, header + conv_rows + gap);
         /* the input draws its own top/bottom rules so scroll badges can be
          * embedded in them */
-        draw_input(ap, header + conv_rows + 1, input_rows);
+        draw_input(ap, header + conv_rows + gap + 1, input_rows);
     } else if (ap->state == ST_PLUGINS) {
         plugin_panel_draw(ap->plugins, header, conv_rows);
     } else if (ap->state == ST_SKILLS) {
@@ -3630,8 +3666,9 @@ void ui_render(App *ap) {
     }
 
     /* notices live above the input, never on top of it */
-    ap->toast_y = H - footer - input_rows - rules - status_rows;
+    ap->toast_y = H - footer - input_rows - rules;
     draw_toasts(ap, ap->toast_y);
+    seglines_free(&tip);
     if (status) statusbar_draw(ap, H - footer, status);
     if (panel) help_panel(H - footer);
     else draw_footer(ap, H - 1);

@@ -480,7 +480,7 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             }
             free(text);
             if (queued) {
-                conv_add_system(&t->conv, "Message queued — the agent reads it after its current step.")->mirrored = 1;
+                conv_add_system(&t->conv, FDX_QUEUED_NOTE)->mirrored = 1;
                 changed = 1;
             }
         } else if (!strcmp(ev, "agent.activity") && !*j_as_str(j_obj_get(pl, "description"), "") &&
@@ -523,16 +523,20 @@ int tui_pump(TuiSession *t, int timeout_ms) {
                 t->turn_output_chars = 0;
             }
             if (t->status == AG_DONE && t->turn_started) t->turn_took = now_ms() - t->turn_started;
-            if (t->status != AG_WORKING && t->status != AG_WAITING)
+            if (t->status != AG_WORKING && t->status != AG_WAITING) {
+                if (t->turn_started) t->had_turn = 1;
                 t->turn_started = 0;                 /* spinner must stop with the work */
+            }
             if (t->task[0] == 0) {
                 /* first message becomes the tile task text */
             }
             const char *notice = j_as_str(j_obj_get(pl, "notice"), "");
             if (*notice) conv_add_system(&t->conv, notice)->mirrored = 1;
             else if (t->status == AG_STOPPED && t->asked_stop)      /* of an earlier fdx */
-                conv_add_system(&t->conv, "Interrupted — completed work is kept.");
+                conv_add_system(&t->conv, "Interrupted · What should fdx do instead?");
             t->asked_stop = 0;
+            if (*notice) conv_before_queued(&t->conv);
+            if (!t->turn_started) conv_drop_system(&t->conv, FDX_QUEUED_NOTE);
             changed = 1;
         } else if (!strcmp(ev, "session.status")) {
             snprintf(t->state, sizeof t->state, "%s",
@@ -1109,6 +1113,7 @@ JVal *tui_summarize(TuiSession *t, const char *focus, int at, int later, char *e
 static int effort_request(TuiSession *t, const char *level, int turn_thinking, TuiEffort *out) {
     memset(out, 0, sizeof *out);
     if (!t || !t->cl || !t->attached) return -1;
+    t->effort_known = 1;
     JVal *pl = j_obj(), *resp = NULL;
     if (level) j_obj_set(pl, "level", j_str(level));
     if (turn_thinking) j_obj_set(pl, "toggle_thinking", j_bool(1));
@@ -1121,6 +1126,7 @@ static int effort_request(TuiSession *t, const char *level, int turn_thinking, T
         out->from = (int)j_as_long(j_obj_get(resp, "from"), 0);
         out->can_stop = j_as_bool(j_obj_get(resp, "can_stop"), 0);
         out->stop = j_as_bool(j_obj_get(resp, "stop"), 0);
+        snprintf(t->effort, sizeof t->effort, "%s", !out->levels ? "" : out->level ? effort_name(out->level) : "auto");
     }
     j_free(resp);
     return rc == 0 && ok ? 0 : -1;
@@ -1166,6 +1172,7 @@ int tui_set_model(TuiSession *t, const Config *c, const char *source, const char
                   char *err, size_t errn) {
     if (errn) err[0] = 0;
     if (!t->cl || !t->attached) return -1;
+    t->effort_known = 0;
     JVal *pl = j_obj();
     j_obj_set(pl, "provider", j_str(c->provider));
     j_obj_set(pl, "model", j_str(c->default_model));

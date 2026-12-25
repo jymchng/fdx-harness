@@ -523,11 +523,11 @@ char *ellipsize(const char *s, int maxw) {
     int w = 0;
     while (i < len) {
         int cw; uint32_t cp = utf8_next(s, len, &i, &cw);
-        if (w + cw > maxw - 3) break;
+        if (w + cw > maxw - 1) break;
         sb_add_cp(&b, cp);
         w += cw;
     }
-    sb_add(&b, "...");
+    sb_add(&b, "…");
     char *r = xstrdup(b.s);
     sb_free(&b);
     return r;

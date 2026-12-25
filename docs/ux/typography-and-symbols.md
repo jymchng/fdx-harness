@@ -10,11 +10,12 @@ community-wide) and fdx's adoption status:
 | Symbol | Reference meaning | fdx usage |
 | --- | --- | --- |
 | `✻` | brand glyph / spinner / banner | header brand, welcome banner, static spinner `[FDX]` |
-| `⏺` | assistant turn marker + tool-call bullet | agent messages + tool blocks `[FDX]` `[DOCS]` |
+| `●` | assistant turn marker + tool-call bullet (`⏺` on macOS) | agent messages + tool blocks; its color says running, done or failed `[FDX]` |
+| `❯` | the person's messages and the prompt | the same `[FDX]` |
 | `⎿` | tool result continuation / nested detail | tool detail lines (indent 2) `[FDX]` `[DOCS]` |
-| `✓` | success / completion marker | tool completion + header status `[FDX]` `[DOCS]` |
-| `✗` | failure marker | tool failure + header status `[FDX]` `[DOCS]` |
-| `·` | dim bullet / separator | system notices, separators, spinner frame `[FDX]` |
+| `✓` | success / completion marker | header status `[FDX]` `[DOCS]` |
+| `✗` | failure marker | header status `[FDX]` `[DOCS]` |
+| `·` | dim bullet / separator | separators, spinner frame `[FDX]` |
 | `❯` / `›` | selection indicator | pickers, permission card, command menu `[FDX]` |
 | `⏵⏵` | accept-edits mode pill | mode pill `[FDX]` `[DOCS]` |
 | `⏸` | plan mode pill | mode pill `[FDX]` `[DOCS]` |
@@ -31,15 +32,15 @@ v2.1.353 binary, but the tmux capture pass measured the live sequence:
 
 ## Typography rules `[FDX]`
 
-- **Bold**: message prefixes (`●`, `⏺`, `> `), markers (`✓`/`✗`), tool headers,
+- **Bold**: the names of tools, headings,
   brand glyph.
 - **Dim**: tool result detail, hints, timestamps, collapse notes, footer
   hints, separators.
 - **Wrapping**: display-width aware (UTF-8/CJK safe via `text.c`), word
-  wrap for prose; continuation indent 2 spaces under `⏺`/`>` prefixes;
+  wrap for prose; continuation indent 2 spaces under `●`/`❯` prefixes;
   ellipsize single over-long tool detail lines.
 - **Blank line** between messages; tool detail lines tightly grouped under
-  their `⏺` header.
+  their `●` header.
 - No emoji in UI chrome; the reference's emoji shortcodes (`:name:`) are
   input-level (P3 in fdx).
 

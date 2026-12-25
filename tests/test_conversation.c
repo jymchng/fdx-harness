@@ -279,7 +279,8 @@ static void test_tool_grouping(void) {
     for (size_t i = 0; i < n; i++)
         for (size_t j = 0; j < lines[i]->n; j++) {
             const char *t = lines[i]->segs[j].text;
-            if (t && strstr(t, "Read 2 files · 1 failed")) grouped = 1;
+            if (t && !strcmp(t, "Read 2 files") && j + 1 < lines[i]->n &&
+                !strcmp(lines[i]->segs[j + 1].text, " · 1 failed")) grouped = 1;
             if (t && strstr(t, "Read a.txt")) separate = 1;
         }
     CHECK(grouped);
@@ -289,7 +290,7 @@ static void test_tool_grouping(void) {
     separate = 0;
     for (size_t i = 0; i < n; i++)
         for (size_t j = 0; j < lines[i]->n; j++)
-            if (lines[i]->segs[j].text && strstr(lines[i]->segs[j].text, "Read a.txt"))
+            if (lines[i]->segs[j].text && strstr(lines[i]->segs[j].text, "(a.txt)"))
                 separate = 1;
     CHECK(separate);
     conv_free(&c);
@@ -418,6 +419,84 @@ static void test_sender_text(void) {
     free(t);
 }
 
+/* The rows as text; `~` ends a row with a ground (BG_*). */
+static char *screen_of(Conv *c, int width, int expand) {
+    SegLine **lines = NULL;
+    size_t n = conv_build_lines(c, width, NULL, expand, &lines);
+    Sb s; sb_init(&s);
+    for (size_t i = 0; i < n; i++) {
+        for (size_t j = 0; j < lines[i]->n; j++) sb_add(&s, lines[i]->segs[j].text);
+        sb_add(&s, lines[i]->bg ? "~\n" : "\n");
+    }
+    return s.s ? s.s : xstrdup("");
+}
+
+static void shows(Conv *c, const char *want) {
+    char *got = screen_of(c, 60, 0);
+    if (strcmp(got, want)) fprintf(stderr, "--- want\n%s--- got\n%s", want, got);
+    CHECK(!strcmp(got, want));
+    free(got);
+    conv_clear(c);
+}
+
+static void act(Conv *c, const char *summary, const char *detail, ActStatus st, ActDetailKind kind) {
+    conv_add_activity(c, summary, detail, st)->act.detail_kind = kind;
+}
+
+/* the marks, the empty rows and the tools of a turn, as research/claude-code has them */
+static void test_turn(void) {
+    Conv c; conv_init(&c);
+    conv_add_user(&c, "TOOL", NULL, 0);
+    Msg *a = conv_add_agent(&c);
+    msg_append(a, "I'll read it.", 13);
+    act(&c, "Read README.md", NULL, ACT_DONE, ACT_DETAIL_TEXT);
+    a = conv_add_agent(&c);
+    msg_append(a, "One.\n\n- two\n", 12);
+    conv_add_system(&c, "✻ Baked for 2s · done 8:27 AM");
+    conv_add_user(&c, "a second message that needs more than one row of the screen, so it wraps", NULL, 0);
+    a = conv_add_agent(&c);
+    msg_append(a, "cut o", 5);
+    conv_add_system(&c, "Interrupted · What should fdx do instead?");
+    shows(&c, "❯ TOOL~\n\n● I'll read it.\n\n  Read 1 file\n\n● One.\n\n  - two\n\n✻ Baked for 2s · done 8:27 AM\n\n"
+              "❯ a second message that needs more than one row of the~\n  screen, so it wraps~\n\n"
+              "● cut o\n  ⎿  Interrupted · What should fdx do instead?\n");
+
+    act(&c, "Searched TODO", NULL, ACT_DONE, ACT_DETAIL_TEXT);
+    act(&c, "Read 2 files · a.c, b.c", NULL, ACT_DONE, ACT_DETAIL_TEXT);
+    act(&c, "Listed src", NULL, ACT_DONE, ACT_DETAIL_TEXT);
+    act(&c, "Read c.c", NULL, ACT_RUNNING, ACT_DETAIL_TEXT);
+    shows(&c, "  Searching for 1 pattern, reading 3 files, listing 1 direc…\n");
+
+    act(&c, "Running `sleep 6`", "an operation", ACT_RUNNING, ACT_DETAIL_TEXT);
+    act(&c, "Ran `seq 5`", "1\n2\n3\n4\n… (7 more lines)\n", ACT_DONE, ACT_DETAIL_TEXT);
+    act(&c, "Ran `grep x y` · exit 1", NULL, ACT_DONE, ACT_DETAIL_TEXT);
+    act(&c, "Ran make · exit 2", "Error: exit 2\nno rule\n", ACT_FAIL, ACT_DETAIL_TEXT);
+    shows(&c, "● Bash(sleep 6)\n  ⎿  Running…\n\n● Bash(seq 5)\n  ⎿  1\n     2\n     3\n     … +8 lines (ctrl+o to expand)\n\n"
+              "● Bash(grep x y)\n  ⎿  exit 1\n\n● Bash(make)\n  ⎿  Error: exit 2\n     no rule\n");
+
+    act(&c, "Modified a.c", "Added 1 line, removed 1 line\n@@ -9,3 +9,3 @@\n x\n-y\n+z\n w\n", ACT_DONE, ACT_DETAIL_DIFF);
+    act(&c, "Created n.txt", "Wrote 2 lines to n.txt\n1 one\n2 two\n", ACT_DONE, ACT_DETAIL_TEXT);
+    act(&c, "Called tracker · add", "ok", ACT_DONE, ACT_DETAIL_TEXT);
+    act(&c, "Denied Execute command · make install", NULL, ACT_FAIL, ACT_DETAIL_TEXT);
+    shows(&c, "● Update(a.c)\n  ⎿  Added 1 line, removed 1 line\n         9  x\n        10 -y~\n        10 +z~\n        11  w\n\n"
+              "● Write(n.txt)\n  ⎿  Wrote 2 lines to n.txt\n         1 one\n         2 two\n\n"
+              "● tracker - add (MCP)\n  ⎿  ok\n\n● Bash(make install)\n  ⎿  Denied\n");
+
+    a = conv_add_agent(&c);
+    msg_append(a, "cut", 3);
+    conv_add_user(&c, "next", NULL, 0);
+    conv_add_system(&c, FDX_QUEUED_NOTE);
+    conv_add_system(&c, "Interrupted · x");
+    conv_before_queued(&c);
+    shows(&c, "● cut\n  ⎿  Interrupted · x\n\n❯ next~\n  ⎿  Queued · ctrl+x ctrl+s to send now\n");
+
+    conv_add_system(&c, FDX_QUEUED_NOTE);
+    conv_add_system(&c, "stays");
+    conv_drop_system(&c, FDX_QUEUED_NOTE);
+    shows(&c, "  ⎿  stays\n");
+    conv_free(&c);
+}
+
 /* a blank line separates tool activity from the agent text after it */
 static void test_blank_after_activity(void) {
     Conv c; conv_init(&c);
@@ -535,6 +614,7 @@ int main(void) {
     test_reply_block();
     test_sender_text();
     test_blank_after_activity();
+    test_turn();
     test_transcript_timestamps();
     test_thinking_folded();
     test_image_attachment();
@@ -556,11 +636,11 @@ int main(void) {
     size_t total = conv_build_lines(&c, 60, NULL, 0, &lines);
     CHECK(total >= 4);
     CHECK(line_has(lines, total, 0, "welcome"));
-    CHECK(line_has(lines, total, 1, "Add authentication"));
+    CHECK(line_has(lines, total, 2, "Add authentication"));
     int found_agent = 0, found_act = 0;
     for (size_t i = 0; i < total; i++) {
         if (line_has(lines, total, i, "JWT") && line_has(lines, total, i, "\u25cf ")) found_agent = 1;
-        if (line_has(lines, total, i, "Read 2 files") && line_has(lines, total, i, "\u2713")) found_act = 1;
+        if (line_has(lines, total, i, "Read 2 files") && !line_has(lines, total, i, "\u25cf")) found_act = 1;
     }
     CHECK(found_agent);
     CHECK(found_act);
@@ -571,7 +651,7 @@ int main(void) {
     total = conv_build_lines(&c, 60, NULL, 0, &lines);
     int found_fail = 0;
     for (size_t i = 0; i < total; i++)
-        if (line_has(lines, total, i, "Read 2 files") && line_has(lines, total, i, "\u2717")) found_fail = 1;
+        if (line_has(lines, total, i, "Read 2 files") && line_has(lines, total, i, "1 failed")) found_fail = 1;
     CHECK(found_fail);
 
     /* attachments render as compact refs and expand on toggle */
@@ -672,6 +752,12 @@ int main(void) {
         CHECK(has(o, "\n    - nested\n"));
         CHECK(has(o, "\n  1. first\n"));
         CHECK(has(o, "\n  2. second\n"));
+        free(o);
+    }
+    {
+        /* no row between a sentence and the list right under it */
+        char *o = render_md("Here is:\n- one\n\nMore:\n\n- two", 80);
+        CHECK(has(o, "● Here is:\n  - one\n\n  More:\n\n  - two\n"));
         free(o);
     }
     {
@@ -835,12 +921,12 @@ int main(void) {
             "\n"
             "  1. first item\n"
             "  2. second item\n"
-            "    - nested bullet\n"
-            "    - another bullet\n"
+            "     - nested bullet\n"
+            "     - another bullet\n"
             "\n"
             "  ▎ A block quote with some text.\n"
             "\n"
-            "● int main(void) {\n"
+            "  int main(void) {\n"
             "      return 0;\n"
             "  }\n"
             "\n"

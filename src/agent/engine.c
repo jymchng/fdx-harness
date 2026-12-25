@@ -150,70 +150,81 @@ static const char *a_root(EngCtx *c) { return engine_agent_root(c->a->mgr->eng, 
 #define ACT_PREVIEW_MAX_LINE_CHARS 200
 #define ACT_PREVIEW_MAX_BYTES 4096
 
+static size_t lines_in(const char *p) {
+    size_t n = 0;
+    for (; *p; n++) p += strcspn(p, "\n") + (p[strcspn(p, "\n")] == '\n');
+    return n;
+}
+
 /* Whole-file tools get a numbered content preview; edits get a diff. */
 static int preview_is_content_tool(const char *name) {
     return !strcmp(name, "write") || !strcmp(name, "create") ||
            !strcmp(name, "fs.write") || !strcmp(name, "fs.create");
 }
 
-static char *preview_numbered(const char *content) {
-    Sb s; sb_init(&s);
-    const char *p = content ? content : "";
+/* The first lines of a text, numbered or not, and how many more there are. */
+static void preview_lines(Sb *s, const char *p, int numbered) {
+    size_t from = s->len;
     int line = 1;
-    while (*p && line <= ACT_PREVIEW_MAX_LINES && s.len < ACT_PREVIEW_MAX_BYTES) {
-        const char *nl = strchr(p, '\n');
-        size_t len = nl ? (size_t)(nl - p) : strlen(p);
-        size_t take = len > ACT_PREVIEW_MAX_LINE_CHARS ? ACT_PREVIEW_MAX_LINE_CHARS : len;
-        sb_addf(&s, "%d ", line);
-        sb_addn(&s, p, take);
-        if (take < len) sb_add(&s, "\xe2\x80\xa6");
-        sb_addch(&s, '\n');
+    while (*p && line <= ACT_PREVIEW_MAX_LINES && s->len - from < ACT_PREVIEW_MAX_BYTES - 256) {
+        size_t len = strcspn(p, "\n"), take = len > ACT_PREVIEW_MAX_LINE_CHARS ? ACT_PREVIEW_MAX_LINE_CHARS : len;
+        while (take < len && take && ((unsigned char)p[take] & 0xC0) == 0x80) take--;
+        if (numbered) sb_addf(s, "%d ", line);
+        sb_addn(s, p, take);
+        if (take < len) sb_add(s, "…");
+        sb_addch(s, '\n');
         line++;
-        if (!nl) break;
-        p = nl + 1;
+        p += len + (p[len] == '\n');
     }
     if (*p) {
-        int rest = 1;
-        for (const char *q = p; *q; q++) if (*q == '\n') rest++;
-        sb_addf(&s, "\xe2\x80\xa6 (%d more lines)\n", rest);
+        size_t rest = lines_in(p);
+        sb_addf(s, "… (%zu more line%s)\n", rest, rest == 1 ? "" : "s");
     }
+}
+
+static char *preview_numbered(const char *content, const char *path) {
+    if (!content) content = "";
+    size_t n = lines_in(content);
+    Sb s; sb_init(&s);
+    sb_addf(&s, "Wrote %zu line%s to %s\n", n, n == 1 ? "" : "s", path);
+    preview_lines(&s, content, 1);
     return s.s;
 }
 
-static char *preview_diff(const char *before, const char *after, const char *path) {
-    char *uni = diff_unified(before, after, NULL, path ? path : "");
+/* What a command printed; NULL when that is nothing and its exit code speaks. */
+static char *preview_output(const char *out, int code) {
+    while (out && *out == '\n') out++;
+    if (!out || !*out) return code > 0 ? NULL : xstrdup("(No output)");
     Sb s; sb_init(&s);
-    int lines = 0;
-    if (uni) {
-        const char *p = uni;
-        while (*p && lines < ACT_PREVIEW_MAX_LINES && s.len < ACT_PREVIEW_MAX_BYTES) {
-            const char *nl = strchr(p, '\n');
-            size_t len = nl ? (size_t)(nl - p) : strlen(p);
-            int keep = 0;
-            if (len > 0) {
-                char ch = p[0];
-                if (ch == '+' && !(len >= 3 && p[1] == '+' && p[2] == '+')) keep = 1;
-                else if (ch == '-' && !(len >= 3 && p[1] == '-' && p[2] == '-')) keep = 1;
-                else if (ch == '@') keep = 1;
-            }
-            if (keep) {
-                size_t take = len > ACT_PREVIEW_MAX_LINE_CHARS ? ACT_PREVIEW_MAX_LINE_CHARS : len;
-                sb_addn(&s, p, take);
-                if (take < len) sb_add(&s, "\xe2\x80\xa6");
-                sb_addch(&s, '\n');
-                lines++;
-            }
-            if (!nl) break;
-            p = nl + 1;
+    preview_lines(&s, out, 0);
+    return s.s;
+}
+
+/* "Added 2 lines, removed 1 line" and the hunks, the three lines around each. */
+static char *preview_diff(const char *before, const char *after, const char *path) {
+    int add = 0, del = 0;
+    diff_stats(before, after, &add, &del);
+    if (!add && !del) return NULL;
+    Sb s; sb_init(&s);
+    if (add) sb_addf(&s, "Added %d line%s", add, add == 1 ? "" : "s");
+    if (del) sb_addf(&s, "%s %d line%s", add ? ", removed" : "Removed", del, del == 1 ? "" : "s");
+    sb_addch(&s, '\n');
+    char *uni = diff_unified(before, after, NULL, path ? path : "");
+    const char *p = uni ? strstr(uni, "@@") : NULL;
+    if (p) {
+        Sb cut; sb_init(&cut);
+        for (int n = 0; *p && n < ACT_PREVIEW_MAX_LINES && cut.len < ACT_PREVIEW_MAX_BYTES - 256; n++) {
+            size_t len = strcspn(p, "\n"), take = len > ACT_PREVIEW_MAX_LINE_CHARS ? ACT_PREVIEW_MAX_LINE_CHARS : len;
+            while (take < len && take && ((unsigned char)p[take] & 0xC0) == 0x80) take--;
+            sb_addn(&cut, p, take);
+            if (take < len) sb_add(&cut, "…");
+            sb_addch(&cut, '\n');
+            p += len + (p[len] == '\n');
         }
-        free(uni);
+        if (cut.s) sb_add(&s, cut.s);
+        sb_free(&cut);
     }
-    if (lines == 0) {
-        int add = 0, del = 0;
-        diff_stats(before, after, &add, &del);
-        if (add || del) sb_addf(&s, "+%d -%d\n", add, del);
-    }
-    if (s.len == 0) { sb_free(&s); return NULL; }
+    free(uni);
     return s.s;
 }
 
@@ -242,8 +253,7 @@ char *terminal_activity_detail(const char *name, const char *arg,
     if (!name || strncmp(name, "terminal.", 9)) return NULL;
     Sb d; sb_init(&d);
     if (!strcmp(name, "terminal.start") || !strcmp(name, "terminal.watch"))
-        sb_addf(&d, "$ %s\nstatus: %s", arg ? arg : "",
-                ok ? "running in background" : "failed to start");
+        sb_add(&d, ok ? "Running in the background (/tasks to manage)" : "failed to start");
     else if (!strcmp(name, "terminal.read"))
         sb_addf(&d, "%s", output && *output ? output : "(no output yet)");
     else if (!strcmp(name, "terminal.stop") || !strcmp(name, "terminal.signal"))
@@ -392,10 +402,10 @@ static void bucket_flush(EngCtx *c, ActStatus force_status) {
     bucket_reset(c);
 }
 
-static void bucket_ensure_live(EngCtx *c) {
+static void bucket_ensure_live(EngCtx *c, const char *p) {
     Bucket *b = &c->bucket;
     if (b->live) return;
-    char *summary = bucket_summary(c);
+    char *summary = b->n ? bucket_summary(c) : p && *p ? xstrdupf("%s %s", b->verb, p) : NULL;
     eng_lock(c->a);
     b->live = conv_add_activity(&c->a->conv,
                                 summary && *summary ? summary : "Working",
@@ -522,7 +532,7 @@ static void classify_tool(const char *name, PermClass *cls, const char **verb,
     else if (!strcmp(name, "search")){ *cls = PC_READ;  *verb = "Searched"; *title = "Search code"; }
     else if (!strcmp(name, "git"))   { *cls = PC_READ;  *verb = "Checked";  *title = "Run git"; }
     else if (!strcmp(name, "web.fetch")) { *cls = PC_READ; *verb = "Fetched"; *title = "Fetch URL"; }
-    else if (!strcmp(name, "web.search")) { *cls = PC_READ; *verb = "Searched"; *title = "Web search"; }
+    else if (!strcmp(name, "web.search")) { *cls = PC_READ; *verb = "Looked up"; *title = "Web search"; }
     else if (!strcmp(name, "local_fdx_session")) { *cls = PC_EXEC; *verb = "Ran"; *title = "FDX session"; *single_line = 1; }
     else if (!strcmp(name, "remote_fdx_session")) { *cls = PC_EXEC; *verb = "Ran"; *title = "FDX remote session"; *single_line = 1; }
     else if (!strcmp(name, "glob") || !strcmp(name, "grep")) {
@@ -3049,12 +3059,14 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
     } else {
         char server[64];
         mcp_server_of(name, server, sizeof server);
-        if (c->bucket.n && (strcmp(c->bucket.verb, verb) != 0 || strcmp(c->bucket.server, server) != 0))
+        /* only looking around is one row; every change and every page has its own */
+        int alone = (cls == PC_WRITE && !c->note) || !strcmp(verb, "Fetched");
+        if (c->bucket.n && (alone || strcmp(c->bucket.verb, verb) != 0 || strcmp(c->bucket.server, server) != 0))
             bucket_flush(c, (ActStatus)-1);
         snprintf(c->bucket.server, sizeof c->bucket.server, "%s", server);
         c->bucket.notes = c->note != NULL;
         snprintf(c->bucket.verb, sizeof c->bucket.verb, "%s", verb);
-        bucket_ensure_live(c);
+        bucket_ensure_live(c, p);
         if (server[0] && !c->bucket.n) {
             const char *sep = strstr(name + 5, "__");
             char *now = xstrdupf("Calling %s%s%s", server, sep ? " \xc2\xb7 " : "", sep ? sep + 2 : "");
@@ -3297,7 +3309,7 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
         const char *new_content = after ? after
             : preview_is_content_tool(name) ? q : r;
         if (preview_is_content_tool(name)) {
-            if (new_content) preview = preview_numbered(new_content);
+            if (new_content) preview = preview_numbered(new_content, p ? p : "");
         } else {
             preview = preview_diff(before ? before : q, new_content, p);
             preview_kind = ACT_DETAIL_DIFF;
@@ -3344,6 +3356,7 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
                 else sb_addf(&s, "%s %s", verb, p ? p : "");
             } else if (tr.code > 0) sb_addf(&s, "Ran `%s` · exit %d", p, tr.code);
             else sb_addf(&s, "Ran `%s`", p);
+            if (!term_detail) term_detail = preview_output(tr.out, tr.code);
             eng_lock(a);
             if (c->bucket.live) {
                 conv_set_activity(c->bucket.live, s.s, term_detail, ACT_DONE);

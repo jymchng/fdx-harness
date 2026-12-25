@@ -6,7 +6,11 @@
 
 /* semantic colors (map to ANSI in term.c) */
 enum { FG_DEFAULT = 0, FG_GRAY, FG_CYAN, FG_GREEN, FG_RED, FG_YELLOW,
-       FG_BLUE, FG_MAGENTA };
+       FG_BLUE, FG_MAGENTA,
+       /* from the 256 colours; only the themes that are not "ansi" use them */
+       FG_PERIWINKLE, FG_INDIGO, FG_ORANGE, FG_PINK, FG_VIOLET, FG_TEAL };
+/* the ground of a whole row, from a column on */
+enum { BG_NONE = 0, BG_USER, BG_ADDED, BG_REMOVED };
 /* attributes */
 enum { AT_BOLD = 1, AT_DIM = 2, AT_REV = 4, AT_ITALIC = 8,
        AT_UNDERLINE = 16, AT_STRIKE = 32 };
@@ -45,7 +49,7 @@ void sb_add_cp(Sb *b, uint32_t cp);
 char *ellipsize(const char *s, int maxw);
 
 typedef struct { char *text; uint8_t fg, attr; char *link; } Seg;
-typedef struct { Seg *segs; size_t n, cap; } SegLine;
+typedef struct { Seg *segs; size_t n, cap; uint8_t bg, bg_from; } SegLine;   /* BG_*, and its first column */
 typedef struct { SegLine *lines; size_t n, cap; } SegLines;
 
 void seg_add(SegLine *l, const char *text, int fg, int attr);

@@ -94,7 +94,7 @@ def test_closed_window(w):
     time.sleep(8)
     assert not sent("COFFEE"), "a prompt went out with no window attached"
     b = w.app("--resume", second)
-    b.see("> drink the COFFEE")
+    b.see("❯ drink the COFFEE")
     b.gone("esc to interrupt")
     ask(b, "CronList")
     b.see("0 scheduled prompts")

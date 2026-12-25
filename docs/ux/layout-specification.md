@@ -57,32 +57,38 @@ rows, input 2 rows (border + content), footer 2 rows. `[FDX]`
 
 ### Conversation body (`draw_conversation`) `[FDX]`
 
-- User messages: `> ` bold prefix (timestamp dim-prefixed in transcript
+- User messages: `❯ ` on a grey ground (timestamp dim-prefixed in transcript
   view), wrapped continuation with 2-space indent; paste chips render
   cyan `[Pasted text #N]` / `[Pasted text #N +K lines]` inline, expandable.
-- Agent messages: `⏺ ` accent bold prefix + wrapped text (continuation
+- Agent messages: one `● ` + wrapped text (continuation
   indent 2 spaces); one message per paragraph bucket; markdown-lite
   (code spans, bold) styled.
 - Tool activity: see `tool-execution-presentation.md`.
-- System notices: `· ` dim prefix (e.g. `· Interrupted — completed work is
-  kept.`).
+- System notices: `  ⎿  ` + grey text (e.g. `  ⎿  Interrupted · What should fdx
+  do instead?`); the end of a turn is `✻ Worked for 2s · done 8:27 AM`.
 - Scroll state row (when scrolled up): right-aligned
   `↑ N lines above · End = latest` `[FDX]`.
 
 ### Status row (`draw_status_row`) `[FDX]`
 
-While a session or local shell runs:
-`✻ <Verb>… (esc to interrupt · Ns)` — accent color; verb derived from the
-actual running operation (Thinking / Reading / Editing / Running commands /
-Working — `ux_verb`, `src/ux.c`); elapsed seconds tick live; the row
-disappears the moment work stops (event-driven, unit-tested in
-`test_ux`).
+While a session or local shell runs, with an empty row above and below:
+
+```
+✽ Baking… (3s · ↓ 9 tokens)
+  ⎿  Tip: Run fdx --continue or fdx --resume to resume a session
+```
+
+The spinner and the verb have the accent color. The verb and the tip stay the
+same for a turn; `spinnerVerbs` sets other verbs, `spinnerTipsEnabled: false`
+or a window of less than 20 rows takes the tip away. The rows disappear the
+moment work stops.
 
 ### Input (`draw_input`) `[FDX]`
 
 - 1-row box when empty; grows to 3 content rows; beyond that a windowed
   view keeps the cursor visible (multi-row cursor-first navigation).
-- Prompt column: `> ` bold; mode pills right-aligned above the border when
+- Prompt column: `❯ `; the row above the upper rule is empty or has
+  `◐ medium · /effort` on its right until a turn has ended; mode pills right-aligned above the border when
   active: `⏵⏵ accept edits on`, `⏸ plan mode on`,
   `⏵⏵⏵ bypass permissions on` (CC pill shapes `[DOCS]`).
 - Reverse-search mode replaces the border label with

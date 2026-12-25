@@ -109,6 +109,7 @@ static void app_screen_settings(App *ap) {
     config_load_settings(c, ap->root, app_project_level(ap));
     to->vim = c->vim;
     to->hide_turn_time = c->hide_turn_time;
+    to->hide_tips = c->hide_tips;
     to->hide_progress = c->hide_progress;
     int row = config_setting_find("notifications");
     to->notif = c->notif;
@@ -195,12 +196,13 @@ static void note_turn_time(App *ap, TuiSession *t) {
     int64_t took = t->turn_took;
     t->turn_took = 0;
     if (took < 1000 || ap->cfg.hide_turn_time) return;      /* the row of a quick one says nothing */
+    static const char *const DID[] = { "Worked", "Brewed", "Crunched", "Baked", "Cogitated" };
     char how_long[32], at[16];
     time_t now = time(NULL);
     struct tm tm;
     ux_duration((long)(took / 1000), how_long, sizeof how_long);
-    strftime(at, sizeof at, "%H:%M", localtime_r(&now, &tm));
-    char *text = xstrdupf("Worked for %s · done %s", how_long, at);
+    strftime(at, sizeof at, "%I:%M %p", localtime_r(&now, &tm));
+    char *text = xstrdupf("✻ %s for %s · done %s", DID[took % 5], how_long, at + (at[0] == '0'));
     conv_add_system(&t->conv, text);
     free(text);
     ap->dirty = 1;
@@ -3432,7 +3434,7 @@ void app_start_shell(App *ap, TuiSession *t, const char *cmd) {
     ap->shell_busy = 1;
     /* local mirror: the command itself shows immediately */
     char label[560];
-    snprintf(label, sizeof label, "Bash(%.*s)", (int)sizeof label - 16, cmd);
+    snprintf(label, sizeof label, "! %.*s", (int)sizeof label - 16, cmd);
     Msg *m = conv_add_activity(&t->conv, label, NULL, ACT_RUNNING);
     (void)m;
     ap->dirty = 1;
@@ -3463,7 +3465,7 @@ static void finish_shell(App *ap) {
             /* NULL keeps the existing summary: passing m->act.summary here
              * would be a use-after-free (conv_set_activity frees it first) */
             conv_set_activity(m, NULL,
-                              ap->shell_out.len ? ap->shell_out.s : "(no output)", st);
+                              ap->shell_out.len ? ap->shell_out.s : "(No output)", st);
             break;
         }
     }
@@ -7973,7 +7975,7 @@ static void subagent_lines_build(App *ap) {
         const char *type = j_as_str(j_obj_get(m, "type"), "agent");
         const char *text = j_as_str(j_obj_get(m, "text"), "");
         const char *prefix = "· ";
-        if (!strcmp(type, "user")) prefix = "> ";
+        if (!strcmp(type, "user")) prefix = "❯ ";
         else if (!strcmp(type, "agent")) prefix = "● ";
         else if (!strcmp(type, "activity")) prefix = "⏺ ";
         else if (!strcmp(type, "error")) prefix = "✗ ";
@@ -10779,6 +10781,10 @@ int app_run(App *ap) {
 
         approval_follow(ap);
         if (ap->dirty) {
+            if (ap->state == ST_CONVERSATION && ap->cur && ap->cur->attached && !ap->cur->effort_known) {
+                TuiEffort asked;
+                tui_effort(ap->cur, NULL, &asked);      /* for the row above the input */
+            }
             ui_render(ap);
             ap->dirty = 0;
         }
