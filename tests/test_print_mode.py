@@ -306,7 +306,8 @@ def test_added_folder():
     r = w.run("--resume", sid, "--allowed-tools", "Agent", calls=[AGENT, WAIT])
     check("IN-LIB" in json.dumps([q["messages"] for q in w.requests]), "subagent: %r" % r)
     w.sub = [("Write", {"file_path": "own", "content": "x"}), ("Write", {"file_path": lib + "/sub", "content": "x"})]
-    r = w.run("--resume", sid, "--allowed-tools", "Agent", calls=[AGENT, WAIT])
+    coder = ("Agent", dict(AGENT[1], subagent_type="coder"))       # a copy of the project, not the project
+    r = w.run("--resume", sid, "--allowed-tools", "Agent", calls=[coder, WAIT])
     check(any("own" in files for _, _, files in os.walk(w.proj)), "subagent, its own workspace: %r" % r)
     check(not os.path.exists(lib + "/sub"), "a subagent wrote to the added folder and nobody was asked")
     r = w.run(calls=[read])
