@@ -1024,6 +1024,7 @@ int wt_sweep(const char *from, int days, int (*used)(void *ud, const char *path)
     int gone = 0;
     char **names = !is_link(root) && fs_is_dir(root) ? fs_list_dir(root, &n) : NULL;
     for (size_t i = 0; i < n; i++) {
+        names[i][strcspn(names[i], "/")] = 0;
         char *path = path_join(root, names[i]), err[400];
         Worktree w;
         WtWork k;

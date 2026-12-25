@@ -55,7 +55,7 @@ static void repo(const char *dir) {
             "git add . && git commit -qm one");
 }
 
-static const WtOptions HEAD_BASE = { 1, "" }, FRESH = { 0, "" };
+static const WtOptions HEAD_BASE = { .from_head = 1, .links = "" }, FRESH = { .links = "" };
 
 static void test_names(void) {
     static const char *const GOOD[] = { "a", "feature-auth", "v1.2_x", "team/fix-1", "agent-62330f34-3" };
@@ -191,6 +191,132 @@ static void test_base(void) {
           !fs_exists(at("clone/.claude/worktrees/fresh/last.txt")));
 }
 
+/* Pull and merge requests of a forge, which here is a folder */
+static void test_changes(void) {
+    static const struct { const char *text; long number; int kind; } REF[] = {
+        { "#12", 12, WT_ANY }, { "https://github.com/a/b/pull/7", 7, WT_PULL }, { "https://github.com/a/b/pull/7/files#x", 7, WT_PULL },
+        { "https://gitlab.com/g/s/r/-/merge_requests/123", 123, WT_MERGE }, { "12", 0, 0 }, { "#", 0, 0 }, { "#1x", 0, 0 },
+        { "#0", 0, 0 }, { "https://github.com/a/b/issues/7", 0, 0 }, { "https://github.com/a/b/pull/x", 0, 0 },
+        { "file:///a/pull/7", 0, 0 }, { NULL, 0, 0 } };
+    WtChange c;
+    for (size_t i = 0; i < sizeof REF / sizeof *REF; i++) {
+        int is = wt_change(REF[i].text, &c);
+        if (is != (REF[i].number > 0) || (is && (c.number != REF[i].number || (int)c.kind != REF[i].kind))) {
+            fprintf(stderr, "FAIL %s\n", REF[i].text ? REF[i].text : "NULL");
+            fails++;
+        }
+    }
+    Worktree w;
+    char err[500];
+    repo(at("forge"));
+    sh(at("forge"), "git checkout -qb change && echo pull > pull.txt && git add . && git commit -qm pull && "
+                    "git update-ref refs/pull/5/head HEAD && git update-ref refs/pull/6/head HEAD && "
+                    "git update-ref refs/merge-requests/6/head main && git update-ref refs/merge-requests/8/head HEAD && "
+                    "git checkout -q main && git branch -qD change");
+    sh(top, "git clone -q forge user");
+    char r[PATH_MAX];
+    snprintf(r, sizeof r, "%s", at("user"));
+    WtOptions o = { .links = "", .change = &c };
+    CHECK(wt_change("#5", &c) && wt_open(&w, r, "pr-5", &o, err, sizeof err) == 0 && w.created);
+    CHECK(fs_exists(at("user/.claude/worktrees/pr-5/pull.txt")) && !strcmp(w.branch, "worktree-pr-5"));
+    CHECK(wt_open(&w, r, "pr-5", &o, err, sizeof err) == 0 && !w.created && fs_exists(at("user/.claude/worktrees/pr-5/pull.txt")));
+    CHECK(wt_change("#8", &c) && wt_open(&w, r, "pr-8", &o, err, sizeof err) == 0);
+    CHECK(wt_change("#6", &c) && wt_open(&w, r, "pr-6", &o, err, sizeof err) != 0 && strstr(err, "Cannot use PR/MR #6"));
+    CHECK(wt_change("https://git.example.com/a/b/pull/6", &c) && wt_open(&w, r, "pr-6", &o, err, sizeof err) == 0 &&
+          fs_exists(at("user/.claude/worktrees/pr-6/pull.txt")));
+    CHECK(wt_change("#9", &c) && wt_open(&w, r, "pr-9", &o, err, sizeof err) != 0 && strstr(err, "Failed to fetch PR/MR #9"));
+    /* nobody can be asked for a password: it fails at once */
+    sh(top, "printf '#!/bin/sh\\n(: < /dev/tty) 2>/dev/null && echo tty >> \"%s/asked\"\\nexit 255\\n' \"$PWD\" > ask.sh && chmod +x ask.sh");
+    sh(r, "git config core.sshCommand \"$PWD/../ask.sh\" && git remote set-url origin ssh://nowhere.invalid/x");
+    CHECK(wt_change("#5", &c) && wt_open(&w, r, "pr-11", &o, err, sizeof err) != 0 && strstr(err, "Failed to fetch PR/MR #5"));
+    CHECK(!fs_exists(at("asked")) && !fs_exists(at("user/.claude/worktrees/pr-11")));
+    wt_careful(1);
+    CHECK(wt_open(&w, r, "pr-12", &o, err, sizeof err) != 0 && strstr(err, "trust"));
+    wt_careful(0);
+}
+
+static const char *g_used;
+static int in_use(void *ud, const char *path) { (void)ud; return g_used && !strcmp(path, g_used); }
+
+/* make it look as if nobody had been there for years */
+static void age(const Worktree *w) {
+    sh(w->path, "d=$(git rev-parse --absolute-git-dir) && find \"$PWD\" \"$d\" -exec touch -h -t 202001010000 {} +");
+}
+
+static void test_sweep(void) {
+    Worktree w[9];
+    char err[500];
+    static const char *const NAME[9] = { "agent-1-1", "agent-1-2", "agent-1-3", "agent-1-4", "agent-1-5", "agent-1-6", "agent-1-7", "mine", "left" };
+    repo(at("far"));
+    sh(top, "git clone -q far swept");
+    char r[PATH_MAX];
+    snprintf(r, sizeof r, "%s", at("swept"));
+    WtOptions held = { .from_head = 1, .links = "", .lock = 1 };
+    for (int i = 0; i < 9; i++) CHECK(wt_open(&w[i], r, NAME[i], i == 0 || i == 5 ? &held : &HEAD_BASE, err, sizeof err) == 0);
+    /* git itself refuses while this process holds it */
+    sh(r, "! git worktree remove .claude/worktrees/agent-1-1 2>/dev/null");
+    sh(w[1].path, "echo x > new.txt");                                          /* work */
+    sh(w[2].path, "echo x > new.txt && git add . && git commit -qm unpushed");    /* a commit only here */
+    sh(w[3].path, "echo x > new.txt && git add . && git commit -qm pushed && git push -q origin HEAD:refs/heads/topic && git fetch -q");
+    sh(r, "git worktree lock --reason 'mine, do not touch' .claude/worktrees/agent-1-5");
+    /* a lock of a session that is gone: no process has this number */
+    sh(w[5].path, "printf 'fdx session 999999999' > \"$(git rev-parse --absolute-git-dir)/locked\"");
+    wt_background(&w[8]);
+    for (int i = 0; i < 9; i++) age(&w[i]);
+    g_used = w[6].path;
+    CHECK(wt_sweep(r, 0, in_use, NULL) == 0);
+    int n = wt_sweep(r, 30, in_use, NULL);
+    if (n != 3) { fprintf(stderr, "FAIL %d swept\n", n); fails++; }
+    /* gone: the pushed one, the one of a dead session, the background one */
+    static const int THERE[9] = { 1, 1, 1, 0, 1, 0, 1, 1, 0 };
+    for (int i = 0; i < 9; i++)
+        if (fs_exists(w[i].path) != THERE[i]) { fprintf(stderr, "FAIL sweep: %s\n", NAME[i]); fails++; }
+    wt_unlock(&w[0]);
+    g_used = NULL;
+    age(&w[0]);
+    CHECK(wt_sweep(r, 30, in_use, NULL) == 2 && !fs_exists(w[0].path) && !fs_exists(w[6].path));
+    /* a new one stays, but a lock that nobody holds any more goes at once */
+    CHECK(wt_open(&w[0], r, "agent-2-1", &HEAD_BASE, err, sizeof err) == 0);
+    sh(w[0].path, "printf 'fdx session 999999999' > \"$(git rev-parse --absolute-git-dir)/locked\"");
+    CHECK(wt_sweep(r, 30, in_use, NULL) == 0 && fs_exists(w[0].path));
+    sh(w[0].path, "[ ! -e \"$(git rev-parse --absolute-git-dir)/locked\" ]");
+    CHECK(wt_remove(&w[4], err, sizeof err) != 0 && strstr(err, "locked"));
+}
+
+/* What a WorktreeCreate hook may answer */
+static void test_adopt(void) {
+    Worktree w;
+    WtWork k;
+    char err[500], r[PATH_MAX];
+    setenv("HOME", at("home"), 1);
+    CHECK(fs_mkdir_p(at("home")) == 0 && fs_mkdir_p(at("svn/tree")) == 0 && fs_mkdir_p(at("plain")) == 0);
+    snprintf(r, sizeof r, "%s", at("hooked"));
+    repo(r);
+    CHECK(wt_adopt(&w, at("svn/tree"), r, r, err, sizeof err) == 0 && w.hooked && !strcmp(w.main, r));
+    CHECK(wt_work(&w, &k) && k.unknown);        /* git sees nothing there */
+    CHECK(wt_remove(&w, err, sizeof err) != 0 && fs_exists(w.path));
+    CHECK(wt_adopt(&w, "../svn/tree", r, r, err, sizeof err) == 0 && !strcmp(w.path, at("svn/tree")));
+    CHECK(wt_load_hooked(&w, at("svn/tree")) == 0 && wt_load_hooked(&w, at("plain")) != 0);
+    wt_hook_forget(at("svn/tree"));
+    CHECK(wt_load_hooked(&w, at("svn/tree")) != 0);
+    CHECK(wt_adopt(&w, at("svn/../svn/tree"), r, r, err, sizeof err) != 0 && strstr(err, "'..'"));
+    CHECK(wt_adopt(&w, at("nowhere"), r, r, err, sizeof err) != 0 && strstr(err, "no folder"));
+    CHECK(wt_adopt(&w, r, r, r, err, sizeof err) != 0 && strstr(err, "main checkout"));
+    CHECK(wt_adopt(&w, top, r, r, err, sizeof err) != 0 && strstr(err, "contains"));
+    CHECK(fs_mkdir_p(at("hooked/inner")) == 0);
+    CHECK(wt_adopt(&w, at("hooked/inner"), r, r, err, sizeof err) != 0 && strstr(err, "another checkout"));
+    char svn[PATH_MAX];
+    snprintf(svn, sizeof svn, "%s", at("svn"));
+    CHECK(symlink(svn, at("hooked/link")) == 0);
+    CHECK(wt_adopt(&w, at("hooked/link/tree"), r, r, err, sizeof err) != 0 && strstr(err, "symlink"));
+    /* one of git: its folder goes, the branch stays */
+    sh(r, "git worktree add -q ../byhook -b byhook");
+    CHECK(wt_adopt(&w, at("byhook"), r, r, err, sizeof err) == 0 && !wt_work(&w, &k));
+    CHECK(wt_remove(&w, err, sizeof err) == 0 && !fs_exists(at("byhook")));
+    sh(r, "git rev-parse --verify -q byhook > /dev/null");
+    setenv("HOME", "/nonexistent", 1);
+}
+
 /* A repository that names programs: hooks, how to connect, a filter. Each
  * leaves a line in ran.txt. */
 static void test_careful(void) {
@@ -324,6 +450,9 @@ int main(void) {
     test_files_that_come_along();
     test_base();
     test_careful();
+    test_changes();
+    test_sweep();
+    test_adopt();
     test_trust();
     test_leaving();
     if (!strncmp(top, "/tmp/fdx_worktree_", 18) || !strncmp(top, "/private/tmp/fdx_worktree_", 26)) {
