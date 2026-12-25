@@ -19,6 +19,7 @@
 #endif
 #include "agent/sandbox.h"
 #include "agents.h"
+#include "managed.h"
 #include "headless.h"
 #include "runopts.h"
 #include "session/manager.h"
@@ -1193,7 +1194,7 @@ int headless_main(const char *project, const char *prompt_arg,
             runs.n = runs.allow = runs.dirs = runs.mode = runs.other = runs.status = runs.agents = 0;
             runs.skills = skills_project_acting(proj);
             if (!hooks_trusted(&eff.hooks, HOOK_SRC_PROJECT)) runs.helper = 0;
-            else runs.n = eff.hooks.disabled ? ph.helper : ph.n;
+            else runs.n = hooks_off(&eff.hooks, HOOK_SRC_PROJECT) ? ph.helper : ph.n;
             config_project_has(&runs, &has);
             int taken = agents_replacing(proj, level);
             if (taken) sb_addf(&has, "%s%d agent%s in place of your own or a built-in one", has.len ? ", " : "", taken,
@@ -1241,6 +1242,8 @@ int headless_main(const char *project, const char *prompt_arg,
         r.mode = run_mode(opts, &eff);
         agents_announce(proj, eff.project_level, 1);
         Sb bad; sb_init(&bad);
+        if (managed_settings(0)->notes)
+            fprintf(stderr, "fdx: warning: about the managed settings of this machine:\n%s", managed_settings(0)->notes);
         if (perm_rules_report(&eff, &bad))
             fprintf(stderr, "fdx: warning: permission rules that are not understood:\n%s", bad.s);
         sb_clear(&bad);
