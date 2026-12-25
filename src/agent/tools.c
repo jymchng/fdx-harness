@@ -62,6 +62,8 @@ void tr_free(ToolResult *t) {
     t->out = t->err = NULL;
 }
 
+static _Thread_local const char *g_results, *g_note;      /* tools_set_results(), tools_set_note() */
+
 /* a path below root, and nowhere else */
 static int validate_in(const char *root, const char *rel, char **abs_out) {
     *abs_out = NULL;
@@ -126,6 +128,7 @@ int tools_path_own(const char *root, const char *path) {
 }
 
 int tools_validate_path(const char *root, const char *rel, char **abs_out) {
+    if (g_note) { *abs_out = xstrdup(g_note); return 0; }
     if (validate_in(root, rel, abs_out) == 0) return 0;
     char rootreal[PATH_MAX];
     if (!rel || !*rel || !realpath(root, rootreal)) return -1;
@@ -151,9 +154,10 @@ int tools_validate_path(const char *root, const char *rel, char **abs_out) {
     return *abs_out ? 0 : -1;
 }
 
-static _Thread_local const char *g_results;
 
 void tools_set_results(const char *dir) { g_results = dir; }
+
+void tools_set_note(const char *file) { g_note = file; }
 
 int tools_validate_read(const char *root, const char *rel, char **abs_out) {
     if (tools_validate_path(root, rel, abs_out) == 0) return 0;

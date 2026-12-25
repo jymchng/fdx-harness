@@ -1,5 +1,7 @@
 # fdx UX discrepancy report
 
+> History: a note of a finished stage (December 2026). What fdx does today: [parity.md](parity.md).
+
 Reference: Claude Code v2.1.336, tmux captures in
 `research/claude-code/captures/`. fdx captures:
 `research/fdx/captures/`. Side-by-side artifacts:

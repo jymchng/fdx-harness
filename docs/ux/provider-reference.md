@@ -33,8 +33,8 @@ models have that window anyway. `opusplan` is not known.
 | Fable, Sonnet 5 and later, Haiku 5.5, Opus 4.7 and later | 1M | 367,000 tokens; `auto` is a window of 400,000 |
 | other Claude models | 200,000 | 170,000 tokens, 85 % |
 
-`/autocompact 1M` takes the whole window, and fdx compacts at 85 % of it, as of every
-window you set. `CLAUDE_CODE_DISABLE_1M_CONTEXT=1`
+`/autocompact 1M` takes the whole window, and fdx compacts at 967,000 tokens. It
+keeps 33,000 free in every window from 400,000 on; smaller ones are compacted at 85 %. `CLAUDE_CODE_DISABLE_1M_CONTEXT=1`
 makes the window 200,000 for all of them.
 
 **Behind any other address** a Claude model has 200,000 tokens, as fdx cannot
@@ -47,10 +47,8 @@ configuration is an error in the conversation.
 
 ## Configuration
 
-Claude-style JSON settings are read in this order (low to high precedence):
-`~/.config/fdx/settings.json`, `<project>/.fdx/settings.json`,
-`<project>/.fdx/settings.local.json`, `$FDX_SETTINGS`. Environment variables
-keep per-key precedence.
+From the [settings files](../settings.md), the later ones first, and before them
+the environment variables.
 
 ```json
 {
@@ -99,20 +97,21 @@ Both are built once per agent, so they stay byte-identical and cacheable. The
 Anthropic dialect sets four cache breakpoints: last tool, system prompt, last
 stable message and current message.
 
-| tool | arguments | engine tool |
-|---|---|---|
-| Read | `file_path`, `offset`, `limit` (default 2000 lines) | `read` |
-| Write | `file_path`, `content` (creates or replaces) | `write` |
-| Edit | `file_path`, `old_string`, `new_string` (first occurrence) | `edit` |
-| Bash | `command`, `run_in_background` | `run` / `terminal.start` |
-| Monitor | `command`, `description`, `timeout_ms` (300000, at most 1800000; `fdx -p` 600000) | `terminal.watch` |
-| BashOutput | `shell_id`, `filter` | `terminal.read` |
-| KillShell | `shell_id` | `terminal.stop` |
-| Grep | `pattern` (literal, ignores case) | `search` |
-| LS | `path` | `list` |
-| Agent | `description`, `prompt`, `subagent_type` | `spawn_agent` |
-| TaskOutput | `agent`/`task_id`, `block`, `timeout` | `wait_agent` |
-| TaskStop | `agent`/`task_id` | `stop_agent`, for `proc-N` `terminal.stop` |
+The tools (all arguments and limits: [tool-suite-parity.md](tool-suite-parity.md)):
+
+| For | Tools |
+| --- | --- |
+| files | `Read` (text, pictures, PDF, notebooks), `Write`, `Edit`, `NotebookEdit`, `LS`, `Glob`, `Grep` (regular expressions) |
+| commands | `Bash`, `BashOutput`, `KillShell`, `Monitor` |
+| the web | `WebFetch`, `WebSearch` ([setting it up](../searxng-user-guide.md)) |
+| subagents | `Agent`, `TaskOutput`, `TaskStop` |
+| planning and asking | `EnterPlanMode`, `ExitPlanMode` (offered in plan mode), `AskUserQuestion` |
+| the task list | `TaskCreate`, `TaskGet`, `TaskList`, `TaskUpdate`, or `TodoWrite` |
+| later | `CronCreate`, `CronList`, `CronDelete`, `ScheduleWakeup` |
+| worktrees | `EnterWorktree`, `ExitWorktree` |
+| skills | `Skill` |
+| other sessions | `LocalFDXSession`, `RemoteFDXSession` ([about them](fdx-session-tools.md)) |
+| MCP servers | `mcp__<server>__<tool>`, `ToolSearch` when they are loaded on demand, `WaitForMcpServers` while a server still connects and tool search is off ([MCP](../mcp.md)) |
 
 Background and delegation notes:
 
@@ -137,8 +136,7 @@ Background and delegation notes:
   `coder`, `Explore` → `researcher`, `Plan` → `planner`, `code-reviewer` →
   `reviewer`, `test-runner` → `tester`. An fdx role name passes through.
 
-Not declared: `ExitPlanMode` (there is no plan mode for external models yet)
-and MCP tools (declared after the built-in ones, see `mcp-reference.md`). Absolute paths inside the project are accepted.
+Absolute paths inside the project are accepted.
 All calls go through the engine's capability and approval gates.
 
 History: an assistant turn is stored only after a successful attempt, together
@@ -152,12 +150,8 @@ block behind them for Anthropic, as a `role: "user"` message for OpenAI), with a
 line saying that it arrived meanwhile and has to be addressed. When
 no step follows, it runs as the next prompt. A task ends after `[agent] max_iterations` steps (default 50).
 
-Project memory, in this order: `~/.config/fdx/AGENTS.md`, then
-`<project>/CLAUDE.md`, or `<project>/AGENTS.md` when there is no usable
-`CLAUDE.md`. Each file is capped at 32 KB with a note in the prompt. A file that
-resolves outside its own directory through a symlink is ignored and logged.
-`@import` lines are sent as text, not expanded. Memory is read when the agent
-starts; changes apply to new sessions.
+Which instruction files (`CLAUDE.md`, `AGENTS.md`, rules) are loaded, and when:
+[settings.md](../settings.md#instruction-files).
 
 ## Transient failures and retries
 
@@ -204,9 +198,8 @@ exhaustion, fail-fast and cancellation against it.
   OpenAI-format mock (`POST /chat/completions`).
 - A real gateway serving `gpt-6-luna` in both dialects: verified with print
   mode (file read, edit and command) and an interactive turn, 2026-12-22.
-- Real xAI / Anthropic / OpenCode endpoints: **NOT VERIFIED** - this
-  sandbox has no API keys for them. Set the key above (or configure
-  `baseUrl`) and run one request per provider to verify.
+- The services of xAI, Anthropic, OpenAI, Google and OpenCode themselves: **not
+  verified**. CI has no keys for them.
 - OpenCode has no known default base URL in the catalog; it requires
   explicit configuration.
 - Free-form provider ids and explicit dialect selection are covered by

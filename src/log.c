@@ -109,9 +109,8 @@ static int token_char(char c) {
 }
 
 static void blank(char *from, size_t n) {
-    static const char MARK[] = "[redacted]";
-    size_t k = n < sizeof MARK - 1 ? n : sizeof MARK - 1;
-    memcpy(from, MARK, k);
+    size_t k = n < 6 ? n : 6;
+    memset(from, '*', k);
     memmove(from + k, from + n, strlen(from + n) + 1);
 }
 
@@ -123,7 +122,7 @@ char *log_scrub(const char *text) {
         const char *eq = strchr(*e, '=');
         size_t n = eq ? strlen(eq + 1) : 0;
         if (n < 8 || eq[1] == '/' || !name_secret(*e, (size_t)(eq - *e))) continue;     /* a path is none */
-        for (char *at; (at = strstr(s, eq + 1)); ) blank(at, n);
+        for (char *at = s; (at = strstr(at, eq + 1)); at++) blank(at, n);
     }
     for (size_t i = 0; i < sizeof BEFORE / sizeof *BEFORE; i++) {
         size_t n = strlen(BEFORE[i]);

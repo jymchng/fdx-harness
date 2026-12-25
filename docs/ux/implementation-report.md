@@ -1,5 +1,7 @@
 # fdx TUI replication - implementation report
 
+> History: a note of a finished stage (December 2026). What fdx does today: [parity.md](parity.md).
+
 Date: 2026-12-21. Reference: Claude Code v2.1.336 in tmux 3.5a.
 fdx: C17, multi-session UDS runtime, TUI as pure IPC client.
 

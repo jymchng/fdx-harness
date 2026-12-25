@@ -10,6 +10,7 @@
 #include "../ipc/json.h"
 
 #define TOOL_SEARCH "ToolSearch"
+#define TOOL_MCP_WAIT "WaitForMcpServers"
 /* the end of the row about tools that a request cannot have; fdx -p says it on stderr */
 #define TOOLS_LEFT_OUT " left out: too many or with too long a name for this provider"
 
@@ -24,6 +25,8 @@ char *tool_search_cut(const char *text, long max);
 
 /* The declaration of ToolSearch, as mcp_tools_json() lists a tool. */
 JVal *tool_search_decl(void);
+/* .. and of the tool that waits for a server while tool search is off. */
+JVal *tool_wait_decl(void);
 
 /* The names (owned array) of those `tools` that a query asks for, the best
  * first: "select:A,B", or words, where +word has to be in the name. `missing`
@@ -31,7 +34,8 @@ JVal *tool_search_decl(void);
 JVal *tool_search_find(const JVal *tools, const char *query, int max, JVal *missing);
 
 /* What the model is told of the servers and their tools (malloc'd, "" for
- * nothing). servers: [{name, instructions, connecting, problem}]. */
-char *tool_search_note(const JVal *deferred, const JVal *servers);
+ * nothing). servers: [{name, instructions, connecting, problem}]; `waiter`:
+ * the tool that waits for one. */
+char *tool_search_note(const JVal *deferred, const JVal *servers, const char *waiter);
 
 #endif

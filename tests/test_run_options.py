@@ -241,7 +241,7 @@ def debug(w):
     """The log of a session has its hooks, MCP servers and requests, and no key."""
     srv = write(w.d + "/server.py", "import os, sys\nprint('SERVER-SAYS', file=sys.stderr, flush=True)\n" + SERVER)
     write(w.home + "/.config/fdx/settings.json", {
-        "hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "echo HOOK-SAYS $TEAM_TOKEN; echo sk-abcdefghijkl >&2"}]}]},
+        "hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "echo HOOK-SAYS a-very-secret-value; echo sk-abcdefghijkl >&2"}]}]},
         "mcpServers": {"filed": {"command": sys.executable, "args": [srv]}, "lost": {"command": "fdx-nowhere"}}})
     w.env["TEAM_TOKEN"] = "a-very-secret-value"
     call = 'call: Bash {"command":"echo done"}'
@@ -252,8 +252,8 @@ def debug(w):
     f = w.d + "/new/log.txt"
     rc, out, err = w.run(*args, "--debug-file", f)
     text = read(f)
-    for want in ("startup: settings files: ~/.config/fdx/settings.json", "hooks: PreToolUse:Bash [echo HOOK-SAYS $TEAM_TOKEN",
-                 "ended with 0 after", "HOOK-SAYS [redacted]", "SERVER-SAYS", "mcp: 'filed': connected", "mcp: 'lost'",
+    for want in ("startup: settings files: ~/.config/fdx/settings.json", "hooks: PreToolUse:Bash [echo HOOK-SAYS ******",
+                 "ended with 0 after", "HOOK-SAYS ******", "SERVER-SAYS", "mcp: 'filed': connected", "mcp: 'lost'",
                  "api: ", ": HTTP 200 after "):
         check(want in text, "the log has %r" % want, text[-3000:], err)
     check("a-very-secret" not in text and "abcdefghijkl" not in text, "no key", text)

@@ -1,0 +1,34 @@
+[1m[36m● [0mANSWER to hello
+[1m> [0mcall: Write {"file_path":
+  "/tmp/demo/home/.local/state/fdx/memory/-tmp-fdx-day-mdhhjcnq-proj-7dc7cd19/tabs.md",
+  "content": "---\nname: tabs\ndescription: how to indent\ntype: feedback\n---\nUse TABS here.\n"}
+[1m[36m⏺ [39mSaved 1 memory · tabs.md[0;2m[32m  ✓[0m
+[2m[90m  ⎿ 1 ---[0m
+[2m[90m    2 name: tabs[0m
+[2m[90m    3 description: how to indent[0m
+[2m[90m    … +5 lines (ctrl+o to expand)[0m
+
+[1m[36m● [0mANSWER to Done (no output).
+[1m> [0mcall: Write {"file_path":
+  "/tmp/demo/home/.local/state/fdx/memory/-tmp-fdx-day-mdhhjcnq-proj-7dc7cd19/MEMORY.md"
+  , "content": "- [tabs](tabs.md) how to indent\n"}
+[1m[36m⏺ [39mSaved 1 memory · MEMORY.md[0;2m[32m  ✓[0m
+[2m[90m  ⎿ 1 - [tabs](tabs.md) how to indent[0m
+[2m[90m    … +1 lines (ctrl+o to expand)[0m
+
+[1m[36m● [0mANSWER to Done (no output).
+[1m> [0mcall: Read {"file_path":
+  "/tmp/demo/home/.local/state/fdx/memory/-tmp-fdx-day-mdhhjcnq-proj-7dc7cd19/tabs.md"}
+[1m[36m⏺ [39mRecalled 1 memory · tabs.md[0;2m[32m  ✓[0m
+
+[36m  ❯ [1m[39mAuto memory: on[0m                  memory · enter turns it off
+[90m    [39mUser instructions (new)          [2m[90mmemory · ~/.claude/CLAUDE.md[0m
+[90m    [39mProject instructions (new)       [2m[90mmemory · /tmp/demo/proj/CLAUDE.md[0m
+[90m    [39mLocal instructions (new)         [2m[90mmemory · /tmp/demo/proj/CLAUDE.local.md[0m
+[90m    [39mMemory: MEMORY.md                [2m[90mmemory · ~/.local/state/fdx/memory/-tmp-fdx-day-mdhhjcnq-proj…[0m
+[90m    [39mMemory: tabs.md                  [2m[90mmemory · ~/.local/state/fdx/memory/-tmp-fdx-day-mdhhjcnq-proj…[0m
+    [2m[90menter opens a file in your editor · esc[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab/enter accept · esc close[0m
