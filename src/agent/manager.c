@@ -2,6 +2,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "memory.h"
 #include "agent.h"
 #include "provider.h"
 #include "provider_http.h"
@@ -135,7 +136,11 @@ void agent_free(Agent *a) {
     free(a->task);
     free(a->op);
     free(a->root);
+    for (int i = 0; i < a->ntrees; i++) free(a->trees[i]);
+    free(a->trees);
     free(a->skill_paths);
+    memory_free(a->memory);
+    free(a->memory_report);
     free(a->model);
     free(a->passed);
     agentdef_free(a->def);
@@ -319,6 +324,7 @@ void agent_set_summary(Agent *a, const char *summary, int from) {
     free(a->summary);
     a->summary = there ? xstrdup(summary) : NULL;
     a->summary_from = a->summary ? from : 0;
+    a->memory_old = 1;                /* compacted, cleared or loaded */
     pthread_mutex_unlock(&a->mx);
     storage_save_summary(a);
 }

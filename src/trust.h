@@ -10,7 +10,8 @@
 
 #include <stddef.h>
 
-/* 1 when the canonical project directory is trusted, 0 otherwise. */
+/* 1 when the canonical project directory is trusted, 0 otherwise. A git
+ * worktree goes by its main checkout, here and below, see wt_main_of(). */
 int trust_is_trusted(const char *project);
 
 /* Canonical absolute path of a directory (0 on success). */
@@ -40,6 +41,11 @@ enum { TRUST_HOOKS = 1, TRUST_CLAUDE = 2 };
 int trust_answer(const char *project, int what, int on);
 /* What the user said no to in a trusted directory, for a sentence, or NULL. */
 const char *trust_kept_off(const char *project);
+
+/* The person's answer to imports from outside of a trusted directory in its
+ * instruction files, with the same values. Taking the trust back forgets it. */
+int trust_imports(const char *project);
+int trust_set_imports(const char *project, int on);
 
 /* Owned, sorted list of trusted directories. Free each entry and the array.
  * Returns the number of entries, or -1 on I/O error. */

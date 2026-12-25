@@ -93,6 +93,7 @@ typedef struct {
     char *system;        /* system prompt, built once per working directory */
     char *system_root;
     unsigned system_dirs;         /* workdirs_version() it was built with */
+    int system_old;               /* compacted or cleared since */
     unsigned system_version;   /* of the texts of the command line in it */
     int subagent;
     JVal *tools;         /* tool declarations for this dialect */
@@ -852,9 +853,11 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
         rc = ops->tool(ops->ud, "todo.write", args, NULL, NULL, out, &outlen, fail);
         free(args);
     } else if (!strcasecmp(name, "Skill") || !strcasecmp(name, "AskUserQuestion") ||
-               !strcasecmp(name, "ExitPlanMode")) {
-        static const char *const OWN[] = { "Skill", "AskUserQuestion", "ExitPlanMode" };
-        int i = !strcasecmp(name, OWN[0]) ? 0 : !strcasecmp(name, OWN[1]) ? 1 : 2;
+               !strcasecmp(name, "ExitPlanMode") || !strcasecmp(name, "EnterWorktree") ||
+               !strcasecmp(name, "ExitWorktree")) {
+        static const char *const OWN[] = { "Skill", "AskUserQuestion", "ExitPlanMode", "EnterWorktree", "ExitWorktree" };
+        int i = 0;
+        while (strcasecmp(name, OWN[i])) i++;
         char *args = j_dump(in);
         rc = ops->tool(ops->ud, OWN[i], args, NULL, NULL, out, &outlen, fail);
         free(args);
@@ -2055,6 +2058,7 @@ static int compact_with_summary(HttpCtx *h, const char *focus, int at, int later
             else while (h->nmarks && h->marks[h->nmarks - 1].at >= cut) h->nmarks--;
             h->hist_gen++;
             h->compactions++;
+            h->system_old = 1;
             if (!h->subagent) run_prompt_renew();
             free(h->skills_told);      /* it may have been in what is gone */
             h->skills_told = NULL;
@@ -2161,13 +2165,15 @@ static void refresh_tools(HttpCtx *h, AgentOps *ops) {
 }
 
 /* Built once for a directory, so that the cached request prefix stays; again
- * when a compaction put other texts of the command line in force. */
+ * after a compaction and after /clear: the instruction files are read again,
+ * and other texts of the command line may be in force. */
 static void refresh_system(HttpCtx *h, const AgentOps *ops, const char *root) {
     unsigned version = h->subagent ? 0 : run_prompt_version();
     unsigned dirs = workdirs_version();
-    if (h->system && !strcmp(h->system_root, root) && h->system_version == version && h->system_dirs == dirs) return;
+    if (h->system && !strcmp(h->system_root, root) && h->system_version == version && h->system_dirs == dirs &&
+        !h->system_old) return;
     char *nsys = ops->system ? xstrdup(ops->system)
-                             : sysprompt_build_agent(root, !h->subagent, ops->agent_prompt, ops->no_memory);
+                             : sysprompt_build_agent(&h->cfg, root, !h->subagent, ops->agent_prompt, ops->no_memory);
     char *nroot = xstrdup(root);
     if (h->system && strcmp(h->system, nsys)) forget_thinking(h);
     pthread_mutex_lock(&h->hx);
@@ -2177,6 +2183,7 @@ static void refresh_system(HttpCtx *h, const AgentOps *ops, const char *root) {
     h->system_root = nroot;
     h->system_version = version;
     h->system_dirs = dirs;
+    h->system_old = 0;
     h->system_tokens = compact_estimate_text(nsys, strlen(nsys));
     pthread_mutex_unlock(&h->hx);
 }
@@ -2682,6 +2689,7 @@ int provider_reset(Provider *p) {
     h->plan_told = PLAN_OFF;
     h->nmarks = 0;
     h->compactions = 0;
+    h->system_old = 1;
     h->last_dropped = 0;
     h->last_shortened = 0;
     h->last_input_tokens = 0;
