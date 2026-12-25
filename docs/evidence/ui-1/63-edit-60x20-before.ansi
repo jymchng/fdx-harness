@@ -1,0 +1,20 @@
+[2m[90m    … +1 lines (ctrl+o to expand)[0m                           
+[1m> [0mWAIT                                                      
+[2m[90m· Message queued — the agent reads it after its current[0m     
+[2m[90m  step.[0m                                                     
+[1m[31m⏺ Ran echo no such target >&2; exit 2 · exit 2  ✗[0m           
+[31m  ⎿ Error: exit 2[39m                                           
+[31m    no such target[39m                                          
+[2m[90m    … +1 lines (ctrl+o to expand)[0m                           
+[1m[36m⏺ [39mRan `sleep 6`[0;2m[32m  ✓ 7s[0m                                       
+[1m> [0mEDIT                                                      
+                                                            
+[1m[36m● [0mThat is done.                                             
+[1m> [0mEDIT                                                      
+[2m[90m· Worked for 12s · done 09:51[0m                               
+[36m✢ Noodling… (0s)[39m                                            
+[90m────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m                         
+[90m────────────────────────────────────────────────────────────
+[39m                                                            
+[2m[90m  ⏸ manual mode on (shift+tab to cycle) · esc to interrup...

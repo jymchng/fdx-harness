@@ -1,0 +1,32 @@
+> BASH
+
+● I'll run it.
+⏺ Ran `seq 1 8`  ✓
+
+● That is done.
+· Worked for 3s · done 09:48
+> QUIET
+> FAIL
+· Message queued — the agent reads it after its current step.
+> WAIT
+· Message queued — the agent reads it after its current step.
+⏺ Ran `true`  ✓ 1s
+⏺ Ran `sleep 6`  ✓ 6s
+
+● That is done.
+> EDIT
+· Worked for 11s · done 09:48
+● I'll change the greeting.
+⏺ Read src/main.c  ✓
+⏺ Modified src/main.c  ✓
+  ⎿ @@ -2,5 +2,6 @@
+    -    return 0;
+    +    puts("hi");
+    … +2 lines (ctrl+o to expand)
+
+● That is done.
+· Worked for 3s · done 09:48
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

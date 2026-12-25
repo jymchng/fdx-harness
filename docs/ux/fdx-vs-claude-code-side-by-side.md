@@ -210,7 +210,7 @@ public documentation and changelog **[D]**. So the wording and the colours are f
 |---|---|---|---|
 | Running | `  Reading 1 file…` (2-space indent, no bullet) **[O]** (33; tool reference) | The same **[F]** (`fold_lines`) | Match |
 | Done | `  Read 1 file` (past tense, no arguments) **[O]** (33) | The same **[F]** | Match |
-| Failure | Not observed **[U]** | `  Read 1 file · 1 failed`; a command: red dot and `  ⎿  Error: exit 2` with its output **[F]** | UNKNOWN |
+| Failure | Not observed **[U]** | `  Read 1 file · 1 failed`; a command: red dot and `  ⎿  Error: Exit code 2` with its output **[F]** | UNKNOWN |
 | Detail | No output body in the default view; Ctrl+O transcript not exercised **[U]** (tool reference) | None for what looks around. Commands: 3 lines and `… +N lines (ctrl+o to expand)`; changes: the numbered diff; all of it in Ctrl+O **[F]** | Match |
 | Grouping | Documented as `Called X 3 times`; not observed **[U]** | Reading, searching and listing in one row; calls of one MCP server that follow each other are `Called X 3 times` **[F]** | Match |
 | Approval gate | Tool call opens the modal permission prompt; approving resumes the same turn **[O]** (42–49) | Approval switches to `ST_APPROVAL`; approving resumes the tool call **[F]** (`test_approvals`) | Close |
@@ -222,7 +222,7 @@ public documentation and changelog **[D]**. So the wording and the colours are f
 |---|---|---|---|
 | Layout | Open layout, no box: headline, `╌` fences, `│` reason gutter, `⚠`, question, numbered options, one footer **[O]** (47/48) | Same structure in the same order **[F]** (goldens 10, 10c) | Match |
 | Placement | Modal inline in the conversation; the transcript stays visible above **[O]** (47) | In place of the prompt; the conversation stays visible above **[F]** (`draw_approval_screen`) | Match |
-| Headline / description | `Bash command` + `Create a marker file` **[O]** (47) | `Bash command`, `Create file` **[F]** (golden 10). No description line: fdx does not pass on the one the model gives | Close |
+| Headline / description | `Bash command` + `Create a marker file` **[O]** (47) | `Bash command` with the model's description below it, `Create file` **[F]** (golden 10) | Match |
 | Target display | Exact command fenced (`touch /data/tmp/perm-demo`) **[O]** (47) | All of the command between fences, scrolled with PgUp/PgDn when it is longer than the screen **[F]** | Match |
 | Reason gutter | Yes (auto-mode explanation) **[O]** (47) | Only when it adds something: a hook, the network, a protected file **[F]** (`reason_adds_nothing`) | Match |
 | Warning / countdown | `⚠ Claude Code will automatically block this request in 1:59 …` **[O]** (47/49) | None **[F]** | Missing |

@@ -1,0 +1,32 @@
+[1m[38;5;173m ▟██████▙  [39mfdx 4.0.179[0m                                                                              
+[1m[38;5;173m █  ✻   █  [0m[90msession-71f04295 ✓ · standin-1[39m                                                           
+[1m[38;5;173m ▜██████▛  [0m[90m/work/demo[39m                                           
+                                                                                                    
+[90m[48;5;237m❯ [39mhello                                                                                             
+[49m                                                                                                    
+● Hello from the stand-in. You said: hello                                                          
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                  [90m◐ auto · /effort[39m  
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m❯ [7m [0m                                                                                                 
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [90m! for shell mode[39m        [90mesc esc to clear input[39m             [90mctrl+shift+_ to undo[39m                   
+  [90m/ for commands[39m          [90mshift+tab to cycle modes[39m           [90mctrl+z to suspend[39m                      
+  [90m@ for file paths[39m        [90mctrl+x =/- to change effort[39m        [90mctrl+v to paste images[39m                 
+  [90m/btw for side question[39m  [90mctrl+o to see full transcript[39m      [90malt+p to switch model[39m                  
+                          [90mctrl+t to toggle tasks[39m             [90mctrl+s to stash prompt[39m                 
+                          [90mbackslash (\) then enter for[39m       [90mctrl+g to edit in $EDITOR[39m              
+                          [90mnewline[39m                            [90m/keybindings to customize[39m              

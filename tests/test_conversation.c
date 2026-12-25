@@ -478,9 +478,10 @@ static void test_turn(void) {
     act(&c, "Created n.txt", "Wrote 2 lines to n.txt\n1 one\n2 two\n", ACT_DONE, ACT_DETAIL_TEXT);
     act(&c, "Called tracker · add", "ok", ACT_DONE, ACT_DETAIL_TEXT);
     act(&c, "Denied Execute command · make install", NULL, ACT_FAIL, ACT_DETAIL_TEXT);
+    act(&c, "Denied MCP tool · srv · add · {\"a\":1}", NULL, ACT_FAIL, ACT_DETAIL_TEXT);
     shows(&c, "● Update(a.c)\n  ⎿  Added 1 line, removed 1 line\n         9  x\n        10 -y~\n        10 +z~\n        11  w\n\n"
               "● Write(n.txt)\n  ⎿  Wrote 2 lines to n.txt\n         1 one\n         2 two\n\n"
-              "● tracker - add (MCP)\n  ⎿  ok\n\n● Bash(make install)\n  ⎿  Denied\n");
+              "● tracker - add (MCP)\n  ⎿  ok\n\n● Bash(make install)\n  ⎿  Denied\n\n● srv - add (MCP)({\"a\":1})\n  ⎿  Denied\n");
 
     a = conv_add_agent(&c);
     msg_append(a, "cut", 3);

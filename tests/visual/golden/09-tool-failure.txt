@@ -1,14 +1,13 @@
-● README.md
   src/
 
   2 top-level entries. Ask me to read a specific file (e.g. @README.md) for
   details.
-> read @missing.txt
+
+❯ read @missing.txt
 
 ● I'll read the referenced files and summarise what I find.
-⏺ Read missing.txt · 1 failed  ✗
-  ⎿ Error: cannot read file: missing.txt
-    … +1 lines (ctrl+o to expand)
+
+  Read 1 file · 1 failed
 
 ● missing.txt — 1 lines, 0.0 KB.
 
@@ -18,7 +17,8 @@
 
   Tell me what to do with it — e.g. 'search usage of it' or 'add a comment to
   missing.txt'.
+
 ────────────────────────────────────────────────────────────────────────────────
-> Try "how does this project work?"
+❯
 ────────────────────────────────────────────────────────────────────────────────
   ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

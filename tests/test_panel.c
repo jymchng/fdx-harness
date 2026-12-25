@@ -60,6 +60,13 @@ int main(void) {
     panel_key(&p, K_DOWN, 0);
     CHECK(!p.said);
 
+    fill(&p);
+    p.sel = 4;
+    panel_go(&p, 2);
+    CHECK(p.sel == 0);
+    panel_go(&p, 0);
+    CHECK(p.sel == 4);                       /* the place is kept on the way back */
+
     panel_go(&p, 1);
     panel_clear(&p);
     p.typing = 1;
@@ -68,6 +75,7 @@ int main(void) {
     panel_key(&p, K_LEFT, 0);                /* moves in the line, not to a tab */
     type(&p, "c");
     CHECK(!strcmp(p.ed.buf.s, "a cb") && panel_key(&p, K_ENTER, 0) == PANEL_ENTER);
+    panel_key(&p, K_END, 0);
     panel_key(&p, CTRL_KEY('u'), 0);
     CHECK(!p.ed.buf.len);
     CHECK(panel_key(&p, K_ESC, 0) == PANEL_BACK);

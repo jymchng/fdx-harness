@@ -1,0 +1,32 @@
+
+  - a Markdown sample (say MARKDOWN)
+  - a tool call (say TOOL)
+  - a slow stream (say SLOW)
+
+  Everything you see in the terminal comes from the real Claude Code UI.
+· Worked for 1s · done 09:47
+> TOOL
+
+● I'll read the README file now.
+⏺ Read README.md  ✓
+
+● I'm a local mock of the Anthropic API, so this response is scripted but it streams exactly like a
+  real one.
+
+  Here is what you can ask me to show:
+
+  - a Markdown sample (say MARKDOWN)
+  - a tool call (say TOOL)
+  - a slow stream (say SLOW)
+
+  Everything you see in the terminal comes from the real Claude Code UI.
+· Worked for 3s · done 09:48
+> SLOW
+
+● This is a deliberately slow stream used to capture animation frames and to test interruption.
+✶ Cogitating… (2s) · ↓ 24 tokens
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  ⏸ manual mode on (shift+tab to cycle) · esc to interrupt · 1 background task

@@ -780,7 +780,7 @@ Approval *approval_new_plan(const char *plan) {
 void approval_free(Approval *a) {
     if (!a) return;
     free(a->tool); free(a->title); free(a->target); free(a->reason);
-    free(a->preview); free(a->plan); free(a->comment);
+    free(a->preview); free(a->plan); free(a->comment); free(a->about);
     free(a);
 }
 

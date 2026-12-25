@@ -589,7 +589,9 @@ char *utf8_sanitize(const char *s, size_t n) {
 
 int utf8_invisible(unsigned cp) {
     return cp < 0x20 || (cp >= 0x7F && cp < 0xA0) || (cp >= 0x200B && cp <= 0x200F) ||
-           (cp >= 0x202A && cp <= 0x202E) || (cp >= 0x2060 && cp <= 0x206F) || cp == 0xFEFF || cp == 0xAD;
+           (cp >= 0x2028 && cp <= 0x202E) || (cp >= 0x2060 && cp <= 0x206F) || cp == 0xFEFF || cp == 0xAD ||
+           cp == 0x61C || cp == 0x180E || cp == 0x115F || cp == 0x1160 || cp == 0x3164 || cp == 0xFFA0 ||
+           (cp >= 0xE0000 && cp <= 0xE0FFF);
 }
 
 static size_t visible_char(const char *p, unsigned *cp, int *hidden) {

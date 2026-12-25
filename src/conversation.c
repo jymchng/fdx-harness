@@ -1426,6 +1426,17 @@ static RowKind tool_row(const Activity *a, char **name, char **arg, char **note)
     *name = *arg = *note = NULL;
     int denied = !strncmp(s, "Denied ", 7);
     if (denied) s += 7;
+    if (!strncmp(s, "MCP tool · ", strlen("MCP tool · "))) {        /* server · tool · arguments */
+        const char *srv = s + strlen("MCP tool · "), *dot = strstr(srv, " · ");
+        if (dot) {
+            const char *tool = dot + strlen(" · "), *args = strstr(tool, " · ");
+            size_t n = args ? (size_t)(args - tool) : strlen(tool);
+            *name = xstrdupf("%.*s - %.*s (MCP)", (int)(dot - srv), srv, (int)n, tool);
+            *arg = args ? xstrdup(args + strlen(" · ")) : NULL;
+            *note = denied ? xstrdup("Denied") : NULL;
+            return ROW_PLAIN;
+        }
+    }
     if (!strncmp(s, "Called ", 7)) {                    /* server · tool */
         const char *dot = strstr(s, " · ");
         if (dot) *name = xstrdupf("%.*s - %s (MCP)", (int)(dot - s - 7), s + 7, dot + strlen(" · "));
@@ -1442,15 +1453,17 @@ static RowKind tool_row(const Activity *a, char **name, char **arg, char **note)
         const char *end = NULL;
         if (*rest == '`') {                             /* `command` · exit 2 */
             for (const char *p = rest + 1; (p = strchr(p, '`')); p++) end = p;
-            if (end) { rest++; *note = end[1] ? xstrdup(end + 1 + strlen(" · ")) : NULL; }
+            rest++;
+            if (end) { *note = end[1] ? xstrdup(end + 1 + strlen(" · ")) : NULL; }
         } else if (a->status == ACT_FAIL && !denied) {  /* target · why */
             for (const char *p = rest; (p = strstr(p, " · ")); p++) end = p;
         }
-        *name = xstrdup(TOOL[i].name);
+        int whole = TOOL[i].kind == ROW_EDIT && a->detail && a->detail_kind != ACT_DETAIL_DIFF && a->status != ACT_FAIL;
+        *name = xstrdup(whole ? "Write" : TOOL[i].name);
         *arg = end ? xstrndup(rest, (size_t)(end - rest)) : xstrdup(rest);
         if (denied) *note = xstrdup("Denied");
         RowKind kind = denied && TOOL[i].kind != ROW_SHELL ? ROW_PLAIN : TOOL[i].kind;
-        return kind == ROW_EDIT && a->detail && a->detail_kind != ACT_DETAIL_DIFF ? ROW_WRITE : kind;
+        return whole ? ROW_WRITE : kind;
     }
     const char *open = strchr(s, '(');                  /* "Bash(make)", "2 tool calls: ..." */
     if (open && open > s && s[strlen(s) - 1] == ')' && !memchr(s, ' ', (size_t)(open - s))) {

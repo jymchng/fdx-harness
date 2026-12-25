@@ -1,0 +1,24 @@
+✻ fdx / Transcript (ctrl+o to close)            lines 66-86 of 86 · ↑↓ PgUp/PgDn
+● I'll read the referenced files and summarise what I find.
+[HH:MM] ⏺ Read README.md  ✓
+  ⎿ Reading README.md
+  ⇒ args: read README.md
+    result:
+    # sample
+
+    hello world TODO
+
+    A longer paragraph lives here so the
+    collapsed tool output has more than six
+    lines of detail to fold away.
+
+● README.md — 8 lines, 0.1 KB.
+
+  Outline of what I see:
+
+  - (no obvious top-level definitions found)
+
+  Tell me what to do with it — e.g. 'search usage of it' or 'add a comment to
+  README.md'.                                                   notices paused
+
+  ↑↓ scroll · { } prompts · ? help · Q close

@@ -83,8 +83,7 @@ def test_a_rule_comes_and_goes(w):
     a.keys("\r")                                   # No is chosen
     a.see("always reject requests")
     assert rules(user, "deny") == ["Bash(cat *)"]
-    a.keys(DOWN)
-    a.keys("\r")
+    a.keys("\r")                                   # and the list is where it was
     a.see("Delete denied tool?")
     a.keys(UP)
     a.keys("\r")
