@@ -15,7 +15,7 @@ import pty_daily_use as day
 from pty_daily_use import Model, World, user_texts
 from pty_trust import time_limit
 
-QUESTION = 'call: AskUserQuestion {"questions": [{"question": "Which colour?", "options": ["Red", "Blue"]}]}'
+QUESTION = 'call: AskUserQuestion {"questions": [{"question": "Which colour?", "options": [{"label": "Red", "description": "like the door"}, {"label": "Blue", "description": "like the sky"}]}]}'
 PLAN_MODE = ("--permission-mode", "plan")
 PLAN = 'call: ExitPlanMode {"plan": "Paint the shed green."}'
 AWAY = "Nobody answered in time"
@@ -34,6 +34,7 @@ def claude(w, folder=None, **values):
 
 def test_rows(w):
     """each has a row in /config, `/config key=value` keeps it under its documented name"""
+    claude(w, permissions={"allow": ["Bash"]})
     a = w.app()
     a.new_session("hello")
     a.see("ANSWER to hello")
@@ -50,7 +51,8 @@ def test_rows(w):
     a.gone("Search:")
     a.say("/config time_format=%Y at %H")
     a.see("time_format = %Y at %H")
-    a.until("the new clock on the screen", lambda: re.search(r"\b20\d\d at \d\d\b", a.text()))
+    a.say("run: sleep 2")                    # the row of a quick turn has no time
+    a.until("the new clock on the screen", lambda: re.search(r"done 20\d\d at \d\d\b", a.text()))
     with open(os.path.join(w.env["HOME"], ".config/fdx/settings.json")) as f:
         assert json.load(f)["timeFormat"] == "%Y at %H"
 
