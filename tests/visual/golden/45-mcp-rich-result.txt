@@ -1,14 +1,13 @@
-
-  Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
-> probe mcp__visual-mcp__tool_0 {"alpha":1}
-⏺ Denied MCP tool · visual-mcp · tool_0 · {"alpha":1}  ✗
-  ⎿ Probing tool
+● Denied MCP tool · visual-mcp · tool_0 · {"alpha":1}
+  ⎿  Probing tool
 
 ● probe mcp__visual-mcp__tool_0: Operation denied by the user. User feedback:
   use a safer tool
-> probe mcp__visual-mcp__tool_0 {"rich":true}
-⏺ Called visual-mcp · tool_0  ✓
-  ⎿ Probing tool
+
+❯ probe mcp__visual-mcp__tool_0 {"rich":true}
+
+● visual-mcp - tool_0 (MCP)
+  ⎿  Probing tool
 
 ● probe mcp__visual-mcp__tool_0: plain text part
   [image image/png, ~5 bytes - not rendered]
@@ -18,7 +17,8 @@
   [audio audio/wav, ~3 bytes - not rendered]
   [unsupported content: mystery]
   [structured] {"answer":42,"items":["a","b"]}
+
 ────────────────────────────────────────────────────────────────────────────────
-> Try "how does this project work?"
+❯
 ────────────────────────────────────────────────────────────────────────────────
   ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

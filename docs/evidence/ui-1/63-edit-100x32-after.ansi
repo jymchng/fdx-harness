@@ -1,0 +1,32 @@
+                                                   ]8;;https://example.com\    ]8;;\                                             
+[32m● [1m[39mBash[0m(sleep 6)                                                                                     
+[90m  ⎿  [39m(No output)                                                                                    
+                                                                                                    
+● That is done.                                                                                     
+                                                   ]8;;https://example.com\    ]8;;\                                             
+[90m✻ Baked for 8s · done 9:43 AM[39m                                                                       
+                                                                                                    
+[90m[48;5;237m❯ [39mEDIT                                                                                              
+[49m                                                                                                    
+● I'll change the greeting.                                                                         
+                                                                                                    
+[90m  Read 1 file[39m                                                                                       
+                                                                                                    
+[32m● [1m[39mUpdate[0m(src/main.c)                                                                                
+[90m  ⎿  [39mAdded 2 lines, removed 1 line                                                                  
+[90m         2 [39m                                                                                         
+[90m         3 [39m int main(void) {                                                                        
+[90m         4 [39m     /* TODO */                                                                          
+[90m      [48;5;52m   5 [39m-    return 0;                                                                           
+[90m[49m      [48;5;22m   5 [39m+    puts("hi");                                                                         
+[90m[49m      [48;5;22m   6 [39m+    return 1;                                                                           
+[90m[49m         7 [39m }                                                                                       
+                                                                                                    
+● That is done.                                                                                     
+                                                                                                    
+[90m✻ Brewed for 2s · done 9:43 AM[39m                                                                      
+                                                                                                    
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m❯ [7m [0m                                                                                                 
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[39m                                           

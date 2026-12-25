@@ -1,0 +1,32 @@
+ ▟██████▙  fdx 4.0.171
+ █  ✻   █  session-d048fbd0 ● · standin-1
+ ▜██████▛  /data/workspace/wt/tmp-fdx-ui1/run/100x32-3315918/fdx
+
+> hello
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+✶ Thinking… (0s)
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  ⏸ manual mode on (shift+tab to cycle) · esc to interrupt · 1 background task

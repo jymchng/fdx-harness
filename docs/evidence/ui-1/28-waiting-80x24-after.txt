@@ -1,0 +1,24 @@
+ ▟██████▙  fdx 4.0.176
+ █  ✻   █  session-d794ef65 ● · standin-1
+ ▜██████▛  /data/workspace/wt/tmp-fdx-ui1/run/80x24-3296651/fdx
+
+❯ hello
+
+
+
+
+
+
+
+
+
+
+
+
+✻ Pondering… (0s)
+  ⎿  Tip: Run fdx --continue or fdx --resume to resume a session
+                                                              ◐ auto · /effort
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · esc to interrupt · ← for agents

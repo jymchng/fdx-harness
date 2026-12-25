@@ -1,11 +1,11 @@
 
-  Here is the plan I would like to run:
-
   Plan for: plan write a demo file
 
   1. Inspect the project structure and the relevant files.
   2. Create plan-demo.txt with a short summary.
   3. Report what changed.
+
+● Rejected the plan
   ❯ mock/default ✔                   model · current
     anthropic/claude-opus-5-6        model · Anthropic · 1m ctx · Messages API…
     anthropic/claude-sonnet-5-6      model · Anthropic · 1m ctx · Messages API…
@@ -19,6 +19,6 @@
     google/gemini-2.5-pro            model · Google · 1m ctx · OpenAI-compatib…
     codex/gpt-5-codex                model · Codex · 128k ctx · OpenAI-compati…
 ────────────────────────────────────────────────────────────────────────────────
-> Try "how does this project work?"
+❯
 ────────────────────────────────────────────────────────────────────────────────
-  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · ctrl+s session only · t...
+  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · ctrl+s session only · tab…

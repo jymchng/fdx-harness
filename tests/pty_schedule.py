@@ -193,7 +193,7 @@ def test_monitor(w):
     ask(a, "Monitor", command="tail -n 0 -f app.log", description="errors in app.log")
     a.see("1. Yes")
     a.keys("\r")
-    a.see("Monitoring `tail -n 0 -f app.log`")
+    a.see("Monitor(tail -n 0 -f app.log)")
     a.gone("esc to interrupt")
     a.pump(1)
     before = len(Model.requests)

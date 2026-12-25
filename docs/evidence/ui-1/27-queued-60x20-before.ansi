@@ -1,0 +1,20 @@
+  - a slow stream (say SLOW)                                
+                                                            
+  Everything you see in the terminal comes from the real    
+  Claude Code UI.                                           
+[2m[90m· Worked for 3s · done 09:49[0m                                
+[1m> [0mSLOW                                                      
+                                                            
+● This is a deliberately slow stream used to capture        
+  animation frames and to test interruption. This is a      
+  deliberately slow stream used to capture animation frames 
+  and to test interruption. This                            
+[1m> [0mand then hello                                            
+[2m[90m· Message queued — the agent reads it after its current[0m     
+[2m[90m  step.[0m                                                     
+[36m✻ Noodling… (4s) · ↓ 49 tokens[39m                              
+[90m────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m                         
+[90m────────────────────────────────────────────────────────────
+[39m                                                            
+[2m[90m  ⏸ manual mode on (shift+tab to cycle) · esc to interrup...

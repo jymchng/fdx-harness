@@ -12,11 +12,13 @@
 #include <stdio.h>
 #include <string.h>
 #include <pthread.h>
+#include <limits.h>
+#include <stdarg.h>
 #include <sqlite3.h>
 
 static sqlite3 *DB = NULL;
 static pthread_mutex_t MX = PTHREAD_MUTEX_INITIALIZER;
-static char PROJ[1024] = "";
+static char *PROJ;            /* the key of the open conversation: folder::id */
 static char G_NS[80] = "";
 
 static const char *SCHEMA =
@@ -35,17 +37,31 @@ static const char *SCHEMA =
     "  agent_id INTEGER, project_path TEXT, from_id INTEGER, content TEXT,"
     "  PRIMARY KEY (agent_id, project_path));";
 
-static char *esc(const char *s) {
-    if (!s) return xstrdup("");
-    size_t n = strlen(s);
-    char *r = xmalloc(n * 2 + 1);
-    size_t j = 0;
-    for (size_t i = 0; i < n; i++) {
-        if (s[i] == '\'') r[j++] = '\'';
-        r[j++] = s[i];
+/* One statement on the open store. No text is ever put into sql: every value
+ * is bound. types: i int, l long, s text (NULL is ""). row (or NULL) gets each
+ * row as sqlite3_exec() gives it. */
+static void run_sql(const char *sql, int (*row)(void *, int, char **, char **), void *ud, const char *types, ...) {
+    sqlite3_stmt *st = NULL;
+    if (sqlite3_prepare_v2(DB, sql, -1, &st, NULL) != SQLITE_OK) return;
+    va_list ap;
+    va_start(ap, types);
+    for (int i = 1; *types; types++, i++) {
+        if (*types == 'i') sqlite3_bind_int(st, i, va_arg(ap, int));
+        else if (*types == 'l') sqlite3_bind_int64(st, i, va_arg(ap, long));
+        else {
+            const char *text = va_arg(ap, const char *);
+            sqlite3_bind_text(st, i, text ? text : "", -1, SQLITE_STATIC);
+        }
     }
-    r[j] = 0;
-    return r;
+    va_end(ap);
+    while (sqlite3_step(st) == SQLITE_ROW) {
+        char *v[8];
+        int n = sqlite3_column_count(st);
+        if (!row || n > 8) continue;
+        for (int i = 0; i < n; i++) v[i] = (char *)sqlite3_column_text(st, i);
+        row(ud, n, v, NULL);
+    }
+    sqlite3_finalize(st);
 }
 
 void storage_set_namespace(const char *ns) {
@@ -54,8 +70,8 @@ void storage_set_namespace(const char *ns) {
 
 int storage_open(const char *project_root) {
     pthread_mutex_lock(&MX);
-    if (G_NS[0]) snprintf(PROJ, sizeof PROJ, "%s::%s", project_root, G_NS);
-    else snprintf(PROJ, sizeof PROJ, "%s", project_root);
+    free(PROJ);
+    PROJ = G_NS[0] ? xstrdupf("%s::%s", project_root, G_NS) : xstrdup(project_root);
     char *home = fs_home_dir();
     char dir[1024];
     snprintf(dir, sizeof dir, "%s/.local/share/fdx", home);
@@ -88,32 +104,19 @@ static AgentStatus normalize_status(int st) {
 void storage_save_agent(Agent *a) {
     if (!DB) return;
     pthread_mutex_lock(&MX);
-    char *task = esc(a->task);
-    char *name = esc(a->name);
-    char *sql = xstrdupf(        /* the task may be a whole prompt */
-             "INSERT OR REPLACE INTO agents (id,project_path,name,task,status,created_at,updated_at)"
-             " VALUES (%d,'%s','%s','%s',%d,%ld,%ld);",
-             a->id, PROJ, name, task, (int)a->status,
-             (long)a->created, (long)a->updated);
-    sqlite3_exec(DB, sql, NULL, NULL, NULL);
-    free(sql);
-    free(task); free(name);
+    run_sql("INSERT OR REPLACE INTO agents (id,project_path,name,task,status,created_at,updated_at)"
+            " VALUES (?1,?2,?3,?4,?5,?6,?7);", NULL, NULL, "isssill",
+            a->id, PROJ, a->name, a->task, (int)a->status, (long)a->created, (long)a->updated);
     pthread_mutex_unlock(&MX);
 }
 
 static void upsert_message(Agent *a, Msg *m) {
     if (!DB || !a || !m) return;
-    char *content = esc(m->type == MSG_ACTIVITY ? m->act.summary : m->text);
-    char *detail = esc(m->act.detail);
-    int status = m->type == MSG_ACTIVITY ? (int)m->act.status : -1;
-    char *big = xmalloc(strlen(content) * 2 + strlen(detail) * 2 + 512);
-    snprintf(big, strlen(content) * 2 + strlen(detail) * 2 + 1024,
-             "INSERT OR REPLACE INTO messages (id,agent_id,project_path,type,content,detail,status,created_at)"
-             " VALUES (%d,%d,'%s',%d,'%s','%s',%d,%ld);",
-             m->id, a->id, PROJ, (int)m->type, content, detail, status, (long)m->ts);
-    sqlite3_exec(DB, big, NULL, NULL, NULL);
-    free(big);
-    free(content); free(detail);
+    int activity = m->type == MSG_ACTIVITY;
+    run_sql("INSERT OR REPLACE INTO messages (id,agent_id,project_path,type,content,detail,status,created_at)"
+            " VALUES (?1,?2,?3,?4,?5,?6,?7,?8);", NULL, NULL, "iisissil",
+            m->id, a->id, PROJ, (int)m->type, activity ? m->act.summary : m->text, m->act.detail,
+            activity ? (int)m->act.status : -1, (long)m->ts);
 }
 
 void storage_save_message(Agent *a, Msg *m) {
@@ -122,25 +125,13 @@ void storage_save_message(Agent *a, Msg *m) {
     upsert_message(a, m);
     /* persist its attachments idempotently: replace all rows of this message
      * first so repeated saves never duplicate rows (load appends per row) */
-    {
-        char *pre = xmalloc(strlen(PROJ) * 2 + 256);
-        snprintf(pre, strlen(PROJ) * 2 + 256,
-                 "DELETE FROM attachments WHERE agent_id=%d AND message_id=%d AND project_path='%s';",
-                 a->id, m->id, PROJ);
-        sqlite3_exec(DB, pre, NULL, NULL, NULL);
-        free(pre);
-    }
+    run_sql("DELETE FROM attachments WHERE agent_id=?1 AND message_id=?2 AND project_path=?3;", NULL, NULL, "iis",
+            a->id, m->id, PROJ);
     for (size_t i = 0; i < m->natt; i++) {
-        Attachment *at = m->atts[i];
-        char *content = esc(at->content);
-        char *id = esc(at->id);
-        char *big = xmalloc(strlen(content) * 2 + 512);
-        snprintf(big, strlen(content) * 2 + 1024,
-                 "INSERT OR REPLACE INTO attachments (id,agent_id,message_id,project_path,content,line_count)"
-                 " VALUES ('%s',%d,%d,'%s','%s',%zu);",
-                 id, a->id, m->id, PROJ, content, at->lines);
-        sqlite3_exec(DB, big, NULL, NULL, NULL);
-        free(big); free(content); free(id);
+        const Attachment *at = m->atts[i];
+        run_sql("INSERT OR REPLACE INTO attachments (id,agent_id,message_id,project_path,content,line_count)"
+                " VALUES (?1,?2,?3,?4,?5,?6);", NULL, NULL, "siissl",
+                at->id, a->id, m->id, PROJ, at->content, (long)at->lines);
     }
     pthread_mutex_unlock(&MX);
 }
@@ -160,30 +151,24 @@ void storage_save_attachment(Agent *a, Msg *m, Attachment *at) {
 void storage_save_summary(Agent *a) {
     if (!DB || !a) return;
     pthread_mutex_lock(&MX);
-    char *text = esc(a->summary);
-    char *sql = a->summary
-        ? xstrdupf("INSERT OR REPLACE INTO summaries (agent_id,project_path,from_id,content)"
-                   " VALUES (%d,'%s',%d,'%s');", a->id, PROJ, a->summary_from, text)
-        : xstrdupf("DELETE FROM summaries WHERE agent_id=%d AND project_path='%s';", a->id, PROJ);
-    sqlite3_exec(DB, sql, NULL, NULL, NULL);
-    free(sql);
-    free(text);
+    if (a->summary)
+        run_sql("INSERT OR REPLACE INTO summaries (agent_id,project_path,from_id,content) VALUES (?1,?2,?3,?4);",
+                NULL, NULL, "isis", a->id, PROJ, a->summary_from, a->summary);
+    else
+        run_sql("DELETE FROM summaries WHERE agent_id=?1 AND project_path=?2;", NULL, NULL, "is", a->id, PROJ);
     pthread_mutex_unlock(&MX);
 }
 
 void storage_clear_agent(Agent *a) {
+    static const char *const WHAT[] = {
+        "DELETE FROM messages WHERE agent_id=?1 AND project_path=?2;",
+        "DELETE FROM attachments WHERE agent_id=?1 AND project_path=?2;",
+        "DELETE FROM summaries WHERE agent_id=?1 AND project_path=?2;",
+        "DELETE FROM agents WHERE id=?1 AND project_path=?2;",
+    };
     if (!DB) return;
     pthread_mutex_lock(&MX);
-    size_t need = strlen(PROJ) * 4 + 512;
-    char *sql = xmalloc(need);
-    snprintf(sql, need,
-             "DELETE FROM messages WHERE agent_id=%d AND project_path='%s';"
-             "DELETE FROM attachments WHERE agent_id=%d AND project_path='%s';"
-             "DELETE FROM summaries WHERE agent_id=%d AND project_path='%s';"
-             "DELETE FROM agents WHERE id=%d AND project_path='%s';",
-             a->id, PROJ, a->id, PROJ, a->id, PROJ, a->id, PROJ);
-    sqlite3_exec(DB, sql, NULL, NULL, NULL);
-    free(sql);
+    for (size_t i = 0; i < sizeof WHAT / sizeof *WHAT; i++) run_sql(WHAT[i], NULL, NULL, "is", a->id, PROJ);
     pthread_mutex_unlock(&MX);
 }
 
@@ -274,25 +259,14 @@ static int load_cb_atts(void *ud, int argc, char **argv, char **col) {
 int storage_load(AgentMgr *m) {
     if (!DB) return 0;
     pthread_mutex_lock(&MX);
-    char sql[1200];
-    snprintf(sql, sizeof sql,
-             "SELECT id,name,task,status,created_at,updated_at,project_path"
-             " FROM agents WHERE project_path='%s' ORDER BY id;", PROJ);
-    sqlite3_exec(DB, sql, load_cb_agents, m, NULL);
-
     LoadCtx lc = { m, NULL };
-    snprintf(sql, sizeof sql,
-             "SELECT id,agent_id,type,content,detail,status,created_at"
-             " FROM messages WHERE project_path='%s' ORDER BY agent_id,id;", PROJ);
-    sqlite3_exec(DB, sql, load_cb_msgs, &lc, NULL);
-    snprintf(sql, sizeof sql,
-             "SELECT id,agent_id,message_id,content,line_count"
-             " FROM attachments WHERE project_path='%s' ORDER BY agent_id,message_id;", PROJ);
-    sqlite3_exec(DB, sql, load_cb_atts, &lc, NULL);
-
-    snprintf(sql, sizeof sql,
-             "SELECT agent_id,from_id,content FROM summaries WHERE project_path='%s';", PROJ);
-    sqlite3_exec(DB, sql, load_cb_summary, m, NULL);
+    run_sql("SELECT id,name,task,status,created_at,updated_at,project_path"
+            " FROM agents WHERE project_path=?1 ORDER BY id;", load_cb_agents, m, "s", PROJ);
+    run_sql("SELECT id,agent_id,type,content,detail,status,created_at"
+            " FROM messages WHERE project_path=?1 ORDER BY agent_id,id;", load_cb_msgs, &lc, "s", PROJ);
+    run_sql("SELECT id,agent_id,message_id,content,line_count"
+            " FROM attachments WHERE project_path=?1 ORDER BY agent_id,message_id;", load_cb_atts, &lc, "s", PROJ);
+    run_sql("SELECT agent_id,from_id,content FROM summaries WHERE project_path=?1;", load_cb_summary, m, "s", PROJ);
 
     int n = (int)m->n;
     pthread_mutex_unlock(&MX);
@@ -303,7 +277,7 @@ int storage_load(AgentMgr *m) {
  * Uses a private connection: the listing must never disturb the open
  * store's namespace (PROJ) or its global handle. */
 typedef struct {
-    char path[1200];
+    char path[PATH_MAX + 100];
     char title[512];
     long last_active;
     long msg_count;
@@ -404,7 +378,7 @@ int storage_list_sessions(const char *project_root, StoredSession **out, size_t 
         list_preview_cb, &g, NULL);
     sqlite3_close(db);
 
-    char prefix[1300];
+    char prefix[PATH_MAX + 100];
     int pl = snprintf(prefix, sizeof prefix, "%s::", project_root);
     StoredSession *v = NULL;
     size_t nv = 0, cap = 0;

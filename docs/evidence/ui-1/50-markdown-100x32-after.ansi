@@ -1,0 +1,32 @@
+                                                                                                    
+[90m[48;5;237m❯ [39mMARKDOWN                                                                                          
+[49m                                                                                                    
+[1m● Mock heading[0m                                                                                      
+                                                                                                    
+  A paragraph with [1mbold[0m, [3mitalic[0m, inline code and a ]8;;https://example.com\link]8;;\.                                            
+                                                                                                    
+[1m  A list[0m                                                                                            
+                                                                                                    
+  1. first item                                                                                     
+  2. second item                                                                                    
+     - nested bullet                                                                                
+     - another bullet                                                                               
+                                                                                                    
+  ▎ A block quote with some text.                                                                   
+                                                                                                    
+  int main(void) {                                                                                  
+      return 0;                                                                                     
+  }                                                                                                 
+                                                                                                    
+  [90m┌───────┬───────┐[39m                                                                                 
+  │ col a │ col b │                                                                                 
+  [90m├───────┼───────┤[39m                                                                                 
+  │ 1     │ 2     │                                                                                 
+  [90m└───────┴───────┘[39m                                                                                 
+                                                                                                    
+[90m✻ Baked for 1s · done 9:43 AM[39m                                                                       
+                                                                                                    
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m❯ [7m [0m                                                                                                 
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[39m                                           
