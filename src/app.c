@@ -4672,6 +4672,15 @@ static void submit_input(App *ap) {
         }
         p += strlen("[Pasted text #");
     }
+    /* by the whole chip: a prompt recalled from another run names other pictures */
+    for (size_t i = 0; i < ap->natt; i++) {
+        char ref[160];
+        if (!ap->atts[i]->image) continue;
+        att_ref(ref, sizeof ref, ap->atts[i]);
+        if (!strstr(text, ref)) continue;
+        picked = xrealloc(picked, (npick + 1) * sizeof *picked);
+        picked[npick++] = ap->atts[i];
+    }
 
     /* Persistent per-project history. Paste chips are expanded first so a
      * prompt recalled in a later run keeps the pasted content (attachments
@@ -7726,6 +7735,11 @@ static void dispatch(App *ap, Key *k) {
                 }
                 case CTRL_KEY('n'): ap->unopened[0] = 0; hub_compose(ap); break;
                 case K_PASTE: hub_compose(ap); compose_paste(ap); break;
+                case CTRL_KEY('v'):
+                    snprintf(ap->hub_note, sizeof ap->hub_note, "open a session to paste a picture, or name it as @picture.png");
+                    ap->hub_note_err = 0;
+                    ap->dirty = 1;
+                    break;
                 case K_CHAR:
                     /* Text typed here is a task, as in Claude Code's agents
                      * view; only these two keys mean something else, and only

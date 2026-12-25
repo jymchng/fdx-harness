@@ -65,7 +65,7 @@ char *media_load_image(const char *abs, const char **type, char *err, size_t err
         return NULL;
     }
     if (size > MEDIA_IMAGE_MAX) {
-        snprintf(err, errn, "the picture is too large (%.1f MB, at most %.1f MB). " SMALLER,
+        snprintf(err, errn, "the picture is too large (%.2f MB, at most %.2f MB). " SMALLER,
                  (double)size / 1e6, MEDIA_IMAGE_MAX / 1e6);
         return NULL;
     }

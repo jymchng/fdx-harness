@@ -1,0 +1,40 @@
+ ▟██████▙  fdx 4.0.151
+ █  ✻   █  session-1206bb74 ✓ · standin-1
+ ▜██████▛  /data/workspace/wt/tmp-fdx-375/cap/demo
+
+> hello
+
+● Pictures in this request: none
+✗ secret.png was not attached: a permission rule denies
+  reading it
+> [Image #1
+  clipboard-158806730.png]/data/workspace/wt/tmp-fdx-375/cap
+  /demo/secret.png what is this?
+
+● Pictures in this request: image/png 320x200
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

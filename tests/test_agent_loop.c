@@ -2092,7 +2092,7 @@ static void test_picture_refused(int anthropic, const char *model) {
     CHECK(n == 4);                              /* three steps, one of them twice */
     char *all = n ? j_dump(req[n - 1]) : xstrdup("");
     CHECK(strstr(all, blind ? "cannot take it" : "refused it: messages.2"));
-    CHECK(count(all, "iVBORw0KGgo") == (blind ? 0 : 1));   /* the good one stays */
+    CHECK(count(all, "iVBORw0KGgpH") == (blind ? 0 : 1));   /* the good one stays */
     CHECK(!blind || strstr(all, "b.png is a picture"));     /* it is not even read */
     free(all);
     for (size_t i = 0; i < n; i++) j_free(req[i]);

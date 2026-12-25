@@ -1,0 +1,40 @@
+ ▟██████▙  fdx 4.0.151
+ █  ✻   █  session-50ffa587 ✓ · standin-1
+ ▜██████▛  /data/workspace/wt/tmp-fdx-375/cap/demo
+
+> hello
+
+● Pictures in this request: none
+· To paste a picture with Ctrl+V, install xclip.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

@@ -335,7 +335,7 @@ A `#` at the start of a message is fdx's own: a note for the session.
 | Ctrl+G | partly | opens the Agents Hub; the editor is on Ctrl+X Ctrl+E; card 387 makes it the editor |
 | Ctrl+B | partly | goes to the hub; does not send a running command to the background (`src/app.c:5270`); card 387 |
 | Ctrl+T | partly | opens the board of agents; the checklist is `/todos` |
-| Ctrl+V for an image | same | with `wl-paste`, `xclip` or `osascript`, else it names the package; `docs/evidence/card-375` (macOS and Wayland not run) |
+| Ctrl+V for an image | partly | with `wl-paste`, `xclip` or `osascript`, else it names the package; in a session, not yet in the Agents Hub; `docs/evidence/card-375` (macOS and Wayland not run) |
 | Ctrl+X Ctrl+E | same | `src/app.c`, `ctrl_x_armed` |
 | Ctrl+X Ctrl+K, Ctrl+X Ctrl+S, Ctrl+Enter | missing | card 387 |
 | Esc, Esc Esc | same | `test_rewind` |
