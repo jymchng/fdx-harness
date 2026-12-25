@@ -65,6 +65,7 @@ refuses, and the memory figure of `pty_file_picker.py --bench`, read from `/proc
 make smoke      # PTY-driven UI flow with on-screen assertions, then @ picker, ! shell-mode, exit and theme hot-reload tests
 python3 tests/pty_hub_typing.py [name…]  # typed text is never lost or a shortcut; cut and simulated answers say so (part of smoke)
 python3 tests/pty_command_line.py [name…]  # fdx "do this", -c/-r with a prompt, names, forks, models; no option is ignored (part of smoke)
+python3 tests/test_documented_settings.py [name…]  # keys and variables under Claude Code's names: address, token, headers, apiKeyHelper, proxy, screen, cleanup (part of mock-check)
 python3 tests/pty_resume_anywhere.py [name…]  # --resume ID from another folder, a worktree, a folder that is gone (part of smoke)
 python3 tests/pty_mcp_json.py [name…]  # the project's .mcp.json: approval, change, refusal, -p, trust (part of smoke)
 python3 tests/pty_schedule.py [name…]   # CronCreate, /loop and /tasks in the terminal; one test waits for the next minute, with its windows closed (part of smoke)

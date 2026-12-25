@@ -535,6 +535,8 @@ void engine_terms_save(Engine *e);          /* permission mode, todos, scheduled
 typedef struct EPersist EPersist;
 EPersist *epersist_open(const char *project, const char *session_id);
 void  epersist_close(EPersist *p);
+/* Delete what is kept of a session that does not run. */
+void  epersist_forget(const char *session_id);
 void  epersist_save(Engine *e);
 int   epersist_load(Engine *e);
 /* What a fork takes along: the todos, and the permission mode except plan mode. */
