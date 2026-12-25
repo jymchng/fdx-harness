@@ -1,0 +1,34 @@
+ ▟██████▙  fdx 4.0.171
+ █  ✻   █  session-c2281702 ✓ · stand-in
+ ▜██████▛  /tmp/demo/proj
+
+> hello
+⏺ Auto memory: MEMORY.md is over its limit (215 lines, 2257 bytes): only the first 200 lines are loa
+
+● ANSWER to hello
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

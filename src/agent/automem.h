@@ -33,7 +33,7 @@ unsigned automem_version(void);
 
 /* What the system prompt says about it; nothing when it is off. */
 void automem_prompt(const struct Config *cfg, const char *root, Sb *out);
-/* "MEMORY.md is over ...", malloc'd, or NULL when all of it is loaded. */
+/* "MEMORY.md is over its limit: ...", malloc'd, or NULL when all of it is loaded. */
 char *automem_warning(const AutoMem *m);
 
 /* The real path (malloc'd) of a note at `path`, or NULL when it is none that

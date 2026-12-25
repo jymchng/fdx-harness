@@ -4509,7 +4509,10 @@ static void app_open_memory(App *ap, const JVal *resp, int sel) {
         memory_row(&items, &descs, &n, "Loaded", j_as_str(j_arr_get(files, i), ""));
     for (size_t i = 0; i < j_arr_len(notes); i++) {
         const char *path = j_as_str(j_arr_get(notes, i), "");
-        memory_row(&items, &descs, &n, strcmp(path_base(path), "MEMORY.md") ? "Memory" : "Memory index", path);
+        char *name = utf8_visible(path_base(path)), *what = xstrdupf("Memory: %s", name);
+        memory_row(&items, &descs, &n, what, path);
+        free(what);
+        free(name);
     }
     popup_set_owned(ap, POPUP_MEMORY, items, descs, n);
     ap->popup.sel = sel < (int)n ? sel : 0;

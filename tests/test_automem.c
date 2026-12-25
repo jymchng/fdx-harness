@@ -228,7 +228,7 @@ static void test_write(void) {
     CHECK(said && !strncmp(said, "Error:", 6) && strstr(said, "210 lines"));
     free(said);
     said = automem_warning(&m);
-    CHECK(said && strstr(said, "first 200 lines"));
+    CHECK(said && strstr(said, "200 of 210 lines"));
     free(said);
     Sb p;
     sb_init(&p);

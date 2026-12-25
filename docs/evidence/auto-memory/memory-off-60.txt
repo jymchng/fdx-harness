@@ -1,0 +1,34 @@
+⏺ Saved 1 memory · tabs.md  ✓
+  ⎿ 1 ---
+    2 name: tabs
+    3 description: how to indent
+    … +5 lines (ctrl+o to expand)
+
+● ANSWER to Done (no output).
+> call: Write {"file_path":
+  "/tmp/demo/home/.local/state/fdx/memory/-tmp-f
+  dx-day-84bv6giv-proj-9ba5c868/MEMORY.md", "content": "-
+  [tabs](tabs.md) how to indent\n"}
+⏺ Saved 1 memory · MEMORY.md  ✓
+  ⎿ 1 - [tabs](tabs.md) how to indent
+    … +1 lines (ctrl+o to expand)
+
+● ANSWER to Done (no output).
+> call: Read {"file_path":
+  "/tmp/demo/home/.local/state/fdx/memory/-tmp-f
+  dx-day-84bv6giv-proj-9ba5c868/tabs.md"}
+⏺ Recalled 1 memory · tabs.md  ✓
+
+● ANSWER to fied: 2026-12-25T06:42:32Z
+  6 ---
+  7 Use TABS here.
+· No memory files at the start (CLAUDE.md or AGENTS.md in
+  ❯ Auto memory: off        memory · /memory turns it on
+    User instructions (ne…  memory · ~/.claude/CLAUDE.md
+    Project instructions …  memory · /tmp/demo…
+    Local instructions (n…  memory · /tmp/demo…
+    enter opens a file in your editor · esc
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab...
