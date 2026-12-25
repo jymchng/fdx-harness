@@ -43,6 +43,7 @@ Only the fields that exist are written. `kind` is `api_key` or `oauth`;
 ```
 fdx auth set <provider> [--key KEY]   store an API key
 fdx auth login <provider>            OAuth/subscription login, or token paste
+fdx auth refresh <provider>          renew a stored OAuth token
 fdx auth list | status               show stored credentials (masked)
 fdx auth remove <provider>           delete a stored credential
 ```

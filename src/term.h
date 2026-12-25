@@ -28,6 +28,7 @@ int  term_w(void);
 int  term_h(void);
 int  term_has_color(void);
 void term_set_color(int on);   /* runtime override (config theme) */
+int  term_focus(void);         /* the window has the focus: 1, 0, or -1 when the terminal does not tell */
 int  term_eof(void);           /* stdin hit EOF */
 
 void put_cell(int x, int y, uint32_t cp, int fg, int attr);

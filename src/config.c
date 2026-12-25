@@ -1059,6 +1059,11 @@ static void settings_apply_documented(Config *c, const JVal *o, int source) {
     if ((v = j_obj_get(o, "editorMode"))) c->vim = !strcmp(j_as_str(v, ""), "vim");
     if ((v = j_obj_get(o, "prefersReducedMotion"))) c->reduced_motion = j_as_bool(v, 0);
     if ((v = j_obj_get(o, "showTurnDuration"))) c->hide_turn_time = !j_as_bool(v, 1);
+    int notif = ux_notif_find(j_as_str(j_obj_get(o, "preferredNotifChannel"), ""));
+    if (notif >= 0) {
+        c->notif = notif;
+        setting_note_source(c, "preferredNotifChannel", source);
+    }
     if ((v = j_obj_get(o, "terminalProgressBarEnabled"))) c->hide_progress = !j_as_bool(v, 1);
     if ((v = j_obj_get(o, "verbose"))) c->verbose = j_as_bool(v, 0);
     /* texts for the model or the screen: from a project once it is trusted */
@@ -1155,9 +1160,10 @@ static const char *const CLAUDE_KEYS[] = {
     "effortLevel", "maxEffortLevel", "modelSettings", "alwaysThinkingEnabled", "showThinkingSummaries",
     "autoCompactEnabled", "autoCompactWindow", "cleanupPeriodDays", "attribution", "includeCoAuthoredBy",
     "language", "editorMode", "apiKeyHelper", "showTurnDuration", "spinnerVerbs", "prefersReducedMotion",
-    "terminalProgressBarEnabled", "verbose",
+    "terminalProgressBarEnabled", "verbose", "preferredNotifChannel",
     "spinnerTipsEnabled",           /* fdx shows no tips */
     "claudeMdExcludes", "pluginConfigs", "sandbox", "statusLine", "outputStyle", "worktree",
+    "autoMemoryEnabled", "autoMemoryDirectory",
 };
 
 /* And those that only fdx's own files have. */
@@ -1252,6 +1258,18 @@ static void settings_apply_style(Config *c, const JVal *o, int source) {
         set_text(c->output_style, sizeof c->output_style, "outputStyle", j_as_str(style, ""));
 }
 
+/* Any file may turn it off. A project turns it on, or chooses the folder, only
+ * when it is trusted, and no folder while reads outside of it are blocked. */
+static void settings_apply_automem(Config *c, const JVal *o, int source, int claude) {
+    JVal *on = j_obj_get(o, "autoMemoryEnabled"), *dir = j_obj_get(o, "autoMemoryDirectory");
+    if (on) c->auto_memory_off = !settings_switch(c, source, on, !c->auto_memory_off);
+    int from_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
+    if (!settings_may(c, source, PROJECT_TRUSTED, dir)) return;
+    if (from_project && c->perm_block_reads) return;
+    if (claude) set_text(c->auto_memory_claude, sizeof c->auto_memory_claude, "autoMemoryDirectory", j_as_str(dir, ""));
+    else set_text(c->auto_memory_dir, sizeof c->auto_memory_dir, "autoMemoryDirectory", j_as_str(dir, ""));
+}
+
 static void settings_apply_worktree(Config *c, const JVal *o) {
     const JVal *w = j_obj_get(o, "worktree"), *links = j_obj_get(w, "symlinkDirectories");
     const char *base = j_as_str(j_obj_get(w, "baseRef"), NULL);
@@ -1284,6 +1302,7 @@ static void settings_apply_claude(Config *c, JVal *o, const SettingsFile *file) 
     if (settings_may(c, source, PROJECT_TRUSTED, agent))
         set_text(c->agent, sizeof c->agent, "agent", j_as_str(agent, ""));
     settings_apply_style(c, o, source);
+    settings_apply_automem(c, o, source, 1);
     settings_apply_effort(c, o, source);
     settings_apply_skills(c, o);
     settings_apply_documented(c, o, source);
@@ -1323,6 +1342,7 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     JVal *kind = j_obj_get(o, "agent");
     if (settings_may(c, source, PROJECT_TRUSTED, kind)) set_text(c->agent, sizeof c->agent, "agent", j_as_str(kind, ""));
     settings_apply_style(c, o, source);
+    settings_apply_automem(c, o, source, 0);
     /* where requests and the API key go */
     JVal *to = j_obj_get(o, "provider");
     const char *prov = settings_may(c, source, PROJECT_PRINT, to) ? j_as_str(to, "") : "";
@@ -1734,6 +1754,7 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     c->project_sends[0] = 0;
     c->agent[0] = 0;
     c->output_style[0] = 0;
+    c->auto_memory_off = c->auto_memory_dir[0] = c->auto_memory_claude[0] = 0;
     c->perm_add_dirs[0] = 0;
     c->perm_disable_auto = c->perm_deny_prompts = c->perm_block_reads = c->perm_block_writes = 0;
     c->sandbox_enabled = c->sandbox_required = 0;
@@ -1748,7 +1769,7 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     c->autocompact_window = c->autocompact_fixed = 0;
     c->autocompact_env = 0;
     c->language[0] = c->api_key_helper[0] = c->attribution_commit[0] = c->attribution_pr[0] = 0;
-    c->vim = c->reduced_motion = c->hide_turn_time = c->hide_progress = c->verbose = 0;
+    c->vim = c->reduced_motion = c->hide_turn_time = c->hide_progress = c->verbose = c->notif = 0;
     c->nverbs = c->verbs_only = 0;
     c->wt_from_head = c->wt_links[0] = 0;
     /* the list first: an "env" block in one file must not choose the others */
@@ -1835,7 +1856,8 @@ void config_apply_provider(Config *c) {
 
 /* ---- /config settings rows ---- */
 
-enum { SETTING_BOOL, SETTING_MODE };
+enum { SETTING_BOOL, SETTING_MODE, SETTING_NOTIF };
+#define NOTIF_ROW 10
 typedef struct {
     const char *key;
     const char *label;
@@ -1854,6 +1876,7 @@ static const SettingDef SETTINGS[] = {
     { "network",              "Network access",         "permissions.network",             SETTING_BOOL },
     { "permission_mode",      "Default permission mode", "permissions.defaultMode",         SETTING_MODE },
     { "persist_shell",        "Persist shell state",    "persistShell",                    SETTING_BOOL },
+    { "notifications",        "Local notifications",    "preferredNotifChannel",           SETTING_NOTIF },
 };
 
 static const char *const PERM_MODES[] = {
@@ -1936,6 +1959,13 @@ int config_setting_filter(const Config *c, const char *query, int *rows, int max
     return count;
 }
 
+int config_setting_state(const Config *c, int index) {
+    if (index == NOTIF_ROW) return c->notif;
+    char value[64];
+    config_setting_value(c, index, value, sizeof value);
+    return !strcmp(value, "on");
+}
+
 int config_setting_diff(const Config *c, int index, int beforeValue, const char *beforeMode,
                         char *buf, size_t n) {
     if (!c || index < 0 || index >= config_setting_count()) return 0;
@@ -1943,6 +1973,7 @@ int config_setting_diff(const Config *c, int index, int beforeValue, const char 
     config_setting_value(c, index, after, sizeof after);
     char before[64];
     if (index == 8) snprintf(before, sizeof before, "%s", beforeMode && beforeMode[0] ? beforeMode : "manual");
+    else if (index == NOTIF_ROW) snprintf(before, sizeof before, "%s", ux_notif_name(beforeValue));
     else snprintf(before, sizeof before, "%s", beforeValue ? "on" : "off");
     if (!strcmp(before, after)) return 0;
     if (buf && n) snprintf(buf, n, "%s %s→%s", SETTINGS[index].label, before, after);
@@ -1965,6 +1996,13 @@ int config_setting_validate(int index, const char *value, char *err, size_t n) {
             return -1;
         }
         return 0;
+    }
+    if (index == NOTIF_ROW) {
+        if (ux_notif_find(value) >= 0) return 0;
+        size_t used = err && n ? (size_t)snprintf(err, n, "notifications must be one of: ") : 0;
+        for (int i = 0; err && i < NOTIF_N && used < n; i++)
+            used += (size_t)snprintf(err + used, n - used, "%s%s", i ? ", " : "", ux_notif_name(i));
+        return -1;
     }
     if (strcasecmp(value, "on") && strcasecmp(value, "off") &&
         strcasecmp(value, "true") && strcasecmp(value, "false") &&
@@ -1996,6 +2034,7 @@ void config_setting_value(const Config *c, int index, char *buf, size_t n) {
         snprintf(buf, n, "%s", c->perm_default_mode[0] ? c->perm_default_mode : "manual");
         return;
     }
+    if (index == NOTIF_ROW) { snprintf(buf, n, "%s", ux_notif_name(c->notif)); return; }
     int *value = setting_bool_ptr((Config *)c, index);
     snprintf(buf, n, "%s", value && *value ? "on" : "off");
 }
@@ -2007,6 +2046,10 @@ int config_setting_adjust(Config *c, int index, int delta) {
         if (at < 0) at = 0;
         at = (at + (delta < 0 ? -1 : 1) + config_perm_mode_count()) % config_perm_mode_count();
         snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "%s", PERM_MODES[at]);
+        return 1;
+    }
+    if (index == NOTIF_ROW) {
+        c->notif = (c->notif + (delta < 0 ? NOTIF_N - 1 : 1)) % NOTIF_N;
         return 1;
     }
     int *value = setting_bool_ptr(c, index);
@@ -2022,6 +2065,7 @@ int config_setting_set(Config *c, int index, const char *value) {
         snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "%s", PERM_MODES[at]);
         return 1;
     }
+    if (index == NOTIF_ROW) { c->notif = ux_notif_find(value); return 1; }
     int *target = setting_bool_ptr(c, index);
     if (!target) return 0;
     *target = !strcasecmp(value, "on") || !strcasecmp(value, "true") || !strcmp(value, "1");
@@ -2034,6 +2078,8 @@ int config_setting_reset(Config *c, int index) {
     config_defaults(&defaults);
     if (index == 8) {
         snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "%s", defaults.perm_default_mode);
+    } else if (index == NOTIF_ROW) {
+        c->notif = defaults.notif;
     } else {
         int *target = setting_bool_ptr(c, index);
         int *initial = setting_bool_ptr(&defaults, index);
@@ -2120,7 +2166,7 @@ int config_setting_save(const Config *c, int index, const char *path) {
     JVal *root = load_json_object(path);
     char value[64];
     config_setting_value(c, index, value, sizeof value);
-    JVal *json = SETTINGS[index].kind == SETTING_MODE ? j_str(value) : j_bool(!strcmp(value, "on"));
+    JVal *json = SETTINGS[index].kind != SETTING_BOOL ? j_str(value) : j_bool(!strcmp(value, "on"));
     json_set_dotted(root, SETTINGS[index].json_path, json);
     return save_settings_object(root, path);
 }
@@ -2131,7 +2177,7 @@ int config_settings_save_all(const Config *c, const char *path) {
     for (int i = 0; i < config_setting_count(); i++) {
         char value[64];
         config_setting_value(c, i, value, sizeof value);
-        JVal *json = SETTINGS[i].kind == SETTING_MODE ? j_str(value) : j_bool(!strcmp(value, "on"));
+        JVal *json = SETTINGS[i].kind != SETTING_BOOL ? j_str(value) : j_bool(!strcmp(value, "on"));
         json_set_dotted(root, SETTINGS[i].json_path, json);
     }
     return save_settings_object(root, path);
@@ -2159,7 +2205,7 @@ int config_settings_export_json(const Config *c, char *buf, size_t n) {
             j_arr_add(redacted, j_str(SETTINGS[i].key));
         } else {
             j_obj_set(settings, SETTINGS[i].key,
-                      SETTINGS[i].kind == SETTING_MODE ? j_str(value) : j_bool(!strcmp(value, "on")));
+                      SETTINGS[i].kind != SETTING_BOOL ? j_str(value) : j_bool(!strcmp(value, "on")));
         }
     }
     j_obj_set(root, "settings", settings);
@@ -2358,7 +2404,7 @@ static JVal *settings_obj_from_config(const Config *c) {
         char value[64];
         config_setting_value(c, i, value, sizeof value);
         j_obj_set(settings, SETTINGS[i].key,
-                  SETTINGS[i].kind == SETTING_MODE ? j_str(value) : j_bool(!strcmp(value, "on")));
+                  SETTINGS[i].kind != SETTING_BOOL ? j_str(value) : j_bool(!strcmp(value, "on")));
     }
     return settings;
 }
@@ -2829,6 +2875,13 @@ int config_style_save(const char *path, const char *name) {
     if (!path || !*path || !name) return -1;
     JVal *root = settings_root_load(path);
     j_obj_set(root, "outputStyle", j_str(name));
+    return settings_root_store(path, root);
+}
+
+int config_automem_save(const char *path, int on) {
+    if (!path || !*path) return -1;
+    JVal *root = settings_root_load(path);
+    j_obj_set(root, "autoMemoryEnabled", j_bool(on));
     return settings_root_store(path, root);
 }
 

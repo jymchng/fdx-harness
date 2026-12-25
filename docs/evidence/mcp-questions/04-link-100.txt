@@ -1,0 +1,34 @@
+✻ fdx / Question
+ The MCP server notes wants to open a link
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Sign in to read your notes.
+
+ https://notes.example.test/sign-in?state=4f1c
+
+ ❯ Open the link
+   Decline
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                    notices paused
+                                                                    ! session-19a8a3c5 needs input
+
+  ↑↓ or tab move · ←→ or space choose · enter next · esc cancel
