@@ -312,7 +312,7 @@ const char *ux_perm_label(UxPermOption o) {
 }
 
 int ux_perm_is_exec(const char *tool, const char *title) {
-    if (tool && (!strncmp(tool, "mcp__", 5) || !strcmp(tool, "run") ||
+    if (tool && (!strncmp(tool, "mcp__", 5) || !strcmp(tool, "run") || !strcmp(tool, "terminal.start") ||
                  !strcmp(tool, "test.run") || !strcmp(tool, "build.run") ||
                  !strcmp(tool, "lint.run")))
         return 1;

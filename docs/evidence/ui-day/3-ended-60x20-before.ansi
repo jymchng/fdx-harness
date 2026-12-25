@@ -1,0 +1,20 @@
+
+[90m[48;5;237m❯ [39mcall: bash {"command": "echo tick; sleep 3",
+[90m  [39m"description": "Print a tick", "run_in_background": true}
+[49m
+[32m● [1m[39mBash[0m(echo tick; sleep 3)
+[90m  ⎿  [39mRunning in the background (/tasks to manage)
+
+● ANSWER to so after your turn: do not wait or poll.
+
+[32m● [1m[39mBackground command `echo tick; sleep 3` ended, exit 0[0m
+[90m  ⎿  [39mproc-1, `echo tick; sleep 3`: this command has ended …
+
+● ANSWER to  shows its output.
+
+  </system-reminder>
+
+[90m────────────────────────────────────────────────────────────
+[39m❯ [7m [0m
+[90m────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[39m

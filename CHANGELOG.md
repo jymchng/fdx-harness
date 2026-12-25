@@ -236,6 +236,14 @@ Every merge is a release of its own; the number in brackets is the pull request.
 - A stored key or token with more than 2047 characters is no longer cut off.
 - Commands in the sandbox cannot read a key that is stored while they run, and a
   project's settings cannot set an `FDX_AUTH_...` variable.
+- The question for an edit shows the change as the file will have it: with line
+  numbers and the lines around it. A line that stays is no longer shown as removed
+  and added.
+- A command for the background is asked about like one in the foreground: with its
+  description, for the session, for the project and with auto mode. A yes for the
+  session counts for both.
+- Rows of subagents and background commands: no stray `·`, whole names, how a
+  subagent ended instead of "Waiting for", and no text that is meant for the model.
 - After Esc in the middle of an answer the model still knows what it had said, also
   after a restart. The text was on the screen, but the next request left it out.
 - `fdx -p --input-format stream-json` answers a subagent that asks for a permission
