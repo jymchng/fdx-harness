@@ -244,15 +244,32 @@ int mgr_working_count(AgentMgr *m) {
         if (m->a[i]->status == AG_WORKING || m->a[i]->status == AG_WAITING) n++;
     return n;
 }
-int mgr_always_allows(AgentMgr *m, const char *key) {
+static int always_has(const AgentMgr *m, const char *key) {
     for (size_t i = 0; i < m->nalways; i++)
         if (strcmp(m->always[i], key) == 0) return 1;
     return 0;
 }
+int mgr_always_allows(AgentMgr *m, const char *key) {
+    pthread_mutex_lock(&m->mode_mx);
+    int has = always_has(m, key);
+    pthread_mutex_unlock(&m->mode_mx);
+    return has;
+}
 void mgr_always_add(AgentMgr *m, const char *key) {
-    if (mgr_always_allows(m, key)) return;
-    if (m->nalways == m->acap) { m->acap = m->acap ? m->acap * 2 : 8; m->always = xrealloc(m->always, m->acap * sizeof *m->always); }
-    m->always[m->nalways++] = xstrdup(key);
+    pthread_mutex_lock(&m->mode_mx);
+    if (!always_has(m, key)) {
+        if (m->nalways == m->acap) { m->acap = m->acap ? m->acap * 2 : 8; m->always = xrealloc(m->always, m->acap * sizeof *m->always); }
+        m->always[m->nalways++] = xstrdup(key);
+    }
+    pthread_mutex_unlock(&m->mode_mx);
+}
+char **mgr_always_list(AgentMgr *m, size_t *n) {
+    pthread_mutex_lock(&m->mode_mx);
+    char **v = xmalloc((m->nalways + 1) * sizeof *v);
+    for (size_t i = 0; i < m->nalways; i++) v[i] = xstrdup(m->always[i]);
+    *n = m->nalways;
+    pthread_mutex_unlock(&m->mode_mx);
+    return v;
 }
 
 void mgr_cancel(Agent *a) {

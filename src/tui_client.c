@@ -1271,3 +1271,54 @@ int tui_hub_reply(TuiSession *t, const char *socket_path, const char *text,
     if (own) ipc_client_free(c);
     return rc == 0 && ok ? 0 : -1;
 }
+
+/* One request of the controller; NULL with err when it is refused. */
+static JVal *controller_ask(FdxIpcClient *c, const char *method, JVal *pl, char *err, size_t errn) {
+    int ok = 0;
+    JVal *resp = NULL;
+    int rc = ipc_client_request(c, method, pl, 4000, &ok, &resp);
+    if (rc == 0 && ok) return resp ? resp : j_obj();
+    const char *msg = j_as_str(j_obj_get(resp, "message"), "");
+    if (!strcmp(j_as_str(j_obj_get(resp, "error"), ""), "unknown_method")) msg = "it is a session of an earlier fdx";
+    snprintf(err, errn, "%s", *msg ? msg : "the session did not answer");
+    j_free(resp);
+    return NULL;
+}
+
+JVal *tui_copy_terms(TuiSession *t, const char *socket_path, char *err, size_t errn) {
+    int own = 0;
+    err[0] = 0;
+    FdxIpcClient *c = hub_controller_client(t, socket_path, &own, err, errn);
+    if (!c) return NULL;
+    JVal *terms = controller_ask(c, "session.copy_terms", j_obj(), err, errn);
+    if (own) ipc_client_free(c);
+    return terms;
+}
+
+int tui_copy_begin(TuiSession *t, const char *socket_path, JVal *terms, const char *prompt,
+                   JVal *attachments, char *err, size_t errn) {
+    int own = 0;
+    err[0] = 0;
+    FdxIpcClient *c = hub_controller_client(t, socket_path, &own, err, errn);
+    if (!c) {
+        j_free(terms);
+        j_free(attachments);
+        return -1;
+    }
+    JVal *resp = controller_ask(c, "session.adopt_terms", terms, err, errn);
+    if (resp && prompt) {
+        j_free(resp);
+        JVal *pl = j_obj();
+        j_obj_set(pl, "text", j_str(prompt));
+        if (attachments && j_arr_len(attachments)) {
+            j_obj_set(pl, "attachments", attachments);
+            attachments = NULL;
+        }
+        resp = controller_ask(c, "agent.send_message", pl, err, errn);
+    }
+    j_free(attachments);
+    if (own) ipc_client_free(c);
+    if (!resp) return -1;
+    j_free(resp);
+    return 0;
+}

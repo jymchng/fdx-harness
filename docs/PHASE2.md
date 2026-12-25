@@ -103,6 +103,11 @@ in the session process (documented deviations from the minimal §9 list):
   both fields. Without `from` the message is the user's, as before, and only
   the controller may send it. One with `from` is taken from every client, so it
   arrives while a terminal has the session open; it gives no control.
+- `session.copy_terms` — saves the conversation and returns what a copy of the
+  session goes on with (model, effort, thinking, mode, grants of this session, added
+  folders, rules added while it ran) and `messages`. `session.adopt_terms`
+  gives that to the copy, which must be idle. Both need the controller role;
+  `/branch` and `/fork` use them.
 - `agent.user_message` event — keeps observer mirrors in sync with user
   input.
 - `session.get_events_since` — named in §10.3, implemented as a method.
