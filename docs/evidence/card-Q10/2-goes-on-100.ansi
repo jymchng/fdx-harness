@@ -1,11 +1,3 @@
-[1m[36m ▟██████▙  [39mfdx 4.0.171[0m
-[1m[36m █  ✻   █  [0m[90msession-d78c3145 ✗ · claude-opus-5-5[39m
-[1m[36m ▜██████▛  [0;2m[90m/work[0m
-
-[1m> [0mhello
-
-[2;3m[90m∴ Thinking[0m
-
 [1m[36m● [0mdone
 [1m> [0mfind the login code
 
@@ -20,10 +12,18 @@
 [1m[36m● [0mdone
 [1m> [0mnow ask it about logout
 
-[1m[36m● [0mprovider error: the provider closed the connection without a reply (curl 52)
-[1m[31m⏺ Run failed  ✗[0m
-[31m  ⎿ provider error[39m
+[2;3m[90m∴ Thinking[0m
 
+[1m[36m● [0mI look.
+[1m[36m⏺ [39mMessage to subagent Explore-2[0;2m[32m  ✓[0m
+
+[1m[36m● [0mI look.
+[1m[36m⏺ [39mWaiting for subagent all[0;2m[32m  ✓[0m
+
+[1m[36m● [0mI look.
+[1m[36m⏺ [39mListing subagents[0;2m[32m  ✓[0m
+
+[1m[36m● [0mdone
 [90m────────────────────────────────────────────────────────────────────────────────────────────────────
 [1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
 [90m────────────────────────────────────────────────────────────────────────────────────────────────────
