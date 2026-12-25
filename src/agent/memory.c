@@ -882,19 +882,26 @@ char *memory_viewed(const char *command) {
 
 /* ---- for the person ---- */
 
-static void add_path(Sb *out, const char *path) {
-    char *p = path_tilde(path), *shown = utf8_visible(p);
-    sb_add(out, shown);
-    free(shown);
+char *memory_shown(const Memory *m, const char *path) {
+    size_t n = strlen(m->root);
+    int in = !strncmp(path, m->root, n) && path[n] == '/';
+    char *p = in ? xstrdup(path + n + 1) : path_tilde(path), *shown = utf8_visible(p);
     free(p);
+    return shown;
 }
 
-static void report_line(Sb *out, const MemoryFile *f) {
+static void add_path(const Memory *m, Sb *out, const char *path) {
+    char *shown = memory_shown(m, path);
+    sb_add(out, shown);
+    free(shown);
+}
+
+static void report_line(const Memory *m, Sb *out, const MemoryFile *f) {
     sb_add(out, "  ");
-    add_path(out, f->path);
+    add_path(m, out, f->path);
     if (f->parent) {
         sb_add(out, " (imported by ");
-        add_path(out, f->parent);
+        add_path(m, out, f->parent);
         sb_addch(out, ')');
     }
     if (f->why) sb_addf(out, ": %s", f->why);
@@ -910,7 +917,7 @@ static void report_rules(const Memory *m, Sb *out) {
         if (realpath(r->path, real) && is_seen(m, real)) continue;
         if (!any++) sb_add(out, "\nRules that wait for a file that matches:\n");
         sb_add(out, "  ");
-        add_path(out, r->path);
+        add_path(m, out, r->path);
         sb_addch(out, ':');
         for (size_t k = 0; k < r->n; k++) {
             char *shown = utf8_visible(r->globs[k]);
@@ -930,7 +937,7 @@ void memory_report(const Memory *m, Sb *out) {
             const MemoryFile *f = &m->v[i];
             if ((f->why ? 2 : f->trigger ? 1 : 0) != part) continue;
             if (!any++) sb_addf(out, "%s%s\n", out->len ? "\n" : "", HEAD[part]);
-            report_line(out, f);
+            report_line(m, out, f);
         }
         if (part == 0 && !any)
             sb_add(out, run_options()->bare ? "No memory files: this session runs with --bare.\n"

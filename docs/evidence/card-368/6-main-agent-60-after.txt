@@ -1,8 +1,9 @@
- ▟██████▙  fdx 4.0.148
- █  ✻   █  session-fdbacdcd ✓ · stand-in-1
+ ▟██████▙  fdx 4.0.153
+ █  ✻   █  session-e430ec01 ✓ · stand-in-1
  ▜██████▛  /work
 
-⏺ Agent 'code-reviewer': not supported, without effect: effo
+⏺ Running as agent code-reviewer  ✓
+  ⎿ not supported, without effect: memory
 > who are you
 
 ● answer to <who are you>
@@ -16,8 +17,7 @@
 
 
 
-
-
+                               ✓ session-3fd0cfd1 finished
 ────────────────────────────────────────────────────────────
 > Try "how does this project work?"
 ────────────────────────────────────────────────────────────

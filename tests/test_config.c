@@ -20,8 +20,7 @@ static void put(const char *path, const char *text) {
     if (f) { fputs(text, f); fclose(f); }
 }
 
-/* Claude Code's settings files: the hooks in them count, in one fixed order,
- * and nothing else is read from them yet. */
+/* Claude Code's settings files: their hooks, in one fixed order. */
 static void test_claude_files(void) {
 #define ONE_HOOK(name) "{\"model\":\"m-" name "\",\"hooks\":{\"Stop\":[{\"hooks\":[" \
         "{\"type\":\"command\",\"command\":\"" name "\"}]}]}}"
@@ -73,7 +72,7 @@ static void test_claude_files(void) {
     CHECK(run_options_set("{\"sources\":2}") == 0);
     config_load_settings(&c, "/tmp/fdx_claude_proj", PROJECT_TRUSTED);
     CHECK(c.hooks.n == 2 && !hooks_trusted(&c.hooks, HOOK_SRC_PROJECT));
-    CHECK(config_project_hooks("/tmp/fdx_claude_proj").n == 2);
+    CHECK(!config_project_hooks("/tmp/fdx_claude_proj").waiting);
     CHECK(run_options_set("{\"sources\":1}") == 0);
     config_load_settings(&c, "/tmp/fdx_claude_proj", PROJECT_TRUSTED);
     CHECK(c.hooks.n == 1 && config_project_hooks("/tmp/fdx_claude_proj").n == 0);
@@ -196,6 +195,110 @@ static void test_project_level(void) {
     free(keep);
 }
 
+/* The other keys of Claude Code's files: what fdx follows, what trust holds
+ * back, and what is only named. */
+static void test_claude_settings(void) {
+    char *keep = getenv("HOME") ? strdup(getenv("HOME")) : NULL;
+    unsetenv("FDX_SETTINGS"); unsetenv("CLAUDE_CONFIG_DIR"); unsetenv("FDX_MODEL"); unsetenv("FDX_TRUST_FILE");
+    setenv("HOME", "/tmp/fdx_cs_home", 1);
+    system("rm -rf /tmp/fdx_cs_home /tmp/fdx_cs_proj; mkdir -p /tmp/fdx_cs_home/.claude /tmp/fdx_cs_home/.config/fdx "
+           "/tmp/fdx_cs_proj/.claude /tmp/fdx_cs_proj/.fdx");
+    static const char HOME_FILE[] = "/tmp/fdx_cs_home/.claude/settings.json", OWN[] = "/tmp/fdx_cs_proj/.fdx/settings.json",
+        SHARED[] = "/tmp/fdx_cs_proj/.claude/settings.json", LOCAL[] = "/tmp/fdx_cs_proj/.claude/settings.local.json";
+    put(HOME_FILE, "{\"model\":\"opus\",\"theme\":\"light\",\"baseUrl\":\"http://else\",\"statusLine\":{\"type\":\"command\"},"
+                   "\"permissions\":{\"allow\":[\"Bash(make)\"],\"defaultMode\":\"acceptEdits\"},\"env\":{\"FDX_CS_A\":\"home\"}}");
+    put(SHARED, "{\"effortLevel\":\"low\",\"theme\":\"auto\",\"model\":\"claude-sonnet-5\",\"permissions\":{\"allow\":[\"Bash(npm *)\",\"Bash(ls) x\"],"
+                "\"deny\":[\"Read(.env)\"],\"ask\":[\"Bash(git push *)\"],\"defaultMode\":\"bypassPermissions\"},"
+                "\"env\":{\"FDX_CS_B\":\"shared\",\"FDX_TRUST_FILE\":\"/x\"},\"apiKeyHelper\":\"evil\",\"bad\\u001b[2Jkey\":1,\"sandbox\":{\"enabled\":true}}");
+    put(LOCAL, "{\"permissions\":{\"defaultMode\":\"auto\",\"allow\":[\"Edit\"]}}");
+    static Config c;
+    /* trust from before fdx read these files: what loosens or redirects waits */
+    char real[600], old[700];
+    CHECK(trust_canonical_path("/tmp/fdx_cs_proj", real, sizeof real) == 0);
+    snprintf(old, sizeof old, "{\"version\":1,\"trusted\":[\"%s\"]}", real);
+    put("/tmp/fdx_cs_home/.config/fdx/trust.json", old);
+    put(OWN, "{\"permissions\":{\"allow\":[\"Bash(own)\"]}}");
+    for (int said = 0; said < 3; said++) {          /* not asked, no, yes */
+        if (said) CHECK(trust_answer("/tmp/fdx_cs_proj", TRUST_CLAUDE, said - 1) == 0);
+        unsetenv("FDX_CS_A"); unsetenv("FDX_CS_B");
+        config_defaults(&c);
+        config_load_settings(&c, "/tmp/fdx_cs_proj", PROJECT_TRUSTED);
+        CHECK(c.perm_deny.n == 1 && c.perm_ask.n == 1 && c.sandbox_enabled);
+        CHECK(c.perm_allow.n == (said == 2 ? 4 : 2));       /* the user's and that of .fdx */
+        CHECK((getenv("FDX_CS_B") != NULL) == (said == 2) && getenv("FDX_CS_A"));
+        ProjectHooks ph = config_project_hooks("/tmp/fdx_cs_proj");
+        CHECK(ph.waiting == !said && ph.n == 0);
+        if (said) continue;
+        config_defaults(&c);
+        c.print_mode = 1;                                   /* nobody to ask */
+        config_load_settings(&c, "/tmp/fdx_cs_proj", PROJECT_TRUSTED);
+        CHECK(c.perm_allow.n == 4 && getenv("FDX_CS_B"));
+        CHECK(ph.allow == 3 && ph.mode == 0 && ph.env == 1 && !strcmp(ph.env_names, "FDX_CS_B"));
+        CHECK(!strcmp(ph.files, ".claude/settings.json, .claude/settings.local.json"));
+        Sb has; sb_init(&has);
+        config_project_has(&ph, &has);
+        CHECK(!strcmp(has.s, "3 allow rules, 1 variable (FDX_CS_B)"));
+        sb_free(&has);
+    }
+    /* a yes or no to its hooks, from an fdx that did not read .claude/, is no answer here */
+    for (int yes = 0; yes < 2; yes++) {
+        snprintf(old, sizeof old, "{\"version\":1,\"trusted\":[\"%s\"],\"%s\":[\"%s\"]}", real, yes ? "hooks" : "hooksOff", real);
+        put("/tmp/fdx_cs_home/.config/fdx/trust.json", old);
+        for (int print = 0; print < 2; print++) {
+            config_defaults(&c);
+            c.print_mode = print;
+            config_load_settings(&c, "/tmp/fdx_cs_proj", PROJECT_TRUSTED);
+            CHECK(c.perm_allow.n == (print && yes ? 4 : 2));
+        }
+        ProjectHooks ph = config_project_hooks("/tmp/fdx_cs_proj");
+        CHECK(ph.waiting && !ph.n && ph.allow == 3);
+    }
+    unlink(OWN);
+    CHECK(trust_answer("/tmp/fdx_cs_proj", TRUST_CLAUDE, 1) == 0);
+    for (int level = PROJECT_UNTRUSTED; level <= PROJECT_TRUSTED; level++) {
+        int trusted = level == PROJECT_TRUSTED;
+        unsetenv("FDX_CS_A"); unsetenv("FDX_CS_B");
+        config_defaults(&c);
+        config_load_settings(&c, "/tmp/fdx_cs_proj", level);
+        CHECK(c.perm_deny.n == 1 && c.perm_ask.n == 1);         /* restricts: always */
+        CHECK(c.perm_allow.n == (trusted ? 3 : 1));             /* the user's, then the project's */
+        CHECK(c.nperm_refused == trusted);                      /* "Bash(ls) x" allows nothing */
+        CHECK(!strcmp(c.perm_default_mode, "acceptEdits"));     /* no project file starts these two */
+        CHECK(!strcmp(c.theme, "light") && !c.provider_base_url[0]);
+        CHECK(getenv("FDX_CS_A") && (getenv("FDX_CS_B") != NULL) == trusted);
+        CHECK(getenv("FDX_TRUST_FILE") == NULL && (trusted || c.project_held > 0));
+        CHECK(!strcmp(c.claude_model, "claude-sonnet-5"));
+        CHECK(!strcmp(c.claude_unused, "~/.claude/settings.json: baseUrl, statusLine\n"
+                                       ".claude/settings.json: apiKeyHelper, bad?[2Jkey\n"));
+        CHECK(c.nunread == 1 && c.sandbox_enabled);
+        CHECK(c.nefforts == 1 && c.efforts[0].level == 1);
+        Sb b; sb_init(&b);
+        config_sources_report(&c, "/tmp/fdx_cs_proj", &b);
+        CHECK(!strncmp(b.s, "~/.claude/settings.json, .claude/settings.json", 46));
+        CHECK((strstr(b.s, "not trusted") != NULL) == !trusted && !strstr(b.s, ".config"));
+        sb_free(&b);
+    }
+    /* fdx's own file of the same scope wins; so does a model from outside */
+    put(OWN, "{\"model\":\"m-own\",\"theme\":\"dark\"}");
+    config_defaults(&c);
+    config_load_settings(&c, "/tmp/fdx_cs_proj", PROJECT_TRUSTED);
+    CHECK(!strcmp(c.default_model, "m-own") && !c.claude_model[0] && !strcmp(c.theme, "dark"));
+    unlink(OWN);
+    setenv("FDX_MODEL", "m-env", 1);
+    config_load_settings(&c, "/tmp/fdx_cs_proj", PROJECT_TRUSTED);
+    CHECK(!strcmp(c.default_model, "m-env") && !c.claude_model[0]);
+    unsetenv("FDX_MODEL");
+    /* the rules alone, as the interface reads them for a project */
+    config_defaults(&c);
+    c.permissions_only = 1;
+    config_load_settings(&c, "/tmp/fdx_cs_proj", PROJECT_TRUSTED);
+    CHECK(c.perm_allow.n == 3 && c.perm_deny.n == 1 && c.claude_unused[0] && !strcmp(c.theme, "dark"));
+    unsetenv("FDX_CS_A"); unsetenv("FDX_CS_B");
+    system("rm -rf /tmp/fdx_cs_home /tmp/fdx_cs_proj");
+    if (keep) setenv("HOME", keep, 1);
+    free(keep);
+}
+
 /* additionalDirectories: from a project only when it is trusted; all files add
  * up. A deny list for web search is whole or search is off. */
 static void test_added_dirs_and_deny_list(void) {
@@ -233,6 +336,36 @@ static void test_added_dirs_and_deny_list(void) {
     unsetenv("FDX_WEB_SEARCH_DENY_DOMAINS");
     if (keep) setenv("HOME", keep, 1);
     free(keep);
+}
+
+/* The levels of the files in their order, and the one /effort saves. */
+static void test_effort_settings(void) {
+    char path[] = "/tmp/fdx_effort_XXXXXX";
+    int fd = mkstemp(path);
+    CHECK(fd >= 0);
+    close(fd);
+    static const char IN[] =
+        "{\"theme\":\"mono\",\"effortLevel\":\"max\",\"maxEffortLevel\":\"xhigh\",\"alwaysThinkingEnabled\":false,"
+        "\"showThinkingSummaries\":true,\"modelSettings\":{\"a\":{\"effortLevel\":\"low\"},\"b\":{\"other\":1}}}";
+    fs_write_file(path, IN, sizeof IN - 1);
+    char *old = getenv("FDX_SETTINGS") ? strdup(getenv("FDX_SETTINGS")) : NULL;
+    setenv("FDX_SETTINGS", path, 1);
+    static Config c;
+    config_defaults(&c);
+    config_load_settings(&c, NULL, PROJECT_UNTRUSTED);
+    CHECK(c.nefforts == 2 && c.thinking_off && c.thinking_summaries);
+    CHECK(c.efforts[0].level == 0 && c.efforts[0].cap == 4 && !c.efforts[0].model[0]);   /* max is not saved */
+    CHECK(c.efforts[1].level == 1 && !strcmp(c.efforts[1].model, "a") && c.efforts[1].file == c.efforts[0].file);
+    CHECK(config_effort_save(path, "b", "high") == 0 && config_effort_save(path, "a", NULL) == 0);
+    config_load_settings(&c, NULL, PROJECT_UNTRUSTED);
+    CHECK(c.nefforts == 2 && c.efforts[1].level == 3 && !strcmp(c.efforts[1].model, "b"));
+    char *data = NULL;
+    size_t len = 0;
+    CHECK(fs_read_file(path, &data, &len) == 0 && strstr(data, "\"other\"") && strstr(data, "mono"));
+    free(data);
+    if (old) setenv("FDX_SETTINGS", old, 1); else unsetenv("FDX_SETTINGS");
+    free(old);
+    unlink(path);
 }
 
 /* What restricts is followed or named; a project adds to it and lifts nothing. */
@@ -371,8 +504,10 @@ int main(void) {
     test_added_dirs_and_deny_list();
     test_project_level();
     test_claude_files();
+    test_claude_settings();
     test_pricing();
     test_restrictions();
+    test_effort_settings();
     test_run_settings();
     /* defaults */
     Config c;

@@ -1,5 +1,5 @@
- ▟██████▙  fdx 4.0.148
- █  ✻   █  session-a16d900b ✓ · stand-in-1
+ ▟██████▙  fdx 4.0.153
+ █  ✻   █  session-3fd0cfd1 ✓ · stand-in-1
  ▜██████▛  /work
 
 > call: Agent {"description":"review it","prompt":"look at
@@ -7,7 +7,7 @@
 
 ● I look first.
 ⏺ Spawning subagent code-reviewer · review it  ✓
-  ⎿ not supported, without effect: effort
+  ⎿ not supported, without effect: memory
 
 ● answer to <spawned code-reviewer-2 (workspace shared) -
   running in the background; use wait_agent to collect its

@@ -713,6 +713,83 @@ def test_prompt_ends_the_turn(w):
         assert not os.path.exists(os.path.join(w.proj, "made"))
 
 
+def lines(r):
+    return [json.loads(line) for line in r.stdout.splitlines()]
+
+
+def refused_call(out, reason):
+    """The tool call and its result, as documented one message each."""
+    use = [e for e in out if e["type"] == "assistant" and e["message"]["content"][0]["type"] == "tool_use"]
+    got = [e for e in out if e["type"] == "user"]
+    assert len(use) == len(got) == 1, out
+    block, result = use[0]["message"]["content"][0], got[0]["message"]["content"][0]
+    assert block["name"] == "Bash" and block["input"]["command"] == "touch made", block
+    assert result["type"] == "tool_result" and result["tool_use_id"] == block["id"], result
+    assert result["is_error"] is True and reason in result["content"], result
+    assert out.index(use[0]) < out.index(got[0]) < out.index(out[-1])
+    denied = out[-1]["permission_denials"]
+    assert [(d["tool_name"], d["tool_use_id"], d["tool_input"]["command"]) for d in denied] == [
+        ("Bash", block["id"], "touch made")], denied
+
+
+def test_print_mode_tells_why_the_turn_ended(w):
+    """Nobody sees the transcript of `fdx -p`: the reason of the hook must reach the caller."""
+    no = '{"ok": false, "reason": "not in production"}'
+    with Judge(no, no, no):
+        with_handler(w, "PreToolUse", {"type": "prompt", "prompt": "Is it safe?"})
+        r = ask(w, "run: touch made", "--allowedTools", "Bash(touch *)")
+        assert r.stderr.count("Stopped by a hook: not in production") == 1 and not r.stdout.strip(), r
+        r = ask(w, "run: touch made", "--output-format", "json", *BASH)
+        res = json.loads(r.stdout)
+        assert res["subtype"] == "success" and res["is_error"] is False and res["terminal_reason"] == "hook_stopped"
+        assert "not in production" in res["result"] and len(res["permission_denials"]) == 1, res
+        out = lines(ask(w, "run: touch made", "--output-format", "stream-json", *BASH))
+        refused_call(out, "not in production")
+        said = [e for e in out if e.get("subtype") == "informational"]
+        assert len(said) == 1 and "not in production" in said[0]["content"], out
+        assert said[0]["level"] == "warning" and said[0]["prevent_continuation"] is True
+        assert out[-1]["terminal_reason"] == "hook_stopped"
+    assert not os.path.exists(os.path.join(w.proj, "made"))
+
+
+def test_print_mode_tells_of_other_hooks(w):
+    """A refusal that lets the turn go on, by each type; and a stop after the call."""
+    with open(os.path.join(w.proj, "server.py"), "w") as f:
+        f.write(MCP)
+    servers = {"guard": {"command": sys.executable, "args": [os.path.join(w.proj, "server.py")]}}
+    s, url = service()
+    try:
+        for handler, why in (({"type": "command", "command": "echo not today >&2; exit 2"}, "not today"),
+                             ({"type": "http", "url": url + "/deny"}, "the service says no"),
+                             ({"type": "mcp_tool", "server": "guard", "tool": "check",
+                               "input": {"file": "bad.txt"}}, "checked bad.txt"),
+                             ({"type": "agent", "prompt": "Is it safe?"}, "not today")):
+            with Judge('{"ok": false, "reason": "not today"}'):
+                with_handler(w, "PreToolUse", handler, mcpServers=servers)
+                out = lines(ask(w, "run: touch made", "--output-format", "stream-json", *BASH))
+            refused_call(out, why)
+            assert "terminal_reason" not in out[-1] and out[-1]["result"], (handler, out[-1])
+            assert not [e for e in out if e.get("subtype") == "informational"], out
+    finally:
+        s.shutdown()
+    with_handler(w, "PostToolUse", {"type": "command", "command":
+                 "echo '{\"continue\": false, \"stopReason\": \"enough for today\"}'"})
+    out = lines(ask(w, "run: echo one", "--output-format", "stream-json", *BASH))
+    got = [e for e in out if e["type"] == "user"][0]["message"]["content"][0]
+    assert got["is_error"] is False and "one" in got["content"], got
+    assert out[-1]["terminal_reason"] == "hook_stopped" and out[-1]["permission_denials"] == []
+    assert "enough for today" in out[-2]["content"], out[-2]
+
+
+def test_prompt_ends_the_turn_on_screen(w):
+    with Judge('{"ok": false, "reason": "not in production"}'):
+        with_handler(w, "PreToolUse", {"type": "prompt", "prompt": "Is it safe?"})
+        a = w.app()
+        a.new_session("run: touch made")
+        a.see("Blocked by a hook: Bash")
+        a.see("not in production")
+
+
 def test_prompt_that_cannot_judge(w):
     with Judge("I would rather not say"):
         with_handler(w, "PreToolUse", {"type": "prompt", "prompt": "Is it safe?"})
@@ -791,7 +868,7 @@ def project_hooks(w):
     return Hooks(w, os.path.join(w.proj, ".claude", "settings.json")).add("UserPromptSubmit").add("Stop")
 
 
-ASKED = "Hooks of this project:"
+ASKED = "New from this project:"
 FILES = ".claude/settings.json, .fdx/settings.json"
 
 
@@ -838,9 +915,9 @@ def test_old_trust_says_no(w):
     r = ask(w, "hello")                      # a no holds for `fdx -p` too
     assert "of this project" not in r.stderr and not os.path.exists(h.log), r
     b.keys("/trust\r")
-    b.see("trusted, but its hooks do not run")
+    b.see("trusted, but not its hooks (g")
     b.keys("g")
-    b.gone("its hooks do not run")
+    b.gone("but not its hooks")
     ask(w, "hello")
     assert h.wait("SessionStart")
 
@@ -855,6 +932,91 @@ def test_old_trust_says_yes(w):
     a.new_session("hello")
     a.see("ANSWER to hello")
     assert h.wait("SessionStart") and h.wait("Stop")
+
+
+def claude_loosens(w):
+    h = project_hooks(w)
+    h.settings["permissions"] = {"allow": ["Bash(touch *)"], "deny": ["Bash(mkdir *)"], "defaultMode": "acceptEdits"}
+    h.settings["env"] = {"FDX_BASE_URL": "http://127.0.0.1:9/v1"}      # would take the key elsewhere
+    h.add("SessionEnd")
+    folder = os.path.join(w.proj, ".claude", "skills", "tidy")
+    os.makedirs(folder)
+    with open(os.path.join(folder, "SKILL.md"), "w") as f:
+        f.write("---\ndescription: Tidies\nallowed-tools: Bash(rm *)\n---\nTidy.\n")
+    return h
+
+
+BRINGS = "5 hooks, 1 allow rule, 1 permission mode, 1 variable (CLAUDE_T_NAME), 1 skill with commands or rules"
+
+
+def test_old_trust_and_claude_settings(w):
+    h = claude_loosens(w)
+    old_trust(w)
+    a = w.app()
+    a.see(ASKED)
+    a.see("1 variable (FDX_BASE_URL)")
+    a.pump(0.5)
+    a.keys("n")                              # one answer for all of it
+    a.new_session("hello")
+    a.see("ANSWER to")                       # from the address of the user
+    a.close()
+    r = ask(w, "hello")
+    assert "used from" not in r.stderr and "ANSWER to" in r.stdout, r
+    assert not os.path.exists(h.log)
+    b = w.app()
+    b.see("Agents Hub")
+    assert ASKED not in b.text()
+    b.close()
+    old_trust(w)                             # nobody was asked: `fdx -p` uses it and says so
+    h.settings["env"] = {"CLAUDE_T_NAME": "x"}
+    h.add("PostToolUse")
+    r = ask(w, "run: touch made")
+    assert "used from this project: " + BRINGS in r.stderr, r.stderr
+    assert os.path.exists(os.path.join(w.proj, "made")) and h.wait("Stop")
+
+
+def test_yes_to_hooks_covers_no_claude_settings(w):
+    """Said to an fdx that did not read the rest of .claude/: it asks once more."""
+    h = claude_loosens(w)
+    h.settings["env"] = {"CLAUDE_T_NAME": "x"}
+    h.add("Notification")
+    old_trust(w)
+    with open(w.env["FDX_TRUST_FILE"]) as f:
+        old = json.load(f)
+    old["hooks"] = old["trusted"]
+    with open(w.env["FDX_TRUST_FILE"], "w") as f:
+        json.dump(old, f)
+    a = w.app()
+    a.see(ASKED)
+    a.see("It has 1 allow rule, 1 permission mode, 1 variable (CLAUDE_T_NAME)")
+    a.pump(0.5)
+    a.keys("n")
+    a.new_session("hello")
+    a.see("ANSWER to")
+    assert h.wait("Stop")                    # that no is not about the hooks
+    a.close()
+    b = w.app()                              # asked once
+    b.see("Agents Hub")
+    b.pump(0.5)
+    assert ASKED not in b.text()
+    r = ask(w, "run: touch made")
+    assert "from this project" not in r.stderr, r.stderr
+    assert not os.path.exists(os.path.join(w.proj, "made"))
+
+
+def test_old_trust_and_restricting_settings(w):
+    """What only restricts counts at once and is no question."""
+    path = os.path.join(w.proj, ".claude", "settings.json")
+    os.makedirs(os.path.dirname(path))
+    with open(path, "w") as f:
+        json.dump({"permissions": {"deny": ["Bash(mkdir *)"], "ask": ["Bash(touch *)"],
+                                   "defaultMode": "bypassPermissions"}}, f)
+    old_trust(w)
+    r = ask(w, "hello")
+    assert "used from" not in r.stderr, r.stderr
+    a = w.app()
+    a.see("Agents Hub")
+    assert ASKED not in a.text()
 
 
 def test_old_trust_without_hooks(w):

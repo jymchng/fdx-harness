@@ -67,6 +67,7 @@ typedef struct FdxSession {
     int delta_msg_id;                  /* currently streamed agent message */
     size_t delta_sent;
     int delta_open;
+    int activity_sent;                 /* id + 1 of the row that was sent last, 0 = none */
     char last_activity[512];
     unsigned long last_detail_hash;    /* detect detail-only activity updates */
 

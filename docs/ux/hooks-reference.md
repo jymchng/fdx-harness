@@ -24,8 +24,7 @@ Source: `src/engine/hooks.c` (parsing, running, reading the answer),
 | `<project>/.fdx/settings.local.json` | `local` | in a trusted project |
 | `$FDX_SETTINGS` | `explicit` | always |
 
-From Claude Code's files fdx takes `hooks`, `disableAllHooks`,
-`allowedHttpHookUrls`, `httpHookAllowedEnvVars` and `trustProjectHooks`; the other keys in them are not read yet. The hooks of all
+The other keys that fdx takes from Claude Code's files are in the README. The hooks of all
 files are added up. The same handler in two files runs once. A session reads the
 files when it starts.
 
@@ -93,6 +92,9 @@ is `{"ok": true}` or `{"ok": false, "reason": "..."}`. A "no":
 | `UserPromptSubmit`, `UserPromptExpansion` | refuses the prompt |
 | `PostToolUseFailure` | the model reads the reason |
 | `PermissionRequest` (`prompt` only) | none: the question stays |
+
+The reason is a line in the transcript. `fdx -p` has it on stderr, and in the events of
+`stream-json` ([headless-sdk-reference.md](headless-sdk-reference.md#stream-json-events)).
 
 On `PreSkillShellCommand` they cannot run, and block every command they match.
 "Yes" never allows anything: rules and questions stay as they are. On other events
@@ -257,16 +259,20 @@ names how many it has, and the files. Until then they are listed in `/hooks`, do
 run, and the session says so once. This holds for `fdx -p`, too.
 
 Trust that was given before fdx said that it covers hooks does not cover them. In
-such a project with hooks the TUI asks once, about the hooks alone. Your answer is
-kept: "yes" runs them, "no" leaves them off and fdx goes on. `g` in `/trust` and
+such a project the TUI asks once, about the hooks and about what `.claude/` loosens
+or redirects (see the README). Your answer is kept: "yes" uses them, "no" leaves them
+off and fdx goes on. `g` in `/trust` and
 `fdx trust grant` turn them on later, for new sessions. `fdx -p` cannot ask: as
-documented for Claude Code it runs them, unless you said no, and names their number and
+documented for Claude Code it uses them, unless you said no, and names their number and
 files on stderr. With
-`"trustProjectHooks"` in your own settings there is no question.
+`"trustProjectHooks"` in your own settings there is no question about hooks.
 
 In `~/.config/fdx/trust.json`, `trusted` lists the directories as before; `hooks` and
-`hooksOff` list those with an answer about hooks. An older fdx reads only `trusted`.
-When it changes the file it drops the other two, so the question comes again.
+`hooksOff` list those with an answer about hooks, `claude` and `claudeOff` those with one
+about what `.claude/` loosens. An answer covers only what its question named: after a yes
+to hooks alone, allow rules that come to `.claude/` later are asked about once. After a no
+to hooks alone, `fdx -p` leaves them out too. An older fdx reads only `trusted`. When it
+changes the file it drops the other lists, so the question comes again.
 
 ## Known differences from Claude Code
 

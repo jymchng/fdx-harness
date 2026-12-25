@@ -44,6 +44,7 @@ matter that is not closed, a name twice in one folder.
 | `disallowedTools` | what it may not use; counts before `tools`. `mcp__server` is the whole server |
 | `model` | a model of the session's provider or an alias; `inherit` or nothing: that of the agent that starts it |
 | `permissionMode` | see below |
+| `effort` | `low`, `medium`, `high`, `xhigh` or `max` instead of the session's |
 | `maxTurns` | answers of the model; at the limit it ends, and what it has said is returned as a part |
 | `skills` | their texts are in front of its first prompt (32 at most). One that only you may run is left out, with a line in its transcript |
 | `mcpServers` | names of servers of the session, which it has anyway. A server defined in the file is not started |
@@ -53,7 +54,7 @@ matter that is not closed, a name twice in one folder.
 | `initialPrompt` | the first turn with `--agent` |
 | `omitClaudeMd` | without the memory files |
 
-Any other field has no effect (`hooks`, `memory`, `effort`, ...). fdx says so
+Any other field has no effect (`hooks`, `memory`, ...). fdx says so
 where the subagent starts and in `/doctor`.
 
 Its system prompt is the text of the file, facts about the environment and the
@@ -67,7 +68,8 @@ refused; an empty list is an agent without tools.
   `bypassPermissions` it has the mode of the session. Only in the default mode
   and in `dontAsk` its own `permissionMode` counts, and never
   `bypassPermissions` or `auto`.
-- A project that is not trusted cannot set a `permissionMode` other than `plan`
+- A project that is not trusted, or whose `.claude/` you did not agree to for
+  the files in there, cannot set a `permissionMode` other than `plan`
   and `dontAsk`, and its files cannot take the name of a built-in kind. Folders
   above a trusted one need trust of their own for that.
 - `AskUserQuestion` is never there, `ExitPlanMode` only with

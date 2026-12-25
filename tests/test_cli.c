@@ -230,6 +230,12 @@ static void test_commands(void) {
     CHECK(command("tool", "exec", "deadbeef", "bash", "--version") == 0 && out_n == 5);
     CHECK(command("tool", "exec", "--x", "bash") == 2);
     CHECK(command("agent", "message", "deadbeef", "main", "--go") == 0);
+    /* what is behind -- belongs to the server, and a header stays unsaid */
+    CHECK(command("mcp", "add", "x", "-e", "A=1", "--", "npx", "-y", "--help") == 0 && out_n == 9 &&
+          same(out_v[8], "--help"));
+    CHECK(command("mcp", "add", "x", "npx", "-y") == 2 && strstr(said, "-y"));
+    CHECK(command("mcp", "add-json", "x", "-") == 0 && command("mcp", "remove", "x", "--force") == 2);
+    CHECK(command("mcp", "add", "x", "--headr=Key: abc") == 2 && !strstr(said, "abc"));
     CHECK(command("session", "--help") == -1);
 }
 

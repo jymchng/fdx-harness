@@ -1,0 +1,30 @@
+[1m[36m✻ fdx[0m                                                     [90m/home/user/proj
+[39m
+  [1mNew from this project:[0m
+
+    [36m/home/user/proj[39m
+    [2m[90m/home/user/proj[0m
+
+  You trusted this folder with an earlier fdx, which did not read all that it brings: hooks run by
+  themselves while you work, allow rules and modes save questions, and variables can send requests
+  elsewhere.
+
+  [1mIt has 1 hook, 1 allow rule, 1 variable (ANTHROPIC_BASE_URL): .claude/settings.json[0m
+  [2m[90mUntil you say yes fdx uses none of it. /trust changes it later.[0m
+
+  [36m❯ [1m[39mNo, keep them off[0m
+  [36m  [39mYes, use them
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2m[90m  ↑↓ select · enter confirm · esc cancel[0m

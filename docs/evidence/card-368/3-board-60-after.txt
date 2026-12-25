@@ -1,6 +1,6 @@
 ✻ fdx / Agents                                      2 agents
-› ▢ lead-1              lead            Completed         4s
-  ▢ └ code-reviewer-2   code-reviewer   Completed         4s
+› ▢ lead-1              lead            Completed         3s
+  ▢ └ code-reviewer-2   code-reviewer   Completed         3s
 
 
 

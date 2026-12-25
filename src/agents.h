@@ -38,6 +38,7 @@ typedef struct AgentDef {
     FmList mcp;                 /* mcpServers: names of configured servers */
     int mode;                   /* permissionMode as UxMode, -1 = none */
     int max_turns;              /* 0 = none */
+    int effort;                 /* EFFORT_*, 0 = that of the session */
     int background;             /* accepted: every subagent runs in the background */
     int worktree;               /* isolation: worktree */
     int no_memory;              /* omitClaudeMd: without the memory files */
@@ -49,6 +50,9 @@ typedef struct { AgentDef *v; size_t n; } AgentSet;
  * say (config.h). problems (or NULL): one line for each file that was skipped. */
 void agents_discover(AgentSet *s, const char *project, int level, Sb *problems);
 void agents_free(AgentSet *s);
+/* How many agents in the project's .claude/ choose a permission mode that needs
+ * the person's trust: for the question about it. */
+int agents_claude_acting(const char *project);
 /* What a session says whose agent is not there any more (malloc'd). */
 char *agents_gone_text(const char *name, const char *project);
 /* By name; when none is written that way, without regard to case. */

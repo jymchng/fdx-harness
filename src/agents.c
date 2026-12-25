@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #endif
 #include "agents.h"
+#include "agent/effort.h"
 #include "config.h"
 #include "permissions.h"
 #include "runopts.h"
@@ -113,6 +114,11 @@ static void set_isolation(AgentDef *d, const char *v) {
     if (!d->worktree) bad_value(d, "isolation", v);
 }
 
+static void set_effort(AgentDef *d, const char *v) {
+    d->effort = effort_parse(v);
+    if (v && !d->effort) bad_value(d, "effort", v);
+}
+
 static void set_model(AgentDef *d, const char *v) {
     if (v && *v && strcasecmp(v, "inherit")) d->model = xstrdup(v);
 }
@@ -129,13 +135,14 @@ static const char *name_problem(const char *name) {
 /* ---- files ---- */
 
 enum { A_NAME, A_DESC, A_TOOLS, A_DENIED, A_MODEL, A_MODE, A_TURNS, A_SKILLS, A_MCP, A_BACKGROUND, A_ISOLATION,
-       A_COLOR, A_INITIAL, A_NO_MEMORY };
+       A_COLOR, A_INITIAL, A_NO_MEMORY, A_EFFORT };
 static const FmField FIELDS[] = {
     { "name", A_NAME, 0 }, { "description", A_DESC, 0 }, { "tools", A_TOOLS, 1 },
     { "disallowedTools", A_DENIED, 1 }, { "model", A_MODEL, 0 }, { "permissionMode", A_MODE, 0 },
     { "maxTurns", A_TURNS, 0 }, { "skills", A_SKILLS, 1 }, { "mcpServers", A_MCP, 1 },
     { "background", A_BACKGROUND, 0 }, { "isolation", A_ISOLATION, 0 }, { "color", A_COLOR, 0 },
     { "initialPrompt", A_INITIAL, 0 }, { "omitClaudeMd", A_NO_MEMORY, 0 },
+    { "effort", A_EFFORT, 0 },
 };
 
 /* mcpServers: "- name" is a server of the session; "- name:" with lines below
@@ -196,14 +203,15 @@ static int def_from_file(AgentDef *d, const char *path, char *why, size_t whyn) 
         fm_list_parse(&d->skills, fm_get(&fm, A_SKILLS), 0);
         mcp_from_text(d, fm_get(&fm, A_MCP));
         char *mode = fm_word(&fm, A_MODE), *color = fm_word(&fm, A_COLOR), *iso = fm_word(&fm, A_ISOLATION),
-             *model = fm_word(&fm, A_MODEL), *turns = fm_word(&fm, A_TURNS);
+             *model = fm_word(&fm, A_MODEL), *turns = fm_word(&fm, A_TURNS), *effort = fm_word(&fm, A_EFFORT);
         set_mode(d, mode);
         set_color(d, color);
         set_isolation(d, iso);
         set_model(d, model);
+        set_effort(d, effort);
         d->max_turns = whole_number(turns);
         if (turns && !d->max_turns) bad_value(d, "maxTurns", turns);
-        free(mode); free(color); free(iso); free(model); free(turns);
+        free(mode); free(color); free(iso); free(model); free(turns); free(effort);
         d->background = fm_bool(fm_get(&fm, A_BACKGROUND), 0);
         d->no_memory = fm_bool(fm_get(&fm, A_NO_MEMORY), 0);
         const char *first = fm_get(&fm, A_INITIAL);
@@ -239,6 +247,7 @@ static const struct { const char *key; char type; } KEYS[] = {      /* s text, l
     { "description", 's' }, { "prompt", 's' }, { "tools", 'l' }, { "disallowedTools", 'l' }, { "model", 's' },
     { "permissionMode", 's' }, { "maxTurns", 'n' }, { "skills", 'l' }, { "mcpServers", 'm' },
     { "background", 'b' }, { "isolation", 's' }, { "initialPrompt", 's' }, { "omitClaudeMd", 'b' },
+    { "effort", 's' },
 };
 
 static void def_from_json(AgentDef *d, const char *name, const JVal *o, int own) {
@@ -264,6 +273,7 @@ static void def_from_json(AgentDef *d, const char *name, const JVal *o, int own)
     if (own) set_color(d, str_or_null(o, "color"));     /* --agents takes none, as documented */
     set_isolation(d, str_or_null(o, "isolation"));
     set_model(d, str_or_null(o, "model"));
+    set_effort(d, str_or_null(o, "effort"));
     d->max_turns = (int)j_as_long(j_obj_get(o, "maxTurns"), 0);
     d->background = j_as_bool(j_obj_get(o, "background"), 0);
     d->no_memory = j_as_bool(j_obj_get(o, "omitClaudeMd"), 0);
@@ -293,6 +303,7 @@ JVal *agentdef_json(const AgentDef *d) {
     if (d->mcp.n) j_obj_set(o, "mcpServers", json_list(&d->mcp));
     if (d->model) j_obj_set(o, "model", j_str(d->model));
     if (d->mode >= 0) j_obj_set(o, "permissionMode", j_str(ux_mode_ipc_name((UxMode)d->mode)));
+    if (d->effort) j_obj_set(o, "effort", j_str(effort_name(d->effort)));
     if (d->max_turns) j_obj_set(o, "maxTurns", j_num(d->max_turns));
     if (d->background) j_obj_set(o, "background", j_bool(1));
     if (d->worktree) j_obj_set(o, "isolation", j_str("worktree"));
@@ -360,6 +371,8 @@ int agents_check_json(const JVal *o, Sb *errors, Sb *warn) {
             if (!strcmp(KEYS[k].key, "permissionMode") && v->t == J_STR && ux_mode_from_name(v->str) < 0)
                 type = "default, manual, acceptEdits, plan, auto, dontAsk or bypassPermissions";
             if (!strcmp(KEYS[k].key, "isolation") && v->t == J_STR && strcmp(v->str, "worktree")) type = "\"worktree\"";
+            if (!strcmp(KEYS[k].key, "effort") && v->t == J_STR && !effort_parse(v->str))
+                type = "low, medium, high, xhigh or max";
             if (!type) continue;
             sb_addf(errors, "%s.%s: expected %s\n", name, KEYS[k].key, type);
             n++;
@@ -425,6 +438,8 @@ static void skipped(Scan *c, const char *path, const char *why) {
     free(shown);
 }
 
+static int mode_loosens(int mode) { return mode >= 0 && mode != UX_MODE_PLAN && mode != UX_MODE_DONT_ASK; }
+
 static void take_file(Scan *c, const char *path) {
     AgentDef d;
     char why[200];
@@ -441,9 +456,9 @@ static void take_file(Scan *c, const char *path) {
             def_clear(&d);
             return;
         }
-        if (c->level != PROJECT_TRUSTED && d.mode >= 0 && d.mode != UX_MODE_PLAN && d.mode != UX_MODE_DONT_ASK) {
+        if (c->level != PROJECT_TRUSTED && mode_loosens(d.mode)) {
             d.mode = -1;
-            problem(&d, "permissionMode (the folder is not trusted)");
+            problem(&d, "permissionMode (needs your trust: fdx trust grant)");
         }
     }
     for (size_t i = c->first; i < c->set->n; i++)
@@ -500,12 +515,24 @@ static void project_places(Scan *c, const char *project, const char *home) {
         c->level = own || level != PROJECT_TRUSTED || trust_is_trusted(at) ? level : PROJECT_PRINT;
         if (strcmp(at, home)) {              /* there they are the person's own */
             scan_place(c, at, ".fdx/agents");
+            /* what .claude/ allows has an answer of its own */
+            if (c->level == PROJECT_TRUSTED && trust_claude(at) != TRUST_HOOKS_ON) c->level = PROJECT_PRINT;
             scan_place(c, at, ".claude/agents");
         }
         if (!strcmp(at, root)) break;
         *strrchr(at, '/') = 0;
     }
     c->level = level;
+}
+
+int agents_claude_acting(const char *project) {
+    AgentSet s = { 0 };
+    Scan c = { .set = &s, .source = AGENT_SRC_PROJECT, .level = PROJECT_TRUSTED };
+    int n = 0;
+    if (!run_options()->bare && (run_options()->sources & SETTINGS_PROJECT)) scan_place(&c, project, ".claude/agents");
+    for (size_t i = 0; i < s.n; i++) n += mode_loosens(s.v[i].mode);
+    agents_free(&s);
+    return n;
 }
 
 void agents_discover(AgentSet *s, const char *project, int level, Sb *problems) {

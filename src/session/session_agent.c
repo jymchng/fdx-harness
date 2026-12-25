@@ -652,7 +652,29 @@ static int last_activity_id(Agent *a) {
     return id;
 }
 
-static void pump_activity(FdxSession *s) {
+/* The activity rows of this turn that the clients may not have as they are now:
+ * the one sent last, and all behind it. Of rows that were there before anything
+ * was sent only the latest. Returns how many; the ids are the caller's. */
+static size_t activity_rows(FdxSession *s, int **ids) {
+    Agent *a = s->agent;
+    size_t n = 0;
+    int latest = -1;
+    pthread_mutex_lock(&a->mx);
+    size_t from = a->conv.n;
+    while (from > 0 && a->conv.msgs[from - 1]->type != MSG_USER) from--;
+    *ids = xmalloc((a->conv.n - from + 1) * sizeof **ids);
+    for (size_t i = from; i < a->conv.n; i++) {
+        const Msg *m = a->conv.msgs[i];
+        if (m->type != MSG_ACTIVITY) continue;
+        latest = m->id;
+        if (s->activity_sent && m->id >= s->activity_sent - 1) (*ids)[n++] = m->id;
+    }
+    pthread_mutex_unlock(&a->mx);
+    if (!n) (*ids)[n++] = latest;           /* -1: only the operation */
+    return n;
+}
+
+static void pump_row(FdxSession *s, int id) {
     Agent *a = s->agent;
     pthread_mutex_lock(&a->mx);
     char summary[512] = "";
@@ -663,7 +685,7 @@ static void pump_activity(FdxSession *s) {
     ActStatus st = ACT_PENDING;
     for (size_t i = a->conv.n; i > 0; i--) {
         Msg *m = a->conv.msgs[i - 1];
-        if (m->type == MSG_ACTIVITY) {
+        if (m->type == MSG_ACTIVITY && m->id == id) {
             if (m->act.summary) snprintf(summary, sizeof summary, "%s", m->act.summary);
             if (m->act.detail) snprintf(detailcopy, sizeof detailcopy, "%s", m->act.detail);
             if (m->act.expanded) snprintf(expandedcopy, sizeof expandedcopy, "%s", m->act.expanded);
@@ -691,6 +713,7 @@ static void pump_activity(FdxSession *s) {
         for (const char *q = opcopy; *q; q++)
             hash = (hash ^ (unsigned char)*q) * 1099511628211UL;
     if (strcmp(summary, s->last_activity) == 0 && hash == s->last_detail_hash) return;
+    if (id >= 0) s->activity_sent = id + 1;
     int had = s->last_activity[0] != 0;
     snprintf(s->last_activity, sizeof s->last_activity, "%s", summary);
     s->last_detail_hash = hash;
@@ -712,6 +735,13 @@ static void pump_activity(FdxSession *s) {
         st == ACT_RUNNING ? "running" : st == ACT_DONE ? "done"
       : st == ACT_FAIL ? "failed" : "pending"));
     sess_publish(s, "agent.activity", pl);
+}
+
+static void pump_activity(FdxSession *s) {
+    int *ids;
+    size_t n = activity_rows(s, &ids);
+    for (size_t i = 0; i < n; i++) pump_row(s, ids[i]);
+    free(ids);
 }
 
 static void pump_status(FdxSession *s) {

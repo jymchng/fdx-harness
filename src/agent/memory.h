@@ -64,6 +64,8 @@ void memory_free(Memory *m);
 
 /* For /memory: what is loaded, what waits, what is not loaded and why. */
 void memory_report(const Memory *m, Sb *out);
+/* A path for the person: from the project on, or with ~. malloc'd. */
+char *memory_shown(const Memory *m, const char *path);
 /* What the project's files import from outside of it while nobody has said yes
  * or no to that, one path a line. malloc'd, NULL for nothing. */
 char *memory_outside(const struct Config *cfg, const char *root);

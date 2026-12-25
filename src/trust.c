@@ -31,7 +31,8 @@ static int canonical(const char *project, char *out, size_t n) {
     return 0;
 }
 
-/* The file: {"version":1, "trusted":[...], "hooks":[...], "hooksOff":[...]}.
+/* The file: {"version":1, "trusted":[...], "hooks":[...], "hooksOff":[...],
+ * "claude":[...], "claudeOff":[...]}.
  * An fdx from before trust covered hooks reads "trusted" and nothing else, and
  * drops the other lists when it writes: then the question comes again. What a
  * later fdx adds stays. Returns NULL only when there is no path. */
@@ -149,26 +150,41 @@ int trust_is_trusted(const char *project) {
     return found;
 }
 
-int trust_hooks(const char *project) {
+static int answer_to(const char *project, const char *on, const char *off) {
     char want[PATH_MAX];
     if (canonical(project, want, sizeof want) != 0) return TRUST_HOOKS_NOT_ASKED;
     JVal *root = load();
-    int on = !listed(root, "trusted", want) ? TRUST_HOOKS_NOT_ASKED
-           : listed(root, "hooksOff", want) ? TRUST_HOOKS_OFF
-           : listed(root, "hooks", want) ? TRUST_HOOKS_ON : TRUST_HOOKS_NOT_ASKED;
+    int said = !listed(root, "trusted", want) ? TRUST_HOOKS_NOT_ASKED
+             : listed(root, off, want) ? TRUST_HOOKS_OFF
+             : listed(root, on, want) ? TRUST_HOOKS_ON : TRUST_HOOKS_NOT_ASKED;
     j_free(root);
-    return on;
+    return said;
 }
 
-static int change(const char *project, int trusted, int hooks) {
+int trust_hooks(const char *project) { return answer_to(project, "hooks", "hooksOff"); }
+int trust_claude(const char *project) { return answer_to(project, "claude", "claudeOff"); }
+
+const char *trust_kept_off(const char *project) {
+    int hooks = trust_hooks(project) == TRUST_HOOKS_OFF, claude = trust_claude(project) == TRUST_HOOKS_OFF;
+    return hooks && claude ? "its hooks and what .claude/ allows" : hooks ? "its hooks"
+         : claude ? "what .claude/ allows" : NULL;
+}
+
+static int change(const char *project, int trusted, int what, int on) {
     char want[PATH_MAX];
     if (canonical(project, want, sizeof want) != 0) return -1;
     JVal *root = load();
     if (!root) return -1;
     char *before = j_dump(root);
     put(root, "trusted", want, trusted);
-    put(root, "hooks", want, trusted && hooks);
-    put(root, "hooksOff", want, trusted && !hooks);
+    if (what & TRUST_HOOKS) {
+        put(root, "hooks", want, trusted && on);
+        put(root, "hooksOff", want, trusted && !on);
+    }
+    if (what & TRUST_CLAUDE) {
+        put(root, "claude", want, trusted && on);
+        put(root, "claudeOff", want, trusted && !on);
+    }
     if (!trusted) {
         put(root, "imports", want, 0);
         put(root, "importsOff", want, 0);
@@ -181,22 +197,13 @@ static int change(const char *project, int trusted, int hooks) {
     return rc;
 }
 
-int trust_set(const char *project, int trusted) { return change(project, trusted, 1); }
+int trust_set(const char *project, int trusted) { return change(project, trusted, TRUST_HOOKS | TRUST_CLAUDE, 1); }
 
-int trust_set_hooks(const char *project, int on) {
-    return trust_is_trusted(project) ? change(project, 1, on) : -1;
+int trust_answer(const char *project, int what, int on) {
+    return trust_is_trusted(project) ? change(project, 1, what, on) : -1;
 }
 
-int trust_imports(const char *project) {
-    char want[PATH_MAX];
-    if (canonical(project, want, sizeof want) != 0) return TRUST_HOOKS_NOT_ASKED;
-    JVal *root = load();
-    int said = !listed(root, "trusted", want) ? TRUST_HOOKS_NOT_ASKED
-             : listed(root, "importsOff", want) ? TRUST_HOOKS_OFF
-             : listed(root, "imports", want) ? TRUST_HOOKS_ON : TRUST_HOOKS_NOT_ASKED;
-    j_free(root);
-    return said;
-}
+int trust_imports(const char *project) { return answer_to(project, "imports", "importsOff"); }
 
 int trust_set_imports(const char *project, int on) {
     char want[PATH_MAX];
@@ -255,8 +262,8 @@ int trust_cli(int argc, char **argv) {
     if (!strcmp(action, "status")) {
         int trusted = trust_is_trusted(dir);
         printf("%s %s\n", trusted ? "trusted" : "untrusted", dir);
-        if (trusted && trust_hooks(dir) != TRUST_HOOKS_ON)
-            printf("its hooks do not run; `fdx trust grant` lets them\n");
+        const char *off = trust_kept_off(dir);
+        if (trusted && off) printf("you keep off: %s; `fdx trust grant` changes that\n", off);
         return trusted ? 0 : 1;
     }
     if (!strcmp(action, "reset")) {

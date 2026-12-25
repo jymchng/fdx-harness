@@ -1,0 +1,30 @@
+ ▟██████▙  fdx 4.0.149
+ █  ✻   █  session-1ae9ec7e ✓ · claude-opus-5-5
+ ▜██████▛  /data/workspace/wt/tmp-fdx-372/c1100/proj
+
+> what do the notes say
+
+● I look.
+⏺ Read notes  ✓
+
+● done
+· Effort level: high · saved for claude-opus-5-5
+· Effort level: max · this session only
+· Effort level: max
+· Effort level: auto (currently medium)
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

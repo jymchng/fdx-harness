@@ -131,7 +131,7 @@ static void test_order(void) {
     put(proj, "sub/CLAUDE.md", "SUB");
     HOLDS(start(), "U-CLAUDE", "U-RULE", "U-FDX", "HI-TOP", "HI-RULE", "HI-OWN", "P-MAIN", "P-DOT",
           "P-RULE-A", "P-RULE-B", "P-OWN", "-NO-RULE", "-P-AGENTS", "-SUB", "-other: 1");
-    HOLDS(report(), "~/.claude/CLAUDE.md", "~/.claude/rules/me.md", "/up/CLAUDE.md", "/proj/CLAUDE.local.md");
+    HOLDS(report(), "~/.claude/CLAUDE.md", "~/.claude/rules/me.md", "/up/CLAUDE.md", "  CLAUDE.local.md");
 
     CHECK(run_options_set("{\"sources\":1}") == 0);          /* --setting-sources user */
     HOLDS(start(), "U-CLAUDE", "U-RULE", "U-FDX", "-HI-", "-P-");
@@ -211,7 +211,7 @@ static void test_imports(void) {
     put(proj, "two.md", "IS-two @CLAUDE.md @one.md");          /* round in a circle */
     HOLDS(start(), "TOP", "KEPT", "BEHIND", "INLINE", "IS-one", "IS-spaced", "IS-two", "IS-open",
           "-GONE", "-IS-paren", "-IS-quoted", "-IS-span", "-IS-fence", "-IS-gone");
-    HOLDS(report(), "proj/one.md (imported by", "missing.md (imported by", "there is no such file", "-nobody");
+    HOLDS(report(), "  one.md (imported by", "missing.md (imported by", "there is no such file", "-nobody");
 
     /* four hops */
     put(proj, "CLAUDE.md", "@h1.md");
@@ -240,7 +240,7 @@ static void test_outside(void) {
     /* a folder nobody trusts: no text and no question */
     HOLDS(start(), "HI-TOP", "MAIN @", "-NEAR-TEXT", "-FAR-TEXT", "-SHARED");
     CHECK(memory_outside(NULL, proj) == NULL);
-    HOLDS(report(), "/up/CLAUDE.md): it is outside this folder, which is not trusted", "rules/shared: it is");
+    HOLDS(report(), "/up/CLAUDE.md): it is outside this folder, which is not trusted", "  .claude/rules/shared: it is");
     CHECK(trust_set_imports(proj, 1) != 0);
 
     CHECK(trust_set(proj, 1) == 0);
