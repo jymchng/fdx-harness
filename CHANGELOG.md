@@ -8,13 +8,12 @@ Every merge is a release of its own; the number in brackets is the pull request.
 
 ## Unreleased
 
-### Added
-- `fdx login`, `fdx logout`, `/login` and `/logout`: your OnlyBash account, with
-  Google or GitHub. It is optional: fdx asks for it nowhere and works the same
-  without it. `fdx setup-token` makes a token for scripts, and `/status` shows
-  who is signed in ([auth.md](docs/ux/auth.md#your-onlybash-account-fdx-login)).
-
 ### Changed
+- **API keys are in `~/.fdx/auth.json`, in OnlyBash's form, and `fdx auth` has
+  OnlyBash's commands**: `login`, `logout`, `status`. Your keys are taken over from
+  `~/.fdx/auth/credentials.json` once; that file stays as it is. `set`, `remove`
+  and `refresh` still work. `fdx auth login PROVIDER` stores an API key;
+  `fdx auth login codex` signs in to ChatGPT in the browser or with a code.
 - **`fdx` opens a new conversation with its prompt**, no longer the agents view.
   `fdx agents`, `←` on an empty prompt and `/agents` show all sessions.
   `"startView": "agents"` or `FDX_START_VIEW=agents` keeps the old start. A
@@ -90,6 +89,10 @@ Every merge is a release of its own; the number in brackets is the pull request.
   the last change at once. (#357)
 
 ### Added
+- `fdx login`, `fdx logout`, `/login` and `/logout`: your OnlyBash account, with
+  Google or GitHub. It is optional: fdx asks for it nowhere and works the same
+  without it. `fdx setup-token` makes a token for scripts, and `/status` shows
+  who is signed in ([auth.md](docs/ux/auth.md#your-onlybash-account-fdx-login)).
 - MCP servers that speak only protocol revision 2026-07-28, which has no
   handshake: tools, questions, prompts, resources and changed lists, over stdio
   and HTTP. fdx asks each server first and uses the handshake with the others;
@@ -228,6 +231,11 @@ Every merge is a release of its own; the number in brackets is the pull request.
   tool search is off.
 
 ### Fixed
+- A damaged or unreadable file with credentials is reported and never written over.
+  Before, the next stored key replaced it, and all others were lost.
+- A stored key or token with more than 2047 characters is no longer cut off.
+- Commands in the sandbox cannot read a key that is stored while they run, and a
+  project's settings cannot set an `FDX_AUTH_...` variable.
 - After Esc in the middle of an answer the model still knows what it had said, also
   after a restart. The text was on the screen, but the next request left it out.
 - `fdx -p --input-format stream-json` answers a subagent that asks for a permission

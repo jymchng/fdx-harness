@@ -22,6 +22,7 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
 #include <sys/un.h>
 #include <unistd.h>
 
@@ -237,6 +238,23 @@ static void test_reads(void) {
     CHECK(in_box(cmd) == 0 && strstr(said, "host1") && strstr(said, "public1"));
     snprintf(cmd, sizeof cmd, "cat %s/.config/fdx/auth/credentials.json", home);
     CHECK(in_box(cmd) != 0 && !strstr(said, "PRIVATE"));
+    snprintf(cmd, sizeof cmd, "cat %s/.fdx/auth.json %s/.fdx/auth/credentials.json", home, home);
+    CHECK(in_box(cmd) != 0 && !strstr(said, "PRIVATE"));
+    snprintf(cmd, sizeof cmd, "cat %s/.fdx/rules/r.md", home);
+    CHECK(in_box(cmd) == 0 && strstr(said, "no secret"));
+    /* a key is stored while a command runs: the new file is as closed as the old */
+    pid_t pid = fork();
+    if (pid == 0) {
+        for (int i = 0; i < 200 && !there(proj, "running"); i++) usleep(50 * 1000);
+        PUT("PRIVATE", "%s/.fdx/auth.json.new", home);
+        sh("mv '%s/.fdx/auth.json.new' '%s/.fdx/auth.json' && touch '%s/replaced'", home, home, proj);
+        _exit(0);
+    }
+    snprintf(cmd, sizeof cmd, "touch running; for i in $(seq 100); do [ -e replaced ] && break; sleep 0.1; done; [ -e replaced ] && echo seen; "
+             "cat %s/.fdx/auth.json %s/.fdx/auth.json.new", home, home);
+    CHECK(in_box(cmd) != 0 && strstr(said, "seen") && !strstr(said, "PRIVATE"));
+    waitpid(pid, NULL, 0);
+    sh("rm '%s/running' '%s/replaced'", proj, proj);
     snprintf(cmd, sizeof cmd, "cat %s/notes", home);
     CHECK(in_box(cmd) == 0);
 
@@ -465,6 +483,9 @@ int main(int argc, char **argv) {
     PUT("host1", "%s/.ssh/known_hosts", home);
     PUT("PRIVATE", "%s/.gnupg/k", home);
     PUT("PRIVATE", "%s/.config/fdx/auth/credentials.json", home);
+    PUT("{\"credentials\":{\"xai\":{\"type\":\"api_key\",\"key\":\"PRIVATE\"}}}", "%s/.fdx/auth.json", home);
+    PUT("PRIVATE", "%s/.fdx/auth/credentials.json", home);
+    PUT("no secret", "%s/.fdx/rules/r.md", home);
     PUT("n", "%s/notes", home);
     PUT("k", "%s/sub/a.key", proj);
     PUT("t", "%s/sub/a.txt", proj);

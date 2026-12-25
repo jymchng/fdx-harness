@@ -626,7 +626,7 @@ def fetch(url):
 
 
 def store(w):
-    with open(os.path.join(w.env["HOME"], ".fdx/auth/credentials.json")) as f:
+    with open(os.path.join(w.env["HOME"], ".fdx/auth.json")) as f:
         return json.load(f)
 
 
@@ -648,12 +648,12 @@ def test_mcp_login(w):
         assert rc == 0 and "Signed in to MCP server 'ok'" in out, (out, err)
         assert a.registered[0]["redirect_uris"][0].startswith("http://localhost:"), a.registered
         assert "scope" not in a.asked[0], "asked for all that there is: %r" % a.asked
-        path = os.path.join(w.env["HOME"], ".fdx/auth/credentials.json")
+        path = os.path.join(w.env["HOME"], ".fdx/auth.json")
         assert os.stat(path).st_mode & 0o777 == 0o600
         kept = store(w)
         (key, mine), = kept["mcp"].items()
         assert key.startswith("ok|") and mine["accessToken"] in a.tokens and mine["server"] == a.origin, kept
-        assert kept["providers"]["other"]["api_key"] == "k-other", kept
+        assert kept["credentials"]["other"]["key"] == "k-other", kept
         assert "signed in" in w.run("mcp", "get", "ok")[1]
 
         # an answer of another sign-in is refused, wherever it comes from; the right one still counts
@@ -687,7 +687,7 @@ def test_mcp_login(w):
         # signing out tells the authorization server, and leaves the rest of the file
         rc, out, err = w.run("mcp", "logout", "ok")
         assert rc == 0 and "Signed out" in out and a.count("revoke") == 2, (out, err, a.log)
-        assert not store(w).get("mcp") and "other" in store(w)["providers"], store(w)
+        assert not store(w).get("mcp") and "other" in store(w)["credentials"], store(w)
         assert "no saved sign-in" in w.run("mcp", "logout", "ok")[1]
         assert "no such server" in w.run("mcp", "login", "nobody")[2]
 

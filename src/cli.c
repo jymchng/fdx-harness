@@ -769,7 +769,6 @@ static const struct {
     { "mcp", NULL, "--json", 0 },
     { "plugin", NULL, "--json --strict --keep-data -y --yes -s= --scope=", 0 },
     { "plugins", NULL, "--json --strict --keep-data -y --yes -s= --scope=", 0 },
-    { "auth", "set", "--key=", 0 },
     { "login", NULL, "--no-browser", 0 },
     { "logout", NULL, "", 0 },
     { "setup-token", NULL, "--no-browser", 0 },
@@ -821,7 +820,7 @@ int cli_command_args(int *argc, char ***argv, int *help) {
     int n = *argc, out = 0;
     char **in = *argv;
     *help = 0;
-    if (!strcmp(in[0], "update")) return 0;          /* checks its own */
+    if (!strcmp(in[0], "update") || !strcmp(in[0], "auth")) return 0;      /* they check their own */
     const char *options = "";
     int text = 0;
     for (size_t i = 0; i < sizeof COMMANDS / sizeof *COMMANDS; i++) {

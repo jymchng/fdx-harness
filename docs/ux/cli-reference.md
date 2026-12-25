@@ -246,7 +246,7 @@ Behind a command, `--help` prints the same text as `fdx --help`.
 | `fdx session logs <id> [-f] [-n N]` | its log; `-f` follows |
 | `fdx mcp add\|add-json\|remove\|list\|get\|login\|logout\|reset-project-choices` | [MCP servers](../mcp.md) |
 | `fdx plugin list\|details\|validate\|install\|update\|enable\|disable\|uninstall`, `fdx plugin marketplace add\|list\|update\|remove` | [plugins](plugins.md) |
-| `fdx auth set\|login\|refresh\|list\|status\|remove [provider]` | [API keys and sign-ins](auth.md) |
+| `fdx auth [login\|logout\|refresh PROVIDER]` | [API keys and sign-ins](auth.md) |
 | `fdx trust list\|status\|grant\|revoke [folder]`, `fdx trust reset` | which folders are trusted; after `revoke`, `fdx -p` uses nothing of the folder, `reset` forgets all answers ([trust](../settings.md#projects-and-trust)) |
 | `fdx update [--check] [--yes] [--version TAG] [--force] [--json]` | get the latest release, or the one you name |
 | `fdx doctor` | see below |
