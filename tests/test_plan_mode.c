@@ -115,6 +115,7 @@ static void test_gate(void) {
     /* a deny rule still wins over plan mode's read-only allowance */
     config_perm_add(&cfg.perm_deny, "WebFetch", PERM_SRC_RUNTIME);
     config_perm_add(&cfg.perm_deny, "WebSearch", PERM_SRC_RUNTIME);
+    snprintf(cfg.web_search_url, sizeof cfg.web_search_url, "http://127.0.0.1:9/?q=");     /* so that WebSearch is offered; nothing is asked */
 
     AgentMgr mgr;
     mgr_init(&mgr, proj, &cfg);
