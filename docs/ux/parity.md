@@ -201,7 +201,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 
 | Tool | Status | Difference, and proof |
 | --- | --- | --- |
-| `Read` | partly | text only: no images, PDF files or `pages`; at most 256 KB (`src/agent/tools.c:32`); card 375 |
+| `Read` | partly | pictures, PDF files with `pages`, notebooks; `test_media`, `docs/evidence/card-375`. A picture over 3.75 MB is refused with a hint, not made smaller; a longer text file is cut at 256 KB (`src/agent/tools.c:35`), a notebook refused from 60 KB of cells on; no `allow_large` |
 | `Write`, `Edit` | same | `test_tools_exec` |
 | `NotebookEdit` | same | `test_notebook` |
 | `Bash` | partly | no `bashOutputMaxChars`; background commands run with `/bin/sh` and without a time limit (`src/engine/procmgr.c`); `tests/test_tools_exec.c`, `tests/test_print_mode.py` |
@@ -341,7 +341,7 @@ A `#` at the start of a message is fdx's own: a note for the session.
 | Ctrl+G | partly | opens the Agents Hub; the editor is on Ctrl+X Ctrl+E; card 387 makes it the editor |
 | Ctrl+B | partly | goes to the hub; does not send a running command to the background (`src/app.c:5270`); card 387 |
 | Ctrl+T | partly | opens the board of agents; the checklist is `/todos` |
-| Ctrl+V for an image | missing | only the pasted path of an image file becomes a chip (`src/app.c:5344`) |
+| Ctrl+V for an image | partly | with `wl-paste`, `xclip` or `osascript`, else it names the package; in a session, not yet in the Agents Hub; `docs/evidence/card-375` (macOS and Wayland not run) |
 | Ctrl+X Ctrl+E | same | `src/app.c`, `ctrl_x_armed` |
 | Ctrl+X Ctrl+K, Ctrl+X Ctrl+S, Ctrl+Enter | missing | card 387 |
 | Esc, Esc Esc | same | `test_rewind` |
@@ -459,7 +459,7 @@ is likely to set.
 | Scheduled prompts | partly | `/loop` with an interval; card 381 |
 | Worktrees for sessions | partly | only for fdx's own workers (`src/engine/workspace.c:207`); card 380 |
 | Many sessions at once | same | the Agents Hub, goldens 25, 26 and 35 to 40 |
-| Images in a prompt | partly | by pasting the path of the file, if the provider takes images (`src/app.c:577`); `@picture.png` is not one; card 375 |
+| Images in a prompt | partly | Ctrl+V, the pasted path of the file, or `@picture.png` for one in the project; a PDF file is not attached by `@`, the model reads it; `test_agent_loop`, `docs/evidence/card-375` |
 | Messages typed while the model works | partly | read after the current step; no key to send them at once; card 387 |
 | Plugins and marketplaces | missing | |
 | Connection to an editor (IDE) | missing | |
@@ -482,7 +482,6 @@ Each line is one pull request.
 | 370 | More working folders |
 | 371 | MCP over HTTP, `fdx mcp add` |
 | 372 | Thinking and effort |
-| 375 | `Read` of images, PDF files and notebooks |
 | 376 | `Bash` and `Grep` with the documented parameters and limits |
 | 377 | `/plan`, `/branch`, `/fork` |
 | 378 | Status line from a command (done) |

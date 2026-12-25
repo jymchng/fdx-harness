@@ -6,7 +6,11 @@
 > reference notes of that time.
 
 Status as of this delivery (repo main). Every claim links to in-repo
+<<<<<<< HEAD
 evidence: unit suites (`make test`, 51 suites), headless PTY smoke
+=======
+evidence: unit suites (`make test`, 50 suites), headless PTY smoke
+>>>>>>> db0577c62eadb584c64b35caeacad79e59f49ce1
 (`make smoke`), visual harness (`make visual-check`, 78 screens: 72 golden
 + 6 invariant), or golden frames (`tests/visual/golden/`).
 
@@ -163,7 +167,11 @@ evidence: unit suites (`make test`, 51 suites), headless PTY smoke
 
 ```sh
 make            # clean C17 build (-Wall -Wextra -Wshadow)
+<<<<<<< HEAD
 make test       # 51 suites
+=======
+make test       # 50 suites
+>>>>>>> db0577c62eadb584c64b35caeacad79e59f49ce1
 make smoke      # headless PTY end-to-end
 make visual-check   # 78 screens (72 golden + 6 invariant)
 ```

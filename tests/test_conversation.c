@@ -191,7 +191,7 @@ static void test_image_attachment(void) {
         }
     }
     CHECK(saw_name);
-    CHECK(saw_notice);
+    CHECK(!saw_notice);          /* what the provider takes is said when it is attached */
     conv_free(&ic);
     att_free(a);
 }

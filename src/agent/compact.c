@@ -18,11 +18,38 @@ long compact_estimate_text(const char *s, size_t n) {
     return (long)((n + 3) / 4);
 }
 
+#define IMAGE_TOKENS    1600            /* of one picture, about */
+#define DOCUMENT_TOKENS 30000           /* of ten pages, at most */
+
+/* Pictures and documents cost by what is on them, not by their base64. */
+static long media_tokens(const JVal *v, size_t *bytes) {
+    long t = 0;
+    if (v->t == J_ARR) {
+        for (size_t i = 0; i < v->n; i++) t += media_tokens(v->items[i], bytes);
+        return t;
+    }
+    if (v->t != J_OBJ) return 0;
+    const char *type = j_as_str(j_obj_get(v, "type"), "");
+    const char *data = !strcmp(type, "image_url") ? j_as_str(j_obj_get(j_obj_get(v, "image_url"), "url"), "")
+        : !strcmp(type, "image") || !strcmp(type, "document") ? j_as_str(j_obj_get(j_obj_get(v, "source"), "data"), "")
+        : NULL;
+    if (data) {
+        size_t n = strlen(data);
+        *bytes += n;
+        if (strcmp(type, "document")) return IMAGE_TOKENS;
+        return n / 4 < DOCUMENT_TOKENS ? (long)(n / 4) : DOCUMENT_TOKENS;
+    }
+    const JVal *content = j_obj_get(v, "content");
+    return content ? media_tokens(content, bytes) : 0;
+}
+
 long compact_estimate_value(const JVal *v) {
     if (!v) return 0;
     char *s = j_dump(v);
     if (!s) return 0;
-    long t = compact_estimate_text(s, strlen(s));
+    size_t len = strlen(s), data = 0;
+    long t = media_tokens(v, &data);
+    t += compact_estimate_text(s, len > data ? len - data : 0);
     free(s);
     return t;
 }
@@ -59,7 +86,6 @@ static int shorten_str(JVal *v, size_t max_chars) {
 
 static int shorten_tool_result(JVal *block, size_t max_chars) {
     if (!block || block->t != J_OBJ) return 0;
-    if (strcmp(j_as_str(j_obj_get(block, "type"), ""), "tool_result")) return 0;
     JVal *content = j_obj_get(block, "content");
     if (!content) return 0;
     if (content->t == J_STR) return shorten_str(content, max_chars);
@@ -68,8 +94,15 @@ static int shorten_tool_result(JVal *block, size_t max_chars) {
     for (size_t i = 0; i < content->n; i++) {
         JVal *b = content->items[i];
         if (b->t != J_OBJ) continue;
-        if (strcmp(j_as_str(j_obj_get(b, "type"), ""), "text")) continue;
-        changed += shorten_str(j_obj_get(b, "text"), max_chars);
+        const char *type = j_as_str(j_obj_get(b, "type"), "");
+        if (!strcmp(type, "image") || !strcmp(type, "document") || !strcmp(type, "image_url")) {
+            JVal *t = j_obj();
+            j_obj_set(t, "type", j_str("text"));
+            j_obj_set(t, "text", j_str("[an older picture or PDF file, left out to save room; read the file again if needed]"));
+            j_free(b);
+            content->items[i] = t;
+            changed++;
+        } else if (!strcmp(type, "text")) changed += shorten_str(j_obj_get(b, "text"), max_chars);
     }
     return changed;
 }
@@ -85,6 +118,10 @@ int compact_tool_results(JVal *msgs, int keep_recent, size_t max_chars) {
         if (!strcmp(role, "tool")) {
             seen++;
             if (seen > keep_recent) changed += shorten_str(content, max_chars);
+        } else if (content && content->t == J_ARR && i > 1 &&
+                   !strcmp(j_as_str(j_obj_get(msgs->items[i - 2], "role"), ""), "tool")) {
+            /* chat completions: the pictures of the results before it */
+            if (seen >= keep_recent) changed += shorten_tool_result(m, max_chars);
         } else if (content && content->t == J_ARR) {
             for (size_t k = content->n; k > 0; k--) {
                 JVal *b = content->items[k - 1];
