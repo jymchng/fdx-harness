@@ -149,4 +149,11 @@ int wt_place(const char *path, WtPlace *p);
  * a downloaded folder alone can make it one. 1 = yes. */
 int wt_main_of(const char *path, char *main, size_t n);
 
+/* Worktrees that a WorktreeCreate hook made need not be git's. fdx notes them in
+ * the person's state folder: the path, the checkout they were made for, and the
+ * commit they began at, "" without git. 1 = noted, and still a folder. */
+int  wt_hook_note(const char *path, const char *main, const char *base);
+int  wt_hook_main(const char *path, char *main, size_t n, char *base, size_t basen);
+void wt_hook_forget(const char *path);
+
 #endif

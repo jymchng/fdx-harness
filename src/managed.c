@@ -37,6 +37,8 @@ static const char *managed_folder(void) {
 static uid_t managed_owner(void) { return 0; }
 #endif
 
+const char *managed_dir(void) { return managed_folder(); }
+
 /* ---- who can change a file ---- */
 
 static int others_write(const struct stat *st) {

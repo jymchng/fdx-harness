@@ -1,0 +1,30 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.171[0m
+[1m[36m █  ✻   █  [0m[90msession-e7cb439d ✓ · claude-opus-5-5[39m
+[1m[36m ▜██████▛  [0;2m[90m/work[0m
+
+[1m> [0mwhere is the database?
+
+[2;3m[90m∴ Thinking[0m
+
+[1m[36m● [0mThe shop reads its data from [internal host], port 5432.
+  The password is in .env; I changed nothing.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

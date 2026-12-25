@@ -20,6 +20,14 @@ Every merge is a release of its own; the number in brackets is the pull request.
   and the kind of the session.
 - `/copy` offers the code blocks and quotes of a reply one by one; `w` writes the
   choice into a file. `/export` without a name asks: clipboard or file.
+- `--worktree "#12"`, or the address of a pull or merge request, starts at that
+  change. Hooks for `WorktreeCreate` and `WorktreeRemove` make worktrees without
+  git. fdx removes old worktrees of subagents and background sessions that hold
+  no work after `cleanupPeriodDays`, and holds those in use with a git lock.
+- More hook events: `Setup` with `--init`, `--maintenance` and `--init-only`,
+  `CwdChanged`, `ConfigChange`, `MessageDisplay`, which can replace what the
+  screen shows of an answer, and `PermissionDenied` for what auto mode refuses
+  in `fdx -p`.
 - `/loop` without an interval: the model says after each iteration when the next
   one runs, 1 minute to 1 hour later, or ends the loop; Esc on an empty prompt
   stops one that waits. Without a prompt it takes `loop.md` or a built-in

@@ -55,6 +55,7 @@ static JVal *msg_to_json(Msg *m) {
     j_obj_set(o, "id", j_num(m->id));
     const char *text = m->type == MSG_ACTIVITY ? m->act.summary : m->text;
     j_obj_set(o, "text", j_str(text ? text : ""));
+    if (m->shown) j_obj_set(o, "shown", j_str(m->shown));
     if (m->type == MSG_ACTIVITY) {
         j_obj_set(o, "summary", j_str(m->act.summary ? m->act.summary : ""));
         j_obj_set(o, "detail", j_str(m->act.detail ? m->act.detail : ""));
@@ -97,6 +98,13 @@ char *sagent_history_json(FdxSession *s) {
     return json;
 }
 
+/* What the events of a message carry: the text a MessageDisplay hook made of it.
+ * `fdx -p` streams the message itself, its hooks see it when it is complete;
+ * verbose shows the original, as documented. */
+static const char *seen_text(const FdxSession *s, const Msg *m) {
+    return m->shown && !s->print_mode && !s->cfg.verbose ? m->shown : m->text;
+}
+
 /* The conversation as far as it has been published: the next event continues
  * exactly here. Text the engine added since then is left out, because it
  * comes with that event. */
@@ -110,10 +118,11 @@ JVal *sagent_history_so_far(FdxSession *s) {
         if ((m->type == MSG_AGENT || m->type == MSG_THINKING) && m->id > s->delta_msg_id) continue;   /* see pump_deltas() */
         if (m->unsent && !m->sent) continue;                             /* see pump_activity() */
         JVal *o = msg_to_json(m);
-        if (m->type == MSG_AGENT && m->id == s->delta_msg_id && m->text &&
-            strlen(m->text) > s->delta_sent) {
-            char *sent = xstrndup(m->text, s->delta_sent);
-            j_obj_set(o, "text", j_str(sent));
+        const char *text = seen_text(s, m);
+        if (m->type == MSG_AGENT && m->id == s->delta_msg_id && text &&
+            strlen(text) > s->delta_sent) {
+            char *sent = xstrndup(text, s->delta_sent);
+            j_obj_set(o, text == m->shown ? "shown" : "text", j_str(sent));
             free(sent);
         }
         j_arr_add(arr, o);
@@ -863,9 +872,10 @@ static int pump_deltas(FdxSession *s, int before) {
         for (size_t i = at; i < a->conv.n && next < 0; i++) {
             const Msg *m = a->conv.msgs[i];
             if ((m->type != MSG_AGENT && m->type != MSG_THINKING) || m->id >= before || !m->text) continue;
-            size_t len = strlen(m->text);
+            const char *seen = seen_text(s, m);
+            size_t len = strlen(seen);
             if (m->id == prev) {
-                if (len > s->delta_sent) tail = xstrndup(m->text + s->delta_sent, len - s->delta_sent);
+                if (len > s->delta_sent) tail = xstrndup(seen + s->delta_sent, len - s->delta_sent);
                 if (len > s->delta_sent) s->delta_sent = len;
             } else {
                 /* a row that nobody was told of stands before it */
@@ -873,7 +883,7 @@ static int pump_deltas(FdxSession *s, int before) {
                 next = m->id;
                 sent = len;
                 thought = m->type == MSG_THINKING;
-                if (len || thought) text = xstrndup(m->text, len);
+                if (len || thought) text = xstrndup(seen, len);
             }
         }
         pthread_mutex_unlock(&a->mx);
@@ -896,7 +906,7 @@ void sagent_mark_published(FdxSession *s) {
         const Msg *m = a->conv.msgs[i - 1];
         if ((m->type != MSG_AGENT && m->type != MSG_THINKING) || !m->text) continue;
         s->delta_msg_id = m->id;
-        s->delta_sent = strlen(m->text);
+        s->delta_sent = strlen(seen_text(s, m));
         break;
     }
     for (size_t i = 0; i < a->conv.n; i++) a->conv.msgs[i]->unsent = 0;

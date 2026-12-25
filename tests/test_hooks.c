@@ -136,12 +136,12 @@ static void test_settings(void) {
     load("{@NoSuchEvent@:[{@hooks@:[]}],"
          "@Stop@:[{@colour@:1,@hooks@:[{@type@:@telepathy@},{@type@:@command@},7,"
          "{@type@:@command@,@command@:@ok.sh@,@shade@:2}]},{}],"
-         "@Setup@:[{@hooks@:[{@type@:@command@,@command@:@s.sh@}]}]}", HOOK_SRC_LOCAL);
+         "@TeammateIdle@:[{@hooks@:[{@type@:@command@,@command@:@s.sh@}]}]}", HOOK_SRC_LOCAL);
     CHECK(hs.n == 2 && !strcmp(hs.h[0]->command, "ok.sh"));
     Sb b; sb_init(&b);
     hooks_describe(&hs, &b);
     static const char *const SAID[] = { "NoSuchEvent", "telepathy", "without \"command\"", "colour",
-                                        "shade", "not an object", "Setup hooks never run", "local settings", NULL };
+                                        "shade", "not an object", "TeammateIdle hooks never run", "local settings", NULL };
     for (int i = 0; SAID[i]; i++)
         if (!HAS(b.s, SAID[i])) { fprintf(stderr, "FAIL no warning about %s\n", SAID[i]); fails++; }
     sb_free(&b);
@@ -152,7 +152,7 @@ static void test_settings(void) {
         CHECK(hook_event_from_name(hook_event_name((HookEvent)e)) == e);
         never += hook_event_never((HookEvent)e) != NULL;
     }
-    CHECK(never == 8);
+    CHECK(never == 1);
 
     hooks_clear(&hs);
     CHECK(hs.n == 0 && hs.nwarnings == 0);

@@ -110,6 +110,16 @@ static int role_allows(ClientRole role, const char *method) {
     return 0;
 }
 
+/* Requests that a terminal sends after it has saved a setting itself. */
+static int settings_saved(const char *method) {
+    static const char *const AFTER[] = {
+        "session.add_rule", "session.reload_sandbox", "session.set_model", "session.set_autocompact",
+        "session.set_effort", "session.set_style", "session.set_skills", "session.set_automemory",
+        "session.set_theme", NULL };
+    for (int i = 0; AFTER[i]; i++) if (!strcmp(AFTER[i], method)) return 1;
+    return 0;
+}
+
 /* The scheduled prompts as rows of the list of background tasks. */
 static void scheduled_rows(FdxSession *s, JVal *arr) {
     JVal *l = sched_list(s->eng->sched);
@@ -543,6 +553,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         return;
     }
 
+    if (settings_saved(method)) agent_hooks_config_own();
     Agent *a = s->agent;
     int ok = 1;
     JVal *resp = j_obj();

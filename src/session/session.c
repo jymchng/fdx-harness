@@ -274,8 +274,22 @@ int sess_prepare(FdxSession *s, const char *id, const char *project,
 
 /* ---- the worktree the session is in ---- */
 
+/* A session holds its worktree with a git lock, so that nobody removes it
+ * beneath it. */
+static char g_held[PATH_MAX];
+
+static void hold_tree(const char *tree) {
+    Worktree w;
+    if (g_held[0] && (!tree || strcmp(tree, g_held)) && wt_load(&w, g_held) == 0) wt_unlock(&w);
+    g_held[0] = 0;
+    if (!tree || wt_load(&w, tree) != 0 || !wt_ours(w.main, w.path)) return;
+    wt_lock(&w);
+    snprintf(g_held, sizeof g_held, "%s", w.path);
+}
+
 static void sess_on_tree(void *ud, const char *tree) {
     FdxSession *s = ud;
+    hold_tree(tree ? tree : s->project);
     if (!run_options()->no_save && smgr_note_tree(s->project, s->id, tree) != 0)
         log_msg(LOG_WARN, "the worktree of this session could not be noted");
     JVal *pl = j_obj();
@@ -304,6 +318,8 @@ static void sess_restore_tree(FdxSession *s, int restored) {
     int ok = wt_place(tree, &there) == 0 && !strcmp(there.top, tree) &&
              (there.linked || (known && !strcmp(tree, here.main))) &&
              (!known || !strcmp(there.main, here.main) || path_is_within(here.main, there.main));
+    char of[PATH_MAX];
+    ok |= wt_hook_main(tree, of, sizeof of, NULL, 0) && !strcmp(of, known ? here.main : s->project);
     if (ok) {
         engine_agent_enter(s->agent, tree);
         log_msg(LOG_INFO, "back in the worktree %s", tree);
@@ -612,6 +628,7 @@ int sess_run(FdxSession *s) {
 
     wt_careful(s->cfg.project_level == PROJECT_UNTRUSTED);
     sess_restore_tree(s, restored);
+    if (s->agent) hold_tree(engine_agent_root(s->eng, s->agent));
 
     /* folders added to the project: the saved ones came with the engine's state */
     sess_add_dirs(s, s->cfg.perm_add_dirs, WORKDIR_SETTINGS);
@@ -774,6 +791,7 @@ int sess_run(FdxSession *s) {
         free(s->eng);
         s->eng = NULL;
     }
+    hold_tree(NULL);
     storage_flush();
 
     /* stopped, not crashed: said before the socket goes, so that no hub

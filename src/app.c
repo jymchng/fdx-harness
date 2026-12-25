@@ -19,6 +19,8 @@
 #include "agents.h"
 #include "managed.h"
 #include "pluginset.h"
+#include "worktree.h"
+#include "session/sidecar.h"
 #include "plugin_panel.h"
 #include "plugin_store.h"
 #include "contextview.h"
@@ -121,11 +123,15 @@ static void app_screen_settings(App *ap) {
     for (size_t i = 0; i < ap->nsess; i++) ap->sess[i]->ed.vim = to->vim;
 }
 
-typedef struct { FdxRuntimeDir rt; char *project, *keep; int days; } Cleanup;
+typedef struct { FdxRuntimeDir rt; char *project, *keep; int days, tree_days; } Cleanup;
+
+static int tree_used(void *rt, const char *path) { return smgr_tree_used(rt, path, NULL); }
 
 static void *cleanup_main(void *arg) {
     Cleanup *c = arg;
-    int n = smgr_cleanup(&c->rt, c->project, c->days, c->keep, epersist_forget);
+    int trees = wt_sweep(c->project, c->tree_days, tree_used, &c->rt);
+    if (trees) log_msg(LOG_INFO, "%d old worktree%s of %s removed", trees, trees == 1 ? "" : "s", c->project);
+    int n = !c->days ? 0 : smgr_cleanup(&c->rt, c->project, c->days, c->keep, epersist_forget);
     if (n) log_msg(LOG_INFO, "cleanupPeriodDays %d: %d saved session%s of %s deleted", c->days, n,
                    n == 1 ? "" : "s", c->project);
     free(c->project);
@@ -134,15 +140,19 @@ static void *cleanup_main(void *arg) {
     return NULL;
 }
 
-/* In the background; it does nothing unless the person set the key. */
+/* In the background. Conversations go only when the person set the key; old
+ * worktrees with nothing in them after 30 days without it, as documented. */
 static void app_cleanup(App *ap) {
     pthread_t th;
-    if (ap->cfg.cleanup_days < 1 || run_options()->no_save) return;
+    int days = ap->cfg.cleanup_days < 1 ? 0 : ap->cfg.cleanup_days;
+    int trees = app_project_level(ap) == PROJECT_TRUSTED ? days ? days : 30 : 0;
+    if ((!days && !trees) || run_options()->no_save) return;
     Cleanup *c = xcalloc(1, sizeof *c);
     c->rt = ap->smgr.rt;
     c->project = xstrdup(ap->root);
     c->keep = ap->attach_id ? xstrdup(ap->attach_id) : NULL;
-    c->days = ap->cfg.cleanup_days;
+    c->days = days;
+    c->tree_days = trees;
     if (pthread_create(&th, NULL, cleanup_main, c) == 0) pthread_detach(th);
     else { free(c->project); free(c->keep); free(c); }
 }

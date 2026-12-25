@@ -175,13 +175,13 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `--effort` | partly | `ultracode` works as `xhigh`, with a warning (`test_thinking.py` order_of_levels) |
 | `--agent`, `--agents` | same | `test_own_agents.py`, `test_agents` |
 | `--fork-session` | same | `tests/pty_command_line.py`, `pty_branch_fork` |
-| `--worktree` | partly | no pull request as the name (`#12`, a URL), no `WorktreeCreate` hook; `test_print_mode.py` worktree_option, `test_worktree`, [captures](../evidence/card-380/README.md) |
+| `--worktree` | same | `test_print_mode.py` worktree_option, worktree_of_a_change, worktree_hook, `test_worktree`, captures [380](../evidence/card-380/README.md), [R6](../evidence/card-R6/README.md) |
 | `--tmux` | missing | |
 | `--bg`, `--background`, `--exec` | missing | `fdx session spawn` starts a session in the background |
 | `--allow-dangerously-skip-permissions` | missing | |
 | `--autocompact` | same | `pty_context` |
 | `--ax-screen-reader` | missing | |
-| `--init`, `--init-only`, `--maintenance` | missing | they belong to the Setup hook |
+| `--init`, `--init-only`, `--maintenance` | same | `hooks_events.py` setup, init_only |
 | `--from-pr`, `--ide`, `--teammate-mode` | missing | |
 | `--plugin-dir` | partly | folders, no `.zip`; [Plugins](plugins.md), `test_plugin_parts.py` |
 | `--plugin-url` | missing | |
@@ -244,7 +244,11 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | Feature | Status | Difference, and proof |
 | --- | --- | --- |
 | `SessionStart`, `InstructionsLoaded`, `UserPromptSubmit`, `UserPromptExpansion`, `PreSkillShellCommand`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `PostToolUseFailure`, `PostToolBatch`, `Notification`, `SubagentStart`, `SubagentStop`, `Stop`, `StopFailure`, `Interrupt`, `PreCompact`, `PostCompact`, `PreModelSwitch`, `PostModelSwitch`, `FileChanged`, `DirectoryAdded`, `TaskCreated`, `TaskCompleted`, `SessionEnd` | partly | some fields are empty or have other values, named in the reference; `tests/hooks_events.py` |
-| `ConfigChange`, `CwdChanged`, `MessageDisplay`, `PermissionDenied`, `Setup`, `TeammateIdle`, `WorktreeCreate`, `WorktreeRemove` | missing | accepted and listed, never happen: the reason is in the reference |
+| `Setup`, `CwdChanged`, `MessageDisplay` | same | `hooks_events.py` setup, init_only, cwd_changed, message_display, [captures](../evidence/card-R7/README.md); `-p` replaces the text only in the format `text` |
+| `ConfigChange` | partly | it tells of the change; there is no reload that it could stop; `hooks_events.py` config_change |
+| `PermissionDenied` | partly | only in `fdx -p`, for calls that auto mode leaves to a person: fdx has no classifier; `hooks_events.py` permission_denied |
+| `WorktreeCreate`, `WorktreeRemove` | same | no `session_id` in the input of `--worktree`, where there is no session yet; `test_print_mode.py` worktree_hook, worktree_hook_tools, `test_worktree` |
+| `TeammateIdle` | missing | accepted and listed, never happens: the reason is in the reference |
 | `Elicitation`, `ElicitationResult` | same | `test_tool_search.py` questions, `pty_mcp_json.py` answer_hook |
 | Matchers, exit codes, JSON answers, `if`, `async`, `onFailure` | same | `tests/hooks_events.py`, `test_hooks` |
 | Type `command` | same | `test_hooks` |
@@ -511,7 +515,7 @@ is likely to set.
 | Output styles | partly | the five built-in ones in fdx's own words, own files with their three fields; none from plugins or managed settings; an untrusted project's file waits, also with `-p` ([Output styles](output-styles.md), `test_output_styles.py`, `docs/evidence/card-383`) |
 | Status line from a command | partly | not in the JSON: `prompt_cache`, `rate_limits`, `pr`, `worktree`, `agent`, `thinking`, `fast_mode`, `transcript_path`; cost and duration start again when a session is resumed |
 | Scheduled prompts | same | cron tools and `/loop`, seen and stopped in `/tasks`, sent only while a window is attached or after `/background`; in the terminal, not with `fdx -p` |
-| Worktrees for sessions | partly | `--worktree`, `EnterWorktree`, `isolation: worktree`; no pull request as the name and no `WorktreeCreate` hook; `test_worktree`, `docs/evidence/card-380` |
+| Worktrees for sessions | partly | `--worktree`, `EnterWorktree`, `isolation: worktree`, pull requests, hooks in place of git, old ones removed; fdx does not refuse edits of a background session in the main checkout (`worktree.bgIsolation`); `test_worktree`, `docs/evidence/card-380` |
 | Many sessions at once | same | the Agents Hub, goldens 25, 26 and 35 to 40 |
 | Images in a prompt | partly | Ctrl+V, the pasted path of the file, or `@picture.png` for one in the project; a PDF file is not attached by `@`, the model reads it; `test_agent_loop`, `docs/evidence/card-375` |
 | Messages typed while the model works | same | read after the current step, or at once with Ctrl+Enter or Ctrl+X Ctrl+S; `tests/pty_keys.py` send_now |
