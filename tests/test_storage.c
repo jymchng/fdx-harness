@@ -115,6 +115,40 @@ int main(void) {
     mgr_free(&m5);
     free(prompt);
 
+    /* a folder's name is only a name: with an apostrophe, and a long one */
+    static char odd[2000] = "/tmp/fdx_test_it's", evil[] = "/tmp/x'; DELETE FROM messages; --";
+    for (int i = 0; i < 9; i++) strcat(odd, "/a-long-name-of-a-folder-a-long-name-of-a-folder-a-long-name-of-a-folder-a-long-name-of-a-folder's");
+    const char *names[] = { "/tmp/fdx_test_other", "/tmp/fdx_test_it's", odd, evil };
+    for (int i = 0; i < 4; i++) {
+        char id[9];
+        snprintf(id, sizeof id, "0000000%d", i + 1);
+        storage_set_namespace(id);
+        AgentMgr one, two;
+        mgr_init(&one, names[i], &cfg);
+        mgr_init(&two, names[i], &cfg);
+        CHECK(storage_open(names[i]) == 0 && storage_load(&one) == 0);
+        Agent *w = mgr_create_idle(&one, "it's here");
+        Msg *said = conv_add_user(&w->conv, "it's said", NULL, 0);
+        storage_save_agent(w);
+        storage_save_message(w, said);
+        storage_flush();
+        storage_close();
+        CHECK(storage_open(names[i]) == 0);
+        CHECK(storage_load(&two) == 1 && two.a[0]->conv.n == 1 && !strcmp(two.a[0]->conv.msgs[0]->text, "it's said"));
+        storage_close();
+        StoredSession *v = NULL;
+        size_t nv = 0;
+        CHECK(storage_list_sessions(names[i], &v, &nv) == 1 && !strcmp(v[0].id, id) && v[0].msg_count == 1);
+        free(v);
+        if (i) CHECK(storage_delete_session(names[i], id) == 0);
+        CHECK(storage_list_sessions(names[0], &v, &nv) == 1 && v[0].msg_count == 1);   /* that of another project */
+        free(v);
+        mgr_free(&one);
+        mgr_free(&two);
+    }
+    CHECK(storage_delete_session(names[0], "00000001") == 0);
+    storage_set_namespace("");
+
     /* --- a damaged file: a length that no file holds, impossible numbers.
      * Only the flat backend has such a file (*.fdx). --- */
     char dir[] = "/tmp/fdx_test_home/.local/share/fdx/sessions";

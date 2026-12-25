@@ -64,6 +64,8 @@ Every merge is a release of its own; the number in brackets is the pull request.
   the last change at once. (#357)
 
 ### Fixed
+- Conversations in a folder with an apostrophe in its name, or with a very long
+  path, are saved.
 - `/rewind` could go back to a later prompt than the chosen one, or fail, when
   fdx had shown notices of its own. A file edited in several turns stayed as it
   was when going back to a later one of them. (#357)
