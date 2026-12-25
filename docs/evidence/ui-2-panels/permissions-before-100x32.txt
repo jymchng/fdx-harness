@@ -1,0 +1,32 @@
+ ▟██████▙  fdx 4.0.177
+ █  ✻   █  session-d9919fb8 ✓ · standin-1
+ ▜██████▛  /work/demo
+
+> hello
+
+● Hello from the stand-in. You said: hello
+· Permission mode: manual (Shift+Tab cycles)
+  Engine: deny → ask → allow, first match wins
+  auto-approve reads: on
+  auto-approve writes: off
+  auto-approve commands: off
+  deny (1)
+  Read(./.env) user
+  ask (0)
+  allow (3)
+  Bash(git diff *) user
+  Bash(npm run test *) user
+  WebFetch(domain:example.com) user
+  Add: /permissions allow|deny|ask [user|project|local] <rule>
+  Prompts offer: 1 Yes · 2 don't ask again · 3 No (esc).
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

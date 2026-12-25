@@ -1,22 +1,22 @@
-     command: python3 /tmp/fdx-mcp.py --tools 3 --resources 2 --prompts 2
-     tool mcp__visual-mcp__tool_0 - test tool 0 env=
-     tool mcp__visual-mcp__tool_1 - test tool 1 env=
-     tool mcp__visual-mcp__tool_2 - test tool 2 env=
-     topic instabox://topic/topic_0 - topic 0
-     topic instabox://topic/topic_1 - topic 1
-     prompt prompt_0 - test prompt 0
-     prompt prompt_1 - test prompt 1
+ ▜██████▛  /tmp/fdx_vis_TMP
 
-     /mcp reconnect|disable|enable <server> · disable/enable persist to
-     .fdx/settings.local.json (FDX_MCP_PERSIST=0 = this session only).
+❯ hello
+
+● Hi — I'm an fdx agent working in this project.
+
+  On the simulated backend you can ask me to:
+
+  - list the files — inspect the project structure
+  - read @path/file.c — read and outline a file
+  - search term — find text across the project
+  - create notes.txt — create a file (with approval)
+  - add a comment to @src/main.c — edit a file (with approval)
+  - run make — execute a command (with approval)
+  - git status / git diff / git log
+
+  Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
+
   ⎿  MCP disable: disabled for this project
-  ⎿  MCP servers: 1 · 0 tools · 0 resources · 0 prompts
-
-     visual-mcp [local] disabled · 0 tools · 0 resources · 0 prompts
-     command: python3 /tmp/fdx-mcp.py --tools 3 --resources 2 --prompts 2
-
-     /mcp reconnect|disable|enable <server> · disable/enable persist to
-     .fdx/settings.local.json (FDX_MCP_PERSIST=0 = this session only).
 
 ────────────────────────────────────────────────────────────────────────────────
 ❯

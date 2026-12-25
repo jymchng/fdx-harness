@@ -201,8 +201,8 @@ values fall back to documented defaults — PRD §16):
 ```
 
 Engine persistence lives in `~/.local/share/fdx/engine/engine.db`
-(tables `engine_snapshots`, `engine_events`, `engine_tools`;
-`PRAGMA user_version = 1`). When SQLite is unavailable the same data is
+(tables `engine_snapshots`, `engine_events`, `engine_tools`, `engine_taken`;
+`PRAGMA user_version = 2`). When SQLite is unavailable the same data is
 kept under `~/.local/share/fdx/engine/` as atomic JSON snapshots and
 JSONL streams.
 

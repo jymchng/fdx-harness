@@ -3,10 +3,10 @@
 ## Unit / integration suites
 
 ```sh
-make test          # all 68 suites
+make test          # all 72 suites
 ```
 
-The suite list is the `TESTS` variable in the `Makefile` (68 entries).
+The suite list is the `TESTS` variable in the `Makefile` (72 entries).
 
 `make docs-check` verifies that the suite and visual-screen counts quoted in
 the docs match the `Makefile` and `tests/visual_capture.py`.
@@ -32,7 +32,9 @@ the docs match the `Makefile` and `tests/visual_capture.py`.
 | test_sweep | background session probes: a mute session never blocks the caller, back-off, recovery, full backlog, cancel on exit |
 | test_spawn | robust session spawning: bad paths, concurrent distinct sockets, IPC, survival after creator exits, startup timeout, CLI aliases |
 | test_recovery / test_recovery2 | crash recovery, disconnect-during-mission |
+| test_persist | engine state in the database and in the files of releases without it: the newer one counts, damaged ones, old states that must not act |
 | test_security | permission enforcement, path boundaries |
+| pty_queue.py | messages that wait, and Up, which takes them back: never sent twice, never lost |
 | test_stress | bounded queues under load |
 | test_tools_exec | command tool: 4 MB throughput, 256 KB cap + truncation line, background children, timeout/cancel, exit codes, fd leaks; search outside the cwd |
 | test_media | what `Read` makes of pictures, PDF files (stand-ins for `pdftoppm` and `pdfinfo`), notebooks and other binary files; which answers of a provider mean that a model takes no pictures |
@@ -78,6 +80,8 @@ python3 tests/test_sandbox_run.py [name…]  # the sandbox in the real program: 
 python3 tests/pty_resume_anywhere.py [name…]  # --resume ID from another folder, a worktree, a folder that is gone (part of smoke)
 python3 tests/pty_mcp_json.py [name…]  # the project's .mcp.json: approval, change, refusal, -p, trust (part of smoke)
 python3 tests/pty_schedule.py [name…]   # CronCreate, /loop and /tasks in the terminal; one test waits for the next minute, with its windows closed (part of smoke)
+python3 tests/pty_status_usage.py [name…]  # /status, /usage, titles, /rename, /copy, /export (part of smoke)
+python3 tests/test_webtools.py [name…]  # WebFetch with its question, WebSearch with the search tool of the API, limits (part of smoke)
 python3 tests/pty_automem.py [name…]    # auto memory: saved, recalled, over the limit, /memory, off (part of smoke)
 python3 tests/pty_daily_use.py [name…]  # a day of real use: crash, hang, 429, resume, late attach, idle stop (part of smoke)
 python3 tests/hooks_events.py [name…]  # every hook event in the real program: what it is told, what its answer does (part of smoke)

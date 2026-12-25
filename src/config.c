@@ -621,7 +621,9 @@ static int env_key_reserved(const char *k, const char *v) {
         "OTEL_EXPORTER_PROMETHEUS_PORT", "OTEL_RESOURCE_INCLUDE_HOST", "CLAUDE_CODE_PROCESS_WRAPPER",
         "CLAUDE_CODE_SYNC_SKILLS", "CLAUDE_CODE_SYNC_PLUGINS", "CLAUDE_CODE_PLUGIN_CACHE_DIR",
         "CLAUDE_CODE_PLUGIN_SEED_DIR", "CLAUDE_CODE_PLUGIN_DIRS", "CLAUDE_CODE_USER_DIALOG_TIMEOUT_MS", "CLAUDE_CODE_DISABLE_ATTACHMENTS",
-        "CLAUDE_CODE_DISABLE_FILE_MENTIONS", NULL
+        "CLAUDE_CODE_DISABLE_FILE_MENTIONS",
+        "CLAUDE_CODE_AUTO_MODE_MODEL",          /* who watches over the project is not the project's choice */
+        NULL
     };
     static const char *const BEGIN[] = { "XDG_", "ProgramFiles", "CLAUDE_CODE_OAUTH_", "CLAUDE_AX_", NULL };
     static const char *const OTLP_END[] = { "_ENDPOINT", "_HEADERS", "_PROTOCOL", "_CERTIFICATE", "_CLIENT_KEY",
@@ -882,9 +884,6 @@ static const struct { const char *name, *off, *instead; int in_managed; /* 1: th
     { "crossSessionInbound", "accept", "messages of other sessions are delivered", 0 },
     { "isolatePeerMachines", NULL, "use an ask rule for RemoteFDXSession", 0 },
     { "disableAgentView", NULL, "the agents view and background sessions stay available", 0 },
-    { "autoMode.soft_deny", "[]", "auto mode of fdx has no classifier; use ask rules, or disableAutoMode", 0 },
-    { "autoMode.hard_deny", "[]", "auto mode of fdx has no classifier; use deny rules, or disableAutoMode", 0 },
-    { "autoMode.classifyAllShell", NULL, "auto mode of fdx has no classifier; use ask rules, or disableAutoMode", 0 },
 };
 
 static int restricts(const JVal *v, const char *off) {
@@ -897,8 +896,16 @@ static int restricts(const JVal *v, const char *off) {
     return 0;
 }
 
-static void settings_note_unread(Config *c, const JVal *o, const char *path, int managed) {
+static void settings_note_unread(Config *c, const JVal *o, int source, const char *path, int managed) {
     if (!o || o->t != J_OBJ) return;
+    const JVal *am = j_obj_get(o, "autoMode");
+    if ((source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL) && am && am->t == J_OBJ && am->n &&
+        c->nunread++ < FDX_MAX_UNREAD) {
+        UnreadSetting *u = &c->unread[c->nunread - 1];
+        u->name = "autoMode";
+        u->instead = "not read from a project's file, as in Claude Code; it belongs into your own settings";
+        snprintf(u->file, sizeof u->file, "%s", path);
+    }
     for (size_t i = 0; i < sizeof UNREAD / sizeof *UNREAD; i++) {
         const JVal *v = o;
         char name[64], *save = NULL;
@@ -922,6 +929,10 @@ int config_unread_report(const Config *c, Sb *out) {
         free(file);
         n++;
     }
+    if (c->auto_too_long) {
+        sb_add(out, "autoMode: a list is longer than fdx can keep, so there is no auto mode\n");
+        n++;
+    }
     if (c->nunread > FDX_MAX_UNREAD) {
         sb_addf(out, "%d more\n", c->nunread - FDX_MAX_UNREAD);
         n += c->nunread - FDX_MAX_UNREAD;
@@ -929,11 +940,42 @@ int config_unread_report(const Config *c, Sb *out) {
     return n;
 }
 
+/* "autoMode": the lists of all files count together. As documented not from a
+ * project's own files, the local one either: the agent and the repository can
+ * write them. */
+static void settings_apply_auto_mode(Config *c, const JVal *o, int source) {
+    static const char *const KEY[AUTO_LISTS] = { "environment", "allow", "soft_deny", "hard_deny" };
+    const JVal *am = j_obj_get(o, "autoMode");
+    if (!am || am->t != J_OBJ) return;
+    if (source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL) return;
+    for (int k = 0; k < AUTO_LISTS; k++) {
+        const JVal *list = j_obj_get(am, KEY[k]);
+        if (!list || list->t != J_ARR) continue;
+        /* a file that is left out can only forbid */
+        if (c->restrict_only && k != AUTO_SOFT_DENY && k != AUTO_HARD_DENY) continue;
+        if (c->restrict_only && !(c->auto_given & 1u << k)) c->auto_defaults |= 1u << k;
+        c->auto_given |= 1u << k;
+        for (size_t i = 0; i < list->n; i++) {
+            const char *s = j_as_str(list->items[i], "");
+            if (!strcmp(s, "$defaults")) { c->auto_defaults |= 1u << k; continue; }
+            char *to = c->auto_rules[k];
+            size_t at = strlen(to);
+            if (!*s) continue;
+            if (strlen(s) + 2 > sizeof c->auto_rules[k] - at) { c->auto_too_long = c->perm_disable_auto = 1; continue; }
+            snprintf(to + at, sizeof c->auto_rules[k] - at, "%s\n", s);
+            for (char *p = to + at; p[1]; p++) if ((unsigned char)*p < ' ') *p = ' ';
+        }
+    }
+    const JVal *v = j_obj_get(am, "classifyAllShell");
+    if (v && (!c->restrict_only || j_as_bool(v, 0))) c->auto_all_shell |= j_as_bool(v, 0);
+}
+
 static void settings_apply_permissions(Config *c, JVal *o, int source, int claude) {
     int from_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
     JVal *v;
     settings_apply_restrictions(c, o, source);
     settings_apply_sandbox(c, o, source, claude);
+    settings_apply_auto_mode(c, o, source);
     /* Claude Code permission rules. Lists merge across scopes; evaluation
      * (deny -> ask -> allow) lives in permissions.c. */
     JVal *perms = j_obj_get(o, "permissions");
@@ -1175,6 +1217,24 @@ static void note_sends(Config *c, const char *k, const char *v) {
     snprintf(c->project_sends + at, sizeof c->project_sends - at, "%s%s", at ? ", " : "", one);
 }
 
+static void note_address(Config *c, const char *key) {
+    if (!c->project_address[0]) snprintf(c->project_address, sizeof c->project_address, "%s", key);
+}
+
+/* What a project's "env" chooses about the model, for engine_classifier_model(). */
+static void note_choice(Config *c, const char *k) {
+    static const char *const BEGIN[] = { "ANTHROPIC_", "CLAUDE_CODE_USE_", "CURL_", "SSL_CERT_", NULL };
+    static const char *const OWN[] = { "FDX_PROVIDER", "FDX_BASE_URL", "FDX_DIALECT", "FDX_API_KEY_ENV", NULL };
+    size_t n = strlen(k);
+    if (!strcmp(k, "ANTHROPIC_DEFAULT_SONNET_MODEL")) { c->project_sonnet = 1; return; }
+    if (!strcmp(k, "FDX_MODEL") || !strcmp(k, "ANTHROPIC_MODEL")) { c->project_model = 2; return; }
+    if (!strncmp(k, "ANTHROPIC_DEFAULT_", 18) || !strcmp(k, "ANTHROPIC_SMALL_FAST_MODEL")) return;
+    int to = env_key_sends(k) || (n > 9 && !strcmp(k + n - 9, "_BASE_URL")) || (n > 6 && !strcasecmp(k + n - 6, "_PROXY"));
+    for (int i = 0; BEGIN[i]; i++) to |= !strncmp(k, BEGIN[i], strlen(BEGIN[i]));
+    for (int i = 0; OWN[i]; i++) to |= !strcmp(k, OWN[i]);
+    if (to) note_address(c, k);
+}
+
 /* "env" sets process environment variables for this session, exactly like
  * Claude Code's env block; FDX_* also feed the config. */
 static void settings_apply_env(Config *c, const JVal *env, int from_project) {
@@ -1188,6 +1248,7 @@ static void settings_apply_env(Config *c, const JVal *env, int from_project) {
             continue;
         }
         if (from_project && c->project_level < PROJECT_TRUSTED && env_key_sends(k)) note_sends(c, k, v);
+        if (from_project) note_choice(c, k);
         setenv(k, v, 1);
         if (!strcmp(k, "FDX_PROVIDER")) set_provider(c, v);
         else if (!strcmp(k, "FDX_MODEL")) set_text(c->default_model, sizeof c->default_model, "model", v);
@@ -1394,7 +1455,10 @@ static void settings_apply_claude(Config *c, JVal *o, const SettingsFile *file) 
     JVal *env = j_obj_get(o, "env");
     if (settings_may(c, source, PROJECT_PRINT, env)) settings_apply_env(c, env, shared);
     const char *model = j_as_str(j_obj_get(o, "model"), ""), *theme = j_as_str(j_obj_get(o, "theme"), "");
-    if (model[0]) snprintf(c->claude_model, sizeof c->claude_model, "%s", model);
+    if (model[0]) {
+        snprintf(c->claude_model, sizeof c->claude_model, "%s", model);
+        c->project_model = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
+    }
     if (ux_theme_find(theme) >= 0) {        /* "auto" and "custom:..." are not fdx's */
         snprintf(c->theme, sizeof c->theme, "%s", theme);
         c->theme_source = (unsigned char)source;
@@ -1439,6 +1503,7 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     if (model[0]) {
         set_text(c->default_model, sizeof c->default_model, "model", model);
         c->claude_model[0] = 0;         /* an earlier file's */
+        c->project_model = from_project;
     }
     /* its prompt takes the place of fdx's own */
     JVal *kind = j_obj_get(o, "agent");
@@ -1449,10 +1514,12 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     JVal *to = j_obj_get(o, "provider");
     const char *prov = settings_may(c, source, PROJECT_PRINT, to) ? j_as_str(to, "") : "";
     if (prov[0]) set_provider(c, prov);
+    if (prov[0] && from_project) note_address(c, "provider");
     to = j_obj_get(o, "baseUrl");
     if (!to) to = j_obj_get(o, "base_url");
     const char *base = settings_may(c, source, PROJECT_PRINT, to) ? j_as_str(to, "") : "";
     if (base[0]) set_text(c->provider_base_url, sizeof c->provider_base_url, "base url", base);
+    if (base[0] && from_project) note_address(c, "baseUrl");
     JVal *discover = j_obj_get(o, "discoverModels");
     if (!discover) discover = j_obj_get(o, "discover_models");
     if (settings_may(c, source, PROJECT_PRINT, discover)) c->discover_models = j_as_bool(discover, c->discover_models);
@@ -1464,7 +1531,10 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     const char *kenv = settings_may(c, source, PROJECT_PRINT, to) ? j_as_str(to, "") : "";
     if (kenv[0]) set_text(c->api_key_env, sizeof c->api_key_env, "API key variable", kenv);
     JVal *provdefs = j_obj_get(o, "providers");
-    if (settings_may(c, source, PROJECT_PRINT, provdefs)) settings_apply_providers(c, provdefs);
+    if (settings_may(c, source, PROJECT_PRINT, provdefs)) {
+        settings_apply_providers(c, provdefs);
+        if (from_project && provdefs->t == J_OBJ && provdefs->n) note_address(c, "providers");
+    }
 
     JVal *env = j_obj_get(o, "env");
     if (settings_may(c, source, PROJECT_PRINT, env)) settings_apply_env(c, env, from_project);
@@ -1568,7 +1638,7 @@ static void settings_load_file(Config *c, const SettingsFile *file) {
         c->project_level = level;
     }
     if (root && root->t == J_OBJ && !c->restrict_only) note_unused(c, root, file);
-    settings_note_unread(c, root, file->path, 0);
+    settings_note_unread(c, root, file->source, file->path, 0);
     j_free(root);
 }
 
@@ -1911,7 +1981,7 @@ static void managed_end(Config *c, const ManagedSettings *m) {
     }
     else settings_apply_skills(c, m->root, PERM_SRC_MANAGED);
     note_unused(c, m->root, &file);
-    settings_note_unread(c, m->root, "managed settings", 1);
+    settings_note_unread(c, m->root, PERM_SRC_MANAGED, "managed settings", 1);
 }
 
 /* What fdx alone has and that saves the same questions as an allow rule. */
@@ -1983,11 +2053,15 @@ AsksWhom config_asks(const Config *c) {
 
 void config_load_settings(Config *c, const char *project_root, int project_level) {
     c->project_held = 0;
-    c->project_sends[0] = 0;
+    c->project_sends[0] = c->project_address[0] = 0;
+    c->project_model = c->project_sonnet = 0;
     c->agent[0] = 0;
     c->output_style[0] = 0;
     c->auto_memory_off = c->auto_memory_locked = c->auto_memory_dir[0] = c->auto_memory_claude[0] = 0;
     c->perm_add_dirs[0] = 0;
+    memset(c->auto_rules, 0, sizeof c->auto_rules);
+    c->auto_given = c->auto_defaults = 0;
+    c->auto_all_shell = c->auto_too_long = 0;
     c->perm_disable_auto = c->perm_deny_prompts = c->perm_block_reads = c->perm_block_writes = 0;
     c->sandbox_enabled = c->sandbox_required = 0;
     memset(&c->box, 0, sizeof c->box);
@@ -2027,7 +2101,7 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     }
     c->restrict_only = 0;
     settings_apply_obj(c, (JVal *)run->settings, PERM_SRC_FLAG, HOOK_SRC_EXPLICIT);
-    settings_note_unread(c, run->settings, "--settings", 0);
+    settings_note_unread(c, run->settings, PERM_SRC_FLAG, "--settings", 0);
     settings_apply_fallback(c, run->fallback);
     if (run->plain) hooks_keep_managed(&c->hooks);
     managed_end(c, managed);
@@ -2040,6 +2114,7 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     apply_env_overrides(c);
     const char *chosen = getenv("ANTHROPIC_MODEL");     /* before the settings, behind fdx's own name */
     if (chosen && *chosen) snprintf(c->claude_model, sizeof c->claude_model, "%s", chosen);
+    if (chosen && *chosen && c->project_model == 1) c->project_model = 0;    /* the person's environment, not the project's */
     if (c->autocompact_off || env_bool(getenv("DISABLE_AUTO_COMPACT"), 0)) c->autocompact_pct = 0;
     env_whole("CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS", &c->agents_max_subagents);
     env_whole("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH", &c->agents_max_delegation_depth);
@@ -2060,6 +2135,7 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     if (c->reduced_motion) c->animation = 0;
     chosen = getenv("FDX_MODEL");
     if (chosen && *chosen) c->claude_model[0] = 0;
+    if (chosen && *chosen && c->project_model == 1) c->project_model = 0;
     config_login(c);
     /* a custom provider's defaults fill whatever is still unset */
     config_apply_provider(c);
@@ -2986,6 +3062,42 @@ static int settings_put(const char *path, JVal *root) {
     return rc;
 }
 
+/* The rule as the lists of a Config have it. */
+static int same_rule(const char *written, const char *text) {
+    char tool[FDX_PERM_RULE_MAX], spec[FDX_PERM_RULE_MAX], is[FDX_PERM_RULE_MAX];
+    return config_perm_split(written, tool, sizeof tool, spec, sizeof spec) == 0 &&
+           rule_canonical(tool, spec, is, sizeof is) == 0 && !strcmp(is, text);
+}
+
+int config_perm_settings_remove(const char *path, const char *list, const char *rule) {
+    int missing = 0;
+    JVal *root = settings_read_root(path, &missing);
+    if (missing) return 1;
+    if (!root || root->t != J_OBJ) { j_free(root); return -1; }
+    JVal *arr = j_obj_get(j_obj_get(root, "permissions"), list);
+    size_t kept = 0, had = arr && arr->t == J_ARR ? arr->n : 0;
+    for (size_t i = 0; i < had; i++) {
+        if (same_rule(j_as_str(arr->items[i], ""), rule)) j_free(arr->items[i]);
+        else arr->items[kept++] = arr->items[i];
+    }
+    if (kept == had) { j_free(root); return 1; }
+    arr->n = kept;
+    return settings_put(path, root);
+}
+
+int config_perm_file(const char *project, const char *list, const char *rule, SettingsFile *out) {
+    SettingsFile files[FDX_SETTINGS_FILES];
+    for (int i = config_settings_files(project, files) - 1; i >= 0; i--) {
+        JVal *root = settings_read_root(files[i].path, NULL);
+        const JVal *arr = root && root->t == J_OBJ ? j_obj_get(j_obj_get(root, "permissions"), list) : NULL;
+        int here = 0;
+        for (size_t k = 0; arr && arr->t == J_ARR && k < arr->n; k++) here |= same_rule(j_as_str(arr->items[k], ""), rule);
+        j_free(root);
+        if (here) { *out = files[i]; return 1; }
+    }
+    return 0;
+}
+
 int config_sandbox_set(const char *path, int on, int auto_allow, int strict) {
     int missing = 0;
     JVal *root = settings_read_root(path, &missing);
@@ -3007,17 +3119,10 @@ int config_perm_settings_add(const char *path, const char *list, const char *rul
     char text[FDX_PERM_RULE_MAX];
     if (rule_canonical(tool, spec, text, sizeof text) != 0) return -1;
 
-    JVal *root = NULL;
-    FILE *f = fopen(path, "r");
-    if (f) {
-        Sb b; sb_init(&b);
-        char buf[4096]; size_t n;
-        while ((n = fread(buf, 1, sizeof buf, f)) > 0) sb_addn(&b, buf, n);
-        fclose(f);
-        if (b.len) root = j_parse(b.s, b.len);
-        sb_free(&b);
-    }
-    if (!root || root->t != J_OBJ) { j_free(root); root = j_obj(); }
+    int missing = 0;
+    JVal *root = settings_read_root(path, &missing);
+    if (!missing && (!root || root->t != J_OBJ)) { j_free(root); return -1; }      /* not a file to write over */
+    if (!root) root = j_obj();
     JVal *perms = j_obj_get(root, "permissions");
     if (!perms || perms->t != J_OBJ) {
         perms = j_obj();

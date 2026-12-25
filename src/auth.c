@@ -579,6 +579,29 @@ void auth_headers(AuthHeaders *out, const char *provider, const char *explicit_e
     free(key);
 }
 
+static int env_set(const char *name) {
+    char *v = env_nonempty(name);
+    free(v);
+    return v != NULL;
+}
+
+char *auth_key_source(const char *provider, const char *explicit_env, const char *catalog_env, const char *helper) {
+    int own = provider && !strcmp(provider, "anthropic");
+    char name[128] = "";
+    if (provider) auth_key_env(provider, name, sizeof name);
+    if (explicit_env && (!catalog_env || strcmp(explicit_env, catalog_env)) && env_set(explicit_env)) return xstrdup(explicit_env);
+    if (own && env_set("ANTHROPIC_AUTH_TOKEN")) return xstrdup("ANTHROPIC_AUTH_TOKEN");
+    if (env_set(explicit_env)) return xstrdup(explicit_env);
+    if (env_set(catalog_env)) return xstrdup(catalog_env);
+    if (provider && *provider && env_set(name)) return xstrdup(name);
+    if (own && helper && *helper) return xstrdup("apiKeyHelper");
+    AuthCredential c;
+    if (!provider || auth_load(provider, &c) != 0) return xstrdup("");
+    const char *from = c.api_key[0] ? "the key saved with fdx auth login" : c.access_token[0] ? "a sign-in (fdx auth login)" : "";
+    memset(&c, 0, sizeof c);
+    return xstrdup(from);
+}
+
 void auth_headers_free(AuthHeaders *h) {
     if (h->lines) memset(h->lines, 0, strlen(h->lines));
     free(h->lines);

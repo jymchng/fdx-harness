@@ -1,0 +1,20 @@
+ ▟██████▙  fdx 4.0.179
+ █  ✻   █  session-004c930b ✓ · standin-1
+ ▜██████▛  /work/de
+
+❯ hello
+
+● Hello from the stand-in. You said: hello
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Permissions:   Allow   Ask   Deny   Workspace
+
+  fdx can read files in the workspace, and make edits when
+  accept edits is on.
+
+  ❯ Add directory…
+    /work/demo ·
+    the project
+
+  ↑/↓ to navigate · Enter to select · ←/→ to switch tabs ·
+  Esc to close

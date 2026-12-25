@@ -1,0 +1,32 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.177[0m
+[1m[36m █  ✻   █  [0m[90msession-d9919fb8 ✓ · standin-1[39m
+[1m[36m ▜██████▛  [0;2m[90m/work/demo[0m
+
+[1m> [0mhello
+
+[1m[36m● [0mHello from the stand-in. You said: hello
+[2m[90m· Permission mode: manual (Shift+Tab cycles)[0m
+[2m[90m  Engine: deny → ask → allow, first match wins[0m
+[2m[90m  auto-approve reads: on[0m
+[2m[90m  auto-approve writes: off[0m
+[2m[90m  auto-approve commands: off[0m
+[2m[90m  deny (1)[0m
+[2m[90m  Read(./.env) user[0m
+[2m[90m  ask (0)[0m
+[2m[90m  allow (3)[0m
+[2m[90m  Bash(git diff *) user[0m
+[2m[90m  Bash(npm run test *) user[0m
+[2m[90m  WebFetch(domain:example.com) user[0m
+[2m[90m  Add: /permissions allow|deny|ask [user|project|local] <rule>[0m
+[2m[90m  Prompts offer: 1 Yes · 2 don't ask again · 3 No (esc).[0m
+
+
+
+
+
+
+
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

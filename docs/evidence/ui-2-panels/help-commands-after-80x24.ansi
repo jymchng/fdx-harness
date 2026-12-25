@@ -1,0 +1,24 @@
+
+● Hello from the stand-in. You said: hello
+[38;5;147m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+[39m  [1m[38;5;147mHelp[0m   General  [7m Commands [0m  Custom commands
+
+  [90mBrowse the commands of fdx:[39m
+  [90m⌕ Search…[39m
+
+  [38;5;147m❯ /help            Show help and available commands[39m
+    /keybindings     Open keybindings.json in the editor
+    /clear           Start a new conversation; /resume opens this one again
+                     (also /reset, /new)
+    /compact         Compact the model history and keep a summary
+    /context         Show what fills the context window
+    /model           Show or switch the AI model
+    /config          Show or change settings (also /settings)
+    /vim             Toggle vim editing mode
+    /status          Show session and runtime status
+    /theme           Change the color theme (also /color)
+    /permissions     Manage allow, ask and deny rules for tools (also
+                     /allowed-tools)
+  [90m  ↓ 53 more[39m
+
+  [90m←/→ to switch tabs · Type to search · Esc to close[39m

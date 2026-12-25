@@ -1,0 +1,32 @@
+[2m[90m· Permission mode: manual (Shift+Tab cycles)[0m
+[2m[90m  Engine: deny → ask → allow, first match wins[0m
+[2m[90m  auto-approve reads: on[0m
+[2m[90m  auto-approve writes: off[0m
+[2m[90m  auto-approve commands: off[0m
+[2m[90m  deny (1)[0m
+[2m[90m  Read(./.env) user[0m
+[2m[90m  ask (0)[0m
+[2m[90m  allow (3)[0m
+[2m[90m  Bash(git diff *) user[0m
+[2m[90m  Bash(npm run test *) user[0m
+[2m[90m  WebFetch(domain:example.com) user[0m
+[2m[90m  Add: /permissions allow|deny|ask [user|project|local] <rule>[0m
+[2m[90m  Prompts offer: 1 Yes · 2 don't ask again · 3 No (esc).[0m
+[2m[90m· MCP servers: 2 · 3 tools · 0 resources · 1 prompts[0m
+[2m[90m  [0m
+[2m[90m  docs [user] connected · 3 tools · 0 resources · 1 prompts[0m
+[2m[90m  command: python3 /work/fdx/tests/fixtures/mcp_test_server.py --prompts 1[0m
+[2m[90m  tool mcp__docs__tool_0 - test tool 0 env=[0m
+[2m[90m  tool mcp__docs__tool_1 - test tool 1 env=[0m
+[2m[90m  tool mcp__docs__tool_2 - test tool 2 env=[0m
+[2m[90m  prompt prompt_0 - test prompt 0[0m
+[2m[90m  [0m
+[2m[90m  tickets [user] disconnected · 0 tools · 0 resources · 0 prompts[0m
+[2m[90m  command: /usr/bin/no-such-server[0m
+[2m[90m  [0m
+[2m[90m  /mcp reconnect|disable|enable <server> · disable/enable persist to .fdx/settings.local.json[0m
+[2m[90m  (FDX_MCP_PERSIST=0 = this session only).[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

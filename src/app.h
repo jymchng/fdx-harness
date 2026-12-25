@@ -11,6 +11,7 @@
 #include "fileindex.h"
 #include "input.h"
 #include "mention.h"
+#include "panel.h"
 #include "skills.h"
 #include "statusline.h"
 #include "ux.h"
@@ -36,6 +37,7 @@ typedef enum {
     ST_PLUGIN_ASK,         /* plugins that Claude Code installed: use them here, too? */
     ST_PLUGINS,            /* the /plugin panel */
     ST_TREE_ASK,           /* at the end: keep or remove the worktree */
+    ST_PANEL,              /* /help, /permissions, /mcp: panel.h */
     ST_SKILLS,             /* /skills: what the model and the menu see of each */
     ST_TRUST_MANAGER,      /* trusted directories: revoke/reset (settings view) */
     ST_AGENTS_HUB,
@@ -52,7 +54,7 @@ typedef enum {
     ST_EXIT
 } AppState;
 
-enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS, POPUP_PROFILES, POPUP_SHELL, POPUP_JOB_OUTPUT, POPUP_EMOJI, POPUP_AUTOCOMPACT, POPUP_EFFORT, POPUP_STYLE, POPUP_SANDBOX, POPUP_MEMORY };
+enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS, POPUP_PROFILES, POPUP_SHELL, POPUP_JOB_OUTPUT, POPUP_EMOJI, POPUP_AUTOCOMPACT, POPUP_EFFORT, POPUP_STYLE, POPUP_SANDBOX, POPUP_MEMORY, POPUP_COPY, POPUP_EXPORT, POPUP_STATUS, POPUP_USAGE };
 
 /* one rewind checkpoint (a user message); the label is a one-line excerpt */
 typedef struct {
@@ -116,7 +118,12 @@ typedef struct {
     char profile_input[FDX_PROFILE_NAME_MAX];
     char profile_pending[FDX_PROFILE_NAME_MAX];
     char profile_preview[512];
+    char **payload; size_t npayload;    /* POPUP_COPY, POPUP_EXPORT: the text of each row */
 } Popup;
+/* rows to read, not to choose from */
+static inline int popup_is_text(const Popup *p) {
+    return p->kind == POPUP_JOB_OUTPUT || p->kind == POPUP_STATUS || p->kind == POPUP_USAGE;
+}
 
 /* One row of the Agents Hub: either a lifecycle section header (selectable,
  * collapsible) or a session. */
@@ -242,6 +249,7 @@ typedef struct {
     char **trust_v;                  /* trust manager: trusted directories (owned) */
     size_t trust_n;
     int skills_sel;
+    Panel panel;                    /* while ST_PANEL */
     unsigned char *skills_state;    /* of ap->skills, while /skills is open */
     int trustm_sel;
     int64_t trustm_reset_ms;         /* when trustm_ask was asked */
