@@ -218,10 +218,17 @@ static int approval_rule_decision(Run *r) {
     }
     /* an explicit deny always wins */
     if (perm_rules_hit((const char *const *)r->deny, r->ndeny, r->project, tool, target)) return 0;
-    if (t->appr_by_rule && !t->appr_unsandboxed) return 2;            /* nobody is there to be asked */
+    if (t->appr_by_rule == 1 && !t->appr_unsandboxed) return 2;            /* nobody is there to be asked */
     if (perm_writes_protected(tool, target, r->project)) return t->appr_unsandboxed ? 2 : -1;    /* only bypass mode */
-    if (perm_rules_allow((const char *const *)r->allow, r->nallow, r->project, tool, target))
-        return 1;
+    /* In auto mode a broad rule counts no more than one of the settings. The rest
+     * is looked at together: the parts of one command may need a rule each. */
+    const char **kept = xmalloc((r->nallow + 1) * sizeof *kept);
+    size_t n = 0;
+    for (size_t i = 0; i < r->nallow; i++)
+        if (r->mode != UX_MODE_AUTO || !perm_rule_broad(r->allow[i], 0)) kept[n++] = r->allow[i];
+    int allowed = perm_rules_allow(kept, n, r->project, tool, target);
+    free(kept);
+    if (allowed) return 1;
     if (t->appr_unsandboxed) return 2;        /* no mode answers that */
     return -1;   /* no explicit rule: fall back to the permission mode */
 }
@@ -687,7 +694,8 @@ static int answer_question(Run *r) {
     int is_edit = perm_accept_edits(t->appr_tool, t->appr_target, r->project);
     int guarded = pm != UX_MODE_BYPASS && pm != UX_MODE_DONT_ASK &&
                   perm_writes_protected(t->appr_tool, t->appr_target, r->project);
-    int dec = guarded ? UX_DECIDE_ASK : ux_mode_decide(pm, is_edit, t->appr_destructive);
+    int unjudged = pm == UX_MODE_AUTO && t->appr_by_rule != APPROVAL_JUDGED;
+    int dec = guarded || unjudged ? UX_DECIDE_ASK : ux_mode_decide(pm, is_edit, t->appr_destructive);
     if (dec == UX_DECIDE_APPROVE) { tui_approve(t, 0); return 0; }
     if (dec == UX_DECIDE_DECLINE) { tui_reject_ex(t, "declined by permission mode"); return 0; }
     if (pm == UX_MODE_AUTO && !r->host) { tui_reject_ex(t, UX_AUTO_REFUSED); return 0; }
@@ -1751,7 +1759,15 @@ int headless_main(const char *project, const char *prompt_arg,
     mgr.print_mode = 1;
     mgr.print_wait_ms = mcp_start_timeout(FDX_MCP_PRINT_TIMEOUT_MS);
     mgr.stop = &g_interrupted;
+    /* in auto mode the session asks the classifier before us: our narrow rules
+     * save that. The answer stays with us. */
+    JVal *narrow = j_arr();
+    for (size_t i = 0; i < r.nallow && r.mode == UX_MODE_AUTO; i++)
+        if (!perm_rule_broad(r.allow[i], 0)) j_arr_add(narrow, j_str(r.allow[i]));
+    mgr.unjudged = narrow;
     int rc = open_session(&r, &mgr);
+    mgr.unjudged = NULL;
+    j_free(narrow);
     if (rc != 0) {
         smgr_free(&mgr);
         free(prompt);

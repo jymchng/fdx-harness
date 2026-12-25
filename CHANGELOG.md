@@ -9,6 +9,13 @@ Every merge is a release of its own; the number in brackets is the pull request.
 ## Unreleased
 
 ### Changed
+- Auto mode asks another model before a call runs that no rule covers and that
+  does more than read or change a file of the project. It sees your messages and
+  the calls, not what they returned; without an answer the call does not run.
+  `autoMode` in your settings adds rules, `CLAUDE_CODE_AUTO_MODE_MODEL` names the
+  model, and no file of the project chooses it. An `allow` rule with a wildcard
+  counts in this mode only for a plain program such as `ls` or `grep`. Before,
+  everything ran that was not destructive.
 - **`fdx` opens a new conversation with its prompt**, no longer the agents view.
   `fdx agents`, `←` on an empty prompt and `/agents` show all sessions.
   `"startView": "agents"` or `FDX_START_VIEW=agents` keeps the old start. A

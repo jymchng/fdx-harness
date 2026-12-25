@@ -141,7 +141,8 @@ are set with `fdx auth`.
 | `claude import` | missing | |
 | `claude plugin` | partly | `install`, `uninstall`, `enable`, `disable`, `update`, `list`, `details`, `validate`, `marketplace` (`test_plugin_store.py`); no `init`, `configure`, `prune`, `eval`, `tag`, `test`, no `npm` source, no `dependencies`, no automatic updates |
 | `claude daemon ...` | not for fdx | there is no supervisor process; `fdx runtime info` |
-| `claude auto-mode ...`, `gateway`, `remote-control`, `self-hosted-agent-proxy`, `self-hosted-runner`, `setup-token`, `ultrareview` | not for fdx | Anthropic's services |
+| `claude auto-mode ...` | missing | |
+| `gateway`, `remote-control`, `self-hosted-agent-proxy`, `self-hosted-runner`, `setup-token`, `ultrareview` | not for fdx | Anthropic's services |
 
 An option marked missing, and one that does not exist, ends `fdx` with exit code 2
 before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli`).
@@ -253,7 +254,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | `SessionStart`, `InstructionsLoaded`, `UserPromptSubmit`, `UserPromptExpansion`, `PreSkillShellCommand`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `PostToolUseFailure`, `PostToolBatch`, `Notification`, `SubagentStart`, `SubagentStop`, `Stop`, `StopFailure`, `Interrupt`, `PreCompact`, `PostCompact`, `PreModelSwitch`, `PostModelSwitch`, `FileChanged`, `DirectoryAdded`, `TaskCreated`, `TaskCompleted`, `SessionEnd` | partly | some fields are empty or have other values, named in the reference; `tests/hooks_events.py` |
 | `Setup`, `CwdChanged`, `MessageDisplay` | same | `hooks_events.py` setup, init_only, cwd_changed, message_display, [captures](../evidence/card-R7/README.md); `-p` replaces the text only in the format `text` |
 | `ConfigChange` | partly | it tells of the change; there is no reload that it could stop; `hooks_events.py` config_change |
-| `PermissionDenied` | partly | only in `fdx -p`, for calls that auto mode leaves to a person: fdx has no classifier; `hooks_events.py` permission_denied |
+| `PermissionDenied` | same | `hooks_events.py` permission_denied, `pty_auto_mode.py` denied_hook |
 | `WorktreeCreate`, `WorktreeRemove` | same | no `session_id` in the input of `--worktree`, where there is no session yet; `test_print_mode.py` worktree_hook, worktree_hook_tools, `test_worktree` |
 | `TeammateIdle` | missing | accepted and listed, never happens: the reason is in the reference |
 | `Elicitation`, `ElicitationResult` | same | `test_tool_search.py` questions, `pty_mcp_json.py` answer_hook |
@@ -269,7 +270,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | --- | --- | --- |
 | `default`/`manual`, `acceptEdits`, `plan`, `dontAsk` | same | `ux_mode_ipc_name()` in `src/ux.c`, `test_permissions`, `test_plan_mode` |
 | The mode while no terminal has the session open | same | the session answers by it; what only a person can answer waits for one; `test_engine_ipc` |
-| `auto` | partly | fixed rules decide, there is no classifier |
+| `auto` | partly | a model decides what no rule covers ([auto mode](auto-mode.md)). Stricter: destructive commands, protected files and a new host in the sandbox ask a person; instruction files can forbid, not permit. Missing: the review of what a subagent did, the countdown at a question, "Recently blocked" and the tab in `/permissions`, `fdx auto-mode`, the review by the server. Not the default mode until it has been tried with a real model; `test_classifier`, `tests/pty_auto_mode.py`, [captures](../evidence/auto-mode/README.md) |
 | `bypassPermissions` | partly | destructive commands still ask; meant so |
 | Order: deny, ask, allow | same | `test_permissions` |
 | `Tool`, `*`, `mcp__server__*` | same | `test_permissions` |
@@ -453,6 +454,8 @@ last (`src/managed.c`). `/doctor` names the keys without effect.
 | `askUserQuestionTimeout`, `autoContinueAtUsageLimit`, `awaySummaryEnabled`, `axScreenReader`, `bashEditDiffEnabled`, `companyAnnouncements`, `copyFullResponse`, `copyOnSelect`, `crossSessionInbound`, `customHeadersHelper`, `defaultToAgentsView`, `dialogExpiry`, `diffTool`, `disableAgentView`, `emojiCompletionEnabled`, `externalEditorContext`, `fileCheckpointingEnabled`, `fileSuggestion`, `footerLinksRegexes`, `idleCompaction`, `includeGitInstructions`, `inputNeededNotifEnabled`, `isolatePeerMachines`, `keybindingFlavor`, `leftArrowOpensAgents`, `maxProseWidth`, `modelOverrides`, `modelPicker`, `permissionExplainerEnabled`, `plansDirectory`, `precomputeCompactionEnabled`, `processWrapper`, `promptCacheTtl`, `promptSuggestionEnabled`, `prStatusFooterEnabled`, `prUrlTemplate`, `respondToBashCommands`, `showClearContextOnPlanAccept`, `showNotificationPreviews`, `skipDangerousModePermissionPrompt`, `spellcheck`, `syntaxHighlightingDisabled`, `teammateDefaultModel`, `teammateMode`, `terminalTitleFromRename`, `timeFormat`, `timeZone`, `tui`, `viewMode`, `vimInsertModeRemaps`, `wheelScrollAccelerationEnabled` | missing | |
 | `autoUpdatesChannel`, `minimumVersion`, `requiredMinimumVersion`, `requiredMaximumVersion` | missing | `[update] auto` in `config.toml` |
 | Workflows: `disableWorkflows`, `enableWorkflows`, `workflowKeywordTriggerEnabled`, `workflowSizeGuideline`, `ultracode` | missing | |
+| `autoMode`, also `classifyAllShell` | same | [auto mode](auto-mode.md); `test_config`, `tests/pty_auto_mode.py` |
+| `useAutoModeDuringPlan` | missing | plan mode only reads |
 | `enabledPlugins` | same | [Plugins](plugins.md) |
 | `extraKnownMarketplaces` | partly | written by `fdx plugin marketplace add`; one that a project declares is not offered |
 | Plugins: `pluginConfigs`, `prependPlugins`, `appendPlugins`, `allowedChannelPlugins`, `pluginSuggestionMarketplaces`, `pluginTrustMessage` | missing | |
@@ -466,8 +469,7 @@ last (`src/managed.c`). `/doctor` names the keys without effect.
 | Settings from a server, MDM profiles, `policyHelper`, `forceRemoteSettingsRefresh`, `managedSourcesBehavior`, `parentSettingsBehavior` | not for fdx | only files are read |
 
 Not for fdx, because they belong to Anthropic's services, its apps, other
-providers' sign-in or Windows: `advisorModel`, `autoMode`,
-`useAutoModeDuringPlan`, `skipAutoPermissionPrompt`, `fastMode`,
+providers' sign-in or Windows: `advisorModel`, `skipAutoPermissionPrompt`, `fastMode`,
 `fastModePerSessionOptIn`, `switchModelsOnFlag`, `syncClaudeAiSkills`,
 `syncClaudeAiPlugins`, `channelsEnabled`, `allowAllClaudeAiMcps`,
 `allowClaudeInChromeWithManagedMcp`, `desktopMcpServersListScope`,
@@ -547,7 +549,7 @@ Each line is one pull request.
 | Commands, skills and prompts of MCP servers in `fdx -p` | Output of -p |
 | Rest of the options and messages of `-p`: hook events, replayed messages, the permission tool | Command line, Output of -p |
 | `Agent` with `isolation` for one call | Tools, Subagents |
-| `auto`: a classifier decides instead of fixed rules; until it has been tried with a real model it is not the default mode, which it is in Claude Code | Permission modes and rules |
+| `auto`: what it refused in `/permissions`, to allow it there; try it with a real model, then make it the default | Permission modes and rules |
 | `opusplan`: Opus in plan mode, Sonnet otherwise | Everything else |
 
 Not planned: `Workflow`, `/workflows` and Code Mode, which run JavaScript. There

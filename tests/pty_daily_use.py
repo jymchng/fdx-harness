@@ -71,6 +71,37 @@ class Model(http.server.BaseHTTPRequestHandler):
     `half a call` stops in the arguments of one, `held` waits for Model.release first, the rest is echoed."""
     requests = []
     release = threading.Event()
+    checked = []            # what auto mode asked, and the answers: a text, (text, finish reason or None), {"tool", "input"} a status or "wait"; then "allow"
+    verdicts = []
+
+    def verdict(self, request):
+        Model.checked.append(request)
+        say = Model.verdicts.pop(0) if Model.verdicts else '{"decision": "allow"}'
+        if say == "wait":
+            Model.release.wait(2)
+            say = '{"decision": "allow"}'
+        if isinstance(say, int):
+            self.send_response(say)
+            self.send_header("Retry-After", "0")
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        if isinstance(say, dict):
+            self.chunk({"role": "assistant", "tool_calls": [{"index": 0, "id": "v", "type": "function", "function": {
+                "name": say["tool"], "arguments": json.dumps(say["input"])}}]}, "tool_calls")
+        else:
+            said, end = say if isinstance(say, tuple) else (say, "stop")
+            try:
+                self.chunk({"content": said}, end)
+            except OSError:             # the turn was stopped
+                return
+            if not end:
+                return
+        self.wfile.write(b"data: [DONE]\n\n")
 
     def log_message(self, *args):
         pass
@@ -82,7 +113,10 @@ class Model(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         size = int(self.headers["Content-Length"])
-        messages = json.loads(self.rfile.read(size))["messages"]
+        request = json.loads(self.rfile.read(size))
+        messages = request["messages"]
+        if str(messages[0].get("content")).startswith("You decide whether one action"):
+            return self.verdict(request)
         Model.requests.append(messages)
         last = messages[-1]
         text = last.get("content") or ""

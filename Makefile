@@ -44,7 +44,7 @@ override CFLAGS += $(SAN)
 CORE = src/util.c src/runopts.c src/text.c src/conversation.c src/contextview.c src/diffutil.c src/permissions.c src/shellwords.c \
        src/input.c src/ux.c src/skills.c src/bundled_skills.c src/frontmatter.c src/yaml.c src/agents.c src/plugins.c src/pluginset.c src/styles.c src/config.c src/managed.c src/shellstate.c src/events.c src/log.c \
        src/auth.c src/mention.c src/notebook.c \
-       src/agent/manager.c src/agent/checkpoint.c src/agent/engine.c src/agent/agent_hooks.c src/agent/elicit.c src/agent/tools.c src/agent/grep.c src/agent/bash.c src/agent/sandbox.c src/agent/boxnet.c src/agent/media.c src/agent/weburl.c src/agent/mcp.c src/agent/mcp_http.c src/agent/mcp_modern.c src/agent/mcp_oauth.c src/sha256.c src/agent/provider_mock.c \
+       src/agent/manager.c src/agent/checkpoint.c src/agent/engine.c src/agent/classifier.c src/agent/agent_hooks.c src/agent/elicit.c src/agent/tools.c src/agent/grep.c src/agent/bash.c src/agent/sandbox.c src/agent/boxnet.c src/agent/media.c src/agent/weburl.c src/agent/mcp.c src/agent/mcp_http.c src/agent/mcp_modern.c src/agent/mcp_oauth.c src/sha256.c src/agent/provider_mock.c \
        src/agent/provider_registry.c \
        src/agent/provider_http.c src/agent/http_retry.c \
        src/agent/model_discovery.c \
@@ -104,7 +104,7 @@ TESTS = tests/test_util tests/test_text tests/test_diff tests/test_config \
 	tests/test_prompt_cache tests/test_mcp tests/test_hooks tests/test_provider_retry \
 	tests/test_tools_exec tests/test_media tests/test_fileindex tests/test_sweep tests/test_headless tests/test_agent_loop \
 	tests/test_resume tests/test_rewind tests/test_checkpoint tests/test_contextview tests/test_tool_search tests/test_auth tests/test_model_discovery \
-	tests/test_notebook tests/test_trust tests/test_update tests/test_cli tests/test_agents tests/test_plugins tests/test_effort tests/test_goal tests/test_statusline tests/test_keymap tests/test_form tests/test_memory tests/test_worktree tests/test_tasks tests/test_schedule tests/test_sandbox tests/test_boxnet tests/test_managed tests/test_automem tests/test_persist
+	tests/test_notebook tests/test_trust tests/test_update tests/test_cli tests/test_agents tests/test_plugins tests/test_effort tests/test_goal tests/test_classifier tests/test_statusline tests/test_keymap tests/test_form tests/test_memory tests/test_worktree tests/test_tasks tests/test_schedule tests/test_sandbox tests/test_boxnet tests/test_managed tests/test_automem tests/test_persist
 
 tests: $(TESTS)
 
@@ -280,6 +280,8 @@ tests/test_notebook: tests/test_notebook.c src/notebook.c src/ipc/json.c src/uti
 	$(CC) $(CFLAGS) -o $@ tests/test_notebook.c src/notebook.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
 tests/test_goal: tests/test_goal.c src/engine/goal.c src/util.c src/log.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_goal.c src/engine/goal.c src/util.c src/log.c src/ipc/json.c $(LDLIBS)
+tests/test_classifier: tests/test_classifier.c $(ENGINE_CORE)
+	$(CC) $(CFLAGS) -o $@ tests/test_classifier.c $(ENGINE_CORE) $(LDLIBS)
 AUTOMEM_SRC = src/agent/automem.c src/config.c src/managed.c src/permissions.c src/shellwords.c src/engine/hooks.c \
 	src/trust.c src/ux.c src/text.c src/util.c src/runopts.c src/ipc/json.c
 tests/test_automem: tests/test_automem.c $(AUTOMEM_SRC)
@@ -330,6 +332,7 @@ SMOKE = tests/pty_smoke.py \
         tests/pty_rewind.py \
         tests/pty_context.py \
         tests/pty_goal.py \
+        tests/pty_auto_mode.py \
         tests/pty_output_style.py \
         tests/pty_mcp_json.py \
         tests/pty_thinking.py \

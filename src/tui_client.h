@@ -51,7 +51,7 @@ typedef struct TuiSession {
     JVal *run_told;           /* for `fdx -p`, which sets it: what the session tells of the run, in its order;
                                * each has "event", such as "agent.told" */
     JVal *run_retries;        /* and agent.api_retry, until it has been given out */
-    int appr_by_rule;          /* an ask rule wants the person's own answer */
+    int appr_by_rule;          /* 1: an ask rule wants the person's own answer; or APPROVAL_JUDGED */
     int appr_once;            /* no "don't ask again" */
     int appr_unsandboxed;      /* as that, but an allow rule may answer */
     int appr_no_bypass;        /* the session's settings turn bypass mode off */

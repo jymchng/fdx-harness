@@ -9,6 +9,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "../agent/classifier.h"
 #include "session.h"
 #include "../engine/goal.h"
 #include "../agent/sysprompt.h"
@@ -244,6 +245,7 @@ void sagent_clear_history(FdxSession *s) {
     if (idle && a->prov && a->prov->reset) a->prov->reset(a->prov);
     /* what the SessionStart hooks had told the model is gone as well */
     if (idle && s->eng) s->eng->start_source = "clear";
+    if (s->eng) { autolog_forget(s->eng->autolog); engine_terms_save(s->eng); }
 }
 
 void sagent_save_all(FdxSession *s) {
@@ -383,6 +385,7 @@ int sagent_rewind(FdxSession *s, int to_msg_id, int what, JVal *out) {
         drop_from(a, to_msg_id);
         if (to_msg_id < a->summary_from) agent_set_summary(a, NULL, 0);   /* it tells of what is gone */
         sagent_restore_model(s);          /* the model forgets the turns too */
+        if (s->eng) { autolog_taken_back(s->eng->autolog); engine_terms_save(s->eng); }
     }
     save_shorter(s);
 
@@ -644,7 +647,7 @@ JVal *sagent_goal_json(FdxSession *s) {
     return s->eng && s->eng->goal ? goal_json(s->eng->goal, engine_goal_tokens(), now_ms()) : j_obj();
 }
 
-int sagent_goal_set(FdxSession *s, const char *text, int *queued, char *err, size_t errn) {
+int sagent_goal_set(FdxSession *s, const char *text, int by_agent, int *queued, char *err, size_t errn) {
     if (!s->agent || !s->eng || !s->eng->goal) { snprintf(err, errn, "the session has no agent"); return -1; }
     if (s->cfg.hooks.disabled) {
         snprintf(err, errn, "/goal is not there with \"disableAllHooks\": a model checks it, as in a hook.");
@@ -655,8 +658,9 @@ int sagent_goal_set(FdxSession *s, const char *text, int *queued, char *err, siz
         return -1;
     }
     if (goal_set(s->eng->goal, text, engine_goal_tokens(), now_ms(), err, errn) != 0) return -1;
-    engine_terms_save(s->eng);
     char *shown = xstrdupf("/goal %s", text), *prompt = engine_goal_prompt(text);
+    autolog_said(s->eng->autolog, by_agent ? SAID_ELSEWHERE : SAID_PERSON, shown, NULL);
+    engine_terms_save(s->eng);
     accept_prompt(s, shown, prompt, NULL, shown, NULL, NULL, queued);
     free(shown);
     free(prompt);
@@ -1152,7 +1156,8 @@ static JVal *approval_payload(const Agent *a, const Approval *req) {
     if (req->preview) j_obj_set(pl, "preview", j_str(req->preview));
     if (req->about) j_obj_set(pl, "about", j_str(req->about));
     j_obj_set(pl, "destructive", j_bool(req->destructive));
-    if (req->by_rule) j_obj_set(pl, "by_rule", j_bool(1));
+    if (req->by_rule == APPROVAL_JUDGED) j_obj_set(pl, "judged", j_bool(1));
+    else if (req->by_rule) j_obj_set(pl, "by_rule", j_bool(1));
     if (req->by_rule == APPROVAL_PERSON) j_obj_set(pl, "once", j_bool(1));
     if (req->by_rule == APPROVAL_LEAVES_BOX) j_obj_set(pl, "unsandboxed", j_bool(1));
     if (a->mgr->cfg && a->mgr->cfg->perm_disable_bypass) j_obj_set(pl, "no_bypass", j_bool(1));

@@ -7,6 +7,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "../agent/classifier.h"
 #include "../skills.h"
 #include "../agent/sandbox.h"
 #include "session.h"
@@ -220,6 +221,7 @@ static JVal *dirs_payload(void) {
  * to speak to it, when the client knows. The agent is idle. */
 static void use_model(FdxSession *s, JVal *pl) {
     const char *base = j_as_str(j_obj_get(pl, "base_url"), "");
+    if (strcmp(s->cfg.default_model, j_as_str(j_obj_get(pl, "model"), ""))) s->cfg.project_model = 0;    /* the person's choice */
     snprintf(s->cfg.provider, sizeof s->cfg.provider, "%s", j_as_str(j_obj_get(pl, "provider"), ""));
     snprintf(s->cfg.default_model, sizeof s->cfg.default_model, "%s", j_as_str(j_obj_get(pl, "model"), ""));
     if (base[0]) snprintf(s->cfg.provider_base_url, sizeof s->cfg.provider_base_url, "%s", base);
@@ -685,15 +687,23 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             if (a && (max_turns > 0 || (a->status != AG_WORKING && a->status != AG_WAITING)))
                 a->max_turns = max_turns > 0 ? max_turns : 0;
             if (a) pthread_mutex_unlock(&a->mx);
+            int other = from || j_as_bool(j_obj_get(pl, "by_agent"), 0) || (sess_by_agent && s->print_mode);
+            if (s->eng) autolog_said(s->eng->autolog, other ? SAID_ELSEWHERE : SAID_PERSON, text, NULL);
             sagent_send_message(s, text, j_obj_get(pl, "attachments"), from, reply_to, &queued);
+            if (s->eng) engine_terms_save(s->eng);
             j_obj_set(resp, "queued", j_bool(queued));
         }
 
     } else if (!strcmp(method, "agent.run_skill")) {
+        SaidBy by = j_as_bool(j_obj_get(pl, "by_agent"), 0) || (sess_by_agent && s->print_mode) ? SAID_ELSEWHERE : SAID_PERSON;
         /* what the person typed as /name args; the skill itself is read here */
         char why[256] = "";
         int queued = 0;
         if (s->eng && s->eng->goal) goal_person(s->eng->goal);
+        char *typed = xstrdupf("/%s %s", j_as_str(j_obj_get(pl, "name"), ""), j_as_str(j_obj_get(pl, "args"), ""));
+        if (s->eng) autolog_said(s->eng->autolog, by, typed, NULL);
+        if (s->eng) engine_terms_save(s->eng);
+        free(typed);
         if (sagent_run_skill(s, j_as_str(j_obj_get(pl, "name"), ""), j_as_str(j_obj_get(pl, "args"), ""), why, sizeof why, &queued) != 0) {
             ok = 0;
             j_free(resp);
@@ -1678,7 +1688,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         char err[256] = "";
         s->leaving = 0;
         if (!*text) snprintf(err, sizeof err, "a condition is needed");
-        else if (sagent_goal_set(s, text, &queued, err, sizeof err) == 0) j_obj_set(resp, "queued", j_bool(queued));
+        else if (sagent_goal_set(s, text, j_as_bool(j_obj_get(pl, "by_agent"), 0) || (sess_by_agent && s->print_mode), &queued, err, sizeof err) == 0) j_obj_set(resp, "queued", j_bool(queued));
         if (err[0]) {
             ok = 0;
             j_free(resp);

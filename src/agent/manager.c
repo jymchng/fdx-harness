@@ -77,7 +77,7 @@ int agent_mode_from_str(const char *s, AgentMode *out) {
 
 AgentMode agent_mode_under(AgentMode parent, int own) {
     if (own < 0 || (parent != AGM_MANUAL && parent != AGM_DONT_ASK)) return parent;
-    /* fdx has nobody who checks the calls of auto mode */
+    /* neither is for an agent file to choose */
     return own == AGM_BYPASS || own == AGM_AUTO ? parent : (AgentMode)own;
 }
 
@@ -134,6 +134,7 @@ void agent_free(Agent *a) {
         a->thread_state = 0;
     }
     free(a->task);
+    free(a->order);
     free(a->op);
     free(a->root);
     for (int i = 0; i < a->ntrees; i++) free(a->trees[i]);
