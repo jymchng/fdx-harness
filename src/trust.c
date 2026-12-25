@@ -141,10 +141,21 @@ int trust_parent_trusted(const char *project, char *ancestor, size_t n) {
     return found;
 }
 
+/* The entry that speaks for a folder. A worktree goes by its main checkout, as
+ * documented, with the yes and the no given there; one that was trusted by
+ * itself keeps that while its main checkout has no answer. */
+static int entry_of(const JVal *root, const char *project, char *out, size_t n) {
+    char main[PATH_MAX];
+    if (canonical(project, out, n) != 0) return -1;
+    if (wt_main_of(out, main, sizeof main) && (listed(root, "trusted", main) || !listed(root, "trusted", out)))
+        return snprintf(out, n, "%s", main) < (int)n ? 0 : -1;
+    return 0;
+}
+
 int trust_is_trusted(const char *project) {
     char want[PATH_MAX];
-    if (canonical(project, want, sizeof want) != 0) return 0;
     JVal *root = load();
+    if (entry_of(root, project, want, sizeof want) != 0) { j_free(root); return 0; }
     int found = listed(root, "trusted", want);
     j_free(root);
     return found;
@@ -152,8 +163,8 @@ int trust_is_trusted(const char *project) {
 
 static int answer_to(const char *project, const char *on, const char *off) {
     char want[PATH_MAX];
-    if (canonical(project, want, sizeof want) != 0) return TRUST_HOOKS_NOT_ASKED;
     JVal *root = load();
+    if (entry_of(root, project, want, sizeof want) != 0) { j_free(root); return TRUST_HOOKS_NOT_ASKED; }
     int said = !listed(root, "trusted", want) ? TRUST_HOOKS_NOT_ASKED
              : listed(root, off, want) ? TRUST_HOOKS_OFF
              : listed(root, on, want) ? TRUST_HOOKS_ON : TRUST_HOOKS_NOT_ASKED;
@@ -172,11 +183,12 @@ const char *trust_kept_off(const char *project) {
 
 static int change(const char *project, int trusted, int what, int on) {
     char want[PATH_MAX];
-    if (canonical(project, want, sizeof want) != 0) return -1;
     JVal *root = load();
-    if (!root) return -1;
+    if (!root || entry_of(root, project, want, sizeof want) != 0) { j_free(root); return -1; }
     char *before = j_dump(root);
     put(root, "trusted", want, trusted);
+    char own[PATH_MAX];         /* no is no: also for what a worktree was given by itself */
+    if (!trusted && canonical(project, own, sizeof own) == 0 && strcmp(own, want)) put(root, "trusted", own, 0);
     if (what & TRUST_HOOKS) {
         put(root, "hooks", want, trusted && on);
         put(root, "hooksOff", want, trusted && !on);

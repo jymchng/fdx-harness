@@ -158,6 +158,8 @@ static JVal *dirs_payload(void) {
 static void session_metadata_fill(FdxSession *s, JVal *o) {
     j_obj_set(o, "added_dirs", dirs_payload());
     Agent *a = s->agent;
+    const char *tree = a ? __atomic_load_n(&a->tree, __ATOMIC_ACQUIRE) : NULL;
+    if (tree) j_obj_set(o, "tree", j_str(tree));
     if (!a || !a->prov) return;
     JVal *ctx = j_obj();
     provider_context_stats(a->prov, ctx);

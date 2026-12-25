@@ -110,6 +110,9 @@ void wsm_free(WorkspaceMgr *m);
  * 0 ok (ws_id_out filled), -1 failed (err filled). kind WS_NONE = shared. */
 int  wsm_create(WorkspaceMgr *m, WsKind kind, const char *agent,
                 char *ws_id_out, size_t n, char *err, size_t errn);
+/* A worktree of worktree.h as the workspace of an agent. */
+void wsm_add_tree(WorkspaceMgr *m, const char *agent, const char *root, const char *branch,
+                  char *ws_id_out, size_t n);
 int  wsm_destroy(WorkspaceMgr *m, const char *ws_id, int force);
 Workspace *wsm_by_id(WorkspaceMgr *m, const char *ws_id);
 Workspace *wsm_by_agent(WorkspaceMgr *m, const char *agent);
@@ -369,6 +372,12 @@ typedef struct Engine {
      * while the primary agent is idle, read by its thread. */
     const char *start_source;
     int named;                  /* the title is one that somebody chose */
+    /* The session went into the worktree `tree`, or left it (NULL). Set by the
+     * session, called by the primary agent's thread. */
+    void (*on_tree)(void *ud, const char *tree);
+    /* 1 when another session works there */
+    int (*tree_used)(void *ud, const char *tree);
+    void *tree_ud;
     int print_mode;             /* `fdx -p`: nobody looks at the transcript */
     char *initial_prompt;       /* of the agent the session runs as: goes in front of the first
                                  * prompt, taken by the primary agent's thread */
@@ -509,6 +518,11 @@ ApprovalRec *engine_approval_raise(Engine *e, Agent *a, const char *action,
                                    const char *target, const char *reason,
                                    int risk);
 const char *engine_agent_root(Engine *e, Agent *a);  /* workspace-aware root */
+/* Go into a worktree, or back to the root it was started in (NULL). */
+void engine_agent_enter(Agent *a, const char *tree);
+/* The worktree of an agent whose kind has `isolation: worktree` was removed
+ * because nothing was in it: make it again before the agent works on. */
+void engine_agent_tree_again(Engine *e, Agent *a);
 
 /* provider-facing prompt directives understood by the simulated backend */
 #define FDX_DIRECTIVE "@do:"

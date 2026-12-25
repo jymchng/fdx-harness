@@ -135,6 +135,8 @@ void agent_free(Agent *a) {
     free(a->task);
     free(a->op);
     free(a->root);
+    for (int i = 0; i < a->ntrees; i++) free(a->trees[i]);
+    free(a->trees);
     free(a->skill_paths);
     free(a->cwd);
     free(a->model);

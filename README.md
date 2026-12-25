@@ -140,6 +140,33 @@ Requires a POSIX system (Linux/macOS), a UTF-8 terminal, a C17 compiler and pthr
 
 Limits are configurable (`[sessions]`, `[ipc]`, `[process]`). See `docs/PHASE2.md` for the PRD compliance map.
 
+### Worktrees
+
+`fdx --worktree [name]` (`-w`) starts in a git worktree of its own:
+`.claude/worktrees/NAME` in the main checkout, on the branch `worktree-NAME`.
+Without a name fdx makes one up; a worktree that is there is opened. Put
+`.claude/worktrees/` into `.gitignore`. In a session, ask for a worktree: the
+model has `EnterWorktree` (a new one, or the path of one that exists; a path
+outside `.claude/worktrees/` always asks first) and `ExitWorktree`.
+
+- **Where it begins.** At the default branch of `origin`, fetched when the last
+  fetch is older than a day (at most five seconds), or at `HEAD` when there is
+  no remote. `"worktree": {"baseRef": "head"}` in the settings always takes `HEAD`.
+- **What comes along.** `.worktreeinclude` in the project's folder names, in the
+  syntax of `.gitignore`, ignored files to copy, such as `.env`.
+  `"worktree": {"symlinkDirectories": ["node_modules"]}` links folders instead.
+- **What it is kept from.** In a worktree neither the file tools change the main
+  checkout nor does a command run git there, as far as its text says.
+- **How it ends.** When you leave and nothing is in it, the worktree and its
+  branch go. With changes, new files or commits, or when the session has a name,
+  fdx asks, and keeps it unless you choose to remove it. Files that git ignores
+  are not counted. `fdx -p` leaves it. A resumed session goes back into its worktree.
+- **Trust** is that of the main checkout, with what you said no to there.
+- **Subagents** with `isolation: worktree` get one each; at the end of the
+  session those without changes are removed.
+- Filter programs that the repository's own git config names do not run while a
+  worktree is made: with `git lfs install --local`, run `git lfs pull` in it.
+
 ## The execution engine
 
 - **Orchestrator.** Submit an objective with `execution.start` (CLI or IPC);
@@ -564,7 +591,7 @@ Controller and View run in the TUI process; Model and Service live in the indepe
 
 ## Testing
 
-- `make test` - 50 suites. Core and UX: `test_util`, `test_text`, `test_diff`, `test_config`, `test_permissions` (rule syntax, aliases, precedence), `test_conversation`, `test_storage`, `test_ux`, `test_input` (input modes: `!` shell mode routing), `test_skills`, `test_fileindex` (`@` picker index). Runtime and IPC: `test_runtime_dir`, `test_registry`, `test_json`, `test_framing`, `test_ipc`, `test_sessions` (PRD §29 milestone with two independent session processes), `test_resume` (resume/continue saved conversations), `test_rewind` (rewind checkpoint truncation, restore after restart, unknown checkpoint rejected), `test_spawn` (session process spawning, CLI aliases, startup timeout), `test_sweep` (background session probes with a mute session), `test_headless` (print mode: text/json/stream-json output, stream-json input, max-turns, tool policy, session resume, errors), `test_recovery`, `test_security`, `test_stress` (10 sessions × 3 clients). Engine: `test_taskboard`, `test_workspace`, `test_toolreg`, `test_tools_exec` (command throughput, cap, timeout/cancel, background children), `test_hooks` (settings.json lifecycle hooks: matchers, JSON stdin, exit codes, timeouts, trust), `test_approvals`, `test_orchestrator`, `test_subagents` (spawn/wait, delegation depth, capability inheritance, recursive stop), `test_notebook` (one cell of a `.ipynb` file replaced, inserted or deleted, the rest byte for byte the same), `test_plan_mode` (plan-mode read-only gate, ExitPlanMode approval, subagent inheritance), `test_background` (background shells, terminal tools, tool declarations), `test_permissions_engine` (deny/ask/allow on real tool calls), `test_engine_ipc` (PRD §21 flows over real sessions), `test_recovery2` (failure recovery incl. `kill -9`), `test_mcp`. Providers: `test_prompt_cache`, `test_provider_retry`, `test_agent_loop` (tool declarations, system prompt and paired tool history in both dialects), `test_trust` (per-directory workspace trust: grant/revoke, sorted list, fail-closed sidecar), `test_auth` (credential store permissions/roundtrip, free-form provider slug normalization, env > file precedence including `apiKeyEnv > catalog > <PROVIDER>_API_KEY`, masking, login exchange, no secret on any output path), `test_model_discovery` (live `/models` discovery: settings key + alias + env, dialect precedence, response shapes, dedupe/sort, fallback, timeout, picker rows with custom provider models against the mock API), `test_update` (self-update semver ordering, release asset selection, checksum lookup and SHA-256 vectors).
+- `make test` - 51 suites. Core and UX: `test_util`, `test_text`, `test_diff`, `test_config`, `test_permissions` (rule syntax, aliases, precedence), `test_conversation`, `test_storage`, `test_ux`, `test_input` (input modes: `!` shell mode routing), `test_skills`, `test_fileindex` (`@` picker index). Runtime and IPC: `test_runtime_dir`, `test_registry`, `test_json`, `test_framing`, `test_ipc`, `test_sessions` (PRD §29 milestone with two independent session processes), `test_resume` (resume/continue saved conversations), `test_rewind` (rewind checkpoint truncation, restore after restart, unknown checkpoint rejected), `test_spawn` (session process spawning, CLI aliases, startup timeout), `test_sweep` (background session probes with a mute session), `test_headless` (print mode: text/json/stream-json output, stream-json input, max-turns, tool policy, session resume, errors), `test_recovery`, `test_security`, `test_stress` (10 sessions × 3 clients). Engine: `test_taskboard`, `test_workspace`, `test_toolreg`, `test_tools_exec` (command throughput, cap, timeout/cancel, background children), `test_hooks` (settings.json lifecycle hooks: matchers, JSON stdin, exit codes, timeouts, trust), `test_approvals`, `test_orchestrator`, `test_subagents` (spawn/wait, delegation depth, capability inheritance, recursive stop), `test_notebook` (one cell of a `.ipynb` file replaced, inserted or deleted, the rest byte for byte the same), `test_plan_mode` (plan-mode read-only gate, ExitPlanMode approval, subagent inheritance), `test_background` (background shells, terminal tools, tool declarations), `test_permissions_engine` (deny/ask/allow on real tool calls), `test_engine_ipc` (PRD §21 flows over real sessions), `test_recovery2` (failure recovery incl. `kill -9`), `test_mcp`. Providers: `test_prompt_cache`, `test_provider_retry`, `test_agent_loop` (tool declarations, system prompt and paired tool history in both dialects), `test_trust` (per-directory workspace trust: grant/revoke, sorted list, fail-closed sidecar), `test_auth` (credential store permissions/roundtrip, free-form provider slug normalization, env > file precedence including `apiKeyEnv > catalog > <PROVIDER>_API_KEY`, masking, login exchange, no secret on any output path), `test_model_discovery` (live `/models` discovery: settings key + alias + env, dialect precedence, response shapes, dedupe/sort, fallback, timeout, picker rows with custom provider models against the mock API), `test_update` (self-update semver ordering, release asset selection, checksum lookup and SHA-256 vectors).
 - `make smoke` - `tests/pty_smoke.py` drives the real binary in a pseudo-terminal through a full multi-session flow (session creation, attach, tool runs, `@` references, approvals over IPC, hub of live sessions, second session, diff review, status, clean exit) and asserts on the reconstructed screen.
 - `make visual-check` - 78 screens (72 golden frames + 6 invariant runs) captured from the real binary in a PTY at 80×24, 60×20, 100×30 and 40×16; `make visual` regenerates the goldens.
 - `make milestone` / `make milestone3` - CLI end-to-end demos: two independent Phase 2 sessions; the Phase 3 engine mission (multi-agent workspaces, integration, permission gate, interrupt/resume, TUI-disconnect survival, adversarial review gate).

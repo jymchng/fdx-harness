@@ -12,6 +12,7 @@
 #define _GNU_SOURCE
 #endif
 #include "manager.h"
+#include "sidecar.h"
 #include "../runopts.h"
 #include "../storage.h"
 #include "../util.h"
@@ -23,65 +24,6 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
-
-static void sidecar_dir(char *out, size_t n) {
-    char *home = fs_home_dir();
-    snprintf(out, n, "%s/.local/share/fdx/sessions", home);
-    free(home);
-}
-
-static void sidecar_path(const char *project, const char *id, char *out, size_t n) {
-    char dir[1024];
-    sidecar_dir(dir, sizeof dir);
-    snprintf(out, n, "%s/%016llx-%s.meta", dir,
-             (unsigned long long)hash_str(project), id);
-}
-
-typedef struct {
-    char title[512];
-    char uuid[40];       /* the --session-id it was started under, or empty */
-    int archived;
-} Sidecar;
-
-/* 0 when a sidecar exists; *sc is always filled */
-static int sidecar_read(const char *project, const char *id, Sidecar *sc) {
-    memset(sc, 0, sizeof *sc);
-    char path[1300];
-    sidecar_path(project, id, path, sizeof path);
-    FILE *f = fopen(path, "r");
-    if (!f) return -1;
-    char line[600];
-    while (fgets(line, sizeof line, f)) {
-        char *nl = strchr(line, '\n');
-        if (nl) *nl = 0;
-        if (strncmp(line, "title=", 6) == 0)
-            snprintf(sc->title, sizeof sc->title, "%.511s", line + 6);
-        else if (strncmp(line, "uuid=", 5) == 0)
-            snprintf(sc->uuid, sizeof sc->uuid, "%.39s", line + 5);
-        else if (strncmp(line, "archived=", 9) == 0)
-            sc->archived = atoi(line + 9) != 0;
-    }
-    fclose(f);
-    return 0;
-}
-
-static int sidecar_write(const char *project, const char *id, const Sidecar *sc) {
-    char dir[1024];
-    sidecar_dir(dir, sizeof dir);
-    fs_mkdir_p(dir);
-    char path[1300], tmp[1320];
-    sidecar_path(project, id, path, sizeof path);
-    snprintf(tmp, sizeof tmp, "%s.tmp", path);
-    FILE *f = fopen(tmp, "w");
-    if (!f) return -1;
-    fputs("title=", f);
-    for (const char *p = sc->title; *p; p++)
-        fputc((*p == '\n' || *p == '\r') ? ' ' : *p, f);
-    fprintf(f, "\narchived=%d\n", sc->archived ? 1 : 0);
-    if (sc->uuid[0]) fprintf(f, "uuid=%s\n", sc->uuid);
-    if (fclose(f) != 0) { unlink(tmp); return -1; }
-    return rename(tmp, path) == 0 ? 0 : -1;
-}
 
 int smgr_rename_persisted(const char *project, const char *id, const char *title) {
     if (!project || !session_id_valid(id) || !title || !title[0]) return -1;

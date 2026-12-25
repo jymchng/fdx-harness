@@ -107,6 +107,10 @@ typedef struct Agent {
 
     /* ---- execution engine extensions (Phase 3) ---- */
     char *root;            /* workspace root override (NULL = project root) */
+    char *tree;            /* the worktree it went into, NULL: none. Unlike in a root of its own,
+                            * nothing there is allowed that would not be in the project */
+    char **trees;          /* every one it was in: others may still read an old one */
+    int ntrees;
     AgentRole role;
     unsigned caps;         /* CAP_* bitmask */
     volatile int paused;   /* pause between prompts (PRD 8.2) */

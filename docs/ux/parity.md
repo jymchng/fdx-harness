@@ -171,7 +171,8 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `--effort` | partly | `ultracode` works as `xhigh`, with a warning (`test_thinking.py` order_of_levels) |
 | `--agent`, `--agents` | same | `test_own_agents.py`, `test_agents` |
 | `--fork-session` | same | `tests/pty_command_line.py`; `/fork` and `/branch`: card 377 |
-| `--worktree`, `--tmux` | missing | card 380 |
+| `--worktree` | partly | no pull request as the name (`#12`, a URL), no `WorktreeCreate` hook; `test_print_mode.py` worktree_option, `test_worktree`, [captures](../evidence/card-380/README.md) |
+| `--tmux` | missing | |
 | `--bg`, `--background`, `--exec` | missing | `fdx session spawn` starts a session in the background |
 | `--allow-dangerously-skip-permissions` | missing | |
 | `--autocompact` | missing | only as `/autocompact` and in the settings |
@@ -218,7 +219,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `TodoWrite` | same | `/todos` shows the list; `test_agent_loop` |
 | `TaskCreate`, `TaskGet`, `TaskList`, `TaskUpdate` | missing | card 382 |
 | `Skill` | same | the list, the body on use, the rules (`test_agent_loop`, [captures](../evidence/card-367/README.md)) |
-| `EnterWorktree`, `ExitWorktree` | missing | card 380 |
+| `EnterWorktree`, `ExitWorktree` | partly | the settings stay those of the folder the session was started in; the conversation stays listed there; only the main conversation has them; `test_print_mode.py` worktree_tools, worktree_rules |
 | `CronCreate`, `CronList`, `CronDelete`, `ScheduleWakeup`, `Monitor` | missing | card 381 |
 | `ToolSearch`, `WaitForMcpServers` | missing | card 384 |
 | `ListMcpResourcesTool`, `ReadMcpResourceTool` | partly | text only: an image or other data is named, not shown; `test_mcp_resources` |
@@ -390,7 +391,8 @@ managed settings, and `/doctor` names the keys without effect.
 | `autoMemoryEnabled`, `autoMemoryDirectory`, `claudeMd`, `claudeMdExcludes` | missing | card 369 |
 | `agent` | same | in a project only when it is trusted; `test_own_agents.py` |
 | `subagentPromptCacheTtl` | missing | |
-| `worktree`: `worktree.baseRef`, `worktree.symlinkDirectories`, `worktree.sparsePaths`, `worktree.bgIsolation`, `worktree.location` | missing | card 380 |
+| `worktree.baseRef`, `worktree.symlinkDirectories`, and the file `.worktreeinclude` | same | `test_worktree` |
+| `worktree.sparsePaths`, `worktree.bgIsolation`, `worktree.location` | missing | |
 | `autoCompactEnabled`, `autoCompactWindow` | partly | `autocompact` in `config.toml`; card 379 |
 | `autoScrollEnabled` | partly | `autoScroll` |
 | `editorMode` | partly | only `/vim`; card 379 |

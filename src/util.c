@@ -624,3 +624,80 @@ int self_exe_path(char *buf, size_t n) {
     strcpy(buf, real);
     return 0;
 }
+
+/* ---- git checkouts ---- */
+
+static char *first_line(const char *dir, const char *file) {
+    char *path = path_join(dir, file), *text = NULL;
+    size_t len = 0;
+    struct stat st;
+    int ok = stat(path, &st) == 0 && S_ISREG(st.st_mode) && st.st_size < 65536 &&
+             fs_read_file(path, &text, &len) == 0;
+    free(path);
+    if (!ok) return NULL;
+    text[strcspn(text, "\r\n")] = 0;
+    return text;
+}
+
+static int real_from(const char *dir, const char *path, char *out) {
+    char *full = path[0] == '/' ? xstrdup(path) : path_join(dir, path);
+    int ok = realpath(full, out) != NULL;
+    free(full);
+    return ok;
+}
+
+/* top/.git is a file: does the main checkout know this worktree, too? */
+static int linked_place(WtPlace *p) {
+    char common[PATH_MAX], back[PATH_MAX], own[PATH_MAX];
+    char *git = first_line(p->top, ".git");
+    int ok = git && !strncmp(git, "gitdir: ", 8) && real_from(p->top, git + 8, p->gitdir);
+    free(git);
+    if (!ok || path_is_within(p->top, p->gitdir)) return 0;
+    char *line = first_line(p->gitdir, "commondir");
+    ok = line && real_from(p->gitdir, line, common);
+    free(line);
+    if (!ok) return 0;
+    /* the one place where git keeps it: <common>/worktrees/<one name> */
+    size_t n = strlen(common);
+    if (strncmp(p->gitdir, common, n) || strncmp(p->gitdir + n, "/worktrees/", 11) ||
+        !p->gitdir[n + 11] || strchr(p->gitdir + n + 11, '/')) return 0;
+    line = first_line(p->gitdir, "gitdir");
+    char *mine = path_join(p->top, ".git");
+    ok = line && real_from(p->gitdir, line, back) && realpath(mine, own) && !strcmp(back, own);
+    free(line);
+    free(mine);
+    if (!ok || n < 6 || strcmp(common + n - 5, "/.git")) return 0;      /* a bare repository has no checkout */
+    snprintf(p->main, sizeof p->main, "%.*s", (int)(n - 5), common);
+    return 1;
+}
+
+int wt_place(const char *path, WtPlace *p) {
+    memset(p, 0, sizeof *p);
+    if (!path || !realpath(path, p->top)) return -1;
+    for (;;) {
+        char *git = path_join(p->top, ".git");
+        struct stat st;
+        int there = lstat(git, &st) == 0;
+        if (there) {
+            if (!S_ISREG(st.st_mode)) {
+                if (!realpath(git, p->gitdir)) { free(git); return -1; }
+            } else {
+                p->linked = linked_place(p);
+            }
+            if (!p->linked) snprintf(p->main, sizeof p->main, "%s", p->top);
+            free(git);
+            return 0;
+        }
+        free(git);
+        char *slash = strrchr(p->top, '/');
+        if (!slash || !p->top[1]) return -1;
+        slash[slash == p->top] = 0;
+    }
+}
+
+int wt_main_of(const char *path, char *main, size_t n) {
+    WtPlace p;
+    char real[PATH_MAX];
+    if (!path || !realpath(path, real) || wt_place(real, &p) != 0 || !p.linked || strcmp(p.top, real)) return 0;
+    return snprintf(main, n, "%s", p.main) < (int)n;
+}

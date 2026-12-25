@@ -421,6 +421,51 @@ def test_mcp_in_the_prompt(w):
     assert not any("WRONG-SKILL" in str(r) for r in day.Model.requests)
 
 
+def test_worktree(w):
+    def git(*args):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com"] + list(args), cwd=w.proj,
+                       env=w.env, check=True, capture_output=True)
+    git("init", "-q", "-b", "main", ".")
+    git("commit", "-q", "--allow-empty", "-m", "one")
+    trees = os.path.join(w.proj, ".claude", "worktrees")
+    # nothing in it: it goes without a question
+    a = w.app("-w", "one", "hello there")
+    a.see("ANSWER to hello there")
+    assert os.path.isdir(trees + "/one"), "no worktree"
+    a.say("/exit")
+    out = a.output_after_exit()
+    assert "Worktree one removed (no changes)." in out and not os.path.exists(trees + "/one"), out
+    assert not w.pids(), "the session still runs in a folder that is gone"
+    # with work in it the answer is the user's, and Enter keeps it
+    a = w.app("--worktree", "two", "hello again")
+    a.see("ANSWER to hello again")
+    sid = list(w.pids())[0]
+    with open(trees + "/two/new.txt", "w") as f:
+        f.write("x")
+    a.say("/exit")
+    a.see("This worktree has 1 changed file")
+    a.pump(0.6)
+    a.keys("\r")
+    out = a.output_after_exit()
+    assert "Return to it with: fdx --worktree two --resume " + sid in out, out
+    assert os.path.exists(trees + "/two/new.txt"), "removed without a yes"
+    # resumed from the main checkout it is there again; now it may go
+    a = w.app("--resume", sid)
+    a.see("ANSWER to hello again")
+    a.say("/exit")
+    a.see("This worktree has 1 changed file")
+    a.pump(0.6)
+    a.keys("\x1b[B")
+    a.keys("\r")
+    out = a.output_after_exit()
+    assert "Worktree two removed (1 changed file)." in out and not os.path.exists(trees + "/two"), out
+    # the question about trust is not skipped: it belongs to the main checkout
+    with open(w.env["FDX_TRUST_FILE"], "w") as f:
+        json.dump({"trusted": []}, f)
+    rc, _, err = w.run("-w", "three")
+    assert rc == 1 and "not trusted yet" in err and not os.path.exists(trees + "/three"), err
+
+
 if __name__ == "__main__":
     wanted = sys.argv[1:]
     failed = 0

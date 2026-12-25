@@ -58,6 +58,8 @@ typedef struct TuiSession {
     char *appr_plan_diff;     /* rendered diff, owned */
     char mode[24];            /* session-owned permission mode */
     char *dirs;               /* folders added to the session, one a line; NULL = none */
+    char *tree;            /* the worktree it went into, or NULL */
+    int tree_moved;        /* it changed: the app has to follow */
     char theme[32];           /* session theme from IPC, "" = inherit */
     int theme_override;       /* this session pinned its own theme */
     int theme_dirty;          /* apply theme[ ] to the TUI on the next pump */

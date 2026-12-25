@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """`fdx -p` keeps to its permission mode: the real binary with a local stand-in model.
 
-    python3 tests/test_print_mode.py [fdx]
+    python3 tests/test_print_mode.py [fdx [TEST...]]
 
 The model asks for one tool after the other and then says "done". Every run has
 a folder of its own; nothing leaves this machine.
@@ -19,6 +19,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 FDX = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(HERE, "..", "fdx"))
+ONLY = sys.argv[2:]                     # names of tests, default all
 failed = 0
 
 # an MCP server with one tool, which writes and does not say so
@@ -139,6 +140,11 @@ class World:
                 env[k] = os.environ[k]
         return subprocess.run([FDX, "-p"] + ([] if stdin else ["go"]) + list(flags), cwd=self.proj, env=env, input=stdin,
                               capture_output=True, text=True, timeout=90)
+
+    def git(self, *args):
+        who = ["-c", "user.name=t", "-c", "user.email=t@example.com"]
+        subprocess.run(["git"] + who + list(args), cwd=self.proj, check=True, capture_output=True,
+                       env={"PATH": os.environ["PATH"], "HOME": self.home, "GIT_CONFIG_NOSYSTEM": "1"})
 
     def written(self):
         """Every made.txt below the project, copies for subagents too."""
@@ -697,8 +703,112 @@ def test_not_saved():
     w.close()
 
 
+def git_world(settings=None):
+    w = World(settings)
+    w.git("init", "-q", "-b", "main", ".")
+    w.git("add", ".")
+    w.git("commit", "-qm", "one")
+    w.trees = w.proj + "/.claude/worktrees/"
+    return w
+
+
+def test_worktree_option():
+    w = git_world()
+    r = w.run("--worktree", "feature", *ALLOW, calls=[("Bash", {"command": "pwd; git branch --show-current"}), WRITE])
+    check(r.returncode == 0 and os.path.isdir(w.trees + "feature"), repr(r))
+    check(w.written() == [w.trees + "feature"], "written in %s" % w.written())
+    check(".claude/worktrees/feature" in w.results() and "worktree-feature" in w.results(), w.results())
+    # it stays, and the next run opens it
+    r = w.run("-w", "feature", calls=[("Read", {"file_path": "made.txt"})])
+    check(r.returncode == 0 and "made.txt" not in r.stderr and "rror" not in w.results(), w.results())
+    # the main checkout is out of reach
+    r = w.run("-w", "feature", *ALLOW, calls=[("Bash", {"command": "git -C %s reset --hard" % w.proj}),
+                                              ("Write", {"file_path": w.proj + "/notes", "content": "gone"})])
+    check("was not started" in w.results() and "in the main checkout" in w.results(), w.results())
+    check(open(w.proj + "/notes").read() == "THE-NOTES\n", "the main checkout was changed")
+    for bad in ("../out", "a b", ".."):
+        r = w.run("--worktree=" + bad)
+        check(r.returncode == 1 and "is no name" in r.stderr and not w.requests, repr(r))
+    r = w.run("-w", "#12")
+    check(r.returncode == 2 and "not supported yet" in r.stderr, repr(r))
+    w.close()
+    w = World()
+    r = w.run("-w", "x")
+    check(r.returncode == 1 and "Can only use --worktree in a git repository" in r.stderr, repr(r))
+    w.close()
+
+
+def test_worktree_tools():
+    w = git_world()
+    r = w.run(*ALLOW, calls=[("EnterWorktree", {"name": "one"}), WRITE, ("Bash", {"command": "pwd"})])
+    check(r.returncode == 0 and w.written() == [w.trees + "one"], "%s %s" % (w.written(), w.results()))
+    # a resumed session is there again; what is in it is not removed without a yes
+    r = w.run("--continue", calls=[("Bash", {"command": "pwd"}), ("ExitWorktree", {"action": "remove"})])
+    check("worktrees/one" in w.results() and w.written() == [w.trees + "one"], w.results())
+    check("denied" in w.results() or "not allowed" in w.results(), w.results())
+    r = w.run("--continue", calls=[("ExitWorktree", {"action": "keep"}), ("ExitWorktree", {"action": "keep"})])
+    check("works in %s again" % w.proj in w.results() and "in no worktree" in w.results(), w.results())
+    check(w.written() == [w.trees + "one"], w.written())
+    # an allow rule is a yes; an empty one needs none
+    r = w.run("--allowed-tools", "ExitWorktree", calls=[("EnterWorktree", {"path": w.trees + "one"}),
+                                                        ("ExitWorktree", {"action": "remove"})])
+    check(not os.path.exists(w.trees + "one") and "1 changed file" in w.results(), w.results())
+    r = w.run(calls=[("EnterWorktree", {}), ("ExitWorktree", {"action": "remove"})])
+    check(os.listdir(w.trees) == [] and "no changes" in w.results(), w.results())
+    # a worktree elsewhere needs a yes, and an allow rule is none
+    w.git("worktree", "add", "-q", w.top + "/else", "-b", "else")
+    r = w.run("--allowed-tools", "EnterWorktree", calls=[("EnterWorktree", {"path": w.top + "/else"}), ("Bash", {"command": "pwd"})])
+    check("now works" not in w.results(), w.results())
+    r = w.run("--permission-mode", "bypassPermissions", calls=[("EnterWorktree", {"path": w.top + "/else"}), WRITE])
+    check(w.written() == [] and os.path.exists(w.top + "/else/made.txt"), w.results())
+    r = w.run(calls=[("EnterWorktree", {"path": w.top}), ("EnterWorktree", {"name": "../x"})])
+    check("is not a git worktree" in w.results() and "is no name" in w.results(), w.results())
+    # the worktree is gone: the session says so and goes on where it began
+    w.run(calls=[("EnterWorktree", {"name": "two"})])
+    w.git("worktree", "remove", "--force", w.trees + "two")
+    r = w.run("--continue", calls=[("Bash", {"command": "pwd"})])
+    check(r.returncode == 0 and "is gone" in json.dumps(w.requests), w.results())
+    w.close()
+
+
+def test_worktree_rules():
+    # what is not allowed in the project is not allowed in a worktree either
+    w = git_world()
+    r = w.run(calls=[("EnterWorktree", {"name": "one"}), WRITE])
+    check(r.returncode == 0 and w.written() == [], "written without a yes: %s" % w.written())
+    r = w.run("--disallowed-tools", "EnterWorktree", calls=[("EnterWorktree", {"name": "two"})])
+    check(not os.path.exists(w.trees + "two"), w.results())
+    w.close()
+    w = git_world({"permissions": {"blockWritesOutsideWorkingDirectories": True}})
+    r = w.run(calls=[("EnterWorktree", {"name": "one"})])
+    check(not os.path.exists(w.trees + "one") and "blockWrites" in w.results(), w.results())
+    w.close()
+
+
+def test_worktree_of_an_agent():
+    w = git_world({"worktree": {"baseRef": "head"}})
+    os.makedirs(w.proj + "/.claude/agents")
+    with open(w.proj + "/.claude/agents/fixer.md", "w") as f:
+        f.write("---\nname: fixer\ndescription: d\nisolation: worktree\n---\nFix.\n")
+    task = ("Agent", {"description": "d", "prompt": "SUBTASK", "subagent_type": "fixer"})
+    wait = ("TaskOutput", {"timeout": 20000})
+    w.sub = [WRITE]
+    r = w.run(*ALLOW, calls=[task, wait])
+    where = w.written()
+    check(len(where) == 1 and where[0].startswith(w.trees + "agent-"), "%s %s" % (where, w.results()))
+    before = os.listdir(w.trees)
+    w.sub = []
+    w.run(*ALLOW, calls=[task, wait])
+    for _ in range(100):
+        if os.listdir(w.trees) == before:
+            break
+        time.sleep(0.1)
+    check(os.listdir(w.trees) == before, "one without changes stays: %s" % os.listdir(w.trees))
+    w.close()
+
+
 for test_name, test in list(globals().items()):
-    if test_name.startswith("test_"):
+    if test_name.startswith("test_") and (not ONLY or test_name[5:] in ONLY):
         before = failed
         test()
         print(("ok   " if failed == before else "FAIL ") + test_name[5:], flush=True)

@@ -10,7 +10,8 @@
 
 #include <stddef.h>
 
-/* 1 when the canonical project directory is trusted, 0 otherwise. */
+/* 1 when the canonical project directory is trusted, 0 otherwise. A git
+ * worktree goes by its main checkout, here and below, see wt_main_of(). */
 int trust_is_trusted(const char *project);
 
 /* Canonical absolute path of a directory (0 on success). */

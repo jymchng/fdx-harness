@@ -29,6 +29,7 @@ typedef enum {
     ST_CONVERSATION,
     ST_TRUST,              /* workspace trust prompt (first run in a directory) */
     ST_MCP_ASK,            /* approve a server of the project's .mcp.json */
+    ST_TREE_ASK,           /* at the end: keep or remove the worktree */
     ST_TRUST_MANAGER,      /* trusted directories: revoke/reset (settings view) */
     ST_AGENTS_HUB,
     ST_TEAM,               /* in-session agents panel (PRD 15.1) */
@@ -192,6 +193,9 @@ typedef struct {
     AppState state;
     AppState help_return;  /* screen to restore when the help overlay closes */
     Popup popup;
+    const char *tree_ask, *tree_work, *tree_branch;    /* of ST_TREE_ASK: folder, what is in it, branch */
+    int tree_sel;                    /* 0 = keep, 1 = remove */
+    char files_place[PATH_MAX];      /* the folder that files is about */
     FileIndex *files;                /* "@" candidates; created on first use */
     Editor new_ed;                   /* New Session screen */
     Attachment **atts; size_t natt, attcap;  /* pasted texts (owned) */

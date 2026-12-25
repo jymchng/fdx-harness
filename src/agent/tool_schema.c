@@ -154,6 +154,23 @@ static const ToolDecl TOOLS[] = {
       "\"activeForm\":{\"type\":\"string\",\"description\":\"Present continuous form shown while in progress\"}},"
       "\"required\":[\"content\",\"status\"]}}},"
       "\"required\":[\"todos\"]}" },
+    { "EnterWorktree",
+      "Work in a git worktree: a checkout of its own with its own branch, so that changes "
+      "do not touch the main checkout. Only when the user asks for a worktree, or the project's "
+      "instructions do. Without path a new one is made under .claude/worktrees/ and the session moves "
+      "into it; one that has this name is opened. With path the session moves into a worktree that exists.",
+      "{\"type\":\"object\",\"properties\":{"
+      "\"name\":{\"type\":\"string\",\"description\":\"Name of the new worktree (default: one is made up): letters, "
+      "digits, . _ - and / between parts, at most 64 characters\"},"
+      "\"path\":{\"type\":\"string\",\"description\":\"An existing worktree of this repository, instead of name\"}}}" },
+    { "ExitWorktree",
+      "Leave the worktree that the session is in and go back to where it was before. Only when the user asks.",
+      "{\"type\":\"object\",\"properties\":{"
+      "\"action\":{\"type\":\"string\",\"enum\":[\"keep\",\"remove\"],\"description\":\"keep leaves folder and branch as "
+      "they are; remove deletes both, with all the work in them\"},"
+      "\"discard_changes\":{\"type\":\"boolean\",\"description\":\"With remove: also while a subagent or a background "
+      "command may still work there\"}},"
+      "\"required\":[\"action\"]}" },
     { "Skill",
       "Load a skill's instructions into the conversation. The skills there are "
       "stand in a <system-reminder> of the conversation, with what each is for; "

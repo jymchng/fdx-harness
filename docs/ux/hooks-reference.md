@@ -148,7 +148,7 @@ These are accepted and listed, and never happen in fdx:
 | `TeammateIdle` | there are no agent teams |
 | `ConfigChange` | a session reads its settings files only when it starts |
 | `CwdChanged` | every command starts in the project directory |
-| `WorktreeCreate`, `WorktreeRemove` | not done: fdx makes worktrees only for its own agents, with git |
+| `WorktreeCreate`, `WorktreeRemove` | not done: fdx makes worktrees with git only |
 | `Elicitation`, `ElicitationResult` | questions from MCP servers are not supported |
 
 ## Input
