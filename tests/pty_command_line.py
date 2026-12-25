@@ -382,6 +382,50 @@ def write(folder, name, text):
         f.write(text)
 
 
+def test_doctor_names_mistakes(w):
+    rc, out, _ = w.run("doctor")
+    assert rc == 0 and "no problem found" in out, out
+    home, here = w.env["HOME"], os.path.realpath(w.proj)
+    hook = lambda command, **more: dict({"hooks": [{"type": "command", "command": command}]}, **more)
+    write(here, "there.sh", "#!/bin/sh\n")
+    write(here, "tool.sh", "#!/bin/sh\n")
+    os.chmod(here + "/tool.sh", 0o755)
+    os.makedirs(here + "/with space")
+    write(here, "with space/x.py", "")
+    good = ["./tool.sh -v", '"$CLAUDE_PROJECT_DIR"/tool.sh', "$CLAUDE_PROJECT_DIR/tool.sh | cat", "A=1 echo hi", "cd x && y",
+            "[ -f x ] || nowhere", "$(nowhere)", "PATH=/x nowhere", "python3 'with space/x.py'", "python3 -m nowhere", "'./tool.sh'"]
+    bad = ["fdx-nowhere --x", "$CLAUDE_PROJECT_DIR/gone.sh", "./there.sh", "sh ./gone2.sh", "~/gone3.sh"]
+    write(home, ".claude/settings.json", json.dumps({
+        "permissions": {"deny": ["Bahs(rm *)"], "allow": ["Read"]},
+        "hooks": {"PreToolUse": [hook(c, matcher="Bash|Edit") for c in good] + [hook("true", matcher="Bash|Wirte")],
+                  "Stop": [hook(c) for c in bad]},
+        "mcpServers": {"ignored": {"command": "x"}}}))
+    write(home, ".config/fdx/settings.json", json.dumps({"mcpServers": {
+        "lost": {"command": "fdx-nowhere-2"}, "relative": {"command": "./srv/gone"}, "fine": {"command": "python3"},
+        "off": {"command": "fdx-nowhere-3", "disabled": True}}}))
+    write(here, ".claude/settings.json", '{\n  "model": "opus",\n}')
+    write(here, ".claude/settings.local.json", "[]")
+    write(here, ".mcp.json", '{\n// mine\n}')
+    write(home, ".claude/keybindings.json", '{"bindings": [')
+    for place in (home + "/.claude", here + "/.claude"):
+        write(place, "skills/ship/SKILL.md", "---\nname: ship\ndescription: d\n---\nx\n")
+    rc, out, _ = w.run("doctor")
+    for text in (".claude/settings.json is not valid JSON, so nothing in it counts: line 3, column 1: is there a comma",
+                 "settings.local.json is not used: it has to be a JSON object", ".mcp.json is not valid JSON",
+                 "line 2, column 1: comments are not allowed", "~/.claude/keybindings.json is not valid JSON",
+                 "deny rule Bahs(rm *) (user", "check for typos", 'its matcher names "Wirte"',
+                 "Stop (user settings): fdx-nowhere was not found", "/gone.sh was not found",
+                 "./there.sh cannot be executed (chmod +x)", "./gone2.sh was not found", home + "/gone3.sh was not found",
+                 "lost (user): fdx-nowhere-2 was not found", "relative (user): ./srv/gone was not found; a relative path",
+                 "/ship of ", "skills/ship/SKILL.md has the same name and goes first"):
+        assert text in out, (text, out)
+    assert out.count("was not found") == 6 and "no problem" not in out and "fine (user)" not in out and "PreToolUse (user settings): " in out, out
+    a = w.app("hi")
+    a.see("ANSWER to hi")
+    a.say("/doctor")
+    a.see("has the same name and goes first")
+
+
 def test_instruction_files(w):
     """CLAUDE.md, its imports, rules and those of a folder below; /memory."""
     write(w.base, "far.md", "FAR-TEXT\n")

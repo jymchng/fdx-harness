@@ -65,7 +65,7 @@ Visible commands (menu order):
 /branch [name]           Go on in a copy of this conversation
 /fork [prompt]           Start a copy of this conversation in the background
 /export [file]           Export the conversation to a file
-/doctor      Check runtime and configuration health
+/doctor      What fdx reads, and what is wrong with it
 /sandbox [mode]          Keep the commands of the agent inside the project
 /hooks       View configured hooks
 /exit        Exit fdx (sessions keep running)
@@ -131,8 +131,8 @@ invoked with the same slash UX.
 - Commands execute real operations through the TUI→session IPC or the
   runtime manager (no simulated success): `/model` switches the
   provider-runtime model (persisted), `/theme` switches + persists the
-  palette, `/export` writes a file, `/doctor` probes the runtime dir,
-  sockets and config, `/context` reports the session's live context
+  palette, `/export` writes a file, `/doctor` probes the runtime dir
+  and checks settings files, rules, hooks, MCP servers and skills, `/context` reports the session's live context
   breakdown (system prompt, memory files, tool declarations, history,
   prompt-cache usage and window), `/compact` asks the model for a summary of
   the oldest turns, keeps the newest complete turns and the summary (viewable

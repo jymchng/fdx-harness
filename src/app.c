@@ -23,6 +23,7 @@
 #include "contextview.h"
 #include "styles.h"
 #include "app.h"
+#include "doctor.h"
 #include "runopts.h"
 #include "engine/engine.h"
 #include "render.h"
@@ -3810,6 +3811,7 @@ static void cmd_doctor(App *ap) {
     pthread_mutex_unlock(&ap->smgr_mx);
     app_doctor_agents(&b, ap->cur ? ap->cur->project : ap->root, c->project_level);
     app_doctor_styles(&b, ap->cur ? ap->cur->project : ap->root, c->project_level);
+    doctor_problems(&b, c, ap->cur ? ap->cur->project : ap->root);
     free(c);
     sys_msg(ap, b.s);
     sb_free(&b);

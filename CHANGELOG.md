@@ -44,6 +44,10 @@ Every merge is a release of its own; the number in brackets is the pull request.
   `sandbox.network.allowedDomains` and `deniedDomains`, and a question for every
   other host, which `strictAllowlist` refuses instead. It filters by name and does
   not look into TLS.
+- `/doctor` and `fdx doctor` say what is wrong: settings files that are no JSON,
+  with line and column, rules that match nothing, hooks whose program is missing
+  or whose matcher names no tool, MCP servers that cannot start, and skills whose
+  name is taken.
 
 ### Changed
 - Claude's current models: `opus`, `sonnet`, `haiku`, `fable` and `best` mean
