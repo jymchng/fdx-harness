@@ -478,7 +478,7 @@ def render_main():
 
         # 09 tool failure (read of a missing file)
         prompt(app, "read @missing.txt")
-        assert wait_for(app, "cannot read file", 30.0), "read failure"
+        assert wait_for(app, "Read 1 file · 1 failed", 30.0), "read failure"
         assert wait_idle(app), "idle after failed read"
         settle(app)
         goldens["09-tool-failure"] = frame(app)

@@ -174,7 +174,7 @@ Reference sample: `MARKDOWN` prompt, capture 50. fdx: `docs/evidence/ui-1/50-mar
 | Theme entry | `/theme` **[O]** (menus/05) | `/theme` **[F]** (`src/app.c`) | Close |
 | Theme options | Auto + 6 styles + `New custom theme…` **[O]** (menus/05) | The same six styles by the same names, then own themes **[F]** (`theme_label`). No `Auto (match terminal)`; `n` makes a new theme | Close |
 | Theme preview | Live diff preview + `Syntax theme: … (ctrl+t to disable)` **[O]** (menus/05) | The dialog and the conversation above it take the colours at once; a small diff shows red and green **[F]** (`theme_sample`), without syntax colours | Close |
-| Theme keys / footer | Up/Down, Enter select, Ctrl+T, Esc **[O]** (menus/05) | `Enter to select … Esc to cancel`, with the scope and the keys for search and new themes **[F]** | Close |
+| Theme keys / footer | Up/Down, Enter select, Ctrl+T, Esc **[O]** (menus/05) | `Enter to select … Esc to cancel`, with the keys for search and new themes **[F]** | Close |
 | Theme visual | Captured **[O]** (menus/05) | The dialog in place of the prompt, `▔` rule and `✔` **[F]** (`draw_picker`; `docs/evidence/ui-2/`) | Match |
 
 ## 11. Streaming / working indicator

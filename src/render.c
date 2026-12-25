@@ -2594,26 +2594,48 @@ static DlgRow *dlg_row(Dlg *d, int x, const char *text, int fg, int attr, int gi
 static void dlg_fill(Dlg *d, uint32_t cp, int fg, int give) { dlg_row(d, 0, "", fg, 0, give)->fill = cp; }
 static void dlg_air(Dlg *d) { dlg_row(d, 0, "", FG_DEFAULT, 0, DLG_AIR); }
 
-/* One paragraph behind `lead`, its further rows under the first. */
+/* One line of text on as many rows as it needs. Nothing is left out: every
+ * blank of a command is seen, as that is what will run. Breaks after a blank. */
 static void dlg_wrap(Dlg *d, int x, const char *lead, const char *rest, const char *line, int fg, int attr, int give) {
-    SegLines sl;
-    int w = term_w() - x - 1;
-    wrap_text(line, w > 8 ? w : 8, lead, fg, attr, rest, fg, attr, fg, attr, &sl);
-    for (size_t i = 0; i < sl.n; i++) {
+    size_t len = strlen(line), at = 0;
+    int first = 1;
+    do {
+        const char *head = first ? lead : rest;
+        int room = term_w() - x - 1 - str_disp_width(head), cx = 0;
+        if (room < 4) room = 4;
+        size_t i = at, blank = at;
+        while (i < len) {
+            size_t next = line[i] == '\t' ? i + 1 : utf8_next_grapheme(line, len, i);
+            if (next <= i) next = i + 1;
+            int w = 4;
+            if (line[i] != '\t') {
+                char *one = xstrndup(line + i, next - i);
+                w = str_disp_width(one);
+                free(one);
+            }
+            if (cx + w > room && i > at) break;
+            cx += w;
+            i = next;
+            if (line[i - 1] == ' ' || line[i - 1] == '\t') blank = i;
+        }
+        if (i < len && blank > at) i = blank;
         Sb b; sb_init(&b);
-        for (size_t k = 0; k < sl.lines[i].n; k++) sb_add(&b, sl.lines[i].segs[k].text);
+        sb_add(&b, head);
+        for (; at < i; at++) {
+            if (line[at] == '\t') sb_add(&b, "    ");
+            else sb_addch(&b, line[at]);
+        }
         dlg_row(d, x, b.s ? b.s : "", fg, attr, give);
         sb_free(&b);
-    }
-    if (!sl.n) dlg_row(d, x, lead, fg, attr, give);
-    seglines_free(&sl);
+        first = 0;
+    } while (at < len);
 }
 
-/* All of a text; each of its lines keeps its indentation. */
+/* All of a text; the rows of a line that is broken keep its indentation. */
 static void dlg_text(Dlg *d, int x, const char *text, int fg, int attr, int give) {
     do {
         size_t len = strcspn(text, "\n"), in = strspn(text, " ");
-        if (in > 24) in = 24;                /* what is more is wrapped as text */
+        if (in > 24) in = 24;                /* what is more is part of the text */
         char *line = xstrndup(text + in, len - in), pad[32];
         snprintf(pad, sizeof pad, "%*s", (int)in, "");
         dlg_wrap(d, x, pad, pad, line, fg, attr, give);
