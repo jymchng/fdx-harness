@@ -1,9 +1,9 @@
- ▟██████▙  fdx 4.0.168
+ ▟██████▙  fdx 4.0.169
  █  ✻   █  Agents Hub · 1 session · 1 completed
  ▜██████▛  ~/work
   Completed
   Finished sessions wait here for review
-  ❯ ✓ session-2b8b0fbe  stand-in · 2% ctx               DONE
+  ❯ ✓ session-7a91e62d  stand-in · 2% ctx               DONE
       hello
 
 

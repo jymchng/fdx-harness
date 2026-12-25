@@ -1,5 +1,5 @@
- ▟██████▙  fdx 4.0.168
- █  ✻   █  session-4372302e ✓ · stand-in
+ ▟██████▙  fdx 4.0.169
+ █  ✻   █  session-2d8ad016 ✓ · stand-in
  ▜██████▛  ~/work
 
 > hello
@@ -11,19 +11,19 @@
 ● ANSWER to ot start it again.
   Output so far:
   begun
-· Worked for 2s · done 04:45
+· Worked for 2s · done 04:57
 > run: sleep 80
-⏺ Ran `sleep 80`  ✓ 4s
+⏺ Ran `sleep 80`  ✓ 3s
 > look at the README
 · Message queued — the agent reads it after its current step.
 > then stop
 · Message queued — the agent reads it after its current step.
 ● ANSWER to  this message as well before you finish.
-· Worked for 4s · done 04:46
+· Worked for 3s · done 04:57
 
 
 
-                                     ✓ Moved to the background; the model reads your messages now.
+                                                     ✓ Moved to the background; messages are sent.
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 > Try "how does this project work?"
 ────────────────────────────────────────────────────────────────────────────────────────────────────

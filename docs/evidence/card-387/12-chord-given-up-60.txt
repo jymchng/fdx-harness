@@ -7,9 +7,9 @@
 ● ANSWER to ot start it again.
   Output so far:
   begun
-· Worked for 2s · done 04:46
+· Worked for 2s · done 04:57
 > run: sleep 80
-⏺ Ran `sleep 80`  ✓ 4s
+⏺ Ran `sleep 80`  ✓ 3s
 > look at the README
 · Message queued — the agent reads it after its current
   step.
@@ -17,13 +17,13 @@
 · Message queued — the agent reads it after its current
   step.
 ● ANSWER to  this message as well before you finish.
-· Worked for 3s · done 04:47
+· Worked for 3s · done 04:58
 · Draft updated in the editor (Ctrl+_ undoes).
 · Started coder-2. Its report will show here; /agents has
   its progress.
 · coder-2 was stopped:
   (no text)
-· ✓ Key sequence cancelled: the next key did not come wi...
+· Prompt stashed ✓ Key sequence cancelled after 3 seconds.
 ────────────────────────────────────────────────────────────
 > Try "how does this project work?"
 ────────────────────────────────────────────────────────────

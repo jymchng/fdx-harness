@@ -1,6 +1,6 @@
 ✻ fdx / Background tasks                                                                   1 running
 filter: all · agent: all · sort: default · group: off
-› proc-1  running 4s    lead-1  echo begun; sleep 90
+› proc-1  running 5s    lead-1  echo begun; sleep 90
     begun
 
 
