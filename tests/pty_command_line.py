@@ -777,7 +777,7 @@ def test_mcp_login_in_session(w):
         t.say("/mcp logout docs")
         t.see("Signed out of MCP server 'docs'")
         t.say("/mcp")
-        t.until("no tools", lambda: a.log[-1] == "mcp initialize without")
+        t.until("no tools", lambda: a.log[-1] == "mcp server/discover without")
         t.see("docs [local] needs authentication · 0 tools")
         for folder, _, files in os.walk(w.base):
             for name in files:
