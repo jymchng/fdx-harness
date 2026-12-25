@@ -325,7 +325,7 @@ def test_notify(w):
     assert time.time() - ended > 55, time.time() - ended
     a.keys("\x1b[I")                       # the person is there
     a.say("run: rm x")
-    a.see("Bash")
+    a.see("Do you want to proceed?")
     a.pump(8)
     assert asks not in a.raw, "told a person who is there"
     a.keys("\x1b[O")
