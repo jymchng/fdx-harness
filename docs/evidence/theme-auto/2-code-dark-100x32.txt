@@ -1,0 +1,32 @@
+
+ ▟██████▙  fdx v4.0.185
+ █  ✻   █  stand-in · API Usage Billing
+ ▜██████▛  /tmp/demo/proj
+
+❯ show me code
+
+● A loop over all of them:
+
+  /* counts what is there */
+  int count(const char *s) {
+      int n = 0;
+      while (*s) if (*s++ == 'x') n += 1;
+      return n;
+  }
+
+  def greet(name):  # says hello
+      return f"Hello, {name}!" * 2
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on · ? for shortcuts
