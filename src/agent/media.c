@@ -389,6 +389,67 @@ static ToolResult read_notebook(const char *abs, const char *rel, off_t size, co
     return tr_ok(b.s);
 }
 
+/* ---- pictures of other tools ---- */
+
+#define TOOL_PICTURES 20                    /* of one result */
+
+/* The path (malloc'd), or NULL. */
+static char *save_picture(const char *dir, const char *type, const unsigned char *data, size_t len) {
+    static unsigned count;
+    if (!dir || fs_mkdir_p(dir) != 0 || chmod(dir, 0700) != 0) return NULL;
+    const char *ext = !strcmp(type, "image/jpeg") ? "jpg" : type + 6;
+    char *path = NULL;
+    int fd = -1;
+    for (int i = 0; i < 100 && fd < 0; i++) {
+        free(path);
+        path = xstrdupf("%s/picture-%ld-%u.%s", dir, (long)getpid(), __sync_add_and_fetch(&count, 1), ext);
+        fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+        if (fd < 0 && errno != EEXIST) break;
+    }
+    size_t at = 0;
+    while (fd >= 0 && at < len) {
+        ssize_t w = write(fd, data + at, len - at);
+        if (w < 0 && errno == EINTR) continue;
+        if (w <= 0) break;
+        at += (size_t)w;
+    }
+    int ok = fd >= 0 && close(fd) == 0 && at == len;
+    if (fd >= 0 && !ok) unlink(path);
+    if (ok) return path;
+    free(path);
+    return NULL;
+}
+
+char *media_tool_picture(MediaSlot *slot, const char *base64, int n, const char *dir) {
+    size_t len = 0, sent = 0;
+    if (!type_of_base64(base64 + strspn(base64, " \t\r\n"))) return NULL;
+    unsigned char *data = base64_decode(base64, &len);
+    const char *type = data ? image_type_of((const char *)data, len) : NULL;
+    if (!type) { free(data); return NULL; }
+    char *path = save_picture(dir, type, data, len);
+    for (size_t i = 0; i < j_arr_len(slot->blocks); i++)
+        sent += strlen(j_as_str(j_obj_get(j_obj_get(slot->blocks->items[i], "source"), "data"), ""));
+    const char *why = !slot->images ? "the model in use takes none"
+                    : len > MEDIA_IMAGE_MAX ? "too large to show"
+                    : n >= TOOL_PICTURES || sent + len / 3 * 4 > PAGES_TOTAL ? "too many to show in one result" : NULL;
+    if (!why) {
+        char *b64 = base64_encode(data, len);       /* without line breaks */
+        add_block(slot, media_block("image", type, b64));
+        free(b64);
+    }
+    free(data);
+    char *said = xstrdupf("[%s, %zu bytes, %s%s%s]", type, len, why ? "not shown: " : "shown below",
+                          why ? why : "", path ? "; saved as " : "");
+    if (path) {
+        said[strlen(said) - 1] = 0;
+        char *all = xstrdupf("%s%s]", said, path);
+        free(said);
+        said = all;
+    }
+    free(path);
+    return said;
+}
+
 /* ---- in the history ---- */
 
 static int is_media(const JVal *b, int documents_only) {

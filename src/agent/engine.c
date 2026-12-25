@@ -62,6 +62,7 @@
 
 typedef struct {
     char verb[16];
+    char server[64];   /* the calls are those of this MCP server */
     char **targets; size_t n, cap;
     Msg *live;         /* running activity message (or NULL) */
     int fail;
@@ -275,8 +276,14 @@ static void bucket_add_expanded(Bucket *b, char *text) {
     if (!b->expanded) { b->expanded = text; return; }
     size_t old = strlen(b->expanded), add = strlen(text);
     if (old + add + 2 > TRANSCRIPT_TOTAL_MAX) {
+        /* no room for its result: at least which call it was */
+        char *nl = strchr(text, '\n');
+        if (!nl || old + (size_t)(nl - text) + 40 > 2 * TRANSCRIPT_TOTAL_MAX) { free(text); return; }
+        *nl = 0;
+        char *head = xstrdupf("%s\nresult: (not kept)", text);
         free(text);
-        return;
+        text = head;
+        add = strlen(text);
     }
     b->expanded = xrealloc(b->expanded, old + add + 2);
     b->expanded[old] = '\n';
@@ -300,6 +307,8 @@ static char *bucket_summary(EngCtx *c) {
     if (b->n == 0) { sb_free(&s); return xstrdup(""); }
     if (b->n == 1) {
         sb_addf(&s, "%s %s", b->verb, b->targets[0]);
+    } else if (b->server[0]) {
+        sb_addf(&s, "%s %s %zu times", b->verb, b->server, b->n);
     } else {
         sb_addf(&s, "%s %zu files · ", b->verb, b->n);
         size_t show = b->n < 3 ? b->n : 3;
@@ -311,6 +320,22 @@ static char *bucket_summary(EngCtx *c) {
     }
     if (b->fail_note) sb_addf(&s, " · %s", b->fail_note);
     return s.s;
+}
+
+/* "tracker" of mcp__tracker__add, "" for another tool */
+static void mcp_server_of(const char *name, char *out, size_t n) {
+    const char *srv = strncmp(name, "mcp__", 5) ? "" : name + 5, *sep = strstr(srv, "__");
+    snprintf(out, n, "%.*s", sep ? (int)(sep - srv) : (int)strlen(srv), srv);
+}
+
+/* What the row names: the file, the pattern, or server and tool. */
+static void bucket_add_target(Bucket *b, const char *name, const char *p) {
+    if (b->n == b->cap) {
+        b->cap = b->cap ? b->cap * 2 : 4;
+        b->targets = xrealloc(b->targets, b->cap * sizeof *b->targets);
+    }
+    const char *sep = strncmp(name, "mcp__", 5) ? NULL : strstr(name + 5, "__");
+    b->targets[b->n++] = sep ? xstrdupf("%.*s \xc2\xb7 %s", (int)(sep - name - 5), name + 5, sep + 2) : xstrdup(p ? p : "");
 }
 
 static void bucket_flush(EngCtx *c, ActStatus force_status) {
@@ -530,6 +555,12 @@ static void classify_tool(const char *name, PermClass *cls, const char **verb,
     else if (!strcmp(name, "ExitWorktree")) { *cls = PC_READ; *verb = "Left"; *title = "Leave worktree"; *single_line = 1; }
     else if (!strcmp(name, "Skill")) { *cls = PC_READ; *verb = "Loaded"; *title = "Skill"; *single_line = 1; }
     else { *cls = PC_READ; *verb = "Did"; *title = "Operation"; }
+}
+
+/* A picture in the result of an MCP tool. */
+static char *take_picture(void *ud, const char *base64, int n) {
+    EngCtx *c = ud;
+    return media_tool_picture(&c->media, base64, n, run_options()->no_save ? NULL : c->results);
 }
 
 /* capability required per tool (PRD 6.2); network tools would require
@@ -2419,10 +2450,22 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         c->bucket.live = live;
         c->bucket.n = 0;
     } else {
-        if (c->bucket.n && strcmp(c->bucket.verb, verb) != 0)
+        char server[64];
+        mcp_server_of(name, server, sizeof server);
+        if (c->bucket.n && (strcmp(c->bucket.verb, verb) != 0 || strcmp(c->bucket.server, server) != 0))
             bucket_flush(c, (ActStatus)-1);
+        snprintf(c->bucket.server, sizeof c->bucket.server, "%s", server);
         snprintf(c->bucket.verb, sizeof c->bucket.verb, "%s", verb);
         bucket_ensure_live(c);
+        if (server[0] && !c->bucket.n) {
+            const char *sep = strstr(name + 5, "__");
+            char *now = xstrdupf("Calling %s%s%s", server, sep ? " \xc2\xb7 " : "", sep ? sep + 2 : "");
+            eng_lock(a);
+            conv_set_activity(c->bucket.live, now, a->op, ACT_RUNNING);
+            eng_unlock(a);
+            free(now);
+            ev_post(EV_ACT, a->id);
+        }
     }
 
     /* --- capture "before" state for change tracking --- */
@@ -2607,8 +2650,10 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         else {
             char *mout = NULL;
             char merr[256] = "";
+            mcp_take_pictures(take_picture, c);
             int mrc = eng->mcp_call(eng->mcp_ud, name, p ? p : "{}", &a->cancel,
                                     &mout, merr, sizeof merr);
+            mcp_take_pictures(NULL, NULL);
             if (mrc == 0) {
                 tr = tr_ok(mout);          /* takes ownership */
             } else {
@@ -2722,11 +2767,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
             }
             bucket_flush(c, (ActStatus)-1);
         } else {
-            if (c->bucket.n == c->bucket.cap) {
-                c->bucket.cap = c->bucket.cap ? c->bucket.cap * 2 : 4;
-                c->bucket.targets = xrealloc(c->bucket.targets, c->bucket.cap * sizeof *c->bucket.targets);
-            }
-            c->bucket.targets[c->bucket.n++] = xstrdup(p);
+            bucket_add_target(&c->bucket, name, p);
             char *summary = bucket_summary(c);
             eng_lock(a);
             if (c->bucket.live) {
@@ -2739,14 +2780,10 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
             free(summary);
             ev_post(EV_ACT, a->id);
         }
-    } else if (cls == PC_READ && c->bucket.live) {
+    } else if ((cls == PC_READ || c->bucket.server[0]) && c->bucket.live) {
         /* One consolidated row for a read batch, even when one read fails:
          * the reference shows `Read 2 files · 1 failed`, not two rows. */
-        if (c->bucket.n == c->bucket.cap) {
-            c->bucket.cap = c->bucket.cap ? c->bucket.cap * 2 : 4;
-            c->bucket.targets = xrealloc(c->bucket.targets, c->bucket.cap * sizeof *c->bucket.targets);
-        }
-        c->bucket.targets[c->bucket.n++] = xstrdup(p ? p : "");
+        bucket_add_target(&c->bucket, name, p);
         c->bucket.fail = 1;
         c->bucket.fail_count++;
         free(c->bucket.fail_note);

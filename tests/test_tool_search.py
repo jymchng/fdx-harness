@@ -4,7 +4,7 @@ model on 127.0.0.1. No network, no key.
 
   python3 tests/test_tool_search.py [name...]      FDX=path of another fdx
 """
-import http.server, json, os, re, shutil, subprocess, sys, tempfile, threading
+import base64, http.server, json, os, re, shutil, subprocess, sys, tempfile, threading
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FDX = os.path.abspath(os.environ.get("FDX", os.path.join(ROOT, "fdx")))
@@ -29,6 +29,10 @@ for line in sys.stdin:
                                         "What the thing is to be done with"}}}} for i in range(opts["n"])]}
     elif m == "tools/call":
         r = {"content": [{"type": "text", "text": "did %s" % q["params"]["name"]}]}
+        what = q["params"].get("arguments", {}).get("what", "")
+        if what == "fail": r["isError"] = True
+        if what.startswith("picture "):
+            r["content"] += [{"type": "image", "mimeType": "image/png", "data": what[8:]}] * 2
     print(json.dumps({"jsonrpc": "2.0", "id": q["id"], "result": r}), flush=True)
 '''
 
@@ -202,7 +206,50 @@ def failed(w):
           told(seen[-1])[-600:])
 
 
-TESTS = [load_and_call, compaction, words, upfront, switched_off, too_many, failed]
+PNG = b"\x89PNG\r\n\x1a\n" + bytes(range(200))
+
+
+def pictures(w):
+    """a picture reaches the model, and its bytes are in a private file"""
+    conf = w.servers(small=({"n": 2}, {"alwaysLoad": True}))
+    call = [["mcp__small__tool_0", {"what": "picture " + base64.b64encode(PNG).decode()}]]
+    for args in ((), ("--no-session-persistence",)):
+        w.run(call, *conf, *args)
+        text = told(seen[-1])
+        check(text.count("data:image/png;base64," + base64.b64encode(PNG).decode()) == 2, "both pictures %s" % (args,), text[-900:])
+        paths = re.findall(r"saved as (/[^ \]]+)", text)
+        if args:
+            check(not paths, "no file when nothing is to be kept", paths)
+            continue
+        check(len(set(paths)) == 2, "two files", text[-900:])
+        for p in paths:
+            with open(p, "rb") as f:
+                check(f.read() == PNG and os.stat(p).st_mode & 0o777 == 0o600, "the bytes, for me only", p)
+
+
+def stored(w):
+    """all bytes under the home folder: the rows of the conversation are there"""
+    out = b""
+    for at, _, files in os.walk(w.d + "/home"):
+        for f in files:
+            with open(os.path.join(at, f), "rb") as g:
+                out += g.read()
+    return out.decode("utf-8", "replace")
+
+
+def rows(w):
+    """the row of a call names server and tool; calls in a row are counted"""
+    conf = w.servers(small=({"n": 3}, {"alwaysLoad": True}), slow=({"n": 1}, {"alwaysLoad": True}))
+    w.run([["mcp__small__tool_0", {"what": "a"}], ["mcp__small__tool_1", {"what": "bee"}], ["mcp__small__tool_2", {"what": "c"}],
+           ["mcp__slow__tool_0", {"what": "d"}]], *conf)
+    kept = stored(w)
+    check("Called small 3 times" in kept and "Called slow · tool_0" in kept, "the rows", re.findall(r"Called [ -~·]{0,60}", kept))
+    check('args: mcp__small__tool_1 {"what":"bee"}' in kept.replace('": "', '":"').replace('\\"', '"'), "each call with its input")
+    w.run([["mcp__small__tool_0", {"what": "a"}], ["mcp__small__tool_1", {"what": "fail"}]], *conf)
+    check("Called small 2 times · 1 failed" in stored(w), "one failed", re.findall(r"Called [ -~·]{0,60}", stored(w)))
+
+
+TESTS = [pictures, rows, load_and_call, compaction, words, upfront, switched_off, too_many, failed]
 
 if __name__ == "__main__":
     for t in TESTS:

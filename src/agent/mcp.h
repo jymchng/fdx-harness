@@ -275,6 +275,12 @@ int mcp_call_tool(McpSet *m, const char *full_name, const char *args_json,
 int mcp_call_tool_cancel(McpSet *m, const char *full_name, const char *args_json,
                          volatile int *cancel, char **out, char *err, size_t errn);
 
+/* Who takes the pictures in the results of this thread's calls: it returns the
+ * text that stands for one (malloc'd), or NULL when it cannot be shown. `n`
+ * counts those of one result from 0. */
+typedef char *(*McpPicture)(void *ud, const char *base64, int n);
+void mcp_take_pictures(McpPicture take, void *ud);
+
 /* Bounded one-line argument preview for the approval card (malloc'd; UTF-8
  * safe cut with an ellipsis and the original byte count). */
 char *mcp_preview_args(const char *args, size_t max);

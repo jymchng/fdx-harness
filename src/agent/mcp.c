@@ -2035,6 +2035,13 @@ static long mcp_result_max(void) {
 }
 
 /* Append one result part under a byte budget; 1 when the part was cut. */
+static _Thread_local McpPicture take_picture;
+static _Thread_local void *take_picture_ud;
+void mcp_take_pictures(McpPicture take, void *ud) {
+    take_picture = take;
+    take_picture_ud = ud;
+}
+
 static int mcp_result_add(Sb *b, const char *s, size_t limit) {
     if (!s || !*s) return 0;
     if (b->len && b->len + 1 >= limit) return 1;
@@ -2177,7 +2184,7 @@ static int mcp_call_locked(McpSet *m, const char *full_name, const char *args_js
     if (ask_server(m, s, "tools/call", params, 0, cancel, &res, err, errn) != 0) return -1;
     Sb text; sb_init(&text);
     size_t limit = (size_t)mcp_result_max() - 64;   /* room for the truncation notice */
-    int truncated = 0;
+    int truncated = 0, pictures = 0;
     JVal *content = j_obj_get(res, "content");
     for (size_t i = 0; i < j_arr_len(content); i++) {
         JVal *item = j_arr_get(content, i);
@@ -2213,9 +2220,11 @@ static int mcp_call_locked(McpSet *m, const char *full_name, const char *args_js
             size_t n = strlen(data);
             while (n && data[n - 1] == '=') n--;
             size_t bytes = n / 4 * 3 + (n % 4) * 3 / 4;
+            char *shown = type[0] == 'i' && take_picture ? take_picture(take_picture_ud, data, pictures++) : NULL;
             snprintf(label, sizeof label, "[%s %s, ~%zu bytes - not rendered]",
                      type, mime, bytes);
-            truncated |= mcp_result_add(&text, label, limit);
+            truncated |= mcp_result_add(&text, shown ? shown : label, limit);
+            free(shown);
         } else if (type[0]) {
             snprintf(label, sizeof label, "[unsupported content: %s]", type);
             truncated |= mcp_result_add(&text, label, limit);

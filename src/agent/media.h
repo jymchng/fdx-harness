@@ -28,6 +28,12 @@ char *media_load_image(const char *abs, const char **type, char *err, size_t err
 /* One content block with base64 data: "image" or "document". */
 JVal *media_block(const char *kind, const char *type, const char *data);
 
+/* A picture that a tool returned, `n` pictures after the first of its result:
+ * it goes to the model, and its bytes into a file of `dir` (NULL: none).
+ * Returns what stands for it in the text, or NULL when it is no PNG, JPEG, GIF
+ * or WebP picture. */
+char *media_tool_picture(MediaSlot *slot, const char *base64, int n, const char *dir);
+
 /* Pictures and documents in a history of either dialect. media_strip() puts
  * `note` in their place: of all of them, or only of the newest or the oldest
  * message that has any. Returns how many. */
