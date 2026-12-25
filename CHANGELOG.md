@@ -172,6 +172,8 @@ Every merge is a release of its own; the number in brackets is the pull request.
   the last change at once. (#357)
 
 ### Fixed
+- A key pressed right after the question of an MCP server appeared could be lost, so
+  that Enter gave another answer than the one chosen.
 - Conversations in a folder with an apostrophe in its name, or with a very long
   path, are saved.
 - The model learns that it can start a session on another machine over SSH
