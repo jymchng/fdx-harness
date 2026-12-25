@@ -555,14 +555,14 @@ def test_skills(w):
     os.makedirs(folder)
     path = os.path.join(folder, "SKILL.md")
     with open(path, "w") as f:
-        f.write("---\ndescription: Greets by name\neffort: high\n---\nSay hello to $ARGUMENTS.\n")
+        f.write("---\ndescription: Greets by name\nshell: powershell\n---\nSay hello to $ARGUMENTS.\n")
     a = w.app()
     sid = a.new_session("begin")
     a.see("ANSWER to")
     assert "- greet: Greets by name" in json.dumps(Model.requests[0]), user_texts(Model.requests[0])
     a.gone("esc to interrupt")
     a.say("/skills")
-    a.see("effort")
+    a.see("powershell")
     a.say("/greet Ada")
     a.see("Loaded skill greet")
     a.see("ANSWER to")
@@ -576,6 +576,52 @@ def test_skills(w):
     b.say("and now")
     b.see("ANSWER to and now")
     assert "Say hello to Ada." in json.dumps(Model.requests[-1]), user_texts(Model.requests[-1])
+
+
+def claude_project(w):
+    """A project as Claude Code leaves it."""
+    def put(name, text):
+        path = os.path.join(w.proj, name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text if isinstance(text, str) else json.dumps(text))
+
+    put(".claude/commands/team/greet.md", "Say hello to $ARGUMENTS.")
+    put(".claude/skills/tidy/SKILL.md", "---\ndescription: Tidies up\n---\nTidy.")
+    put(".claude/settings.json", {"permissions": {"allow": ["Bash(touch *)"], "deny": ["Bash(mkdir *)", "Bash(ls) x"]},
+                                  "env": {"FDX_BASE_URL": w.env["FDX_BASE_URL"] + "/theirs"},
+                                  "statusLine": {"type": "command"}})
+
+
+def test_claude_project(w):
+    claude_project(w)
+    a = w.app()
+    a.new_session("begin")
+    a.see("Bash(ls) x")                          # a rule that is not understood is named
+    a.see("ANSWER to")
+    assert "- tidy: Tidies up" in json.dumps(Model.requests[0]), user_texts(Model.requests[0])
+    a.gone("esc to interrupt")
+    a.say("/team:greet Ada")
+    a.until("the command in a request", lambda: "Say hello to Ada." in user_texts(Model.requests[-1])[-1])
+    a.gone("esc to interrupt")
+    a.say("run: touch made")                     # allowed there: no card
+    a.until("the file", lambda: os.path.exists(os.path.join(w.proj, "made")))
+    a.gone("esc to interrupt")
+    a.say("run: mkdir folder")
+    a.gone("esc to interrupt")
+    assert not os.path.exists(os.path.join(w.proj, "folder"))
+    a.say("/doctor")
+    a.see("settings.json: statusLine")
+
+
+def test_claude_project_untrusted(w):
+    """A folder nobody trusted: its deny rules count, what loosens does not."""
+    claude_project(w)
+    os.unlink(w.env["FDX_TRUST_FILE"])
+    r = subprocess.run([BIN, "-p", "run: touch made"], env=w.env, cwd=w.proj, stdin=subprocess.DEVNULL,
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0 and "this directory has not been trusted, so 2 settings" in r.stderr, r
+    assert not os.path.exists(os.path.join(w.proj, "made"))
 
 
 def test_crash_keeps_prompt(w):

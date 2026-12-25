@@ -858,6 +858,8 @@ static const struct { const char *tool, *name, *field, *params; } TOOL_NAMES[] =
     { "notebook.edit",  "NotebookEdit",    "notebook_path", "cell_id cell_index new_source cell_type edit_mode" },
     { "web.fetch",      "WebFetch",        "url",           "prompt" },
     { "web.search",     "WebSearch",       "",              "query" },
+    { "ListMcpResourcesTool", "ListMcpResourcesTool", "",   "server" },
+    { "ReadMcpResourceTool",  "ReadMcpResourceTool",  "",   "server uri" },
     { "spawn_agent",    "Agent",           "",              "description prompt subagent_type" },
     { "wait_agent",     "TaskOutput",      "",              "agent task_id block timeout" },
     { "stop_agent",     "TaskStop",        "",              "agent task_id" },
@@ -1699,7 +1701,8 @@ int perm_is_settings_file(const char *root, const char *path) {
             /* the person's own: in reach once their folder was added */
             hit = ((json || !strcasecmp(base, "/settings.local.json")) &&
                    (ends_in(norm, n, ".fdx") || ends_in(norm, n, ".claude"))) ||
-                  ((json || !strcasecmp(base, "/config.toml") || !strcasecmp(base, "/trust.json")) &&
+                  ((json || !strcasecmp(base, "/config.toml") || !strcasecmp(base, "/trust.json") ||
+                    !strcasecmp(base, "/mcp-approvals.json")) &&
                    ends_in(norm, n, ".config/fdx"));
         }
         static const char *const NAMED[] = { "FDX_SETTINGS", "FDX_CONFIG", "FDX_TRUST_FILE" };

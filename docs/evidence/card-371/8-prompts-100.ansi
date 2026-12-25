@@ -1,0 +1,34 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.149[0m                                                                              
+[1m[36m █  ✻   █  [0m[90msession-b57b073a ✓ · standin-1[39m                                                           
+[1m[36m ▜██████▛  [0;2m[90m/work/docs-site[0m                                            
+                                                                                                    
+[1m> [0mhello                                                                                             
+                                                                                                    
+[1m[36m● [0mHello from the stand-in. You said: hello                                                          
+[1m> [0mread @box:instabox://topic/topic_1                                                                
+[2m[90m· Attached @box:instabox://topic/topic_1 (32 bytes)[0m                                                 
+[1m[36m● [0mHello from the stand-in. You said: pic/topic_1 --- TEXT-OF instabox://topic/topic_1 --- end ---   
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+[36m  ❯ [1m[39m/box:prompt_0 (MCP)[0m              command · test prompt 0                                        
+[90m    [39m/box:prompt_1 (MCP)              [2m[90mcommand · test prompt 1[0m                                        
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[36m> [0m/box[7m [0m                                                                                             
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab/enter accept · esc close[0m                  

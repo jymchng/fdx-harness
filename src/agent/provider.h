@@ -129,6 +129,12 @@ typedef struct AgentOps {
        conversation holds from message `from` on. */
     void (*compacted)(void *ud, const char *summary, int from);
 
+    /* Optional: a block of the model's thinking is complete. "" when the
+       provider keeps the text to itself. Never a part of the answer. */
+    void (*thought)(void *ud, const char *text);
+    int effort;         /* `effort` of a skill or an agent for this prompt, EFFORT_* or 0 */
+    int ultrathink;     /* ultrathink_in() of the prompt; above 1 it raises the effort */
+
     volatile int *cancel;
     const char *root; /* project root */
 } AgentOps;

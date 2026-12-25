@@ -1550,12 +1550,12 @@ static void test_skill_rules(int anthropic) {
     run_open(&r);
     drain_requests();
     CHECK(run_prompt(&r, use, 0, NULL) == 2);
-    CHECK(shows(&r, "allowed-tools needs a trusted directory"));
+    CHECK(shows(&r, "allowed-tools needs your trust"));
     drain_requests();
     run_prompt(&r, look, 0, NULL);
     req = check_requests(&r, 2);
     res = results_of(&r, req);
-    CHECK(count(res, "need a trusted directory") == 2);
+    CHECK(count(res, "need your trust") == 2);
     free(res);
     j_free(req);
     f = get("by-skill"); CHECK(!strcmp(f, "<missing>")); free(f);
@@ -1684,7 +1684,7 @@ static void test_skill_by_person(int anthropic) {
         CHECK(count(t[1], "BODY-OF-OTHER") == 1);
         for (size_t i = 0; i < n; i++) free(t[i]);
     }
-    CHECK(shows(&r, "Loaded skill other (not supported, without effect: effort)"));
+    CHECK(shows(&r, "Loaded skill other"));
 
     /* its own agent: its own history, model and rules; the result comes back */
     CHECK(run_item(&r, "{\"skill\":\"away\"}"));
@@ -2037,6 +2037,7 @@ static void test_pictures(int anthropic) {
     drain_requests();
     put_png("shot.dat", "GOOD");                /* the name does not count */
     put_png("secret.png", "HIDDEN");
+    put_png("late.png", "LATE");
     put(proj, "x.bin", "text\n");
     run_prompt(&r, "MOCK_STEPS=[[[\"Read\",{\"file_path\":\"shot.dat\"}],[\"Read\",{\"file_path\":\"x.bin\"}],"
                    "[\"Read\",{\"file_path\":\"secret.png\"}]]]", 1, NULL);
@@ -2063,11 +2064,12 @@ static void test_pictures(int anthropic) {
     free(all);
     j_free(req);
 
-    run_prompt(&r, "what is in @shot.dat, @x.bin and @secret.png? mail me@shot.dat", 1, NULL);
+    run_prompt(&r, "what is in @shot.dat, @x.bin and @secret.png? mail me@shot.dat"
+               "\n\n--- pasted ---\n@late.png\n--- end ---", 1, NULL);
     CHECK(r.a->status == AG_DONE);
     req = check_requests(&r, 1);
     all = j_dump(req);
-    CHECK(count(all, good) == 2);
+    CHECK(count(all, good) == 2 && count(all, "iVBORw0KGgo") + count(all, "iVBORw0KGgp") == 2);
     CHECK(!strstr(all, hidden) && strstr(all, "secret.png is not attached: a permission rule denies"));
     free(all); free(good); free(hidden);
     j_free(req);

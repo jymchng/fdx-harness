@@ -1,0 +1,30 @@
+ ▟██████▙  fdx 4.0.149
+ █  ✻   █  session-3027ed5a ✓ · stand-in
+ ▜██████▛  /home/user/proj
+
+· Conversation cleared.
+· ✓ fdx runtime: /home/user/rt
+  ✓ runtime directory present
+  · sessions discovered: 1
+  · model: stand-in (provider: openai)
+  · theme: dark · animation: on
+  · config: (defaults) (none loaded)
+  · settings files: .claude/settings.json (only what
+  restricts: g in /trust changes that)
+  · no effect in fdx, from Claude Code's settings:
+  .claude/settings.json: statusLine, enabledPlugins
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

@@ -35,9 +35,7 @@ static void fuzz_one(const char *data, size_t n) {
     s->next_id = 0;
     sb_clear(&s->rbuf);
     if (mcp_initialize(s, 1000) == 0) {
-        mcp_fetch_tools(m, s, 1000);
-        mcp_fetch_resources(m, s, 1000);
-        mcp_fetch_prompts(m, s, 1000);
+        fetch_lists(m, s, MCP_ALL, 1000);
         char *out = NULL, err[160];
         if (s->ntools) {
             char full[sizeof s->tools[0].full];
@@ -59,10 +57,5 @@ static void fuzz_one(const char *data, size_t n) {
     }
     mcp_server_stop(s);
     mcp_server_clear_catalog(s);
-    for (int k = 0; k < s->nprompts; k++) {
-        free(s->prompts[k].description);
-        free(s->prompts[k].arguments_json);
-    }
-    s->nprompts = m->nprompt = 0;
     mcp_recount(m);
 }

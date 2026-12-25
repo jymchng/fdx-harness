@@ -170,6 +170,32 @@ Each completed agent message is one assistant event:
  "parent_tool_use_id":null,"session_id":"fa82a237","uuid":"..."}
 ```
 
+Each tool call is an assistant event with a `tool_use` block, followed by a user
+event with its result. They come in their order among the texts, when the turn
+has ended:
+
+```json
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use",
+ "id":"call_1","name":"Bash","input":{"command":"touch a.txt"}}],"stop_reason":"tool_use"}}
+{"type":"user","message":{"role":"user","content":[{"type":"tool_result",
+ "tool_use_id":"call_1","content":"not in production","is_error":true}]}}
+```
+
+(`id`, `model`, `session_id`, `uuid` and `parent_tool_use_id` are left out here.) A text of
+more than 64 KB in them is cut and says so. The calls of subagents are not shown.
+
+When a hook ends the turn, a system event says why, and the result has
+`"terminal_reason":"hook_stopped"`:
+
+```json
+{"type":"system","subtype":"informational","level":"warning","tool_use_id":"call_1",
+ "content":"Stopped by a hook: not in production","prevent_continuation":true}
+```
+
+The same line is on stderr in every output format, and it is the `result` when
+the model had not said anything. The run has not failed: `is_error` is false and
+the exit code is 0.
+
 Then one result event per turn. `uuid` values are opaque, UUID-shaped ids.
 
 With `--include-partial-messages` the text also comes while it is written, as
@@ -177,8 +203,7 @@ With `--include-partial-messages` the text also comes while it is written, as
 `content_block_start`, `content_block_delta` (`text_delta`),
 `content_block_stop`, `message_stop`. Only text; not the input of tools.
 
-Not emitted yet: hook lifecycle events (`--include-hook-events`), tool-use blocks inside
-assistant messages, and per-message token usage (`usage` is in the
+Not emitted yet: hook lifecycle events (`--include-hook-events`) and per-message token usage (`usage` is in the
 result only).
 
 ## 3. Input formats (`--input-format`)
@@ -265,7 +290,8 @@ Rules accept both the Claude Code tool name and the internal fdx name, so
 etc. MCP tools are named `mcp__<server>__<tool>`.
 
 Every declined approval is listed in the `permission_denials` array of
-stream-json results (`{"tool_name":"Write","tool_input":{"target":"..."}}`).
+stream-json results (`{"tool_name":"Write","tool_input":{"target":"..."}}`). A call
+that a `PreToolUse` hook refused is there too, with its `tool_use_id` and its whole input.
 
 ## 6. Sessions: `--session-id`, `--resume`, `--continue`, `--fork-session`
 
