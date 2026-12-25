@@ -81,6 +81,33 @@ static void test_bindings(void) {
     CHECK(keymap_names(&t, KC_GLOBAL, 1) && !keymap_names(&f, KC_GLOBAL, 1));
 }
 
+/* While text is selected, Shift and the arrows extend it: the block "Scroll". */
+static void test_selection(void) {
+    const unsigned sel = KC_SCROLL | KC_SELECTION;
+    load("{\"bindings\":[]}");
+    CHECK(is_key("\033[1;2A", sel, K_UP) && is_key("\033[1;2C", sel, K_RIGHT) && is_key("\033[1;2H", sel, K_HOME));
+    CHECK(does("\033[1;2A", CHAT, KA_NONE) && does("\033[1;2C", CHAT, KA_NONE));     /* none is selected */
+    KeyResult r = press("\033[99;6u", sel);
+    CHECK(r.act == KA_KEY && r.key.cp == 'y');
+    load("{\"bindings\":[{\"context\":\"Scroll\",\"bindings\":{\"shift+up\":null,\"ctrl+e\":\"selection:extendLineEnd\","
+         "\"ctrl+f\":\"scroll:fullPageDown\"}}]}");
+    CHECK(does("\033[1;2A", sel, KA_DROP) && is_key("\005", sel, K_END) && does("\005", CHAT, KA_NONE));
+    CHECK(is_key("\006", CHAT, K_PGDN) && press("\006", CHAT).key.cp == 1);
+}
+
+/* Actions of the pickers and of /diff. */
+static void test_views(void) {
+    load("{\"bindings\":[{\"context\":\"EffortSlider\",\"bindings\":{\"x\":\"effortSlider:thisSessionOnly\"}},"
+         "{\"context\":\"ModelPicker\",\"bindings\":{\"meta+s\":\"modelPicker:thisSessionOnly\",\"ctrl+f\":\"modelPicker:increaseEffort\"}},"
+         "{\"context\":\"DiffDialog\",\"bindings\":{\"ctrl+f\":\"scroll:fullPageDown\",\"j\":null}}]}");
+    KeyResult r = press("x", KC_GLOBAL | KC_EFFORT | KC_SELECT);
+    CHECK(r.act == KA_KEY && r.key.code == K_CHAR && r.key.cp == 's');
+    CHECK(is_key("\033s", KC_GLOBAL | KC_MODEL | KC_SELECT, CTRL_KEY('s')) && is_key("\006", KC_GLOBAL | KC_MODEL, K_RIGHT));
+    r = press("\005", KC_GLOBAL | KC_THEME | KC_SELECT);
+    CHECK(r.act == KA_KEY && r.key.cp == 'e');
+    CHECK(is_key("\006", KC_GLOBAL | KC_DIFF, K_PGDN) && does("j", KC_GLOBAL | KC_DIFF, KA_DROP) && does("k", KC_GLOBAL | KC_DIFF, KA_NONE));
+}
+
 static void test_command(void) {
     load("{\"bindings\":[{\"context\":\"Chat\",\"bindings\":{\"meta+g\":\"command:compact\",\"ctrl+q\":\"command:\"}}]}");
     KeyResult r = press("\033g", CHAT);
@@ -186,6 +213,8 @@ int main(void) {
     sb_init(&PASTE);
     test_defaults();
     test_bindings();
+    test_selection();
+    test_views();
     test_command();
     test_prefix();
     test_mistakes();

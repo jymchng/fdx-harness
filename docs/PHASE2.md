@@ -1,5 +1,7 @@
 # fdx Phase 2 — Multi-Session Agentic Coding Runtime
 
+> History: the record of a finished phase (December 2026). How fdx is built today: [architecture.md](architecture.md).
+
 Implementation notes and PRD compliance map. Phase 2 separates the user
 interface from agent execution: every coding session is an independent
 process with its own Unix Domain Socket, lifecycle, working directory and

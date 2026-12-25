@@ -22,7 +22,7 @@ keys), `src/render.c` (`draw_conversation`, hint row), `src/conversation.h`
   when `scroll_off == 0` — inspecting earlier output is never interrupted
   (mission §14 requirement, enforced structurally).
 - Keys (conversation):
-  - `PgUp` / `PgDn`: scroll by viewport+20 lines (golden 05/18).
+  - `PgUp` / `PgDn`: scroll by half of what is shown; `scroll:fullPageUp` and `scroll:fullPageDown` by all of it (golden 05/18).
   - `Home` / `End`: jump to oldest / return to follow-bottom
     (`scroll_off = 1000000` / `0`).
   - Arrow Up/Down: cursor/history first (input semantics); scrolling uses

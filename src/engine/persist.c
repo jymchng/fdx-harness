@@ -20,6 +20,7 @@
 #define _GNU_SOURCE
 #endif
 #include "engine.h"
+#include "goal.h"
 #include "../util.h"
 #include "../log.h"
 
@@ -368,6 +369,9 @@ static char *terms_dump(Engine *e) {
     if (e->agent) j_obj_set(doc, "agent", j_str(e->agent));
     pthread_mutex_unlock(&e->todos_mx);
     if (e->sched && sched_count(e->sched)) j_obj_set(doc, "crons", sched_list(e->sched));
+    char *goal = e->goal ? goal_text(e->goal) : NULL;
+    if (goal) j_obj_set(doc, "goal", j_str(goal));
+    free(goal);
     char *json = j_dump(doc);
     j_free(doc);
     return json;
@@ -398,6 +402,8 @@ static void terms_apply(Engine *e, const char *json, size_t len) {
         pthread_mutex_unlock(&e->todos_mx);
     }
     if (e->sched) sched_restore(e->sched, j_obj_get(doc, "crons"), time(NULL));
+    const char *goal = j_as_str(j_obj_get(doc, "goal"), "");
+    if (*goal && e->goal) goal_restore(e->goal, goal, now_ms());
     const char *agent = j_as_str(j_obj_get(doc, "agent"), "");
     if (*agent) {
         free(e->agent);

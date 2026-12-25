@@ -52,7 +52,6 @@ typedef struct {
     const char *never;      /* why it cannot happen in fdx */
 } EventDef;
 
-#define NO_ELICIT "fdx does not support questions from MCP servers (elicitation)"
 static const EventDef EVENTS[HOOK_EVENT_COUNT] = {
     [HOOK_SESSION_START]           = { "SessionStart", TELLS_USER, 1, 0, 1, 0, NULL },
     [HOOK_SETUP]                   = { "Setup", IGNORED, 1, 0, 0, 0,
@@ -83,7 +82,7 @@ static const EventDef EVENTS[HOOK_EVENT_COUNT] = {
     [HOOK_CONFIG_CHANGE]           = { "ConfigChange", BLOCKS, 1, 0, 0, 0,
                                        "a session reads its settings files only when it starts" },
     [HOOK_CWD_CHANGED]             = { "CwdChanged", TELLS_USER, 0, 0, 0, 0,
-                                       "every command in fdx starts in the project directory" },
+                                       "fdx does not tell hooks about a cd of the agent" },
     [HOOK_DIRECTORY_ADDED]         = { "DirectoryAdded", IGNORED, 1, 0, 0, 0, NULL },
     [HOOK_FILE_CHANGED]            = { "FileChanged", TELLS_USER, 1, 0, 0, 0, NULL },
     [HOOK_WORKTREE_CREATE]         = { "WorktreeCreate", BLOCKS, 0, 0, 0, 0,
@@ -95,8 +94,8 @@ static const EventDef EVENTS[HOOK_EVENT_COUNT] = {
     [HOOK_PRE_MODEL_SWITCH]        = { "PreModelSwitch", BLOCKS, 1, 0, 0, 30, NULL },
     [HOOK_POST_MODEL_SWITCH]       = { "PostModelSwitch", TELLS_USER, 1, 0, 1, 30, NULL },
     [HOOK_SESSION_END]             = { "SessionEnd", TELLS_USER, 1, 0, 0, 0, NULL },
-    [HOOK_ELICITATION]             = { "Elicitation", BLOCKS, 1, 0, 0, 0, NO_ELICIT },
-    [HOOK_ELICITATION_RESULT]      = { "ElicitationResult", BLOCKS, 1, 0, 0, 0, NO_ELICIT },
+    [HOOK_ELICITATION]             = { "Elicitation", BLOCKS, 1, 0, 0, 0, NULL },
+    [HOOK_ELICITATION_RESULT]      = { "ElicitationResult", BLOCKS, 1, 0, 0, 0, NULL },
 };
 
 static int event_ok(HookEvent ev) { return (int)ev >= 0 && ev < HOOK_EVENT_COUNT; }
@@ -1479,6 +1478,8 @@ static void take_specific(HookOutcome *o, const HookCall *call, JVal *s) {
     if (!res) res = j_obj_take(s, "updatedMCPToolOutput");
     if (res) { j_free(o->updated_output); o->updated_output = res; }
     if (!o->specific) o->specific = j_obj();
+    if ((ev == HOOK_ELICITATION || ev == HOOK_ELICITATION_RESULT) &&      /* a no counts, whoever says it */
+        !strcmp(j_as_str(j_obj_get(o->specific, "action"), ""), "decline")) return;
     for (size_t i = 0; i < s->n; i++) {
         char *d = j_dump(s->items[i]);
         j_obj_set(o->specific, s->keys[i], j_parse(d, strlen(d)));
@@ -1549,8 +1550,9 @@ static void digest(HookOutcome *o, const HookCall *call, const HookHandler *h, R
 
     int json_blocks = 0;
     if (v) {
-        append_capped(&o->system_message, j_as_str(j_obj_get(v, "systemMessage"), ""), call->spill_dir);
-        if (!j_as_bool(j_obj_get(v, "continue"), 1)) {
+        int only_action = ev == HOOK_ELICITATION || ev == HOOK_ELICITATION_RESULT;      /* as documented */
+        if (!only_action) append_capped(&o->system_message, j_as_str(j_obj_get(v, "systemMessage"), ""), call->spill_dir);
+        if (!only_action && !j_as_bool(j_obj_get(v, "continue"), 1)) {
             o->stop = 1;
             append_line(&o->stop_reason, j_as_str(j_obj_get(v, "stopReason"), ""));
         }

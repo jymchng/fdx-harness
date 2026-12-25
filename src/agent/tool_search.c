@@ -58,6 +58,18 @@ JVal *tool_search_decl(void) {
     return o;
 }
 
+JVal *tool_wait_decl(void) {
+    static const char SCHEMA[] =
+        "{\"type\":\"object\",\"properties\":{\"servers\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},"
+        "\"description\":\"Names of the servers to wait for; all that still connect when left out\"}}}";
+    JVal *o = j_obj();
+    j_obj_set(o, "name", j_str(TOOL_MCP_WAIT));
+    j_obj_set(o, "description", j_str("Waits for MCP servers that are still connecting. Call it when the task needs tools "
+                                      "of one of them: they can be called after it."));
+    j_obj_set(o, "input_schema", j_parse(SCHEMA, sizeof SCHEMA - 1));
+    return o;
+}
+
 /* ---- the search ---- */
 
 /* How well a word fits: a part of the name, then a piece of it, then the text. */
@@ -142,7 +154,7 @@ static void add_line(Sb *b, const char *text, size_t max) {
     free(cut);
 }
 
-char *tool_search_note(const JVal *deferred, const JVal *servers) {
+char *tool_search_note(const JVal *deferred, const JVal *servers, const char *waiter) {
     Sb b;
     sb_init(&b);
     sb_add(&b, "");
@@ -170,7 +182,7 @@ char *tool_search_note(const JVal *deferred, const JVal *servers) {
         const JVal *s = j_arr_get(servers, i);
         const char *why = str(s, "problem");
         if (j_as_bool(j_obj_get(s, "connecting"), 0))
-            sb_addf(&b, "The MCP server %s is still connecting; ToolSearch waits for it.\n", str(s, "name"));
+            sb_addf(&b, "The MCP server %s is still connecting; %s waits for it.\n", str(s, "name"), waiter);
         else if (*why) {
             sb_addf(&b, "The MCP server %s is not available: ", str(s, "name"));
             add_line(&b, why, 200);

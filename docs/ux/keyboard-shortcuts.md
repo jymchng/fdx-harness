@@ -1,12 +1,11 @@
-# fdx UX — Keyboard Shortcuts
+# Keyboard shortcuts
 
-Primary source: official interactive-mode reference (fetched live this
-session) `[DOCS]`; `claude --help` cross-check `[OBSERVED]`. fdx column
-verified against `src/app.c` / `src/input.c` / `src/term.c` and covered by
-`test_ux` + PTY smoke + visual screens `[FDX]`.
+`?` on an empty prompt shows the keys of the screen you are on. The keys can be
+changed in [keybindings.json](#keybindingsjson).
 
-Which keys are the same as in Claude Code is kept in
-[parity.md](parity.md#keyboard); where the two differ, that table is right.
+The first tables compare with Claude Code's documentation (`[DOCS]`); the keys only
+fdx has stand [below](#keys-only-fdx-has). [parity.md](parity.md#keyboard) keeps the
+same comparison; where the two differ, that table is right.
 
 Class legend: **Exact** = same behavior · **Equivalent** = same function,
 minor difference · **Adapted** = fdx-architecture variant ·
@@ -32,17 +31,17 @@ minor difference · **Adapted** = fdx-architecture variant ·
 | Tab | accept autocomplete; on permission prompt opens comment field | same | Exact |
 | Up/Down (Ctrl+P/N) | cursor in wrapped/multiline first, then history; Up takes back queued messages | same (multi-row aware, column kept; history persists per project directory) | Exact |
 | Esc | interrupt mid-turn (work kept); close dialogs; on permission prompt = No; deselect footer items | same | Exact |
-| Esc Esc | clear draft (saved to history, Up recalls); empty input → rewind menu | same (rewind menu P2) | Equivalent |
+| Esc Esc | clear draft (saved to history, Up recalls); empty input → rewind menu | same: the menu of [/rewind](claude-code-session-lifecycle.md#going-back-to-a-prompt) | Exact |
 | Ctrl+Enter / Ctrl+X Ctrl+S | send queued messages now | what runs goes to the background and the model reads them in this turn; an answer that is being written ends. Ctrl+Enter needs a terminal that reports it | Exact |
 | Ctrl+X Enter | queue the draft, also while a suggestion is marked | same | Exact |
 | Ctrl+X Ctrl+K | stop the background subagents, twice within 3 s | same | Exact |
-| Shift+Tab | cycle permission modes default→acceptEdits→plan→bypass(→auto); on file prompts closes comment / session-allow; approves plan | cycles manual→accept-edits→plan→auto (destructive ops always prompt) | Adapted |
+| Shift+Tab | cycle permission modes | manual → accept edits → plan → auto; bypass and don't ask only with `/permissions mode`, the option or a setting ([modes](mode-mapping.md)) | Adapted |
 | Alt+T / Option+T | thinking on / off | the same for the session; says so where a model always thinks | Equivalent |
 | Shift+Up / Shift+Down, Ctrl+X then `=` / `-` | effort level | next level up or down, this session only | Equivalent |
 | Alt+P / Option+P | switch model without clearing prompt | model picker overlay | Equivalent |
 | Alt+O / Option+O | toggle fast mode | unsupported (provider-specific) | Unsupported |
 | `?` on empty input | toggle shortcut help panel | same | Exact |
-| `!` / `/` / `@` / `#` / `:` | mode prefixes | same (see input spec; `:` emoji shortcodes P3) | Exact/Pending |
+| `!` / `/` / `@` / `#` / `:` | shell mode, commands, mentions, note, emoji | same ([input](input-interaction-specification.md)) | Exact |
 
 ## Text editing `[DOCS]` → `[FDX]`
 
@@ -64,7 +63,7 @@ show-all Equivalent (fdx expands all detail in overlay) · `[` dump to
 native scrollback Equivalent (dumps the expanded transcript on the normal screen, Enter returns) ·
 `v` open in $EDITOR Equivalent (read-only view) · `q`/Ctrl+C/Esc exit Exact.
 
-## keybindings.json `[DOCS]` → `[FDX]`
+## keybindings.json
 
 `~/.claude/keybindings.json` (or in `$CLAUDE_CONFIG_DIR`) changes keys, in the
 form Claude Code documents. `/keybindings` makes and opens it; a change counts at
@@ -87,7 +86,10 @@ once. A project has no such file.
   can do something.
 - Ctrl+C, D, M, I, H and `[` cannot be bound. Mistakes are named in the log.
 - Actions for things fdx does not have leave the key as it is.
-- A full-page scroll moves as far as a page key does.
+- The page keys move by half of what is shown, `scroll:fullPageUp` and
+  `scroll:fullPageDown` by all of it.
+- There are actions for selected text (`selection:...`), the pickers of models,
+  effort and themes, and `/diff`, too.
 
 The older table in `settings.json` still works, for the actions `hub`,
 `transcript`, `search`, `model`, `tasks` and `paste_yank`:
@@ -96,15 +98,49 @@ The older table in `settings.json` still works, for the actions `hub`,
 { "keybindings": { "hub": "ctrl+g", "paste_yank": "alt+l" } }
 ```
 
-## fdx-specific keys `[DEVIATION]`
+## Keys only fdx has
 
-`Ctrl+N`, `Alt+P/T/D/A/S/J/K` in the hub ·
-`P`/`R`/`S`/`F` in the team panel · `A`/`R` in change review · digits
-`1-3` in permission prompts (reference also numbers options `[DOCS]`).
+In a conversation:
 
-## Context sensitivity (mission §13) `[FDX]`
+| Key | |
+| --- | --- |
+| `Alt+C` | copy the block that is shown, or the selection |
+| `Alt+V` | select text with the keyboard |
+| `Alt+L` | paste from the texts you cut; `Alt+Shift+L` forgets them |
+| `Alt+X` | dismiss the notices |
 
-The same key changes meaning by context — implemented and tested:
+In the Agents Hub. Any other text you type is the task for a new session:
+
+| Key | |
+| --- | --- |
+| `Up`/`Down`, `Alt+Up`/`Alt+Down` | next session, next group |
+| `Enter`, `Right` | open it |
+| `Space` | answer without opening it |
+| `Tab` | details; there `Alt+J`/`Alt+K` choose an agent, `Alt+A` starts one, `Alt+S` twice stops it |
+| `Ctrl+N` | a new session |
+| `Ctrl+F` | filter |
+| `Ctrl+R` | rename |
+| `Ctrl+X` twice | stop the session |
+| `Ctrl+S` | short list or sections |
+| `Alt+P` | the model for new sessions |
+| `Alt+T` | trusted folders |
+| `Alt+D`, `Ctrl+C` twice | leave; sessions keep running |
+| `Esc` | back to the conversation |
+
+Lists and panels:
+
+| Where | Keys |
+| --- | --- |
+| Agents (`/tasks`) | `Enter` more about it, `V` its conversation, `M` a message, `R` resume, `S` stop, `A` seen, `/` search, `B` commands in the background |
+| Commands in the background | `x` stop, `X` stop all shown, `s`/`a` filter by state or agent, `o` sort, `g` group, `r` refresh |
+| Changes (`/diff`) | `Up`/`Down` or `k`/`j` file, `Enter` its diff, `A` accept, `R` revert, which `Ctrl+X` confirms |
+| Conversations (`/resume`) | type to filter, `Ctrl+R` rename, `Ctrl+D` archive, `Tab` hub |
+| Models (`/model`) | type to filter, `Left`/`Right` effort, `Ctrl+S` for this session only |
+| Question of an MCP server | `Up`/`Down` or `Tab` field, `Left`/`Right` or `Space` choose, `Enter` next, `Esc` cancel |
+| Permission question | the number of an answer, `Tab` for a comment |
+
+## One key, several meanings
+
 `Esc` (interrupt vs close dialog vs decline permission vs clear draft vs
 deselect), `Tab` (autocomplete vs comment field vs pill close),
 `Up/Down` (cursor vs history vs popup selection vs queued recall),

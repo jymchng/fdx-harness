@@ -885,7 +885,7 @@ static const struct { const char *tool, *name, *field, *params; } TOOL_NAMES[] =
     { "ExitPlanMode",   "ExitPlanMode",    "",              "plan" },
     { "EnterWorktree",  "EnterWorktree",   "",              "name path" },
     { "ExitWorktree",   "ExitWorktree",    "",              "action discard_changes" },
-    { "local_fdx_session",  "LocalFDXSession",  "", "action handle project task text allow timeout_ms" },
+    { "local_fdx_session",  "LocalFDXSession",  "", "action handle project host task text allow timeout_ms" },
     { "remote_fdx_session", "RemoteFDXSession", "", "action socket handle text allow timeout_ms" },
 };
 #define NTOOL_NAMES (sizeof TOOL_NAMES / sizeof TOOL_NAMES[0])

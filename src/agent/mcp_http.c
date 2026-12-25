@@ -45,6 +45,7 @@ struct McpHttp {
     int sse, public_only;
     size_t max_msg;
     volatile int *stop;
+    int patient;                   /* ms of silence that are fine at least */
     char session[1025];
     char version[32];
     Stream post, side, get;        /* side: a message that no answer follows */
@@ -489,9 +490,10 @@ int mcp_http_send(McpHttp *h, const char *json, int aside, int timeout_ms, volat
     return request(h, aside ? &h->side : &h->post, "POST", &h->url, json, deadline, cancel);
 }
 
-static int idle_limit(void) {
+static int idle_limit(const McpHttp *h) {
     const char *v = getenv("CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT");
     long n = v && *v ? atol(v) : HTTP_IDLE_MS;
+    if (n && n < h->patient) return h->patient;
     return n < 0 || n > 1000000000 ? 1000000000 : (int)n;
 }
 
@@ -503,7 +505,7 @@ static int take(McpHttp *h, char **msg) {
 
 int mcp_http_next(McpHttp *h, char **msg, int timeout_ms, volatile int *cancel) {
     int64_t deadline = now_ms() + timeout_ms, quiet = 0;
-    int idle = idle_limit();
+    int idle = idle_limit(h);
     size_t seen = 0;
     h->err[0] = 0;
     while (!h->nqueue) {
@@ -548,6 +550,8 @@ int mcp_http_poll(McpHttp *h, char **msg) {
     }
     return h->nqueue ? take(h, msg) : -1;
 }
+
+void mcp_http_patient(McpHttp *h, int ms) { h->patient = ms; }
 
 void mcp_http_set_version(McpHttp *h, const char *version) {
     size_t n = strspn(version, "0123456789-.abcdefghijklmnopqrstuvwxyz");

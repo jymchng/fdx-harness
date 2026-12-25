@@ -1,5 +1,7 @@
 # fdx UX Gap Analysis (vs Claude Code v2.1.353)
 
+> History: a note of a finished stage (December 2026). What fdx does today: [parity.md](../ux/parity.md).
+
 Baseline inspected: fdx 3.0 (`src/` 17.4k lines, builds clean, 17 test
 suites). Comparison basis: `docs/research/*` (observed captures + official
 docs). Every gap is classified per mission §12.
