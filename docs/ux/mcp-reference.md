@@ -287,7 +287,7 @@ This confirms the stdio framing is **one JSON object per line**, not
   previews the arguments (bounded to 512 bytes, UTF-8 safe), offers allow
   once/session/project/auto or deny with feedback, and a failed call is
   summarized inline. Tool results are flattened with type labels (text,
-  resource link, embedded resource, image/audio not rendered, unknown types,
+  resource link, embedded resource, pictures for the model, audio not rendered, unknown types,
   structured content) and capped at 50,000 characters with a truncation notice.
   Tool/resource/prompt discovery is exposed over session IPC (`tool.list`,
   `mcp.resources`, `mcp.prompts`, `mcp.status`) and the `/mcp` report lists

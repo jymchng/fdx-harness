@@ -15,6 +15,15 @@ Every merge is a release of its own; the number in brackets is the pull request.
   maintenance prompt.
 - `Monitor`: the model watches a background command, whose lines reach it as they
   come, for 5 minutes by default and 30 at most. The rules for `Bash` apply.
+- Auto memory: in a trusted folder the model keeps notes about the project for
+  later conversations, in `~/.local/state/fdx/memory/`, and reads those that
+  Claude Code kept. The first 200 lines or 25 KB of `MEMORY.md` are sent with
+  every conversation, as notes and not as instructions. `/memory`,
+  `autoMemoryEnabled: false` or `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` turns it off.
+- `/memory` opens an instruction file or a note in your editor.
+- Output styles: `/output-style` lists and switches them. Five are built in, and
+  your own Markdown files in `.claude/output-styles/` or `.fdx/output-styles/`
+  work. A project's own styles wait for your trust. (#351)
 - `/rewind` restores code and conversation, only one of them, or summarizes from
   or up to the prompt you choose. It names the files that would go back first.
   (#357)
@@ -44,8 +53,31 @@ Every merge is a release of its own; the number in brackets is the pull request.
   `sandbox.network.allowedDomains` and `deniedDomains`, and a question for every
   other host, which `strictAllowlist` refuses instead. It filters by name and does
   not look into TLS.
+- MCP servers can ask you something during a call, with a form or a link; the hooks
+  `Elicitation` and `ElicitationResult` can answer. Only `http://` and `https://`
+  links are opened.
+- The model sees pictures that MCP servers return.
+- fdx rings the bell or sends a desktop notification when a question or an answer
+  waits for you: `preferredNotifChannel`, or "Local notifications" in `/config`.
+- `keybindings.json` also has the actions for selected text, pages, the pickers and
+  `/diff`.
+- `WaitForMcpServers` lets the model wait for a server that still connects, when
+  tool search is off.
 
 ### Changed
+- An MCP call that takes more than two minutes goes on in the background, and one
+  without a sign of life ends after a limit (5 minutes for remote servers, 30 for
+  local ones). `timeout` in the entry of a server limits each call.
+- MCP calls name their server and tool, and several in a row are one line.
+- `/init` lets the model read the project and write or improve `CLAUDE.md`, also in
+  `fdx -p`. Before, it wrote a template of `AGENTS.md`.
+- `/goal` works on until its condition is met: after each turn another model
+  judges by the conversation, and "not yet" starts the next turn with what is
+  missing. Also with `fdx -p "/goal ..."`. Before, the text only went along with
+  your messages.
+- `/autocompact 1M` compacts at 967,000 tokens, and every window from 400,000 on
+  33,000 below its size. When the provider counts more tokens than fdx had
+  estimated, its count decides.
 - Claude's current models: `opus`, `sonnet`, `haiku`, `fable` and `best` mean
   Opus 5.6, Sonnet 5.6, Haiku 5.5 and Fable 5.2, and `/model default` goes back.
   At Anthropic's own address the models with 1M tokens have that window, and fdx
