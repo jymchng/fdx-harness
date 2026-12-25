@@ -2983,13 +2983,20 @@ static int draw_approval(App *ap, TuiSession *t) {
     if (!strcmp(title, "Execute command")) title = "Bash command";
     else if (!strcmp(title, "Execute command unsandboxed")) title = "Bash command (unsandboxed)";
     int is_exec = ux_perm_is_exec(t->appr_tool, t->appr_title), is_host = !strcmp(t->appr_kind, "network");
-    const char *preview = t->appr_preview ? t->appr_preview : "";
+    const char *preview = t->appr_preview && strcmp(t->appr_preview, t->appr_target) ? t->appr_preview : "";
 
     char *target = plain_sight(t->appr_target, 1), *reason = plain_sight(t->appr_reason, 0);
 
     Dlg d;
     dlg_open(&d);
     dlg_title(ap, &d, t, title);
+    if (t->appr_about && t->appr_about[0]) {     /* the model's own words: one row, in grey */
+        char *said = xstrdup(t->appr_about);
+        for (char *c = said; *c; c++) if (*c == '\n') *c = ' ';
+        char *seen = plain_sight(said, 1), *row = ellipsis1(seen, term_w() - 2);
+        dlg_row(&d, 1, row, FG_GRAY, 0, DLG_NOTE);
+        free(row); free(seen); free(said);
+    }
     /* All of it: nobody can approve the part of a command that is not shown.
      * What does not fit on the screen is counted and can be scrolled to. */
     if (preview[0]) {
@@ -3119,9 +3126,10 @@ static int draw_picker(App *ap) {
     if (col > W / 2) col = W / 2;
     dlg_body_from(&d);
     for (size_t i = 0; i < p->n; i++) {
-        int sel = (int)i == p->sel, fg = sel ? ux_color(UXC_MENTION) : FG_DEFAULT;
-        if (sel) d.follow = d.n - d.body;
         const char *item = p->items[i] ? p->items[i] : "", *desc = p->descs && p->descs[i] ? p->descs[i] : "";
+        int sel = (int)i == p->sel, unusable = model && strstr(desc, "no API key") != NULL;
+        int fg = sel ? ux_color(UXC_MENTION) : unusable ? FG_GRAY : FG_DEFAULT;
+        if (sel) d.follow = d.n - d.body;
         if (output) { dlg_text(&d, 2, item, FG_DEFAULT, 0, DLG_KEEP); continue; }
         if (gallery) {
             char *row = xstrdupf("%s %s %s", sel ? "❯" : " ", strstr(desc, " · active") ? "✔" : " ", theme_label(item));

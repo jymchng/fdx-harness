@@ -211,7 +211,7 @@ Reference sample: `MARKDOWN` prompt, capture 50. fdx: `docs/evidence/ui-1/50-mar
 |---|---|---|---|
 | Layout | Open layout, no box: headline, `╌` fences, `│` reason gutter, `⚠`, question, numbered options, one footer **[O]** (47/48) | Same structure in the same order **[F]** (goldens 10, 10c) | Match |
 | Placement | Modal inline in the conversation; the transcript stays visible above **[O]** (47) | In place of the prompt; the conversation stays visible above **[F]** (`draw_approval_screen`) | Match |
-| Headline / description | `Bash command` + `Create a marker file` **[O]** (47) | `Bash command`, `Create file` **[F]** (golden 10). No description line: fdx does not pass on the one the model gives | Close |
+| Headline / description | `Bash command` + `Create a marker file` **[O]** (47) | `Bash command` with the model's description below it, `Create file` **[F]** (golden 10) | Match |
 | Target display | Exact command fenced (`touch /data/tmp/perm-demo`) **[O]** (47) | All of the command between fences, scrolled with PgUp/PgDn when it is longer than the screen **[F]** | Match |
 | Reason gutter | Yes (auto-mode explanation) **[O]** (47) | Only when it adds something: a hook, the network, a protected file **[F]** (`reason_adds_nothing`) | Match |
 | Warning / countdown | `⚠ Claude Code will automatically block this request in 1:59 …` **[O]** (47/49) | None **[F]** | Missing |
