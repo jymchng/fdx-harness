@@ -1,0 +1,50 @@
+ ▟██████▙  fdx 4.0.174
+ █  ✻   █  session-9849541d ○ · stand-in
+ ▜██████▛  /data/workspace/wt/tmp-fdx-r4b/cap-r4b/shop
+
+✗ Permission rules that are not understood:
+  deny rule Bahs(rm *) (user): matches no tool; check for
+  typos
+· ✓ fdx runtime:
+  /data/workspace/wt/tmp-fdx-r4b/cap-r4b/run/fdx
+  ✓ runtime directory present
+  · sessions discovered: 4
+  · model: stand-in (provider: openai)
+  · theme: dark · animation: on
+  · config: (defaults) (none loaded)
+  · settings files: ~/.claude/settings.json,
+  ~/.config/fdx/settings.json
+  · sandbox: off
+  ✗ files:
+  /data/workspace/wt/tmp-fdx-r4b/cap-r4b/shop/.claude/settin
+  gs.json is not valid JSON, so nothing in it counts: line
+  3, column 1: is there a comma too many before it?
+  ✗ permission rules:
+  deny rule Bahs(rm *) (user): matches no tool; check for
+  typos
+  ✗ hooks:
+  PreToolUse (user settings): its matcher names "Wirte", and
+  fdx has no tool of this name
+  Stop (user settings):
+  /data/workspace/wt/tmp-fdx-r4b/cap-r4b/home/.claude/hooks/
+  tell.sh was not found
+  ✗ MCP servers:
+  notes (user): notes-server was not found
+  ✗ skills:
+  /ship of
+  /data/workspace/wt/tmp-fdx-r4b/cap-r4b/shop/.claude/skills
+  /ship/SKILL.md is not used: ~/.claude/skills/ship/SKILL.md
+  has the same name and goes first
+
+
+
+
+
+
+
+
+  ✗ Permission rules that are not understood: deny rule B..
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

@@ -168,9 +168,9 @@ void styles_discover(StyleSet *s, const char *project, int level, int print, Sb 
     const RunOptions *run = run_options();
     memset(s, 0, sizeof *s);
     Scan c = { .set = s, .problems = problems, .source = STYLE_SRC_PROJECT };
-    if (!run->bare && project && *project && (run->sources & SETTINGS_PROJECT))
+    if (!run->plain && project && *project && (run->sources & SETTINGS_PROJECT))
         config_project_folders(project, "output-styles", level, print, project_folder, &c);
-    if (!run->bare && (run->sources & SETTINGS_USER)) {
+    if (!run->plain && (run->sources & SETTINGS_USER)) {
         static const char *const OWN[] = { ".config/fdx/output-styles", ".fdx/output-styles", ".claude/output-styles" };
         const char *moved = getenv("CLAUDE_CONFIG_DIR");
         char *home = fs_home_dir();

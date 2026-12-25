@@ -9,7 +9,7 @@ it in `src/app.c` and draws it in `src/render.c`.
 | kind | default lifetime | raised when |
 | --- | --- | --- |
 | turn done | 3 s | a session you are not viewing finishes its turn |
-| retry | 2.5 s | a provider retry is reported (once the retry callback lands) |
+| retry | 2.5 s | a provider retry is reported (not raised: the status line counts down to the next try) |
 | error | 6 s | `sys_msg_error` shows an error |
 | background | 4 s | a background shell command finishes |
 | permission | sticky | an approval is waiting; it clears when the session leaves `WAITING` |

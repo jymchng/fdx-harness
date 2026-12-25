@@ -2964,6 +2964,21 @@ long ux_estimate_tokens(size_t chars) {
     return (long)((chars + 3) / 4);
 }
 
+int op_waits(const char *op) {
+    return op && (!strncmp(op, OP_RETRY, strlen(OP_RETRY)) || !strncmp(op, OP_WAIT, strlen(OP_WAIT)));
+}
+
+void ux_countdown(const char *op, long gone_ms, char *buf, size_t n) {
+    const char *in = strstr(op, " in ");
+    char *end = NULL;
+    long left = in ? strtol(in + 4, &end, 10) : 0;
+    if (!in || end == in + 4 || *end != 's') { snprintf(buf, n, "%s", op); return; }
+    left -= gone_ms / 1000;
+    if (left < 0) left = 0;
+    if (left < 60) snprintf(buf, n, "%.*s%ld%s", (int)(in + 4 - op), op, left, end);
+    else snprintf(buf, n, "%.*s%ldm %ld%s", (int)(in + 4 - op), op, left / 60, left % 60, end);
+}
+
 void ux_token_counter(long tokens, char *buf, size_t n) {
     if (!buf || n == 0) return;
     if (tokens < 1000) snprintf(buf, n, "\u2193 %ld token%s", tokens, tokens == 1 ? "" : "s");

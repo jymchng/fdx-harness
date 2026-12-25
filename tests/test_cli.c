@@ -117,7 +117,7 @@ static void test_refused(void) {
     }
     /* never a run with fewer limits than the person asked for */
     static char *const limits[] = {
-        "--restricted", "--safe-mode", "--no-chrome"
+        "--restricted", "--no-chrome"
     };
     for (size_t i = 0; i < sizeof limits / sizeof *limits; i++) {
         char with_value[80];

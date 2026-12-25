@@ -1850,10 +1850,18 @@ static void test_autocompact_parse(void) {
 
 
 static void test_token_counter(void) {
-    char buf[32];
+    char buf[80];
     CHECK(ux_estimate_tokens(0) == 0);
     CHECK(ux_estimate_tokens(4) == 1);
     CHECK(ux_estimate_tokens(5) == 2);
+    ux_countdown(OP_RETRY "in 12s · attempt 2/10 · HTTP 529", 3400, buf, sizeof buf);
+    CHECK(!strcmp(buf, "retrying in 9s · attempt 2/10 · HTTP 529"));
+    ux_countdown(OP_WAIT "will retry in 5s · check your network", 60000, buf, sizeof buf);
+    CHECK(strstr(buf, "will retry in 0s · check") != NULL);
+    ux_countdown(OP_WAIT "will retry in 255s · check your network", 38000, buf, sizeof buf);
+    CHECK(strstr(buf, "response · will retry in 3m 37s · check") != NULL);
+    ux_countdown("retrying", 60000, buf, sizeof buf);
+    CHECK(!strcmp(buf, "retrying") && op_waits(OP_RETRY) && !op_waits("Reading") && !op_waits(NULL));
     ux_token_counter(1, buf, sizeof buf);
     CHECK(strcmp(buf, "\u2193 1 token") == 0);
     ux_token_counter(999, buf, sizeof buf);
