@@ -1,0 +1,30 @@
+✻ fdx · session-52/work
+
+  Skills (4)
+
+    name-only  /deploy · Deploys the whole service
+  ❯ off        /notes · Keeps the notes of the week
+    on         /release · Tags a release and writes its no
+    on         /review · Reviews a change before it is mer
+
+    /work/.claude/ski
+    Hidden from the model and from the / menu.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ↑↓ select · space change · esc save and close

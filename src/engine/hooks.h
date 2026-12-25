@@ -264,6 +264,7 @@ char *hooks_reminder(const char *label, const char *text);
  * that a hook may have written to the terminal. */
 int hooks_terminal_sequence_ok(const char *s);
 
+#define NO_HOOKS "No hooks configured."
 /* human-readable configuration listing for /hooks */
 /* what a handler does, in one line (malloc'd) */
 char *hooks_text(const HookHandler *h);

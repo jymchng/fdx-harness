@@ -1,0 +1,30 @@
+
+[2;3m[90m∴ Thinking[0m
+
+[1m[36m● [0mI look.
+[1m[36m⏺ [39mRead apps/web/index.html[0;2m[32m  ✓[0m
+
+[1m[36m● [0mdone
+[1m> [0m/review
+[1m[36m⏺ [39mLoaded skill review[0;2m[32m  ✓[0m
+[2m[90m  ⎿ Skill: review[0m
+[2m[90m    [0m
+[2m[90m    Review it.[0m
+
+[1m[36m● [0mI look.
+[1m[36m⏺ [39mRead apps/web/index.html[0;2m[32m  ✓[0m
+
+[1m[36m● [0mdone
+[2m[90m· No hooks configured.[0m
+[2m[90m  Add a "hooks" block to ~/.config/fdx/settings.json,[0m
+[2m[90m  <project>/.fdx/settings.json or .fdx/settings.local.json,[0m
+[2m[90m  or to Claude Code's settings files (see[0m
+[2m[90m  docs/ux/hooks-reference.md).[0m
+[2m[90m  Hooks of the skill review, while it is in use:[0m
+[2m[90m  PreToolUse, matcher "Bash"[0m
+[2m[90m  command: ./check-command.sh (once)[0m
+[2m[90m  [0m
+[90m────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

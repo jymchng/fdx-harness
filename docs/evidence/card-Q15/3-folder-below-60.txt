@@ -1,0 +1,30 @@
+ ▟██████▙  fdx 4.0.171
+ █  ✻   █  session-524ed1e1 ✓ · claude-opus-5-5
+ ▜██████▛  /work
+
+> hello
+
+∴ Thinking
+
+● done
+· 2 skills changed · saved in .fdx/settings.local.json
+> look at the start page
+
+∴ Thinking
+
+● I look.
+⏺ Read apps/web/index.html  ✓
+
+● done
+
+
+
+
+
+
+  ❯ /apps/web:deploy        command · Deploys the shop f…
+                            ont (for apps/web/) (project)
+────────────────────────────────────────────────────────────
+> /web
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab...
