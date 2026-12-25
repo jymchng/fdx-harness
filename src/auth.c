@@ -1903,48 +1903,68 @@ static void reply(int fd, const char *status, const char *text) {
     if (n > 0 && write(fd, page, (size_t)n) < 0) { /* the browser is gone */ }
 }
 
-/* Waits for the browser to come back with a code. 0, or -1 and msg. */
+typedef struct { int fd; size_t n; char in[AUTH_SECRET_MAX + 2048]; } Caller;
+#define CALLERS 8
+
+/* What a browser asked for. 1: something else; 0: the code; -1: msg says why not. */
+static int take_answer(Caller *c, const char *state, char *code, size_t cn, char *msg, size_t n) {
+    c->in[strcspn(c->in, "\r\n")] = 0;
+    char *path = !strncmp(c->in, "GET ", 4) ? c->in + 4 : c->in + strlen(c->in), *query;
+    path[strcspn(path, " ")] = 0;
+    query = path + strcspn(path, "?");
+    if (*query) *query++ = 0;
+    if (strcmp(path, "/auth/callback")) { reply(c->fd, "404 Not Found", "404 page not found"); return 1; }
+    char got[80], error[120];
+    query_value(query, "state", got, sizeof got);
+    query_value(query, "error", error, sizeof error);
+    query_value(query, "code", code, cn);
+    msg[0] = 0;
+    if (strcmp(got, state)) snprintf(msg, n, "state mismatch; start the login again");
+    else if (*error) snprintf(msg, n, "sign-in refused: %s", error);
+    else if (!*code) snprintf(msg, n, "callback without a code");
+    reply(c->fd, *msg ? "400 Bad Request" : "200 OK", *msg ? msg : "Signed in to FDX. You can close this tab.");
+    return *msg ? -1 : 0;
+}
+
+/* Waits for the browser to come back with a code. 0, or -1 and msg. Browsers
+ * open connections that they do not use, so nobody waits for one of them. */
 static int wait_for_code(int lfd, const char *state, int64_t end, char *code, size_t cn, char *msg, size_t n) {
-    while (!cancelled) {
-        int64_t left = end - now_ms();
-        struct pollfd p = { lfd, POLLIN, 0 };
-        if (left <= 0) { snprintf(msg, n, "nobody signed in within %d minutes", CHATGPT_MINUTES); return -1; }
-        if (poll(&p, 1, (int)left) <= 0) continue;
-        int fd = accept(lfd, NULL, NULL);
-        if (fd < 0) continue;
-        char req[AUTH_SECRET_MAX + 2048];
-        size_t len = 0;
-        int64_t until = now_ms() + 10000;
-        for (p.fd = fd; len + 1 < sizeof req && !cancelled; ) {
-            left = until - now_ms();
-            if (left <= 0 || poll(&p, 1, (int)left) <= 0) break;
-            ssize_t r = read(fd, req + len, sizeof req - 1 - len);
-            if (r <= 0) break;
-            len += (size_t)r;
-            req[len] = 0;
-            if (strstr(req, "\r\n\r\n")) break;
+    Caller *v = xcalloc(CALLERS, sizeof *v);
+    int rc = 1, next = 0;
+    for (int i = 0; i < CALLERS; i++) v[i].fd = -1;
+    while (rc == 1 && !cancelled && now_ms() < end) {
+        struct pollfd p[CALLERS + 1];
+        for (int i = 0; i < CALLERS; i++) p[i] = (struct pollfd){ v[i].fd, POLLIN, 0 };
+        p[CALLERS] = (struct pollfd){ lfd, POLLIN, 0 };
+        if (poll(p, CALLERS + 1, 200) <= 0) continue;
+        for (int i = 0; i < CALLERS && rc == 1; i++) {
+            Caller *c = &v[i];
+            if (c->fd < 0 || !p[i].revents) continue;
+            ssize_t r = recv(c->fd, c->in + c->n, sizeof c->in - 1 - c->n, MSG_DONTWAIT);
+            if (r < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+            if (r > 0) c->n += (size_t)r;
+            c->in[c->n] = 0;
+            if (r > 0 && !strstr(c->in, "\r\n\r\n") && c->n < sizeof c->in - 1) continue;
+            if (strchr(c->in, '\n')) rc = take_answer(c, state, code, cn, msg, n);
+            close(c->fd);
+            memset(c, 0, sizeof *c);
+            c->fd = -1;
         }
-        req[len] = 0;
-        req[strcspn(req, "\r\n")] = 0;
-        char *path = !strncmp(req, "GET ", 4) ? req + 4 : req + strlen(req), *query;
-        path[strcspn(path, " ")] = 0;
-        query = path + strcspn(path, "?");
-        if (*query) *query++ = 0;
-        if (strcmp(path, "/auth/callback")) { reply(fd, "404 Not Found", "404 page not found"); close(fd); continue; }
-        char got[80], error[120];
-        query_value(query, "state", got, sizeof got);
-        query_value(query, "error", error, sizeof error);
-        query_value(query, "code", code, cn);
-        msg[0] = 0;
-        if (strcmp(got, state)) snprintf(msg, n, "state mismatch; start the login again");
-        else if (*error) snprintf(msg, n, "sign-in refused: %s", error);
-        else if (!*code) snprintf(msg, n, "callback without a code");
-        reply(fd, *msg ? "400 Bad Request" : "200 OK", *msg ? msg : "Signed in to FDX. You can close this tab.");
-        close(fd);
-        return *msg ? -1 : 0;
+        if (rc != 1 || !p[CALLERS].revents) continue;
+        int fd = accept(lfd, NULL, NULL), at = 0;
+        if (fd < 0) continue;
+        fcntl(fd, F_SETFD, FD_CLOEXEC);
+        while (at < CALLERS && v[at].fd >= 0) at++;
+        if (at == CALLERS) { at = next; next = (next + 1) % CALLERS; close(v[at].fd); }     /* the oldest goes */
+        memset(&v[at], 0, sizeof v[at]);
+        v[at].fd = fd;
     }
-    snprintf(msg, n, "cancelled, nothing was stored");
-    return -1;
+    if (rc == 1 && cancelled) snprintf(msg, n, "cancelled, nothing was stored");
+    else if (rc == 1) snprintf(msg, n, "nobody signed in within %d minutes", CHATGPT_MINUTES);
+    for (int i = 0; i < CALLERS; i++) if (v[i].fd >= 0) close(v[i].fd);
+    memset(v, 0, CALLERS * sizeof *v);          /* it held the code */
+    free(v);
+    return rc == 0 ? 0 : -1;
 }
 
 static int chatgpt_browser(int64_t end, AuthCredential *c, char *msg, size_t n) {

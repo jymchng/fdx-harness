@@ -183,7 +183,13 @@ def main(tmp):
         assert f.read().strip() == url
     assert q["code_challenge_method"] == "S256" and q["scope"] == "openid profile email offline_access", q
     assert back(q["redirect_uri"].replace("/auth/callback", "/other"), code="x", state=q["state"])[0] == 404
+    # a browser opens connections that it does not use: they hold nobody up, however many there are
+    idle = [socket.create_connection(("127.0.0.1", urllib.parse.urlparse(q["redirect_uri"]).port)) for _ in range(12)]
+    began = time.time()
     assert back(q["redirect_uri"], code="from the browser", state=q["state"]) == (200, "Signed in to FDX. You can close this tab.")
+    assert time.time() - began < 5, "a connection without a request held it up"
+    for c in idle:
+        c.close()
     out, err = p.communicate(timeout=60)
     assert p.returncode == 0 and entry()["account_id"] == "acct-2", (out, err)
     last = asked[-1][1]
