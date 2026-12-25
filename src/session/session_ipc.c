@@ -7,6 +7,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "../agent/webtools.h"
 #include "../agent/sandbox.h"
 #include "session.h"
 #include "../agent/automem.h"
@@ -1426,7 +1427,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         const AgentDef *kind = s->agent ? s->agent->def : NULL;
         for (size_t i = 0; i < j_arr_len(decl); i++) {
             const char *name = j_as_str(j_obj_get(j_arr_get(decl, i), "name"), "");
-            if (!kind || agentdef_offers(kind, name)) j_arr_add(offered, j_str(name));
+            if (webtools_offered(&s->cfg, name) && (!kind || agentdef_offers(kind, name))) j_arr_add(offered, j_str(name));
         }
         if (run_options()->schema) j_arr_add(offered, j_str(STRUCTURED_OUTPUT));
         j_free(decl);
