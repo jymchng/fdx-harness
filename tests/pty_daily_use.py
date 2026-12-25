@@ -345,6 +345,47 @@ def test_keys_before_the_question(w):
     a.until("the command", lambda: os.path.exists(os.path.join(w.proj, "made")))
 
 
+def test_edit_question(w):
+    """The question for an edit is the diff of the file: what stays is neither removed nor added."""
+    with open(os.path.join(w.proj, "calc.py"), "w") as f:
+        f.write("import sys\n\ndef mean(values):\n    return sum(values) / (len(values) - 1)\n\nx = 1\n")
+    a = w.app()
+    a.new_session("read: calc.py")
+    a.gone("esc to interrupt")
+    a.say("call: Edit " + json.dumps({"file_path": "calc.py", "old_string": "def mean(values):\n    return sum(values) / (len(values) - 1)",
+                                      "new_string": "def mean(values):\n    return sum(values) / len(values)"}))
+    a.see(CARD)
+    a.pump(0.5)
+    rows = [r.rstrip() for r in a.text().split("\n")]
+    assert "    3  def mean(values):" in rows, a.text()
+    assert "    4 -    return sum(values) / (len(values) - 1)" in rows, a.text()
+    assert "    4 +    return sum(values) / len(values)" in rows, a.text()
+    assert not [r for r in rows if re.search(r"[-+]\s*def mean", r)], a.text()
+    a.keys("\r")
+    a.gone(CARD)
+
+
+def test_background_question(w):
+    """A command for the background is asked about like the same command in the foreground."""
+    a = w.app()
+    a.new_session("call: bash " + json.dumps({"command": "touch made; sleep 1", "description": "Make a file", "run_in_background": True}))
+    a.see(CARD)
+    a.pump(0.5)
+    for said in ("Bash command (in the background)", "Make a file", "2. Yes, and don't ask again this session",
+                 "3. Yes, and don't ask again in this project", "4. Yes, and switch to auto mode"):
+        assert said in a.text(), said + "\n" + a.text()
+    a.keys("2")
+    a.keys("\r")
+    a.until("the command", lambda: os.path.exists(os.path.join(w.proj, "made")))
+    a.see("ended, exit 0")
+    assert "this command has ended" not in a.text(), a.text()       # that is for the model
+    a.gone("esc to interrupt")
+    n = len(Model.requests)
+    a.say("run: touch made; sleep 1")       # the same command: the answer holds
+    a.until("the answer", lambda: len(Model.requests) >= n + 2)
+    assert CARD not in a.text(), a.text()
+
+
 def test_long_command_scrolls(w):
     """All of a command can be read before it is approved."""
     a = w.app()

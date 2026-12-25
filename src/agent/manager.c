@@ -217,7 +217,7 @@ void mgr_set_role(Agent *a, AgentRole role, unsigned caps) {
     agent_lock(a);
     a->role = role;
     if (caps) a->caps = caps;
-    snprintf(a->name, sizeof a->name, "%.7s-%d", agent_role_str(role), a->id);
+    snprintf(a->name, sizeof a->name, "%.20s-%d", agent_role_str(role), a->id);
     agent_unlock(a);
 }
 

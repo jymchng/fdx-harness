@@ -1,0 +1,24 @@
+
+● Bash(echo tick; sleep 3)
+  ⎿  Running in the background (/tasks to manage)
+
+● ANSWER to so after your turn: do not wait or poll.
+
+● Background command `echo tick; sleep 3` ended, exit 0
+  ⎿  proc-1, `echo tick; sleep 3`: this command has ended with exit code 0. Ba…
+
+● ANSWER to  shows its output.
+
+  </system-reminder>
+
+❯ call: Agent {"description": "Review calc.py input checks", "prompt": "say
+  something", "subagent_type": "reviewer"}
+
+● Agent(· Review calc.py input checks)
+
+● ANSWER to  this agent, also after it has finished.
+
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

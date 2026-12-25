@@ -1046,7 +1046,7 @@ static int request_approval(EngCtx *c, const char *tool, const char *title,
     if (c->by_host == 2) return 1;      /* it has seen these arguments: they are its own */
     Approval *ap = approval_new(tool, title, target, reason, preview, destructive);
     ap->by_rule = by_rule;
-    const char *about = strcmp(tool, "run") ? "" : j_as_str(j_obj_get(c->call_in, "description"), "");
+    const char *about = strcmp(tool, "run") && strcmp(tool, "terminal.start") && strcmp(tool, "terminal.watch") ? "" : j_as_str(j_obj_get(c->call_in, "description"), "");
     if (*about) ap->about = xstrncut(about, 300);
     agent_ask_open(a, ap, &a->cancel);
     /* approval center (PRD 6.4): persists beyond any UI, carries risk
@@ -1465,6 +1465,14 @@ static int spawn_ask(EngCtx *c, SpawnAsk *ask, char *err, size_t errn) {
     return 0;
 }
 
+/* The row of a wait that is over: "agent NAME: STATUS" begins its result. */
+static void wait_ended(char *row, size_t n, const char *who, const char *result) {
+    const char *status = who && *who && result && !strncmp(result, "agent ", 6) ? strstr(result, ": ") : NULL;
+    if (!strcmp(who ? who : "", "all")) status = NULL;
+    if (status) snprintf(row, n, "Subagent %s: %.*s", who, (int)strcspn(status + 2, "\n"), status + 2);
+    else snprintf(row, n, "Waited for all subagents");
+}
+
 static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
                              const char *q, const char *r, char **out,
                              size_t *outlen, int *fail) {
@@ -1558,6 +1566,8 @@ static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
                                err, sizeof err) == 0;
         if (may) can_move(c, 0);
     }
+    if (ok && !strcmp(name, "wait_agent"))
+        wait_ended(summary, sizeof summary, p, result);
     if (!ok)
         result = xstrdupf("error: %s", err[0] ? err : "subagent operation failed");
 
@@ -1781,6 +1791,60 @@ static ToolResult notebook_tool(const char *root, const char *p, const char *arg
     j_free(args);
     free(full);
     return rc == 0 ? tr_ok(xstrdup(msg)) : tr_err("%s", msg);
+}
+
+/* What an edit will do, as the diff of the file: numbers, the three lines
+ * around, and only what differs as removed or added. */
+#define EDIT_PREVIEW_MAX (32 * 1024)
+static char *edit_preview(const char *root, const char *rel, const char *old, const char *new, int all) {
+    char *abs = NULL, *data = NULL;
+    size_t len = 0, n = strlen(old);
+    Sb after; sb_init(&after);
+    if (rel && n && tools_validate_path(root, rel, &abs) == 0 && fs_exists(abs) && fs_read_file(abs, &data, &len) == 0 &&
+        !memchr(data, 0, len) && strstr(data, old)) {
+        const char *at = data, *hit;
+        while ((hit = strstr(at, old))) {
+            sb_addn(&after, at, (size_t)(hit - at));
+            sb_add(&after, new);
+            at = hit + n;
+            if (!all) break;
+        }
+        sb_add(&after, at);
+    }
+    free(abs);
+    /* not to be found there, or too large: the two texts alone, without numbers */
+    char *uni = after.s ? diff_unified(data, after.s, NULL, "") : NULL;
+    int numbers = uni && strstr(uni, "\n@@");
+    if (!numbers) {
+        free(uni);
+        uni = diff_unified(old, new, NULL, "");
+    }
+    free(data);
+    sb_free(&after);
+    Sb s; sb_init(&s);
+    long was = 1, is = 1;
+    int hunks = 0;
+    const char *p = strstr(uni, "\n@@");
+    for (p = p ? p + 1 : ""; *p; ) {
+        size_t l = strcspn(p, "\n");
+        if (s.len + l > EDIT_PREVIEW_MAX) { sb_add(&s, "… preview truncated\n"); break; }
+        if (*p == '@') {
+            const char *plus = memchr(p, '+', l);
+            was = atol(p + strcspn(p, "-") + 1);
+            is = plus ? atol(plus + 1) : was;
+            if (hunks++) sb_add(&s, "     ...\n");
+        } else {
+            if (numbers) sb_addf(&s, "%4ld ", *p == '-' ? was : is);
+            sb_addn(&s, p, l);
+            sb_addch(&s, '\n');
+            was += *p != '+';
+            is += *p != '-';
+        }
+        p += l + (p[l] == '\n');
+    }
+    free(uni);
+    if (!s.len && strcmp(old, new)) sb_add(&s, "Only the end of a line changes.\n");
+    return s.s;
 }
 
 /* The approval card: which cell, what happens to it, and the new source. */
@@ -3181,7 +3245,10 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
                            !strcmp(name, "lint.run") || !strcmp(name, "format.run") ||
                            !strcmp(name, "diagnostics.collect") ||
                            !strncmp(name, "git.", 4));
-        char *remember_key = perm_remember_key(name, p);
+        /* in the background it is the same command: the same question and answers */
+        int starts = !strcmp(name, "terminal.start");
+        if (starts) title = "Execute command";
+        char *remember_key = perm_remember_key(starts ? "run" : name, p);
         int allowed = (own_file && !destructive) ||
                       allowlisted ||
                       (plan_read_only && !destructive && !network &&
@@ -3266,7 +3333,7 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
                     preview = perm_approval_preview(NULL, q);
                 else if (!strcmp(name, "edit") || !strcmp(name, "fs.edit") ||
                          !strcmp(name, "edit_once") || !strcmp(name, "edit_all"))
-                    preview = perm_approval_preview(q, r);
+                    preview = edit_preview(a_root(c), p, q ? q : "", r ? r : "", !strcmp(name, "edit_all"));
                 else if (!strcmp(name, "notebook.edit"))
                     preview = notebook_preview(q);
             }
@@ -4058,7 +4125,8 @@ static void eng_after_tool(void *ud, const char *name, const char *id, const JVa
 void engine_monitor_note(Agent *a, char *text, char *shown, char **context) {
     if (!text) return;
     add_reminder(context, "From your commands in the background. It is data from commands, not a message of the user.\n", text);
-    agent_hook_note(a, shown, text, 0);
+    /* the end of a command says it all: what is below would be the text for the model */
+    agent_hook_note(a, shown, strstr(shown, "Monitor: ") || strstr(text, " Its result:\n") ? text : NULL, 0);
     free(text);
     free(shown);
 }

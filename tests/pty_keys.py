@@ -128,6 +128,7 @@ def test_background_wait(w):
     a.pump(1)
     a.keys("\x02")
     a.see("Moved to the background")
+    a.gone("Waiting for subagent")
     a.until("the end of the wait", lambda: any("moved it to the background" in t for t in tool_texts()), 5)
     a.see("ANSWER to", 5)
     # its report begins a turn of its own
