@@ -76,6 +76,22 @@ def test_effort_command(w):
     a.see("Usage: /effort")
 
 
+def test_effort_of_a_copy(w):
+    """/branch goes on with the level of the session, --fork-session does not."""
+    a = w.app("hello")
+    a.see("done")
+    sid = list(w.pids())[0]
+    a.say("/effort max")
+    a.see("this session only")
+    a.say("/branch")
+    a.see("Branched")
+    assert w.level(a, "second") == "max"
+    a.close()
+    b = w.app("--resume", sid, "--fork-session")
+    b.see("done")
+    assert w.level(b, "third") == "medium"
+
+
 def test_effort_choice(w):
     a = w.app("hello")
     a.see("done")

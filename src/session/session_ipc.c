@@ -189,7 +189,10 @@ static void terms_fill(FdxSession *s, JVal *o) {
     j_obj_set(o, "base_url", j_str(s->cfg.provider_base_url));
     j_obj_set(o, "dialect", j_str(s->cfg.dialect));
     j_obj_set(o, "api_key_env", j_str(s->cfg.api_key_env));
-    j_obj_set(o, "effort", j_num(effort_picked()));
+    int level, think;
+    session_picks(&level, &think);
+    j_obj_set(o, "effort", j_num(level));
+    j_obj_set(o, "thinking", j_num(think));
     j_obj_set(o, "mode", j_str(agent_mode_str(session_mode(s))));
     size_t n = 0;
     char **v = mgr_always_list(&s->mgr, &n);
@@ -222,6 +225,7 @@ static const char *terms_adopt(FdxSession *s, JVal *pl) {
     const char *model = j_as_str(j_obj_get(pl, "model"), ""), *prov = j_as_str(j_obj_get(pl, "provider"), "");
     if (*model && *prov) use_model(s, pl);
     effort_pick((int)j_as_long(j_obj_get(pl, "effort"), EFFORT_NOT));
+    thinking_pick((int)j_as_long(j_obj_get(pl, "thinking"), -1));
     JVal *grants = j_obj_get(pl, "grants"), *dirs = j_obj_get(pl, "dirs");
     for (size_t i = 0; i < j_arr_len(grants); i++) mgr_always_add(&s->mgr, j_as_str(j_arr_get(grants, i), ""));
     for (size_t i = 0; i < j_arr_len(dirs); i++) {
@@ -823,6 +827,9 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         if (s->agent) {
             pthread_mutex_lock(&s->agent->mx);
             messages = s->agent->conv.n;
+            /* what the agent says right now: SQLite has it only at its end */
+            Msg *m = messages ? s->agent->conv.msgs[messages - 1] : NULL;
+            if (m && m->type == MSG_AGENT) storage_save_message(s->agent, m);
             pthread_mutex_unlock(&s->agent->mx);
         }
         if (messages && !sagent_flush(s)) {

@@ -134,20 +134,13 @@ void effort_pick(int level) {
     pthread_mutex_unlock(&G_mx);
 }
 
-int effort_picked(void) {
-    pthread_mutex_lock(&G_mx);
-    int level = g_level;
-    pthread_mutex_unlock(&G_mx);
-    return level;
-}
-
 void thinking_pick(int on) {
     pthread_mutex_lock(&G_mx);
     g_think = on;
     pthread_mutex_unlock(&G_mx);
 }
 
-static void picks(int *level, int *think) {
+void session_picks(int *level, int *think) {
     pthread_mutex_lock(&G_mx);
     *level = g_level;
     *think = g_think;
@@ -249,7 +242,7 @@ void effort_terms(const EffortAsk *q, EffortTerms *t) {
     t->levels = m.levels;
     snprintf(t->model, sizeof t->model, "%s", q->model ? q->model : "");
     int pick, think, no = refusals(q->url, q->model);
-    picks(&pick, &think);
+    session_picks(&pick, &think);
 
     const char *env = getenv("CLAUDE_CODE_EFFORT_LEVEL");
     int none = env && (!strcmp(env, "auto") || !strcmp(env, "unset"));
