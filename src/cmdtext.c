@@ -52,6 +52,14 @@ void cmdtext_model_split(const Config *c, const char *spec, char *prov, size_t p
     const ProviderModel *pm = provider_catalog_find(spec);
     const char *slash = strchr(spec, '/');
     *model = spec;
+    if (!strcmp(spec, "default") && (!pm || strcmp(pm->provider, c->provider))) {   /* the first one of this provider */
+        const char *own = strcmp(c->provider, "anthropic") ? NULL : getenv("ANTHROPIC_DEFAULT_MODEL");
+        const char *first = own && *own ? provider_claude_model(c->provider, own) : NULL;
+        pm = provider_catalog_match(c->provider, spec);
+        *model = first ? first : pm ? pm->model : c->default_model;
+        snprintf(prov, pn, "%s", c->provider);
+        return;
+    }
     snprintf(prov, pn, "%s", c->provider);
     const char *meant = !pm && provider_model_alias(spec) ? provider_claude_model(c->provider, spec) : NULL;
     if (meant) {

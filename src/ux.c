@@ -41,7 +41,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/tasks",       "",          "Show the agent task board", 0 },
     { "/files",       "",          "List project files", 0 },
     { "/diff",        "",          "Review working-tree changes", 0 },
-    { "/memory",      "",          "Show memory files and session notes", 0 },
+    { "/memory",      "",          "Memory files and notes, auto memory on or off", 0 },
     { "/loop",        "[<interval>] [<prompt>]", "Repeat a prompt, on an interval or self-paced (/loop stop)", 0 },
     { "/findings",      "[id|waive <id>]", "List, show or waive code-review findings", 0 },
     { "/output-style", "[style]", "List the output styles, or switch to one", 0 },
@@ -60,6 +60,8 @@ const UxCmd UX_COMMANDS[] = {
     { "/insights",    "",          "Write an HTML report of recent sessions", 0 },
     { "/cd",          "[dir]",     "Change the project directory of this TUI", 0 },
     { "/recap",       "",          "Summarize the conversation so far", 0 },
+    { "/plugin",      "[install|marketplace|list ...]", "Install and manage plugins", 0 },
+    { "/reload-plugins", "[--force]", "Use the plugins as they are now in this session", 0 },
     { "/reload-skills", "",        "Re-scan SKILL.md files and rebuild the menu", 0 },
     { "/init",        "[focus]",   "Let the model write a CLAUDE.md for this project", 0 },
     { "/skills",      "",          "List available skills and their sources", 0 },
@@ -70,7 +72,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/autocompact", "[auto|500k]", "When to compact the context by itself", 0 },
     { "/effort",      "[level|auto|status]", "Set how much the model thinks", 0 },
     { "/copy",        "[N]",       "Copy the Nth latest reply to the clipboard", 0 },
-    { "/goal",        "[text|clear]", "Set a goal the agent checks before stopping", 0 },
+    { "/goal",        "[condition|clear]", "Work on, turn after turn, until a condition is met", 0 },
     { "/plan",        "[open|task]", "Turn plan mode on, or open the plan in the editor", 0 },
     { "/branch",      "[name]",    "Go on in a copy of this conversation", 0 },
     { "/fork",        "[prompt]",  "Start a copy of this conversation in the background", 0 },
@@ -78,6 +80,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/btw",         "<question>", "Ask a side question in a subagent", 0 },
     { "/export",      "[file]",    "Export the conversation to a file", 0 },
     { "/doctor",      "",          "Check runtime and configuration health", 0 },
+    { "/sandbox",     "[auto-allow|regular|off|strict|retry|status]", "Keep the commands of the agent inside the project", 0 },
     { "/hooks",       "",          "View configured hooks", 0 },
     { "/exit",        "",          "Detach from fdx (sessions keep running)", 0 },
     { "/stop",        "",          "End this session and exit", 0 },
@@ -122,6 +125,8 @@ static const struct { const char *alias, *target; } COMMAND_ALIASES[] = {
     { "/allowed-tools", "/permissions" },
     { "/list-agents",   "/agents" },
     { "/peers",         "/agents" },
+    { "/plugins",       "/plugin" },
+    { "/marketplace",   "/plugin" },
     { NULL, NULL }
 };
 
@@ -598,8 +603,13 @@ int ux_hub_hints(int width, int details, char *out, size_t n) {
 int ux_perm_options(int exec, UxPermOption *out) {
     int n = 0;
     out[n++] = UX_PERM_YES;
-    out[n++] = UX_PERM_YES_SESSION;
-    if (exec) {
+    if (exec == UX_PERM_FOR_HOST) {     /* its yes is one for the session */
+        out[n++] = UX_PERM_YES_PROJECT;
+        out[n++] = UX_PERM_NO;
+        return n;
+    }
+    if (exec != UX_PERM_ONLY_ONCE) out[n++] = UX_PERM_YES_SESSION;
+    if (exec == 1 || exec == 2) {
         out[n++] = UX_PERM_YES_PROJECT;
         if (exec == 1) out[n++] = UX_PERM_YES_AUTO;
     }
@@ -856,33 +866,67 @@ char *ux_terminal_setup_text(const char *term) {
     sb_add(&b, "\nfdx always accepts Alt+Enter and Ctrl+J for a newline, in every terminal.\n");
     return b.s;
 }
+static const char *todo_str(const JVal *it, const char *key) { return j_as_str(j_obj_get(it, key), ""); }
+
+static int todo_rank(const JVal *it) {
+    const char *status = todo_str(it, "status");
+    return !strcmp(status, "in_progress") ? 0 : !strcmp(status, "completed") ? 2 : 1;
+}
+
+size_t ux_todo_pick(const JVal *todos, size_t max, size_t *out) {
+    size_t n = j_arr_len(todos), got = 0;
+    char *in = xcalloc(n + 1, 1);
+    for (int rank = 0; rank < 3; rank++)
+        for (size_t k = 0; k < n && got < max; k++) {
+            size_t i = rank == 2 ? n - 1 - k : k;
+            if (todo_rank(j_arr_get(todos, i)) == rank) { in[i] = 1; got++; }
+        }
+    for (size_t i = 0, k = 0; i < n; i++) if (in[i]) out[k++] = i;
+    free(in);
+    return got;
+}
+
+char *ux_todo_line(const JVal *todos, size_t i) {
+    static const char *const MARK[] = { "◐", "☐", "☑" };
+    const JVal *it = j_arr_get(todos, i), *by = j_obj_get(it, "blockedBy");
+    int rank = todo_rank(it);
+    const char *doing = todo_str(it, "activeForm");
+    Sb b, wait;
+    sb_init(&b);
+    sb_init(&wait);
+    sb_addf(&b, "%s ", MARK[rank]);
+    if (*todo_str(it, "id")) sb_addf(&b, "#%s ", todo_str(it, "id"));
+    sb_add(&b, !rank && *doing ? doing : todo_str(it, "content"));
+    if (*todo_str(it, "owner")) sb_addf(&b, " (%s)", todo_str(it, "owner"));
+    for (size_t k = 0; rank != 2 && k < j_arr_len(by); k++) {
+        const char *id = j_as_str(j_arr_get(by, k), "");
+        for (size_t o = 0; o < j_arr_len(todos); o++) {
+            const JVal *on = j_arr_get(todos, o);
+            if (!strcmp(todo_str(on, "id"), id) && todo_rank(on) != 2) sb_addf(&wait, "%s#%s", wait.len ? ", " : "", id);
+        }
+    }
+    if (wait.len) sb_addf(&b, " · waits for %s", wait.s);
+    sb_free(&wait);
+    for (size_t k = 0; k < b.len; k++) if ((unsigned char)b.s[k] < ' ') b.s[k] = ' ';
+    return b.s;
+}
+
 char *ux_todo_list_text(JVal *resp) {
-    Sb b; sb_init(&b);
-    JVal *arr = resp ? j_obj_get(resp, "todos") : NULL;
-    size_t n = arr ? j_arr_len(arr) : 0;
-    if (n == 0) {
-        sb_add(&b, "No todos. The agent writes them with TodoWrite.");
-        return b.s;
-    }
-    size_t done = 0, active = 0;
+    const JVal *todos = resp ? j_obj_get(resp, "todos") : NULL;
+    size_t n = j_arr_len(todos), count[3] = { 0 };
+    if (!n) return xstrdup("No tasks. The agent writes them with its task tools.");
+    for (size_t i = 0; i < n; i++) count[todo_rank(j_arr_get(todos, i))]++;
+    Sb b;
+    sb_init(&b);
+    sb_addf(&b, "Tasks (%zu/%zu done", count[2], n);
+    if (count[0]) sb_addf(&b, ", %zu in progress", count[0]);
+    sb_add(&b, "):\n");
     for (size_t i = 0; i < n; i++) {
-        JVal *it = j_arr_get(arr, i);
-        const char *status = j_as_str(j_obj_get(it, "status"), "pending");
-        const char *content = j_as_str(j_obj_get(it, "content"), "");
-        if (!strcmp(status, "completed")) { done++; sb_addf(&b, "  ☑ %s\n", content); }
-        else if (!strcmp(status, "in_progress")) { active++; sb_addf(&b, "  ◐ %s\n", content); }
-        else sb_addf(&b, "  ☐ %s\n", content);
+        char *line = ux_todo_line(todos, i);
+        sb_addf(&b, "  %s\n", line);
+        free(line);
     }
-    Sb head; sb_init(&head);
-    sb_addf(&head, "Todos (%zu/%zu done", done, n);
-    if (active) sb_addf(&head, ", %zu in progress", active);
-    sb_add(&head, "):\n");
-    char *h = head.s;
-    Sb out; sb_init(&out);
-    sb_add(&out, h);
-    sb_add(&out, b.s);
-    sb_free(&head); sb_free(&b);
-    return out.s;
+    return b.s;
 }
 static void html_escape(Sb *b, const char *s) {
     for (const char *p = s ? s : ""; *p; p++) {
@@ -2946,11 +2990,32 @@ char *ux_questions_text(const char *json) {
     return b.s;
 }
 
-char *ux_goal_prompt(const char *goal, const char *text) {
-    if (!goal || !goal[0]) return xstrdup(text ? text : "");
-    Sb b; sb_init(&b);
-    sb_addf(&b, "Goal: %s\nKeep working until the goal is met, and check it "
-                "before you stop.\n\n%s", goal, text ? text : "");
+int ux_goal_clears(const char *arg) {
+    static const char *const W[] = { "clear", "stop", "off", "reset", "none", "cancel", NULL };
+    for (int i = 0; W[i]; i++) if (!strcasecmp(arg, W[i])) return 1;
+    return 0;
+}
+
+char *ux_goal_text(const JVal *st) {
+    static const struct { const char *how, *text; } ENDED[] = {
+        { "met", "Goal achieved" }, { "limit", "Goal ended by its own stop rule" }, { "impossible", "Goal failed: it could not be met" },
+        { "error", "Goal cleared after an error" }, { "cleared", "Goal cleared" } };
+    const char *condition = j_as_str(j_obj_get(st, "condition"), ""), *ended = j_as_str(j_obj_get(st, "ended"), "");
+    const char *reason = j_as_str(j_obj_get(st, "reason"), "");
+    long turns = j_as_long(j_obj_get(st, "turns"), 0);
+    char took[32], tokens[32];
+    if (!*condition || !strcmp(ended, "cleared")) return xstrdup("No goal set. /goal <condition> sets one: fdx works until it is met.");
+    const char *head = "◎ Goal active";
+    for (size_t i = 0; i < sizeof ENDED / sizeof *ENDED; i++) if (!strcmp(ended, ENDED[i].how)) head = ENDED[i].text;
+    ux_duration(j_as_long(j_obj_get(st, "seconds"), 0), took, sizeof took);
+    ux_tokens_short(j_as_long(j_obj_get(st, "tokens"), 0), tokens, sizeof tokens);
+    Sb b;
+    sb_init(&b);
+    sb_addf(&b, "%s: %s\n%s", head, condition, took);
+    if (turns) sb_addf(&b, " · %ld turn%s checked", turns, turns == 1 ? "" : "s");
+    sb_addf(&b, " · %s output tokens", tokens);
+    if (*reason) sb_addf(&b, "\nLast answer: %s", reason);
+    if (!*ended) sb_add(&b, "\n/goal clear removes it");
     return b.s;
 }
 

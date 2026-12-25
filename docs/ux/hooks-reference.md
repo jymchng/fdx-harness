@@ -34,6 +34,20 @@ files when it starts.
   in a trusted project; `true` there (or `FDX_TRUST_PROJECT_HOOKS=1`) runs them
   in every project. A project file cannot give itself this permission.
 
+### In skills and agents
+
+The front matter of a skill or an agent file may have `hooks:`, the same as YAML.
+`src/yaml.c` reads maps, lists, quoted and plain text and the blocks `|` and `>`; for
+anything else (anchors, tags) the hooks do not run, and `/skills` or `/doctor` says why.
+
+- **Skill:** from its use until `/clear` or the end of the session, listed in `/hooks`
+  meanwhile. `"once": true` takes a hook away after its first run that worked. One that a
+  subagent uses, or with `context: fork`, has them in that agent only. Trust as for a
+  settings file; a skill of a folder above the project takes trust in that folder.
+- **Agent:** while it works. `Stop` becomes `SubagentStop`, and stays `Stop` for `--agent`.
+  A project's file takes trust in just its folder; `fdx -p` does not count as a yes.
+- `--bare` and `"disableAllHooks": true` leave them all out.
+
 Something fdx does not know (an event, a field, a handler type) is a warning in
 `/hooks` and in the session's log. The rest of the file still counts.
 
@@ -81,7 +95,8 @@ result is read like the output of a command.
 **`prompt`** asks a model `prompt`, with the input in the place of `$ARGUMENTS` or
 behind it (`\$` is a plain `$`). **`agent`** asks one that may read, search and run
 what your rules allow without a question, for up to 50 steps. `model` names another
-model of the same provider; without it, it is the model of the session. The answer
+model of the same provider or a short name; without it, it is Haiku at Anthropic's own
+address, or `ANTHROPIC_DEFAULT_HAIKU_MODEL`, else the model of the session. The answer
 is `{"ok": true}` or `{"ok": false, "reason": "..."}`. A "no":
 
 | Event | Effect |
@@ -137,6 +152,8 @@ over, or at once on Esc.
 | `DirectoryAdded` | `/add-dir` | `slash_command` | ignored |
 | `Elicitation` | an MCP server asks the person something | the server | declines |
 | `ElicitationResult` | the person has answered, before the server gets it | the server | declines |
+| `TaskCreated` | the agent makes a task with `TaskCreate`; the input has `task_id`, `task_subject`, `task_description` | none | the task is not made; the agent is told why |
+| `TaskCompleted` | the agent sets a task to `completed` with `TaskUpdate`; the same input | none | the task stays as it is; the agent is told why |
 | `SessionEnd` | the session process ends (`other`), also of a conversation left with `/clear` (`clear`) | the reason | shown to you |
 
 These are accepted and listed, and never happen in fdx:
@@ -146,7 +163,6 @@ These are accepted and listed, and never happen in fdx:
 | `Setup` | there are no `--init` and `--maintenance` options |
 | `MessageDisplay` | not done: a hook cannot replace text on the screen |
 | `PermissionDenied` | there is no classifier that refuses calls in auto mode |
-| `TaskCreated`, `TaskCompleted` | there is a todo list, no tasks of this kind |
 | `TeammateIdle` | there are no agent teams |
 | `ConfigChange` | a session reads its settings files only when it starts |
 | `CwdChanged` | every command starts in the project directory |
@@ -288,8 +304,8 @@ changes the file it drops the other lists, so the question comes again.
 
 ## Known differences from Claude Code
 
-- `prompt` and `agent` hooks use the model of the session when they name none: fdx has
-  no smaller model for work in the background.
+- `prompt` and `agent` hooks that name no model use the one of the session behind a
+  gateway and with other providers, unless `ANTHROPIC_DEFAULT_HAIKU_MODEL` names one.
 - MCP tools are there for the first `SessionStart`, too.
 - `transcript_path` is empty: fdx has no transcript file in that format.
 - Credentials are not in the environment of a hook.
@@ -304,5 +320,6 @@ changes the file it drops the other lists, so the question comes again.
 - `SessionEnd` says `other` when a session is stopped: the session goes on when
   you leave the terminal.
 - `FileChanged` looks once a second.
-- Hooks in the front matter of skills and agents, of plugins and of managed
-  settings are not read.
+- Hooks of managed settings and of [plugins](plugins.md) are read. With
+  `allowManagedHooksOnly` in the managed settings those of the person, the
+  project, skills and agents do not run.

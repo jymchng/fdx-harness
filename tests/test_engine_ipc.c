@@ -422,7 +422,7 @@ static void no_row_twice(void) {
 static void turn_between_two_pumps(void) {
     int queued = 0;
     long before = last_event("agent.completed");
-    CHECK(sagent_send_message(&S, "hello", NULL, NULL, NULL, NULL, &queued) == 0 && !queued);
+    CHECK(sagent_send_message(&S, "hello", NULL, NULL, NULL, &queued) == 0 && !queued);
     for (int working = 1, i = 0; working && i < 1000; i++) {
         usleep(10000);
         pthread_mutex_lock(&S.agent->mx);

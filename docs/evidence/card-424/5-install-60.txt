@@ -1,0 +1,34 @@
+trusted .
+commands that come with it may run: hooks, MCP servers, comm
+ands in skills
+Successfully added marketplace: acme (declared in user setti
+ngs)
+Successfully installed plugin: notes@acme (scope: user)
+These run with your rights:
+  hook PostToolUse: "${CLAUDE_PLUGIN_ROOT}/format.sh" || tru
+e
+  programs in bin/: deploy
+done.
+$
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

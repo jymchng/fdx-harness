@@ -13,6 +13,9 @@ typedef enum { PERM_NONE = 0, PERM_ALLOW, PERM_ASK, PERM_DENY } PermDecision;
 
 /* 1 = this class of operation may run without prompting (per config) */
 int perm_allows(const Config *cfg, PermClass cls);
+/* Does this allow rule approve calls? With allowManagedPermissionRulesOnly
+ * only one of the organization does. */
+int perm_allow_counts(const Config *cfg, const PermRule *r);
 
 /* Does `pattern` (a rule's tool part, e.g. "Bash", "mcp__*") match this fdx
  * tool name? Both the fdx name and its Claude Code alias are considered. */
@@ -112,6 +115,12 @@ int perm_risk_level(const char *tool, const char *arg, int destructive);
  * that starts the same way. */
 char *perm_remember_key(const char *tool, const char *arg);
 
+/* The question about a host that a command in the sandbox wants to reach. Its
+ * target is "host:port"; its rules are those of WebFetch(domain:host). */
+#define PERM_NETWORK_TOOL "sandbox.network"
+/* The host in that target, without a port; malloc'd. */
+char *perm_network_host(const char *target);
+
 typedef struct Approval {
     char *tool;     /* fdx tool name that triggered it ("run", "create", ...) */
     char *title;    /* "Execute command", "Create file", ... */
@@ -119,7 +128,8 @@ typedef struct Approval {
     char *reason;   /* human explanation */
     char *preview;  /* optional content/diff of the pending write */
     int destructive;
-    int by_rule;    /* an ask rule wants the person's answer, in every mode */
+    int by_rule;    /* an ask rule wants the person's answer, in every mode; or: */
+#define APPROVAL_LEAVES_BOX 2   /* the command leaves the sandbox: an allow rule may answer, a mode not */
     /* resolution (guarded by the owning agent's mutex) */
     int resolved;
     int allow;
@@ -127,7 +137,7 @@ typedef struct Approval {
     int published;  /* approval_required event already sent (session IPC) */
     /* plan approval (ExitPlanMode): kind "plan" carries the plan text; the
      * response may pick a follow-up mode and return a comment to the model. */
-    char kind[16];  /* "tool" (default) or "plan" */
+    char kind[16];  /* "tool" (default), "plan", "question" or "network" */
     char *plan;
     char *comment;
     int choice;     /* plan: 1 = accept edits, 2 = manual, 0 = keep planning */

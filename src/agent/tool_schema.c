@@ -6,6 +6,7 @@
 #define _GNU_SOURCE
 #endif
 #include "tool_schema.h"
+#include "tasks.h"
 #include "tool_search.h"
 #include "../engine/engine.h"
 #include "../runopts.h"
@@ -55,15 +56,16 @@ static const ToolDecl TOOLS[] = {
     { "Bash",
       "Run a command with the user's shell and return its combined output. A cd "
       "stays for later commands while it ends in the project or a folder added to "
-      "it; variables do not stay. Commands are stopped after the timeout (default "
-      "2 minutes). The whole of a long output goes to a file that is named. "
+      "it; variables do not stay. A command that reaches its timeout (default "
+      "2 minutes) goes on in the background. The whole of a long output goes to a file that is named. "
       "Set run_in_background to keep a long command running while you do other "
       "work; read it with BashOutput and stop it with KillShell.",
       "{\"type\":\"object\",\"properties\":{"
       "\"command\":{\"type\":\"string\",\"description\":\"The command to run\"},"
       "\"description\":{\"type\":\"string\",\"description\":\"Short description of what the command does (or a label for the background task)\"},"
       "\"timeout\":{\"type\":\"integer\",\"description\":\"Timeout in milliseconds (default 120000, at most 600000)\"},"
-      "\"run_in_background\":{\"type\":\"boolean\",\"description\":\"Start the command in the background and return a shell id at once\"}},"
+      "\"run_in_background\":{\"type\":\"boolean\",\"description\":\"Start the command in the background and return a shell id at once\"},"
+      "\"dangerouslyDisableSandbox\":{\"type\":\"boolean\",\"description\":\"Run it outside the sandbox, when one is on and has made the command fail. The user is asked\"}},"
       "\"required\":[\"command\"]}" },
     { "BashOutput",
       "Read the output collected so far from a background shell started with "
@@ -113,11 +115,15 @@ static const ToolDecl TOOLS[] = {
       "\"path\":{\"type\":\"string\",\"description\":\"Directory path, relative to the project directory (default: the project directory)\"}}}" },
     { "Agent",
       "Start a subagent that works on a separate task in the background. Returns "
-      "the subagent's name at once; collect its result with TaskOutput.",
+      "the subagent's id at once; collect its result with TaskOutput. Each call "
+      "starts a new agent that knows only its prompt; SendMessage goes on with "
+      "one that is there.",
       "{\"type\":\"object\",\"properties\":{"
       "\"description\":{\"type\":\"string\",\"description\":\"Short label for the task\"},"
       "\"prompt\":{\"type\":\"string\",\"description\":\"Complete instructions for the subagent\"},"
-      "\"subagent_type\":{\"type\":\"string\",\"description\":\"Kind of agent (default: coder)\"}},"
+      "\"subagent_type\":{\"type\":\"string\",\"description\":\"Kind of agent (default: general-purpose)\"},"
+      "\"model\":{\"type\":\"string\",\"enum\":[\"sonnet\",\"opus\",\"haiku\",\"fable\"],\"description\":\"Model for this agent, before the one of its kind (default: that of its kind, else yours)\"},"
+      "\"effort\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\",\"xhigh\",\"max\"],\"description\":\"Effort level for this agent; only when the user asks for one\"}},"
       "\"required\":[\"description\",\"prompt\"]}" },
     { "TaskOutput",
       "Wait for subagents started with Agent and return their results. Set "
@@ -159,6 +165,38 @@ static const ToolDecl TOOLS[] = {
       "\"activeForm\":{\"type\":\"string\",\"description\":\"Present continuous form shown while in progress\"}},"
       "\"required\":[\"content\",\"status\"]}}},"
       "\"required\":[\"todos\"]}" },
+    { "TaskCreate",
+      "Add a task to the session's task list, which the person sees. Use it to track work of several steps: one "
+      "task for each step. It starts as pending; TaskUpdate changes it.",
+      "{\"type\":\"object\",\"properties\":{"
+      "\"subject\":{\"type\":\"string\",\"description\":\"What to do, short and imperative\"},"
+      "\"description\":{\"type\":\"string\",\"description\":\"What belongs to it, and when it is done\"},"
+      "\"activeForm\":{\"type\":\"string\",\"description\":\"Present continuous form shown while in progress\"},"
+      "\"metadata\":{\"type\":\"object\",\"description\":\"Anything to keep with it\"}},"
+      "\"required\":[\"subject\",\"description\"]}" },
+    { "TaskGet",
+      "Read one task with its description, what it waits for and what waits for it.",
+      "{\"type\":\"object\",\"properties\":{\"taskId\":{\"type\":\"string\"}},\"required\":[\"taskId\"]}" },
+    { "TaskList",
+      "List all tasks with status, owner and what they still wait for.",
+      "{\"type\":\"object\",\"properties\":{}}" },
+    { "TaskUpdate",
+      "Change a task: set it to in_progress before you begin with it and to completed when it is really done, "
+      "or change its text or dependencies. The status deleted takes it off the list.",
+      "{\"type\":\"object\",\"properties\":{"
+      "\"taskId\":{\"type\":\"string\"},"
+      "\"status\":{\"type\":\"string\",\"enum\":[\"pending\",\"in_progress\",\"completed\",\"deleted\"]},"
+      "\"subject\":{\"type\":\"string\"},\"description\":{\"type\":\"string\"},\"activeForm\":{\"type\":\"string\"},"
+      "\"owner\":{\"type\":\"string\",\"description\":\"Name of the agent that does it\"},"
+      "\"addBlockedBy\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Tasks that must be done before it\"},"
+      "\"addBlocks\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Tasks that wait for it\"},"
+      "\"metadata\":{\"type\":\"object\",\"description\":\"Merged with what is there; null takes a key away\"}},"
+      "\"required\":[\"taskId\"]}" },
+    { "EnterPlanMode",
+      "Propose plan mode to the person before work that is not simple: several ways to do it, many files, or "
+      "unclear requirements. When they agree you only read until your plan is approved, see ExitPlanMode. Not for "
+      "small changes or for questions.",
+      "{\"type\":\"object\",\"properties\":{}}" },
     { "Monitor",
       "Run a command in the background and get each line it writes as it comes, "
       "also after your turn has ended: errors in a log, a changed CI status, new "
@@ -226,6 +264,19 @@ static const ToolDecl TOOLS[] = {
       "\"skill\":{\"type\":\"string\",\"description\":\"Skill name, without a leading slash\"},"
       "\"args\":{\"type\":\"string\",\"description\":\"Arguments substituted into the skill\"}},"
       "\"required\":[\"skill\"]}" },
+    { "SendMessage",
+      "Send a message to a subagent of this session. One at work reads it at its "
+      "next step. One that has finished, failed or was stopped with TaskStop goes "
+      "on in the background with its whole conversation; collect its new result "
+      "with TaskOutput. One that the user stopped takes no message.",
+      "{\"type\":\"object\",\"properties\":{"
+      "\"to\":{\"type\":\"string\",\"description\":\"Agent id, as Agent or ListAgents gives it\"},"
+      "\"message\":{\"type\":\"string\",\"description\":\"What it is to know or do\"}},"
+      "\"required\":[\"to\",\"message\"]}" },
+    { "ListAgents",
+      "List the subagents of this session that SendMessage reaches: id, kind, "
+      "state and task.",
+      "{\"type\":\"object\",\"properties\":{}}" },
     { "TaskStop",
       "Stop a subagent started with Agent. Its descendants are stopped too.",
       "{\"type\":\"object\",\"properties\":{"
@@ -313,11 +364,12 @@ JVal *tool_schema_build_only(int anthropic, int print_mode, const char *const *n
         size_t k = 0;
         while (names && names[k] && strcmp(names[k], d->name)) k++;
         if (names && !names[k]) continue;
-        if (print_mode && (!strcmp(d->name, "AskUserQuestion") || !strcmp(d->name, "ExitPlanMode")))
+        if (print_mode && (!strcmp(d->name, "AskUserQuestion") || !strcmp(d->name, "ExitPlanMode") ||
+                           !strcmp(d->name, "EnterPlanMode")))
             continue;
         /* a run of `fdx -p` ends with its turn: nothing would come later */
         if ((!strncmp(d->name, "Cron", 4) || !strcmp(d->name, "ScheduleWakeup")) && (print_mode || !sched_enabled())) continue;
-        if (!run_tool_offered(d->name)) continue;
+        if (!run_tool_offered(d->name) || !tasks_offered(d->name)) continue;
         add_decl(arr, d->name, d->description,
                  j_parse(d->schema, strlen(d->schema)), anthropic);
     }

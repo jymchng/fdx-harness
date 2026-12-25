@@ -10,8 +10,10 @@
 #include "../events.h"
 #include "../log.h"
 #include "../permissions.h"
+#include "../runopts.h"
 #include "../shellwords.h"
 #include "../storage.h"
+#include "../trust.h"
 
 #include <pthread.h>
 #include <stdio.h>
@@ -84,9 +86,93 @@ static int call_mcp(void *ud, const char *server, const char *tool, const char *
     return rc;
 }
 
+static void watch_matchers(AgentMgr *m, const HookSet *hs);
+
+int agent_hooks_wanted(const AgentMgr *m, const Agent *a, HookEvent ev) {
+    if (!m || !m->cfg) return 0;
+    if (!a) a = primary((AgentMgr *)m);
+    HookScope *const scopes[2] = { a ? __atomic_load_n(&a->hooks, __ATOMIC_ACQUIRE) : NULL,
+                                   __atomic_load_n(&m->skill_hooks, __ATOMIC_ACQUIRE) };
+    return hooks_wanted_with(&m->cfg->hooks, scopes, ev);
+}
+
+static void add_scope(HookScope **list, HookScope *sc) {
+    sc->next = *list;
+    __atomic_store_n(list, sc, __ATOMIC_RELEASE);
+}
+
+/* As documented: what the skills of one source (the person, the project, each
+ * plugin) may bring to one session. */
+#define SKILL_HOOKS_MAX    1024
+#define SKILL_MATCHERS_MAX 16384
+
+char *agent_hooks_of_skill(AgentMgr *m, Agent *a, const char *name, const JVal *hooks, HookSource src,
+                           const char *const plugin[3]) {
+    if (!hooks || !m || !m->cfg || run_options()->bare) return NULL;
+    HookScope **list = a && a != primary(m) ? &a->hooks : &m->skill_hooks;
+    HookScope *sc = hooks_scope(hooks, HOOKS_OF_SKILL, name, src, plugin), *old = NULL;
+    size_t n = sc->hs.n, matchers = sc->matchers;
+    const char *own = plugin ? plugin[1] : NULL;
+    for (HookScope *s = *list; s; s = s->next) {
+        if (s->gone || s->kind != HOOKS_OF_SKILL || !s->hs.n) continue;
+        const HookHandler *h = s->hs.h[0];
+        if (h->source != src || strcmp(h->plugin_root ? h->plugin_root : "", own ? own : "") != 0) continue;
+        if (!strcmp(s->name, name)) { old = s; continue; }
+        n += s->hs.n;
+        matchers += s->matchers;
+    }
+    if (n > SKILL_HOOKS_MAX || matchers > SKILL_MATCHERS_MAX)
+        return xstrdup("its hooks do not run: the skills of one source have at most 1024 hooks, and 16384 "
+                       "characters of matchers");
+    char *said = sc->hs.nwarnings ? xstrdupf("hooks: %s", sc->hs.warning[0]) : NULL;
+    for (size_t i = 0; i < sc->hs.nwarnings; i++) log_msg(LOG_WARN, "hooks of the skill %s: %s", name, sc->hs.warning[i]);
+    if (old) old->gone = 1;         /* used again: also a "once" hook counts again */
+    if (!sc->hs.n) return said;
+    add_scope(list, sc);
+    watch_matchers(m, &sc->hs);
+    return said;
+}
+
+void agent_hooks_forget_skills(AgentMgr *m) {
+    for (HookScope *s = m->skill_hooks; s; s = s->next) s->gone = 1;
+    __atomic_store_n(&m->skill_hooks, NULL, __ATOMIC_RELEASE);
+}
+
+/* The folder with the .claude or .fdx that a file is in, malloc'd or NULL. */
+static char *folder_of(const char *path) {
+    const char *at = NULL;
+    for (const char *p = path ? path : ""; (p = strchr(p, '/')); p++)
+        if (!strncmp(p, "/.claude/agents/", 16) || !strncmp(p, "/.fdx/agents/", 13)) at = p;
+    return at ? xstrndup(path, (size_t)(at - path)) : NULL;
+}
+
+void agent_hooks_of_kind(Agent *a) {
+    AgentMgr *m = a->mgr;
+    const AgentDef *d = a->def;
+    if (a->hooks_seen || !d || !d->hooks || !m || !m->cfg) return;
+    a->hooks_seen = 1;
+    if (run_options()->bare || d->source == AGENT_SRC_PLUGIN) return;
+    if (d->source == AGENT_SRC_PROJECT) {
+        /* they need trust in just the folder the file is in; `fdx -p` is none */
+        char *dir = folder_of(d->path);
+        int ok = m->cfg->project_level == PROJECT_TRUSTED && dir && trust_is_trusted(dir) &&
+                 trust_hooks(dir) != TRUST_HOOKS_OFF;
+        if (!ok) log_msg(LOG_WARN, "the hooks of the agent %s do not run: %s is not trusted (fdx trust grant)",
+                         d->name, dir ? dir : "its folder");
+        free(dir);
+        if (!ok) return;
+    }
+    HookScope *sc = hooks_scope(d->hooks, a == primary(m) ? HOOKS_OF_MAIN_AGENT : HOOKS_OF_AGENT, d->name,
+                                d->source == AGENT_SRC_PROJECT ? HOOK_SRC_PROJECT : HOOK_SRC_USER, NULL);
+    for (size_t i = 0; i < sc->hs.nwarnings; i++) log_msg(LOG_WARN, "hooks of the agent %s: %s", d->name, sc->hs.warning[i]);
+    if (!sc->hs.n) return;
+    add_scope(&a->hooks, sc);
+    watch_matchers(m, &sc->hs);
+}
+
 int agent_hook_begin(AgentHook *h, AgentMgr *m, Agent *a, HookEvent ev, const char *match) {
     memset(h, 0, sizeof *h);
-    if (!m || !m->cfg || !hooks_wanted(&m->cfg->hooks, ev)) return 0;
+    if (!agent_hooks_wanted(m, a, ev)) return 0;
     if (!a) a = primary(m);
     h->m = m;
     h->a = a;
@@ -114,7 +200,8 @@ int agent_hook_begin(AgentHook *h, AgentMgr *m, Agent *a, HookEvent ev, const ch
     h->own[2] = session_dir(m);
     h->call = (HookCall){ .event = ev, .match = h->own[0], .cwd = h->own[1],
                           .project = m->root, .spill_dir = h->own[2],
-                          .input = hooks_input(ev, &cm) };
+                          .input = hooks_input(ev, &cm),
+                          .scopes = { a ? a->hooks : NULL, m->skill_hooks } };
     h->services = (HookServices){ call_mcp, agent_hook_judge, m };
     h->call.services = &h->services;
     if (a && a != primary(m) && (!a->def || a->def->source == AGENT_SRC_BUILTIN))
@@ -284,9 +371,12 @@ static const struct { const char *model, *name; } TOOLS[] = {
     { "Grep", "Grep" }, { "Glob", "Glob" }, { "LS", "Glob" }, { "NotebookEdit", "NotebookEdit" },
     { "BashOutput", "BashOutput" }, { "KillShell", "KillShell" }, { "TodoWrite", "TodoWrite" },
     { "TaskStop", "TaskStop" }, { "Agent", "Agent" }, { "Task", "Agent" }, { "spawn_agent", "Agent" },
+    { "SendMessage", "SendMessage" }, { "ListAgents", "ListAgents" },
     { "TaskOutput", "TaskOutput" }, { "wait_agent", "TaskOutput" }, { "WebFetch", "WebFetch" },
     { "WebSearch", "WebSearch" }, { "Skill", "Skill" }, { "AskUserQuestion", "AskUserQuestion" },
-    { "ExitPlanMode", "ExitPlanMode" }, { "CronCreate", "CronCreate" }, { "CronList", "CronList" },
+    { "ExitPlanMode", "ExitPlanMode" }, { "EnterPlanMode", "EnterPlanMode" }, { "TaskCreate", "TaskCreate" },
+    { "TaskGet", "TaskGet" }, { "TaskList", "TaskList" }, { "TaskUpdate", "TaskUpdate" },
+    { "CronCreate", "CronCreate" }, { "CronList", "CronList" },
     { "CronDelete", "CronDelete" }, { "ScheduleWakeup", "ScheduleWakeup" },
     { "EnterWorktree", "EnterWorktree" }, { "ExitWorktree", "ExitWorktree" }, { NULL, NULL }
 };
@@ -555,12 +645,11 @@ static void watch_replace(const JVal *paths) {
 }
 
 /* The matchers of FileChanged name the files, separated by '|'. */
-static void watch_matchers(AgentMgr *m) {
-    const HookSet *hs = &m->cfg->hooks;
+static void watch_matchers(AgentMgr *m, const HookSet *hs) {
     pthread_mutex_lock(&g_mx);
     for (size_t i = 0; i < hs->n; i++) {
         const HookHandler *h = hs->h[i];
-        if (h->event != HOOK_FILE_CHANGED || !hooks_trusted(hs, h->source)) continue;
+        if (h->event != HOOK_FILE_CHANGED || !hooks_trusted(&m->cfg->hooks, h->source)) continue;
         for (const char *p = h->matcher; *p; ) {
             size_t n = strcspn(p, "|");
             char *name = xstrndup(p, n);
@@ -612,7 +701,7 @@ void agent_hooks_start(AgentMgr *m) {
     char *env = env_path(m);
     if (env) unlink(env);           /* the hooks of this start write it again */
     free(env);
-    if (m->cfg) watch_matchers(m);
+    if (m->cfg) watch_matchers(m, &m->cfg->hooks);
     for (size_t i = 0; m->cfg && i < m->cfg->hooks.nwarnings; i++)
         log_msg(LOG_WARN, "hooks: %s", m->cfg->hooks.warning[i]);
 }
@@ -658,7 +747,7 @@ void agent_hooks_tick(AgentMgr *m) {
     int64_t now = now_ms();
     if (now - looked >= WATCH_EVERY_MS) {
         looked = now;
-        if (hooks_wanted(&m->cfg->hooks, HOOK_FILE_CHANGED)) watch_look(m);
+        if (agent_hooks_wanted(m, a, HOOK_FILE_CHANGED)) watch_look(m);
     }
     int others = mgr_working_count(m) > 0;          /* an agent in the background */
     pthread_mutex_lock(&a->mx);

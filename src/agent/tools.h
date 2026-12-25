@@ -40,6 +40,9 @@ char *tools_find_program(const char *root, const char *name);
 /* The folder of this session's long results (NULL: none), which Read and Grep
  * may look at although it is outside the project; for this thread. */
 void tools_set_results(const char *dir);
+/* The call that runs is about this note of the auto memory (a real path that
+ * automem_file() gave) and nothing else; NULL: it is an ordinary one. */
+void tools_set_note(const char *file);
 int tools_validate_read(const char *root, const char *rel, char **abs_out);
 
 ToolResult tool_list_dir(const char *root, const char *rel);
@@ -92,18 +95,33 @@ typedef struct {
     const char *cwd;
     int64_t timeout_ms;
     volatile int *cancel;
+    int close_fds;              /* nothing that fdx has open goes along */
+    int pass_fd;                /* with close_fds: but this, as number 3; 0 or -1 = none */
+    const int *hold;            /* while it is not 0 (atomic) the time does not run, or NULL */
     size_t keep;                /* bytes of its output that come back */
     const char *spill;          /* a file to make for the whole output when it is longer, or NULL */
     size_t total;               /* out: bytes it wrote */
     int spilled;                /* out: the file is there */
-    volatile int *move;         /* when it is not 0, adopt takes the running command over, or NULL */
+    /* It can go on without the caller: when *move is not 0 (move may be NULL),
+     * after move_after_ms (0: never), and at its time limit. adopt takes it over. */
+    volatile int *move;
+    int64_t move_after_ms;
+    int move_at_limit;
     /* pid leads its process group, fd is the pipe with its output, out what it
-     * wrote so far. Returns its number, or -1 when it has no room: it goes on here. */
-    int (*adopt)(void *ud, pid_t pid, int fd, const char *out, size_t n);
+     * wrote so far, file (or NULL) has all of that. Returns its number, or -1
+     * when it has no room: it goes on here. */
+    int (*adopt)(void *ud, pid_t pid, int fd, const char *out, size_t n, const char *file);
     void *adopt_ud;
     int moved;                  /* out: that number + 1, 0: it ended here */
+    enum { MOVED_BY_USER, MOVED_AFTER, MOVED_AT_LIMIT } moved_why;
 } ExecSpec;
 ToolResult tool_exec(ExecSpec *x);
+/* In a child before exec: close everything above stderr. */
+void tools_close_fds(int pass_fd);
+/* Another way to run a command; file: one it writes to for fdx, or NULL. While
+ * one is set, tool_run_command() of this thread goes through it. */
+typedef ToolResult (*ToolRunner)(void *ud, ExecSpec *x, const char *file);
+void tools_set_runner(ToolRunner run, void *ud);
 ToolResult tool_run_command(const char *cwd, const char *cmd, int timeout_s,
                             volatile int *cancel, int *exit_code);
 ToolResult tool_git(const char *root, const char *sub); /* "status" | "diff" | "log" */

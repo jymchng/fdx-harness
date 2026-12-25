@@ -54,10 +54,13 @@ def blocks(message):
 
 
 class World:
+    more = {}                       # variables
+
     def __init__(self, settings=None):
         self.top = tempfile.mkdtemp(prefix="fdxprint")
         self.proj, self.home = self.top + "/p", self.top + "/home"
         self.made = self.proj + "/made.txt"
+        self.path = os.environ["PATH"]
         os.makedirs(self.home + "/.config/fdx")
         os.makedirs(self.top + "/run", 0o700)
         os.makedirs(self.proj)
@@ -133,7 +136,7 @@ class World:
                          for b in blocks(r["messages"][-1]) if b["type"] == "tool_result")
 
     def env(self):
-        env = {"PATH": os.environ["PATH"], "HOME": self.home, "XDG_RUNTIME_DIR": self.top + "/run",
+        env = {"PATH": self.path, "HOME": self.home, "XDG_RUNTIME_DIR": self.top + "/run",
                "FDX_RUNTIME_DIR": self.top + "/run", "FDX_PROVIDER": "anthropic", "FDX_MODEL": "x", "ENABLE_TOOL_SEARCH": "false",
                "ANTHROPIC_API_KEY": "none", "FDX_BASE_URL": "http://127.0.0.1:%d" % self.srv.server_port,
                "TMPDIR": self.top, "FDX_PRINT_TIMEOUT_MS": "40000", **self.more}
@@ -364,6 +367,57 @@ def test_long_output():
     w.next_call = two
     w.run()
     check(":77777:77777" in w.results(), "Grep in the file: " + w.results()[-600:])
+    w.close()
+
+
+def test_goes_on_in_the_background():
+    """At its time limit a command goes on; the run waits for it, and the model answers once more."""
+    w = World({"permissions": {"allow": ["Bash"]}})
+    slow = ("Bash", {"command": "echo begun; sleep 4; echo over; touch ended; exit 7", "timeout": 1000})
+    result = "Command did not complete within its 1s timeout and was moved to the background"
+
+    def run(call, *flags):                      # one call, and what comes later is only answered
+        w.next_call = lambda messages: call if len(w.requests) == 1 else None
+        return w.run(*flags)
+
+    def said():
+        return json.dumps(w.requests[-1]["messages"][-1])
+
+    r = run(slow, "--output-format", "json")
+    out = json.loads(r.stdout)
+    file = re.search(r"/[^ ]*/tool-results/[^ ]*\.txt", w.results())
+    check(result in w.results() and file and "at most 10 more minutes" in w.results(), "the result: " + w.results())
+    check(os.path.exists(w.proj + "/ended") and len(w.requests) == 3 and "exit code 7" in said(), "its end: %s %r" % (said()[-900:], r.stderr))
+    check(r.returncode == 0 and out["result"] == "done" and out.get("earlier_results") == ["done"], "json: " + r.stdout)
+    with open(file.group(0)) as f:
+        check(f.read() == "begun\nover\n", "the file")
+    r = run(slow)
+    check(r.stdout == "done\ndone\n", "text: %r" % r.stdout)
+    r = run(slow, "--output-format", "stream-json", "--verbose")
+    lines = [json.loads(x) for x in r.stdout.splitlines()]
+    check([x["type"] for x in lines if x["type"] == "result"] == ["result"] * 2 and
+          len([x for x in lines if x["type"] == "assistant" and x["message"]["content"][0]["type"] == "text"]) == 2, "stream-json: " + r.stdout)
+    # one that it started there
+    os.unlink(w.proj + "/ended")
+    run(("Bash", {"command": "sleep 2; touch ended", "run_in_background": True}))
+    check(os.path.exists(w.proj + "/ended") and "exit code 0" in said() and "stopped after 10 minutes" in w.results(), "run_in_background: " + said()[-600:])
+    # its own limit there
+    run(("Bash", {"command": "sleep 60", "run_in_background": True, "timeout": 1000}))
+    check("was stopped after reaching its background time limit" in said(), "the limit: " + said()[-600:])
+    # nothing moves when that is off
+    for flags, more in ((["--bare"], {}), ([], {"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"})):
+        w.more = more
+        run(slow, *flags, "--allowed-tools", "Bash")
+        check("timed out after 1 s" in w.results() and result not in w.results() and len(w.requests) == 2, "%s %s: %s" % (flags, more, w.results()))
+    w.more = {}
+    w.close()
+
+
+def test_output_setting():
+    """bashOutputMaxChars: more of a good result, before BASH_MAX_OUTPUT_LENGTH."""
+    w = World({"permissions": {"allow": ["Bash"]}, "bashOutputMaxChars": 100000, "env": {"BASH_MAX_OUTPUT_LENGTH": "5000"}})
+    w.run(calls=[("Bash", {"command": "seq 15000"})])
+    check("14999" in w.results() and "tool-results" not in w.results(), "not whole: " + w.results()[-300:])
     w.close()
 
 
@@ -602,7 +656,7 @@ def test_names():
 
 
 def test_restrictions():
-    """A setting that restricts holds, or is named; one that demands a sandbox stops the run."""
+    """A setting that restricts holds, or is named. The sandbox: test_sandbox_run.py."""
     bypass = ("--permission-mode", "bypassPermissions")
     w = World({"disableAutoMode": "disable"})
     r = w.run("--permission-mode", "auto", "--output-format", "json", calls=[WRITE])
@@ -626,12 +680,8 @@ def test_restrictions():
     box = {"enabled": True}
     w = World({"sandbox": box, "availableModels": ["a"], "theme": "mono"})
     r = w.run()
-    check(r.returncode == 0 and "sandbox.enabled (" in r.stderr and "availableModels (" in r.stderr and
+    check(r.returncode == 0 and "sandbox.enabled" not in r.stderr and "availableModels (" in r.stderr and
           "settings.json)" in r.stderr and "theme" not in r.stderr, repr(r))
-    w.close()
-    w = World({"sandbox": dict(box, failIfUnavailable=True)})
-    r = w.run()
-    check(r.returncode == 1 and "demand a sandbox" in r.stderr and not w.requests, repr(r))
     w.close()
 
 
@@ -963,11 +1013,16 @@ def test_worktree_of_an_agent():
     w.close()
 
 
-for test_name, test in list(globals().items()):
-    if test_name.startswith("test_") and (not ONLY or test_name[5:] in ONLY):
-        before = failed
-        test()
-        print(("ok   " if failed == before else "FAIL ") + test_name[5:], flush=True)
-if failed:
-    sys.exit(1)
-print("PRINT MODE TEST PASSED")
+def main():
+    for test_name, test in list(globals().items()):
+        if test_name.startswith("test_") and (not ONLY or test_name[5:] in ONLY):
+            before = failed
+            test()
+            print(("ok   " if failed == before else "FAIL ") + test_name[5:], flush=True)
+    if failed:
+        sys.exit(1)
+    print("PRINT MODE TEST PASSED")
+
+
+if __name__ == "__main__":
+    main()

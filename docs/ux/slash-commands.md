@@ -57,7 +57,7 @@ Visible commands (menu order):
 /tasks       Show the agent task board
 /files       List project files
 /diff        Review working-tree changes
-/memory      Show memory files and session notes
+/memory      Memory files and notes: list, open, auto memory on or off
 /rename <name>           Rename this session
 /resume [id|name]        Open an earlier conversation, or the picker
 /rewind      Go back to a prompt: code, conversation, or a summary
@@ -66,6 +66,7 @@ Visible commands (menu order):
 /fork [prompt]           Start a copy of this conversation in the background
 /export [file]           Export the conversation to a file
 /doctor      Check runtime and configuration health
+/sandbox [mode]          Keep the commands of the agent inside the project
 /hooks       View configured hooks
 /exit        Exit fdx (sessions keep running)
 /heapdump    (hidden — runs when typed in full; CC parity)
@@ -104,6 +105,7 @@ filtering (`/res` finds `/clear (reset)`) `[OBSERVED]`; `/help` appends
 | `/vim [on\|off]` | editor vim layer: counts, `r/c/o/O/gg/G`, char/line visual with `o` swap, registers (`"a`-`"z`, `"+`/`"*`), `.` repeat, text objects (`iw`, `aw`, `i"`, `a(`, …), motions, `x`, `dd`/`dw`, `yy`/`yw`, `p`, `u`, `i`/`a` | Equivalent (subset) |
 | `/clear [name]`, `/resume [id\|name]` | a new conversation as a new session, and the way back ([details](claude-code-session-lifecycle.md#a-new-conversation)) | Equivalent |
 | `/context [all]` | a grid of the context window with a glyph and a colour for each part, and hints where tool results, instruction files or MCP tools take much of it; `all` lists every tool, file and result. Counts are estimates | Equivalent |
+| `/goal [<condition>\|clear]` | works on, turn after turn, until another model says that the condition holds, cannot hold, or names a limit that is reached. Without an argument: time, turns, tokens and the last answer. It judges by the conversation alone, so name a check ("`npm test` exits 0"). An error you have to mend clears the goal; after others fdx tries three more times. While a subagent or a command runs in the background it is not judged; after 30 minutes (`CLAUDE_CODE_GOAL_CHECKIN_MINUTES`) fdx asks the model how that is. It comes back with `--resume`, and works as `fdx -p "/goal ..."`. Not in a folder you do not trust and not with `disableAllHooks` | Equivalent |
 | `/autocompact [auto\|<tokens>]` | the size of the context at which fdx compacts by itself, from 100k on (`200000`, `500k`, `1M`, `200` = 200k); saved for the model under `modelSettings`. `on`, `off`, a percentage and the dialog are fdx's own | Equivalent |
 | `/rewind`, `/undo` | menu of your prompts: restore code, conversation or both, or summarize from there or up to there; also Esc twice on an empty input ([details](claude-code-session-lifecycle.md#going-back-to-a-prompt)) | Equivalent (a file changed outside of fdx is left alone) |
 | `/plan [open\|task]` | turns plan mode on; a task starts at once, also when the mode was on already. `/plan open` opens the plan presented last in `$VISUAL`/`$EDITOR`; a changed plan comes back as a draft in the prompt | Equivalent (no plan file) |
@@ -112,10 +114,11 @@ filtering (`/res` finds `/clear (reset)`) `[OBSERVED]`; `/help` appends
 | `:emoji:` shortcodes | curated set expanded in agent input (`ux_emoji_expand`); typing `:smi` opens a filtered glyph popup (Tab/Enter complete, Esc cancels), searchable by name/glyph/category with recent-first grouping; unknown codes stay literal | Equivalent |
 | `/usage` `/cost` `/login` `/logout` `/upgrade` `/teleport` `/remote-control` `/mobile` `/fast` | Anthropic-account / provider-specific — no fdx equivalent (provider-independent runtime) | N/A |
 | `/effort [level\|auto\|status]` | how much the model thinks: a choice of its levels, saved for the model or (`s`, and always `max`) for the session ([details](cli-reference.md#thinking-and-effort)) | Equivalent, no `ultracode` |
+| `/sandbox [auto-allow\|regular\|off\|strict\|retry\|status]` | the sandbox for commands: without a word a list to choose from; saved in `.fdx/settings.local.json`, running sessions follow (README, "Sandbox for commands") | Equivalent, one list instead of tabs |
 | `/loop [<interval>] [<prompt>]` | sends the prompt again and again, between turns, for at most 30 days; the session does it, while a window is attached or after `/background`; closing the window stops it, a resume brings it back. The interval can stand first (`5m`) or last (`every 2 hours`) and becomes the nearest one that cron can say. Without one the model says after each iteration when the next runs, 1 minute to 1 hour later, or stops; Esc on an empty prompt ends such a loop while it waits. Without a prompt: `.claude/loop.md` (of a trusted project), `~/.claude/loop.md`, or a built-in maintenance prompt. `/loop stop` ends all, `/tasks` then `b` shows them. `CLAUDE_CODE_LOOP_KEEPALIVE=1`: one more iteration after 20 minutes when nothing was scheduled; `CLAUDE_CODE_DISABLE_CRON=1`: none of this | Exact |
 | `/output-style [style]` | lists the output styles or switches to one, from the next message on; also a row in `/config` ([details](output-styles.md)) | Equivalent |
 | `/hooks` | read-only listing of the hooks configured in settings.json (see `docs/ux/hooks-reference.md`) | Exact |
-| `/install-github-app` `/ide` `/mcp` `/plugin` `/chrome` | integrations fdx does not have | N/A |
+| `/install-github-app` `/ide` `/mcp` `/chrome` | integrations fdx does not have | N/A |
 | `/code-review` `/security-review` `/review` | fdx executes an adversarial review in its engine (`/diff` + review surface); not a bundled-skill clone | Adapted |
 | `/focus` `/recap` `/insights` `/export`-class reporting | `/export` implemented; reporting extras P3 | Partial |
 | `/todos` `/keybindings` `/fork` `/branch` `/notifications` `/bug` `/import` `/reload-*` | not implemented; tracked in roadmap with notes (`/list-agents`, `/peers` and other CC aliases resolve to their fdx target) | Unsupported |

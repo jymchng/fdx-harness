@@ -18,7 +18,7 @@ terminal or left a process behind:
                       gives the model the text, which a resumed session keeps
   crash_keeps_prompt  a crash in the middle of a turn does not lose the prompt
   stop_stays_stopped  a hub does not restart a session stopped elsewhere
-  side_agents         /goal, /btw: the goal and the report survive a crash, once
+  side_agents         /btw: the report survives a crash, once
   subagent_question   a subagent that asks keeps the session, and gets the answer
   subagent_rules      a deny rule added now holds for the subagent at work and /btw
   rules_everywhere    ... and for every running session of the project, whoever has
@@ -60,7 +60,8 @@ ROWS, COLS = 30, 100
 
 
 class Model(http.server.BaseHTTPRequestHandler):
-    """The last text picks the answer: `run: CMD` calls bash (`again: CMD` in
+    """The last text picks the answer: `run: CMD` calls bash (`outside run: CMD`
+    asks for no sandbox, `again: CMD` in
     the output of a command does it once more), `read: FILE` and
     `write: FILE` do that, `call: TOOL JSON` calls any tool, `hang` says
     nothing at all, `column` puts a number on each line, `busy` gets a 429, `slowly` streams for a while, the rest is echoed."""
@@ -99,7 +100,8 @@ class Model(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         try:
             if last["role"] == "user" and "run: " in text:
-                args = json.dumps({"command": text.split("run: ", 1)[1].split("\n")[0]})
+                args = json.dumps(dict({"command": text.split("run: ", 1)[1].split("\n")[0]},
+                                       **({"dangerouslyDisableSandbox": True} if "outside" in text else {})))
                 call = {"index": 0, "id": "call_1", "type": "function",
                         "function": {"name": "bash", "arguments": args}}
                 self.chunk({"role": "assistant", "tool_calls": [call]}, "tool_calls")
@@ -570,6 +572,8 @@ def test_skills(w):
     a.gone("esc to interrupt")
     a.say("/skills")
     a.see("powershell")
+    a.keys("\x1b")
+    a.gone("powershell")
     a.say("/greet Ada")
     a.see("Loaded skill greet")
     a.see("ANSWER to")
@@ -666,24 +670,17 @@ def test_side_agents(w):
     sid = a.new_session("first one")
     a.see("ANSWER to first one")
     a.gone("esc to interrupt")
-    a.say("/goal ship the PEAR")
-    a.see("Goal set")
     a.say("/btw which fruit")
     a.see("planner-2 reports:")
     a.say("second one, slowly")
     a.see("part 3")
-    assert "PEAR" in user_texts(Model.requests[-1])[-1]
     os.kill(w.pids()[sid], signal.SIGKILL)
     a.see("was started again")
     a.see("second one, slowly")     # saved although there is a second agent
     a.pump(2)
     assert a.text().count("planner-2 reports:") == 1, a.text()
-    # on the screen only in the notice, never in what the person said
-    assert a.text().count("PEAR") == 1 and "Goal set: ship the PEAR" in a.text(), a.text()
     a.say("third one")
     a.until("the third request", lambda: "third one" in user_texts(Model.requests[-1])[-1])
-    told = user_texts(Model.requests[-1])
-    assert "PEAR" in told[-1] and "PEAR" not in "".join(told[:-1]), told
     assert "reports:" not in json.dumps(Model.requests[-1])
 
 
@@ -805,6 +802,16 @@ def test_project_rules(w):
     b.see(CARD)
 
 
+def no_sandbox(base):
+    """A folder for PATH with a bwrap that cannot start."""
+    path = os.path.join(base, "no-bwrap")
+    os.mkdir(path)
+    with open(path + "/bwrap", "w") as f:
+        f.write("#!/bin/sh\necho 'no namespaces here' >&2\nexit 1\n")
+    os.chmod(path + "/bwrap", 0o755)
+    return path
+
+
 def test_restricting_settings(w):
     folder = os.path.join(w.env["HOME"], ".config", "fdx")
     os.makedirs(folder)
@@ -846,8 +853,9 @@ def test_restricting_settings(w):
     assert CARD not in b.text() and not os.path.exists(os.path.join(w.proj, "two")), b.text()
     b.close()
     settings(sandbox={"enabled": True, "failIfUnavailable": True})
+    w.env["PATH"] = no_sandbox(w.base) + ":" + w.env["PATH"]
     c = w.app()
-    assert "demand a sandbox" in c.output_after_exit()
+    assert "sandbox required but unavailable" in c.output_after_exit()
 
 
 def test_idle_with_subagent(w):

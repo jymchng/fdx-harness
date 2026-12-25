@@ -10,7 +10,11 @@
 #define _GNU_SOURCE
 #endif
 #include "../agents.h"
+#include "../managed.h"
+#include "../pluginset.h"
 #include "session.h"
+#include "../agent/boxnet.h"
+#include "../agent/sandbox.h"
 #include "../runopts.h"
 #include "../log.h"
 #include "../trust.h"
@@ -87,7 +91,8 @@ static int redirect_output(const char *id) {
 int main(int argc, char **argv) {
     const char *id = NULL, *project = NULL, *task = NULL, *rtdir = NULL, *loglevel = NULL;
     const char *options = NULL;
-    int print_mode = 0;
+    int print_mode = 0, step = boxnet_main(argc, argv);
+    if (step >= 0) return step;
 
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--id") && i + 1 < argc) id = argv[++i];
@@ -151,17 +156,29 @@ int main(int argc, char **argv) {
         }
     }
 
+    const RunOptions *run = run_options();
+    if (managed_start() != 0 || managed_options(run->agents != NULL, run->mcp != NULL, run->strict_mcp && !run->bare,
+                                                 j_arr_len(run->plugin_dirs) != 0) != 0) {
+        const char *why = managed_settings(0)->fatal;
+        log_msg(LOG_ERROR, "the managed settings keep this session from starting: %s", why ? why : "an option");
+        return 2;
+    }
     Config cfg;
     config_load(&cfg, NULL);
     fs_private_state();
     cfg.print_mode = print_mode;
     config_load_settings(&cfg, rpath, project_trust_level(rpath, print_mode));
+    plugins_hooks(&cfg.hooks, rpath);
+    char *bins = plugins_path(rpath);
+    shell_path_set(bins);
+    free(bins);
     const char *model = provider_claude_model(cfg.provider, cfg.claude_model);
     if (model) snprintf(cfg.default_model, sizeof cfg.default_model, "%s", model);
     if (cfg.project_held)
         log_msg(LOG_WARN, "%d project setting(s) not used: the directory is not trusted",
                 cfg.project_held);
     agents_announce(rpath, cfg.project_level, print_mode);
+    if (managed_settings(0)->notes) log_msg(LOG_WARN, "managed settings: %s", managed_settings(0)->notes);
     Sb unread; sb_init(&unread);
     if (perm_rules_report(&cfg, &unread))
         log_msg(LOG_WARN, "permission rules that are not understood:\n%s", unread.s);
@@ -169,8 +186,8 @@ int main(int argc, char **argv) {
     if (config_unread_report(&cfg, &unread))
         log_msg(LOG_WARN, "settings that restrict something and have no effect:\n%s", unread.s);
     sb_free(&unread);
-    if (config_start_refused(&cfg)) {
-        log_msg(LOG_ERROR, "%s", config_start_refused(&cfg));
+    if (sandbox_start_refused(&cfg)) {
+        log_msg(LOG_ERROR, "%s", sandbox_start_refused(&cfg));
         return 2;
     }
 

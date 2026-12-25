@@ -11,14 +11,34 @@
  * provider accepts whatever id the endpoint serves. Availability is shown
  * from the API-key env var at runtime. */
 static const ProviderModel CATALOG[] = {
-    { "anthropic", "Anthropic", "claude-opus-5-5",
+    /* https://code.claude.com/docs/en/model-config (2026-12-25): what the short
+     * names mean at Anthropic's own address, and the window there. Behind
+     * another address model_window_at() has the say. */
+    { "anthropic", "Anthropic", "claude-opus-5-6",
       "Messages API · flagship coding model",
       "ANTHROPIC_API_KEY", "https://api.anthropic.com", PROV_DIALECT_ANTHROPIC,
-      200000 },
-    { "anthropic", "Anthropic", "claude-sonnet-5",
-      "Messages API · fast coding model",
+      1000000 },
+    { "anthropic", "Anthropic", "claude-sonnet-5-6",
+      "Messages API · lighter coding tasks",
       "ANTHROPIC_API_KEY", "https://api.anthropic.com", PROV_DIALECT_ANTHROPIC,
-      200000 },
+      1000000 },
+    { "anthropic", "Anthropic", "claude-haiku-5-5",
+      "Messages API · fast, for simple tasks",
+      "ANTHROPIC_API_KEY", "https://api.anthropic.com", PROV_DIALECT_ANTHROPIC,
+      1000000 },
+    { "anthropic", "Anthropic", "claude-fable-5-2",
+      "Messages API · hardest and longest tasks",
+      "ANTHROPIC_API_KEY", "https://api.anthropic.com", PROV_DIALECT_ANTHROPIC,
+      1000000 },
+    /* the ones before: a gateway without a "dialect" is asked in that of its model here */
+    { "anthropic", "Anthropic", "claude-opus-5-5",
+      "Messages API · an earlier Opus",
+      "ANTHROPIC_API_KEY", "https://api.anthropic.com", PROV_DIALECT_ANTHROPIC,
+      1000000 },
+    { "anthropic", "Anthropic", "claude-sonnet-5",
+      "Messages API · an earlier Sonnet",
+      "ANTHROPIC_API_KEY", "https://api.anthropic.com", PROV_DIALECT_ANTHROPIC,
+      1000000 },
     { "xai", "xAI", "grok-4",
       "OpenAI-compatible · flagship",
       "XAI_API_KEY", "https://api.x.ai/v1", PROV_DIALECT_OPENAI,
@@ -67,13 +87,23 @@ const ProviderModel *provider_catalog_find(const char *spec) {
     return NULL;
 }
 
+/* "opus" and "opus[1m]" mean the same: these models have that window anyway */
+static size_t name_length(const char *spec) {
+    size_t n = strlen(spec);
+    return n > 4 && !strcasecmp(spec + n - 4, "[1m]") ? n - 4 : n;
+}
+
 int provider_model_alias(const char *spec) {
-    static const char *const ALIASES[] = { "opus", "sonnet", "haiku", "fable", NULL };
-    for (int i = 0; ALIASES[i]; i++) if (!strcasecmp(spec, ALIASES[i])) return 1;
+    size_t n = name_length(spec);
+    static const char *const ALIASES[] = { "opus", "sonnet", "haiku", "fable", "best", NULL };
+    for (int i = 0; ALIASES[i]; i++) if (strlen(ALIASES[i]) == n && !strncasecmp(spec, ALIASES[i], n)) return 1;
     return 0;
 }
 
 const char *provider_alias_model(const char *provider, const char *alias) {
+    char plain[32];
+    snprintf(plain, sizeof plain, "%.*s", (int)name_length(alias), alias);
+    alias = strcasecmp(plain, "best") ? plain : "opus";
     if (!strcmp(provider, "anthropic")) {           /* ANTHROPIC_DEFAULT_OPUS_MODEL and so on */
         char name[64] = "ANTHROPIC_DEFAULT_";
         size_t n0 = strlen(name);
@@ -92,11 +122,16 @@ const char *provider_alias_model(const char *provider, const char *alias) {
 const char *provider_claude_model(const char *provider, const char *spec) {
     if (strcmp(provider, "anthropic")) return NULL;
     if (provider_model_alias(spec)) return provider_alias_model(provider, spec);
-    /* "opusplan", "best" and "...[1m]" say more than a name */
-    if (strchr(spec, '[')) return NULL;
+    if (strchr(spec, '[')) {        /* the name alone, of a model that has this window anyway */
+        size_t n = 0, len = name_length(spec);
+        const ProviderModel *c = provider_catalog(&n);
+        for (size_t i = 0; i < n; i++)
+            if (!strcmp(c[i].provider, provider) && strlen(c[i].model) == len && !strncmp(c[i].model, spec, len)) return c[i].model;
+        return NULL;
+    }
     if (!strncmp(spec, "claude-", 7)) return spec;
     /* a gateway has names of its own */
-    return *spec && provider_env_base(provider) && strcmp(spec, "opusplan") && strcmp(spec, "best") &&
+    return *spec && provider_env_base(provider) && strcmp(spec, "opusplan") &&
            strcmp(spec, "default") ? spec : NULL;
 }
 

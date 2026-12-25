@@ -1,0 +1,36 @@
+ ▟██████▙  fdx 4.0.171
+ █  ✻   █  session-df1ef56e ✗ · claude-opus-5-6
+ ▜██████▛  /tmp/demo
+
+> hello
+
+● provider error: connection refused - the provider may be
+  down, or a firewall or proxy is blocking it (curl 7)
+⏺ Run failed  ✗
+  ⎿ provider error
+· Auto-compact window: auto, 400k tokens for claude-opus-5-6
+· Context · claude-opus-5-6 · 5.2k of 1M tokens (0%),
+  estimated
+  ■ ▣ ● □ □ □ □ □ □ □
+  □ □ □ □ □ □ □ □ □ □
+  □ □ □ □ □ □ □ □ □ □
+  □ □ □ □ □ □ □ ▨ ▨ ▨
+  ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨
+  ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨
+  ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨
+  ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨
+  ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨
+  ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨
+  ■ System prompt: 265 (0.0%)
+  ▣ Tools: 4.9k (0.4%)
+  ● Messages: 9 (0.0%)
+  □ Free: 361k (36.1%)
+  ▨ Kept free for compacting: 633k (63.3%)
+  /context all lists the tools, the instruction files and
+  what tools returned.
+· Model set to anthropic/claude-sonnet-5 · session updated
+· Model set to anthropic/claude-opus-5-6 · session updated
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

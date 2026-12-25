@@ -20,6 +20,13 @@ void sb_addch(Sb *b, char c);
 void sb_addf(Sb *b, const char *fmt, ...);
 /* `s` as one word for the shell, in single quotes. */
 void sb_add_shell_word(Sb *b, const char *s);
+/* Folders that commands of the model find programs in, behind the PATH of the
+ * person ("/a:/b" or NULL): set at the start and by /reload-plugins; an
+ * earlier line stays allocated, since a command may be reading it. shell_path_line() is the
+ * piece of shell that adds them, "" when there are none. */
+void shell_path_set(const char *dirs);
+const char *shell_path_line(void);
+
 
 /* ---- allocation ---- */
 void *xmalloc(size_t n);
@@ -114,6 +121,8 @@ int self_exe_path(char *buf, size_t n);
 /* ---- misc ---- */
 int64_t now_ms(void);
 /* A variable that holds a number above 0, else dflt. */
+/* The setting "bashOutputMaxChars" of this process, 0: none. set >= 0 changes it. */
+long bash_output_setting(long set);
 long env_number(const char *name, long dflt);
 void msleep(int ms);
 void now_str(char *buf, size_t n);         /* "%Y-%m-%d %H:%M" */

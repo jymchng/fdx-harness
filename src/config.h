@@ -2,6 +2,7 @@
 #ifndef FDX_CONFIG_H
 #define FDX_CONFIG_H
 
+#include <limits.h>
 #include <stddef.h>
 #include "engine/hooks.h"
 
@@ -52,7 +53,8 @@ enum {
     PERM_SRC_LOCAL,        /* <project>/.fdx/settings.local.json */
     PERM_SRC_ENV,          /* $FDX_SETTINGS */
     PERM_SRC_FLAG,         /* --settings */
-    PERM_SRC_RUNTIME       /* added at runtime (/permissions, "don't ask again") */
+    PERM_SRC_RUNTIME,      /* added at runtime (/permissions, "don't ask again") */
+    PERM_SRC_MANAGED       /* the organization's: nobody else's outranks it (managed.h) */
 };
 
 typedef struct PermRule {
@@ -122,6 +124,33 @@ typedef struct {
     int hide_vim;                  /* "hideVimModeIndicator" */
 } StatusCommand;
 
+/* "sandbox" (agent/sandbox.h). Paths are absolute. */
+#define FDX_BOX_PATHS 96
+#define FDX_BOX_COMMANDS 48
+#define FDX_BOX_VARS 48
+#define FDX_BOX_HOSTS 160
+enum { BOX_ALLOW_WRITE = 1, BOX_DENY_WRITE, BOX_DENY_READ, BOX_ALLOW_READ, BOX_SOCKET /* macOS */ };
+typedef struct {
+    int auto_allow, strict;        /* autoAllowBashIfSandboxed; allowUnsandboxedCommands is false */
+    int strict_of_person;          /* no file of a project lifts that */
+    int managed_hosts, managed_reads;   /* only the organization opens hosts, allowManagedDomainsOnly; or what
+                                           is closed for reading, allowManagedReadPathsOnly */
+    int project_adds_none;         /* what a project opens does not count, see sandbox-admin-config */
+    int weak_proc, nested_userns, unix_sockets, open_files, show_credentials;
+    int only_listed;               /* strictAllowlist, of the person: no question, and no host that a project adds */
+    int http_port, socks_port;     /* the person's own proxies on this computer, 0 = fdx's */
+    int http_of_project, socks_of_project, person_denies_hosts;
+    int local_binding;             /* macOS */
+    int masks;                     /* "mask" entries: taken for "deny" */
+    int overflow;                  /* a list was longer than fdx keeps: it does not start then */
+    int npaths, ncommands, nvars, nhosts;
+    struct { char path[400]; unsigned char what, of_project; } paths[FDX_BOX_PATHS];
+    struct { char name[200]; unsigned char denies, of_project; } hosts[FDX_BOX_HOSTS];   /* allowedDomains, deniedDomains */
+    char bwrap[400];                        /* bwrapPath, of the organization only */
+    char commands[FDX_BOX_COMMANDS][200];   /* excludedCommands */
+    char vars[FDX_BOX_VARS][64];            /* credentials.envVars */
+} BoxSettings;
+
 typedef struct Config {
     char theme[32];
     char statusline[256];          /* footer template, empty = the mode line */
@@ -165,9 +194,11 @@ typedef struct Config {
     /* context management: provider history auto-compaction */
     long context_window;              /* [agent] context_window, tokens; 0 = off */
     int  context_window_set;          /* 1 when context_window came from config */
+#define FDX_AUTOCOMPACT_PCT 85        /* the default */
     int  autocompact_pct;             /* [agent] autocompact, percent; 0 = off */
 
     int  autocompact_off;             /* autoCompactEnabled: false */
+    long bash_output_chars;           /* bashOutputMaxChars, 0 = not set */
     long autocompact_window;          /* autoCompactWindow, tokens; 0 = the model's */
     long autocompact_fixed;           /* of the environment or --autocompact: before any setting */
     int  autocompact_env;             /* it is of the environment */
@@ -208,6 +239,7 @@ typedef struct Config {
 
     /* Phase 3: coding agent execution engine (PRD section 16) */
     int  agents_max_concurrent;        /* [agents] max_concurrent */
+    int  agents_max_subagents;         /* the same for the Agent tool; CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS */
     int  agents_dynamic_spawn;         /* [agents] dynamic_spawn */
     int  agents_max_delegation_depth;  /* [agents] max_delegation_depth */
     char orch_strategy[24];            /* [orchestration] strategy:
@@ -229,6 +261,8 @@ typedef struct Config {
     int  perm_block_reads;             /* permissions.blockReadsOutsideWorkingDirectories */
     int  perm_block_writes;            /* permissions.blockWritesOutsideWorkingDirectories */
     int  sandbox_enabled, sandbox_required;   /* sandbox.enabled, sandbox.failIfUnavailable */
+    BoxSettings box;
+    char box_root[PATH_MAX];           /* what "./" in a project's own files begins at */
     char claude_model[96];             /* "model" of a settings file of Claude Code, if no later
                                           one of fdx has it; provider_follow_claude_model() */
     char unused_keys[800];           /* keys without effect here, a line for each settings file */
@@ -240,6 +274,9 @@ typedef struct Config {
     PermRuleSet perm_ask;              /* permissions.ask rules */
     int  nperm_refused;                /* may be more than are kept */
     PermRefused perm_refused[FDX_PERM_MAX_REFUSED];
+    int  managed_rules_only;           /* allowManagedPermissionRulesOnly: no allow rule of anybody else, and
+                                          no deny or ask rule of a file */
+    int  managed_again;                /* (config.c) its lists have been read already */
     int  restrict_only;                /* the file is left out: only what forbids counts */
     int  permissions_only;             /* config_load_settings() reads nothing else */
     int  ui_only;                      /* nothing but the documented keys, without a word: a second
@@ -260,6 +297,10 @@ typedef struct Config {
      * of their keys were left out because of it */
     char agent[257];                 /* "agent": what a session runs as, or "" */
     char output_style[FDX_STYLE_NAME_MAX];   /* "outputStyle", or "" (styles.h) */
+    int auto_memory_off;             /* autoMemoryEnabled: false (agent/automem.h) */
+    int auto_memory_locked;          /* and by the managed settings: nothing turns it on */
+    char auto_memory_dir[1024];      /* autoMemoryDirectory of fdx's own files */
+    char auto_memory_claude[1024];   /* and of those of Claude Code: read, never written */
     int project_level;
     char project_sends[900];       /* PROJECT_PRINT: its variables that say where requests go, with the address */
     int claude_covered;            /* the trust covers what .claude/ allows, too (trust_hooks()) */
@@ -278,6 +319,7 @@ typedef struct Config {
     char wt_links[2048];           /* worktree.symlinkDirectories, a line for each */
     double rate_multiplier;        /* modelPricing.multiplier, 0 = 1 */
     double skill_budget;           /* skillListingBudgetFraction, 0 = 0.01 */
+    char skill_states[16384];      /* skillOverrides: "off NAME\n...", the last line for a name counts */
     int project_held;
 
     /* where each /config row's effective value came from (CONFIG_SCOPE_*) */
@@ -291,13 +333,12 @@ enum {
     CONFIG_SCOPE_PROJECT,
     CONFIG_SCOPE_LOCAL,
     CONFIG_SCOPE_ENV,
+    CONFIG_SCOPE_MANAGED,
 };
 
 /* Name the settings that restrict something and have no effect in fdx, one
  * line each with the file and what to do instead. Returns how many. */
 int config_unread_report(const Config *c, Sb *out);
-/* Why fdx must not start with these settings (they demand a sandbox), or NULL. */
-const char *config_start_refused(const Config *c);
 
 void config_defaults(Config *c);
 /* loads ~/.config/fdx/config.toml (or $FDX_CONFIG); missing file -> defaults.
@@ -337,6 +378,14 @@ int project_trust_level(const char *project, int print);
  * project up to the root of its repository, the nearest first, each with what
  * the user's trust says of it. The home folder is left out: what is there is
  * the person's own. */
+/* The state of a skill in Config.skill_states: 0 on, 1 name-only, 2
+ * user-invocable-only, 3 off (SkillState), -1: nothing is said. */
+int config_skill_state(const char *states, const char *name);
+/* Set these, as in Config.skill_states, in "skillOverrides" of one file. */
+int config_skill_states_save(const char *path, const char *states);
+/* The person changed these for the session: more lines, but no managed one gives way; -1: no room. */
+int config_skill_states_add(Config *c, const char *more);
+
 void config_project_folders(const char *project, const char *kind, int level, int print,
                             void (*each)(void *ud, const char *dir, int level), void *ud);
 
@@ -364,6 +413,9 @@ const char *config_local_root(const char *project_root, char *buf, size_t n);
  * its four files are left out. Says nothing about whether a file exists or
  * may be believed: that is settings_may() and hooks_trusted(). */
 int config_settings_files(const char *project_root, SettingsFile out[FDX_SETTINGS_FILES]);
+/* "enabledPlugins" of all files, id -> true or false, a later file over an
+ * earlier one. project_counts: 0 leaves out the files of the project. */
+JVal *config_enabled_plugins(const char *project_root, int project_counts);
 
 /* What the four files of a project bring along that takes the user's trust,
  * read without any other effect. Trust given by an fdx that ran no hooks of a
@@ -378,6 +430,7 @@ typedef struct {
     int status;                 /* status line commands */
     int skills;                 /* in .claude, that run commands or bring rules (skills.h) */
     int agents;                 /* in .claude: agents_claude_acting() */
+    int plugins;                /* in .claude/skills: plugins_of_project() */
     int styles;                 /* output styles in .claude */
     char env_names[120];
     int waiting;                /* the project is trusted, but nobody was asked about these */
@@ -435,6 +488,7 @@ long config_window_parse(const char *text, int thousands);
 int config_theme_save(const char *path, const char *theme);
 /* Persists (or clears, when tmpl is empty) the footer status-line template,
  * atomically and preserving unknown keys. */
+int config_automem_save(const char *path, int on);      /* autoMemoryEnabled */
 int config_style_save(const char *path, const char *name);      /* "outputStyle" */
 int config_statusline_save(const char *path, const char *tmpl);
 /* Read "statusLine" from the settings files; the last one that has it and may
@@ -543,6 +597,8 @@ const char *config_perm_source_name(int source);
  * JSON object is preserved; the array is appended to. Returns 0 on success. */
 int  config_perm_settings_add(const char *path, const char *list,
                               const char *rule);
+/* What /sandbox writes into a settings file; -1 leaves a key as it is. */
+int config_sandbox_set(const char *path, int on, int auto_allow, int strict);
 
 /* ---- safe JSON settings maps (agent notes, ...) --------------------- */
 #define FDX_SETTINGS_KV_MAX 32

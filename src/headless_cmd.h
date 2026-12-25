@@ -17,6 +17,7 @@ typedef struct {
 typedef enum {
     HCMD_MESSAGE,                /* send `text`, or the prompt itself when it is NULL */
     HCMD_SKILL,                  /* run the skill `name` with the arguments `text` */
+    HCMD_GOAL,                   /* work until `text` is met */
     HCMD_TEXT,                   /* done: `text` is the result, nothing goes to the model */
     HCMD_ERROR                   /* the same, and the run has failed */
 } HeadlessCmdKind;
@@ -32,6 +33,6 @@ HeadlessCmdOut headless_command(const HeadlessCmd *c, const char *prompt);
 void headless_command_free(HeadlessCmdOut *o);
 
 /* The names for the `init` line: slash_commands, skills and agents. */
-void headless_command_names(const char *project, JVal *init);
+void headless_command_names(const char *project, const Config *cfg, JVal *init);
 
 #endif

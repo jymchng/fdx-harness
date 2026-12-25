@@ -5,11 +5,16 @@
 #define _GNU_SOURCE
 #endif
 #include "skills.h"
+#include "managed.h"
 #include "agent/effort.h"
+#include "config.h"
 #include "runopts.h"
 #include "util.h"
+#include "yaml.h"
 
 #include <ctype.h>
+#include <limits.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,16 +25,15 @@
  * list are told apart later, so their lines are kept. */
 enum { F_NAME, F_DESC, F_HINT, F_ARGS, F_WHEN, F_USER, F_NO_MODEL, F_ALLOW, F_DENY,
        F_MODEL, F_CONTEXT, F_AGENT, F_BACKGROUND, F_PATHS, F_SHELL,
-       F_EFFORT,
-       F_KNOWN,                     /* the rest is only looked at to name it */
-       F_HOOKS = F_KNOWN, F_INERT };
+       F_EFFORT, F_HOOKS,
+       F_INERT };
 static const FmField FIELDS[] = {
     { "name", F_NAME, 0 }, { "description", F_DESC, 0 }, { "argument-hint", F_HINT, 0 },
     { "arguments", F_ARGS, 0 }, { "when_to_use", F_WHEN, 0 }, { "user-invocable", F_USER, 0 },
     { "disable-model-invocation", F_NO_MODEL, 0 }, { "allowed-tools", F_ALLOW, 1 },
     { "disallowed-tools", F_DENY, 1 }, { "model", F_MODEL, 0 }, { "context", F_CONTEXT, 0 },
     { "agent", F_AGENT, 0 }, { "background", F_BACKGROUND, 0 }, { "paths", F_PATHS, 1 },
-    { "shell", F_SHELL, 0 }, { "effort", F_EFFORT, 0 }, { "hooks", F_HOOKS, 0 },
+    { "shell", F_SHELL, 0 }, { "effort", F_EFFORT, 0 }, { "hooks", F_HOOKS, FM_RAW },
     /* accepted, and there is nothing to do for them */
     { "license", F_INERT, 0 }, { "compatibility", F_INERT, 0 }, { "metadata", F_INERT, 0 },
 };
@@ -94,6 +98,10 @@ static void skill_fields_free(Skill *sk) {
     free(sk->model);
     free(sk->agent);
     free(sk->problems);
+    free(sk->plugin_root);
+    free(sk->plugin_data);
+    j_free(sk->hooks);
+    free(sk->nested);
     fm_list_free(&sk->allowed);
     fm_list_free(&sk->disallowed);
     fm_list_free(&sk->paths);
@@ -143,12 +151,12 @@ static void parse_arg_names(Skill *sk, const char *raw) {
 }
 
 /* Everything in the frontmatter that has no effect here, in words. */
-static char *field_problems(const Fm *fm, const Skill *sk, int command_file) {
+static char *field_problems(const Fm *fm, const Skill *sk, int command_file, const char *hooks_bad) {
     Sb b; sb_init(&b);
     char *effort = fm_word(fm, F_EFFORT);
     if (effort && !sk->effort) sb_addf(&b, ", effort: %.40s", effort);
     free(effort);
-    if (fm->have[F_HOOKS]) sb_add(&b, ", hooks");
+    if (hooks_bad) sb_addf(&b, ", hooks (%s)", hooks_bad);
     char *shell = fm_word(fm, F_SHELL);
     if (shell && strcasecmp(shell, "bash")) sb_addf(&b, ", shell: %.40s", shell);
     free(shell);
@@ -163,12 +171,9 @@ static char *field_problems(const Fm *fm, const Skill *sk, int command_file) {
     return out;
 }
 
-static void load_skill(SkillSet *s, const char *dir, const char *path,
-                       const char *fallback_name, SkillSource src) {
-    char *data = NULL;
-    size_t len = 0;
-    if (fs_read_file(path, &data, &len) != 0 || !data) { free(data); return; }
-
+/* the text of a SKILL.md or a command file; takes `data` over */
+static void load_text(SkillSet *s, const char *dir, const char *path, char *data, size_t len,
+                      const char *fallback_name, SkillSource src) {
     Fm fm;
     const char *b;
     size_t blen;
@@ -233,11 +238,29 @@ static void load_skill(SkillSet *s, const char *dir, const char *path,
     free(ctx);
     sk.agent = sk.fork ? fm_word(&fm, F_AGENT) : NULL;
     sk.background = fm_bool(fm_get(&fm, F_BACKGROUND), 1);
-    sk.problems = field_problems(&fm, &sk, command_file);
+    char bad[200] = "";
+    const char *hooks = fm_get(&fm, F_HOOKS);
+    if (hooks) {
+        sk.hooks = yaml_read(hooks, strlen(hooks), bad, sizeof bad);
+        if (sk.hooks && sk.hooks->t != J_OBJ) {
+            if (sk.hooks->t != J_NULL) snprintf(bad, sizeof bad, "no map of events");
+            j_free(sk.hooks);
+            sk.hooks = NULL;
+        }
+    }
+    sk.problems = field_problems(&fm, &sk, command_file, bad[0] ? bad : NULL);
     skills_push(s, sk);
 
     fm_free(&fm);
     free(data);
+}
+
+static void load_skill(SkillSet *s, const char *dir, const char *path,
+                       const char *fallback_name, SkillSource src) {
+    char *data = NULL;
+    size_t len = 0;
+    if (fs_read_file(path, &data, &len) != 0 || !data) { free(data); return; }
+    load_text(s, dir, path, data, len, fallback_name, src);
 }
 
 static void discover_dir(SkillSet *s, const char *base, SkillSource src) {
@@ -314,29 +337,267 @@ static const struct { SkillSource src; const char *dir; int commands; } PLACES[]
     { SKILL_SRC_PROJECT, ".claude/commands",     1 },
 };
 
-size_t skills_discover(SkillSet *s, const char *project_root) {
-    const RunOptions *run = run_options();
-    if (!s || run->no_commands || run->bare) return 0;
-    char *home = fs_home_dir();
-    const char *moved = getenv("CLAUDE_CONFIG_DIR");
-    for (size_t i = 0; i < sizeof PLACES / sizeof PLACES[0]; i++) {
-        const char *base = PLACES[i].src == SKILL_SRC_USER ? home : project_root, *below = PLACES[i].dir;
-        if (!base || !*base) continue;
-        if (!(run->sources & (PLACES[i].src == SKILL_SRC_USER ? SETTINGS_USER : SETTINGS_PROJECT)))
+/* a command that the manifest itself describes */
+static void inline_command(SkillSet *s, const Plugin *p, const char *name, const JVal *c) {
+    const char *source = j_as_str(j_obj_get(c, "source"), NULL), *text = j_as_str(j_obj_get(c, "content"), "");
+    size_t before = s->n;
+    if (source) load_skill(s, p->root, source, name, SKILL_SRC_USER);
+    else load_text(s, p->root, p->root, xstrdup(text), strlen(text), name, SKILL_SRC_USER);
+    if (s->n == before) return;
+    Skill *sk = &s->v[before];
+    const char *desc = j_as_str(j_obj_get(c, "description"), NULL), *hint = j_as_str(j_obj_get(c, "argumentHint"), NULL);
+    const char *model = j_as_str(j_obj_get(c, "model"), NULL);
+    if (desc) {
+        free(sk->desc);
+        free(sk->listing);
+        sk->desc = cap_desc(fm_one_line(desc));
+        sk->listing = fm_one_line(desc);
+    }
+    if (hint) { free(sk->arg_hint); sk->arg_hint = fm_one_line(hint); }
+    if (model && strcasecmp(model, "inherit")) { free(sk->model); sk->model = xstrdup(model); }
+    const JVal *tools = j_obj_get(c, "allowedTools");
+    if (!tools || tools->t != J_ARR) return;
+    fm_list_free(&sk->allowed);
+    for (size_t i = 0; i < tools->n; i++) {
+        if (tools->items[i]->t != J_STR) continue;
+        sk->allowed.v = xrealloc(sk->allowed.v, (sk->allowed.n + 1) * sizeof *sk->allowed.v);
+        sk->allowed.v[sk->allowed.n++] = xstrdup(tools->items[i]->str);
+    }
+}
+
+void skills_of_plugin(SkillSet *s, const PluginEntry *e) {
+    SkillSet own = { 0 };
+    const Plugin *p = &e->p;
+    for (size_t i = 0; i < p->skills.n; i++) {
+        char *file = path_join(p->skills.v[i], "SKILL.md");
+        if (fs_exists(file)) load_skill(&own, p->skills.v[i], file, NULL, SKILL_SRC_USER);
+        free(file);
+        discover_dir(&own, p->skills.v[i], SKILL_SRC_USER);
+    }
+    for (size_t i = 0; i < p->commands.n; i++) {
+        const char *at = p->commands.v[i], *base = path_base(at);
+        if (fs_is_dir(at)) { discover_commands_dir(&own, at, "", SKILL_SRC_USER); continue; }
+        char *name = xstrndup(base, strlen(base) - 3);         /* .md */
+        load_skill(&own, p->root, at, name, SKILL_SRC_USER);
+        free(name);
+    }
+    for (size_t i = 0; i < p->inline_commands->n; i++)
+        inline_command(&own, p, p->inline_commands->keys[i], p->inline_commands->items[i]);
+    for (size_t i = 0; i < own.n; i++) {
+        Skill *sk = &own.v[i];
+        char *name = xstrdupf("%s:%s", p->name, sk->name);
+        if (!valid_name(name) || !plugin_has(p, sk->path)) {    /* a link that leads out of it */
+            free(name);
+            skill_fields_free(sk);
             continue;
-        if (base == home && moved && *moved && !strncmp(below, ".claude/", 8)) {
-            base = moved;
+        }
+        free(sk->name);
+        sk->name = name;
+        sk->plugin_root = xstrdup(p->root);
+        sk->plugin_data = xstrdup(e->data);
+        skills_push(s, *sk);
+    }
+    free(own.v);
+}
+
+/* The places below one folder of a scope, the project or one above or below. */
+static void places(SkillSet *s, const char *base, SkillSource src, int from, int to, int above, int level) {
+    const char *moved = src == SKILL_SRC_USER ? getenv("CLAUDE_CONFIG_DIR") : NULL;
+    for (int i = from; i < to; i++) {
+        const char *in = base, *below = PLACES[i].dir;
+        int claude = !strncmp(below, ".claude/", 8);
+        if (moved && *moved && claude) {
+            in = moved;
             below += 8;
         }
-        char *dir = path_join(base, below);
+        char *dir = path_join(in, below);
         size_t before = s->n;
-        if (PLACES[i].commands) discover_commands_dir(s, dir, "", PLACES[i].src);
-        else discover_dir(s, dir, PLACES[i].src);
+        if (PLACES[i].commands) discover_commands_dir(s, dir, "", src);
+        else discover_dir(s, dir, src);
         free(dir);
-        for (size_t k = before; k < s->n; k++)
-            s->v[k].claude = PLACES[i].src == SKILL_SRC_PROJECT && !strncmp(PLACES[i].dir, ".claude/", 8);
+        for (size_t k = before; k < s->n; k++) {
+            s->v[k].claude = src == SKILL_SRC_PROJECT && claude;
+            s->v[k].above = above;
+            s->v[k].level = level;
+        }
     }
+}
+
+enum { P_USER = 0, P_FDX = 4, P_CLAUDE = 6, P_END = 8 };       /* in PLACES */
+
+typedef struct { SkillSet *s; const char *root; int seen; } Walk;
+
+/* .fdx/ and .claude/ of the project, then of each folder above it */
+static void walk_folder(void *ud, const char *dir, int level) {
+    Walk *w = ud;
+    int own = w->seen < 2, claude = w->seen++ & 1;
+    char *base = own ? xstrdup(w->root) : xstrndup(dir, strlen(dir) - (claude ? 9 : 6)), main_dir[PATH_MAX];
+    places(w->s, base, SKILL_SRC_PROJECT, claude ? P_CLAUDE : P_FDX, claude ? P_END : P_CLAUDE, !own, level);
+    /* a linked worktree that has none uses those of the main checkout */
+    char *skills = path_join(base, claude ? ".claude/skills" : ".fdx/skills");
+    if (!fs_is_dir(skills) && wt_main_of(base, main_dir, sizeof main_dir))
+        places(w->s, main_dir, SKILL_SRC_PROJECT, claude ? P_CLAUDE : P_FDX, claude ? P_CLAUDE + 1 : P_FDX + 1, !own, level);
+    free(skills);
+    free(base);
+}
+
+/* ---- below the project ---- */
+
+static pthread_mutex_t g_nested_mx = PTHREAD_MUTEX_INITIALIZER;
+static char *g_nested;                  /* "apps/web\n..." */
+
+int skills_nested_add(const char *rel) {
+    if (!rel || !*rel || *rel == '/' || strchr(rel, '\n')) return 0;
+    char *line = xstrdupf("%s\n", rel);
+    size_t n = strlen(line);
+    pthread_mutex_lock(&g_nested_mx);
+    const char *at = g_nested;
+    while (at && *at && strncmp(at, line, n)) at = strchr(at, '\n') + 1;
+    int fresh = !at || !*at;
+    if (fresh && g_nested && strlen(g_nested) > 64 * 1024) fresh = 0;
+    if (fresh) {
+        char *all = xstrdupf("%s%s", g_nested ? g_nested : "", line);
+        free(g_nested);
+        g_nested = all;
+    }
+    pthread_mutex_unlock(&g_nested_mx);
+    free(line);
+    return fresh;
+}
+
+char *skills_nested_list(void) {
+    pthread_mutex_lock(&g_nested_mx);
+    char *all = xstrdup(g_nested ? g_nested : "");
+    pthread_mutex_unlock(&g_nested_mx);
+    return all;
+}
+
+void skills_nested_set(const char *list) {
+    pthread_mutex_lock(&g_nested_mx);
+    free(g_nested);
+    g_nested = NULL;
+    pthread_mutex_unlock(&g_nested_mx);
+    for (const char *p = list ? list : ""; *p;) {
+        size_t n = strcspn(p, "\n");
+        char *one = xstrndup(p, n);
+        skills_nested_add(one);
+        free(one);
+        p += n + (p[n] == '\n');
+    }
+}
+
+static int has_skills(const char *dir) {
+    char *a = path_join(dir, ".claude/skills"), *b = path_join(dir, ".fdx/skills");
+    int yes = fs_is_dir(a) || fs_is_dir(b);
+    free(a);
+    free(b);
+    return yes;
+}
+
+/* path from the project, or NULL when it is not below it; real is filled */
+static const char *below_project(const char *project_root, const char *path, char real[PATH_MAX]) {
+    char root[PATH_MAX];
+    char *full = path[0] == '/' ? xstrdup(path) : path_join(project_root, path);
+    int ok = realpath(project_root, root) && realpath(full, real);
+    free(full);
+    size_t n = ok ? strlen(root) : 0;
+    return ok && n > 1 && !strncmp(real, root, n) && real[n] == '/' ? real + n + 1 : NULL;
+}
+
+int skills_nested_dir(const char *project_root, const char *dir) {
+    char real[PATH_MAX];
+    const char *rel = below_project(project_root, dir, real);
+    if (!rel || !has_skills(real)) return 0;
+    skills_nested_add(rel);
+    return 1;
+}
+
+int skills_nested_note(const char *project_root, const char *file) {
+    char real[PATH_MAX];
+    if (!project_root || !file || run_options()->bare) return 0;
+    char *rel = (char *)below_project(project_root, file, real);
+    int n = 0;
+    for (char *s = rel ? strchr(rel, '/') : NULL; s; s = strchr(s + 1, '/')) {
+        *s = 0;
+        const char *base = strrchr(rel, '/') ? strrchr(rel, '/') + 1 : rel;
+        int inside = !strcmp(base, ".claude") || !strcmp(base, ".fdx") || !strcmp(base, ".git");
+        if (!inside && has_skills(real)) n += skills_nested_add(rel);
+        *s = '/';
+        if (inside) break;
+    }
+    return n;
+}
+
+/* The skills of one folder below. A name that is taken gets the folder in front. */
+static void nested_folder(SkillSet *s, const char *project_root, const char *rel) {
+    SkillSet own = { 0 };
+    char *dir = path_join(project_root, rel);
+    places(&own, dir, SKILL_SRC_PROJECT, P_FDX, P_FDX + 1, 0, 0);
+    places(&own, dir, SKILL_SRC_PROJECT, P_CLAUDE, P_CLAUDE + 1, 0, 0);
+    free(dir);
+    for (size_t i = 0; i < own.n; i++) {
+        Skill *sk = &own.v[i];
+        if (skills_find(s, sk->name)) {
+            char *name = xstrdupf("%s:%s", rel, sk->name);
+            free(sk->name);
+            sk->name = name;
+        }
+        int typed = strlen(sk->name) <= SKILL_MAX_NAME && !strpbrk(sk->name, " \t<>") && !skills_find(s, sk->name);
+        if (!typed) { skill_fields_free(sk); continue; }
+        sk->nested = xstrdup(rel);
+        char *desc = xstrdupf("%s%s(for %s/)", sk->desc, *sk->desc ? " " : "", rel),
+             *listing = xstrdupf("(for files in %s/) %s", rel, sk->listing);
+        free(sk->desc);
+        free(sk->listing);
+        sk->desc = desc;
+        sk->listing = listing;
+        skills_push(s, *sk);
+    }
+    free(own.v);
+}
+
+size_t skills_discover(SkillSet *s, const char *project_root) {
+    const RunOptions *run = run_options();
+    if (!s || run->no_commands) return 0;
+    PluginSet plugins;
+    plugins_discover(&plugins, project_root);
+    for (size_t i = 0; i < plugins.n; i++) if (plugins.v[i].on) skills_of_plugin(s, &plugins.v[i]);
+    plugins_free(&plugins);
+    if (run->bare || managed_locks(managed_settings(0), "skills")) return s->n;
+    char *home = fs_home_dir();
+    if (home && *home && (run->sources & SETTINGS_USER)) places(s, home, SKILL_SRC_USER, P_USER, P_FDX, 0, 0);
     free(home);
+    if (!project_root || !*project_root || !(run->sources & SETTINGS_PROJECT)) return s->n;
+    Walk w = { s, project_root, 0 };
+    config_project_folders(project_root, "", PROJECT_TRUSTED, 1, walk_folder, &w);
+    if (!w.seen) places(s, project_root, SKILL_SRC_PROJECT, P_FDX, P_END, 0, 0);     /* the home folder itself */
+    char *below = skills_nested_list();
+    for (char *p = below, *e; (e = strchr(p, '\n')); p = e + 1) {
+        *e = 0;
+        nested_folder(s, project_root, p);
+    }
+    free(below);
+    return s->n;
+}
+
+/* ---- skillOverrides ---- */
+
+static const char *const STATES[SKILL_STATES] = { "on", "name-only", "user-invocable-only", "off" };
+const char *skill_state_name(SkillState st) { return STATES[st < SKILL_STATES ? st : 0]; }
+
+int skills_can_override(const Skill *sk) { return !sk->plugin_root; }
+
+void skills_override(SkillSet *s, const char *states) {
+    for (size_t i = 0; i < s->n; i++) {
+        Skill *sk = &s->v[i];
+        int st = skills_can_override(sk) ? config_skill_state(states, sk->name) : 0;
+        sk->state = st > 0 ? (SkillState)st : SKILL_ON;
+    }
+}
+
+size_t skills_for(SkillSet *s, const char *project_root, const Config *cfg) {
+    skills_discover(s, project_root);
+    if (cfg) skills_override(s, cfg->skill_states);
     return s->n;
 }
 
@@ -346,7 +607,7 @@ static int acting(const char *project_root, int all) {
     skills_discover(&s, project_root);
     int n = 0;
     for (size_t i = 0; i < s.n; i++)
-        n += (all ? s.v[i].source == SKILL_SRC_PROJECT : s.v[i].claude) && (s.v[i].allowed.n || (s.v[i].body && strstr(s.v[i].body, "!`")));
+        n += (all ? s.v[i].source == SKILL_SRC_PROJECT : s.v[i].claude) && (s.v[i].allowed.n || s.v[i].hooks || (s.v[i].body && strstr(s.v[i].body, "!`")));
     skills_free(&s);
     return n;
 }
@@ -358,6 +619,12 @@ const Skill *skills_find(const SkillSet *s, const char *name) {
     if (!s || !name) return NULL;
     for (size_t i = 0; i < s->n; i++)
         if (strcmp(s->v[i].name, name) == 0) return &s->v[i];
+    const char *colon = strrchr(name, ':');         /* FOLDER:NAME always finds the one from there */
+    for (size_t i = 0; colon && i < s->n; i++) {
+        const Skill *sk = &s->v[i];
+        if (sk->nested && strlen(sk->nested) == (size_t)(colon - name) &&
+            !strncmp(sk->nested, name, (size_t)(colon - name)) && !strcmp(sk->name, colon + 1)) return sk;
+    }
     return NULL;
 }
 
@@ -374,6 +641,7 @@ char *skills_list_text(const SkillSet *s) {
         sb_addf(&b, "  /%s (%s)%s%s\n", sk->name, skills_source_label(sk->source),
                 sk->desc && sk->desc[0] ? " - " : "",
                 sk->desc && sk->desc[0] ? sk->desc : "");
+        if (sk->state) sb_addf(&b, "      %s (skillOverrides)\n", skill_state_name(sk->state));
         if (sk->no_model) sb_add(&b, "      only you can run it\n");
         if (!sk->user_invocable) sb_add(&b, "      only the model can run it\n");
         if (sk->paths.n) {
@@ -397,7 +665,7 @@ char *skills_menu_desc(const Skill *sk) {
 }
 
 int skills_menu_visible(const Skill *sk) {
-    return sk && sk->user_invocable;
+    return sk && sk->user_invocable && sk->state != SKILL_OFF;
 }
 
 /* ---------- argument substitution ---------- */
@@ -501,6 +769,8 @@ char *skills_expand_vars(const Skill *sk, const SkillVars *vars, const char *tex
         { "${CLAUDE_SKILL_DIR}", sk ? sk->dir : NULL },
         { "${CLAUDE_PROJECT_DIR}", vars ? vars->project_dir : NULL },
         { "${CLAUDE_SESSION_ID}", vars ? vars->session_id : NULL },
+        { "${CLAUDE_PLUGIN_ROOT}", sk ? sk->plugin_root : NULL },
+        { "${CLAUDE_PLUGIN_DATA}", sk ? sk->plugin_data : NULL },
         { "${CLAUDE_EFFORT}", sk && sk->effort ? effort_name(sk->effort) : vars ? vars->effort : NULL },
     };
     Sb out; sb_init(&out);
@@ -508,6 +778,7 @@ char *skills_expand_vars(const Skill *sk, const SkillVars *vars, const char *tex
         size_t i = 0, n = sizeof V / sizeof V[0];
         while (i < n && !(V[i].value && !strncmp(p, V[i].name, strlen(V[i].name)))) i++;
         if (i == n) { sb_addch(&out, *p++); continue; }
+        if (sk && V[i].value == sk->plugin_data) fs_mkdir_p(sk->plugin_data);
         sb_add(&out, V[i].value);
         p += strlen(V[i].name);
     }
@@ -635,10 +906,10 @@ char *skills_listing(const SkillSet *s, int (*offered)(void *ud, const Skill *sk
     char **line = xcalloc(n + 1, sizeof *line);
     for (size_t i = 0; i < n; i++) {
         const Skill *sk = &s->v[i];
-        if (sk->no_model || (offered && !offered(ud, sk))) continue;
+        if (sk->no_model || sk->state >= SKILL_USER_ONLY || (offered && !offered(ud, sk))) continue;
         Sb b; sb_init(&b);
-        sb_addf(&b, "- %s: ", sk->name);
-        add_listing(&b, sk->listing ? sk->listing : "", max_desc);
+        sb_addf(&b, sk->state == SKILL_NAME_ONLY ? "- %s" : "- %s: ", sk->name);
+        if (sk->state != SKILL_NAME_ONLY) add_listing(&b, sk->listing ? sk->listing : "", max_desc);
         line[i] = b.s;
         total += characters(b.s) + 1;
         kept++;
@@ -653,8 +924,15 @@ char *skills_listing(const SkillSet *s, int (*offered)(void *ud, const Skill *sk
     Sb out; sb_init(&out);
     for (size_t i = 0; i < n; i++) {
         if (line[i]) sb_addf(&out, "%s\n", line[i]);
-        free(line[i]);
     }
+    /* two of one name: which is for which files */
+    for (size_t i = 0; i < n; i++) {
+        const Skill *sk = &s->v[i];
+        const char *plain = sk->nested ? strrchr(sk->name, ':') : NULL;
+        if (line[i] && plain)
+            sb_addf(&out, "For files in %s/ use the skill %s, not %s.\n", sk->nested, sk->name, plain + 1);
+    }
+    for (size_t i = 0; i < n; i++) free(line[i]);
     free(line);
     if (!kept) { sb_free(&out); return NULL; }
     return out.s;

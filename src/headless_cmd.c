@@ -23,7 +23,7 @@
 
 /* The commands of fdx that work here. The others need the screen. */
 static const char *const HERE[] = {
-    "code-review", "compact", "config", "context", "cost", "effort", "init", "mcp", "model", "output-style",
+    "code-review", "compact", "config", "context", "cost", "effort", "goal", "init", "mcp", "model", "output-style",
     "rename", "security-review", "usage", NULL
 };
 
@@ -185,6 +185,17 @@ static char *compact_command(const HeadlessCmd *c, const char *arg, long *before
     return text;
 }
 
+static char *goal_command(const HeadlessCmd *c, int clear, int *bad) {
+    char err[256] = "", *text;
+    JVal *r = tui_goal(c->t, clear ? "goal.clear" : "goal.status", NULL, err, sizeof err);
+    const char *was = j_as_str(j_obj_get(r, "cleared"), NULL);
+    *bad = !r;
+    text = !r ? xstrdupf("/goal: %s", err) : !clear ? ux_goal_text(r)
+         : was ? xstrdupf("Goal cleared: %s", was) : xstrdup("No goal set");
+    j_free(r);
+    return text;
+}
+
 HeadlessCmdOut headless_command(const HeadlessCmd *c, const char *prompt) {
     HeadlessCmdOut o = { .kind = HCMD_MESSAGE, .compacted = -1 };
     size_t len = run_options()->no_commands ? 0 : ux_command_word(prompt);
@@ -199,7 +210,7 @@ HeadlessCmdOut headless_command(const HeadlessCmd *c, const char *prompt) {
 
     SkillSet skills;
     skills_init(&skills);
-    skills_discover(&skills, c->project);
+    skills_for(&skills, c->project, c->cfg);
     const Skill *sk = name_taken(slash + 1) ? NULL : skills_find(&skills, slash + 1);
 
     if (sk) {
@@ -209,6 +220,9 @@ HeadlessCmdOut headless_command(const HeadlessCmd *c, const char *prompt) {
         o.text = xstrdup(arg);
     } else if (!known) {
         /* sent as it is, and the session tells the model that nothing was run */
+    } else if (!strcmp(name, "goal") && *arg && !ux_goal_clears(arg)) {
+        o.kind = HCMD_GOAL;
+        o.text = xstrdup(arg);
     } else if (!strcmp(name, "init")) {
         o.text = ux_init_prompt(c->project, arg);
     } else if (!strcmp(name, "code-review") || !strcmp(name, "security-review")) {
@@ -216,6 +230,7 @@ HeadlessCmdOut headless_command(const HeadlessCmd *c, const char *prompt) {
     } else {
         o.kind = HCMD_TEXT;
         if (!strcmp(name, "compact")) o.text = compact_command(c, arg, &o.compacted, &bad);
+        else if (!strcmp(name, "goal")) o.text = goal_command(c, *arg != 0, &bad);
         else if (!strcmp(name, "context")) o.text = cmdtext_context(c->t, arg, WIDTH, &bad);
         else if (!strcmp(name, "cost")) o.text = cmdtext_cost(c->t, &bad);
         else if (!strcmp(name, "model")) o.text = model_switch(c, arg, &bad);
@@ -244,13 +259,13 @@ void headless_command_free(HeadlessCmdOut *o) {
     o->name = o->text = NULL;
 }
 
-void headless_command_names(const char *project, JVal *init) {
+void headless_command_names(const char *project, const Config *cfg, JVal *init) {
     JVal *commands = j_arr(), *skills = j_arr(), *agents = j_arr();
     if (!run_options()->no_commands) {
         for (size_t i = 0; HERE[i]; i++) j_arr_add(commands, j_str(HERE[i]));
         SkillSet set;
         skills_init(&set);
-        skills_discover(&set, project);
+        skills_for(&set, project, cfg);
         for (size_t i = 0; i < set.n; i++) {
             j_arr_add(skills, j_str(set.v[i].name));
             if (set.v[i].user_invocable && !name_taken(set.v[i].name)) j_arr_add(commands, j_str(set.v[i].name));

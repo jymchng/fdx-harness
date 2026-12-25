@@ -197,6 +197,8 @@ static void test_permissions_and_modes(void) {
     CHECK(n == 3 && opts[0] == UX_PERM_YES && opts[1] == UX_PERM_YES_SESSION && opts[2] == UX_PERM_NO);
     n = ux_perm_options(1, opts);
     CHECK(n == 5 && opts[2] == UX_PERM_YES_PROJECT && opts[3] == UX_PERM_YES_AUTO && opts[4] == UX_PERM_NO);
+    n = ux_perm_options(3, opts);          /* a question that is asked each time */
+    CHECK(n == 2 && opts[0] == UX_PERM_YES && opts[1] == UX_PERM_NO);
     CHECK(ux_perm_is_exec("run", "Execute command"));
     CHECK(ux_perm_is_exec("test.run", "Run validation"));
     CHECK(ux_perm_is_exec("mcp__srv__tool", "MCP tool"));
@@ -1790,14 +1792,14 @@ static void test_terminal_setup_text(void) {
 /* /todos renders the checklist with a summary */
 static void test_todo_list_text(void) {
     char *t = ux_todo_list_text(NULL);
-    CHECK(t && strstr(t, "No todos"));
+    CHECK(t && strstr(t, "No tasks"));
     free(t);
     const char *js = "{\"todos\":[{\"content\":\"read code\",\"status\":\"completed\"},"
         "{\"content\":\"fix bug\",\"status\":\"in_progress\"},"
         "{\"content\":\"test\",\"status\":\"pending\"}]}";
     JVal *r = j_parse(js, strlen(js));
     t = ux_todo_list_text(r);
-    CHECK(t && strstr(t, "Todos (1/3 done, 1 in progress)"));
+    CHECK(t && strstr(t, "Tasks (1/3 done, 1 in progress)"));
     CHECK(t && strstr(t, "☑ read code") && strstr(t, "◐ fix bug") && strstr(t, "☐ test"));
     free(t);
     j_free(r);
@@ -1896,15 +1898,23 @@ static void test_autocompact_slider(void) {
     CHECK(ux_autocompact_slider_index(100) == 7);
 }
 
-static void test_goal_prompt(void) {
-    char *p = ux_goal_prompt("", "do work");
-    CHECK(p && !strcmp(p, "do work"));
-    free(p);
-    p = ux_goal_prompt("ship the fix", "do work");
-    CHECK(p && strstr(p, "Goal: ship the fix"));
-    CHECK(p && strstr(p, "check it before you stop"));
-    CHECK(p && strstr(p, "do work"));
-    free(p);
+static void test_goal_text(void) {
+    CHECK(ux_goal_clears("clear") && ux_goal_clears("Cancel") && !ux_goal_clears("") && !ux_goal_clears("stop the leak"));
+    static const struct { const char *json, *want, *not_there; } T[] = {
+        { "{}", "No goal set", NULL },
+        { "{\"active\":true,\"condition\":\"c\",\"seconds\":65,\"turns\":0,\"tokens\":1200}", "active: c\n1m 5s · 1.2k output tokens", "checked" },
+        { "{\"active\":true,\"condition\":\"c\",\"seconds\":5,\"turns\":1,\"tokens\":0,\"reason\":\"two fail\"}", "1 turn checked", "ended" },
+        { "{\"active\":false,\"condition\":\"c\",\"ended\":\"limit\",\"turns\":3}", "stop rule: c", "/goal clear" },
+        { "{\"active\":false,\"condition\":\"c\",\"ended\":\"cleared\"}", "No goal set", NULL },
+    };
+    for (size_t i = 0; i < sizeof T / sizeof *T; i++) {
+        JVal *st = j_parse(T[i].json, strlen(T[i].json));
+        char *p = ux_goal_text(st);
+        if (!strstr(p, T[i].want)) fprintf(stderr, "goal %zu: %s\n", i, p);
+        CHECK(strstr(p, T[i].want) && (!T[i].not_there || !strstr(p, T[i].not_there)));
+        free(p);
+        j_free(st);
+    }
 }
 
 static void test_side_prompt(void) {
@@ -1937,7 +1947,7 @@ int main(void) {
     test_excerpt_lines();
     test_autocompact_parse();
     test_autocompact_slider();
-    test_goal_prompt();
+    test_goal_text();
     test_token_counter();
     test_command_registry();
     test_emoji_shortcodes();

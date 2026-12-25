@@ -48,6 +48,7 @@ typedef struct TuiSession {
     char *terminal_sequence;  /* a hook's, to be written to the terminal */
     JVal *run_calls;          /* for `fdx -p`: agent.tool_call and agent.hook_stopped */
     int appr_by_rule;          /* an ask rule wants the person's own answer */
+    int appr_unsandboxed;      /* as that, but an allow rule may answer */
     int appr_no_bypass;        /* the session's settings turn bypass mode off */
     int appr_no_auto;          /* and auto mode */
     int appr_pending;
@@ -58,8 +59,11 @@ typedef struct TuiSession {
     int plan_diff;            /* showing the diff against the previous revision */
     char *appr_plan_diff;     /* rendered diff, owned */
     char mode[24];            /* session-owned permission mode */
+    int mode_moved;           /* it changed, and not by this terminal */
     char *dirs;               /* folders added to the session, one a line; NULL = none */
     char *tree;            /* the worktree it went into, or NULL */
+    char *skill_dirs;      /* folders below the project whose skills it uses, one a line; NULL = none */
+    JVal *todos;           /* its task list, an array; NULL = not known */
     int tree_moved;        /* it changed: the app has to follow */
     char theme[32];           /* session theme from IPC, "" = inherit */
     int theme_override;       /* this session pinned its own theme */
@@ -76,7 +80,8 @@ typedef struct TuiSession {
     int64_t asked_at;          /* ms when the open question came, -1 = the person was told, 0 = none */
     int idle_long;             /* session.idle: a minute has passed since */
     int64_t turn_started;      /* ms timestamp of the current run, 0 = idle */
-    char *goal;                 /* /goal, sent with every message; NULL = none */
+    char *goal;                 /* the active /goal of the session, NULL = none */
+    int64_t goal_since;         /* ms */
     long turn_output_chars;     /* streamed reply characters this turn */
 
     /* change list mirror (agent.get_changes) */
@@ -93,6 +98,9 @@ typedef struct TuiSession {
 
 /* Make `style` the output style of the attached session, from its next message
  * on (NULL: only ask), and fill in the one that counts. -1: no answer. */
+/* What /memory shows (session_ipc.c: memory_places()); on >= 0 turns auto
+ * memory on or off for the session. NULL: no answer. */
+JVal *tui_memory(TuiSession *t, int on);
 int tui_style(TuiSession *t, const char *style, char *now, size_t n);
 
 /* what session.set_effort answers */
@@ -168,7 +176,12 @@ int   tui_scheduled(TuiSession *t, int *background);
  * empty prompt is loop.md or the built-in one. The STOPs give {"stopped": n}:
  * all loops, or the self-paced one that waits. NULL and err when it fails. */
 typedef enum { TUI_LOOP_START, TUI_LOOP_STOP, TUI_LOOP_STOP_WAKEUP } TuiLoop;
+/* /goal. text: sets it; NULL: `method` is "goal.status" or "goal.clear". The answer, or NULL and err. */
+JVal *tui_goal(TuiSession *t, const char *method, const char *text, char *err, size_t errn);
 JVal *tui_loop(TuiSession *t, TuiLoop what, long seconds, const char *prompt, char *err, size_t errn);
+/* What /skills changed, as lines "off NAME", for the open session. */
+int tui_set_skills(TuiSession *t, const char *states);
+
 /* The model's todo checklist ({"todos":[{content,status,activeForm}]}) or NULL. */
 JVal *tui_todos(TuiSession *t);
 /* compact the provider history for /compact [focus]; owned stats or NULL */
@@ -184,6 +197,8 @@ int  tui_set_mode(TuiSession *t, const char *mode);
 /* Add a "deny" or "ask" rule to a running session, attached or not, which
  * decides on its own about calls it never asks for. 0 when it took the rule. */
 int  tui_add_rule(TuiSession *t, const char *socket_path, const char *list, const char *rule);
+/* The session reads "sandbox" of the settings files again. */
+int  tui_reload_sandbox(TuiSession *t, const char *socket_path);
 /* Set the effort of the attached session, a level or "auto"; NULL: only ask. */
 int  tui_effort(TuiSession *t, const char *level, TuiEffort *out);
 /* Alt+T: thinking off or on again for the session, where the model allows it. */

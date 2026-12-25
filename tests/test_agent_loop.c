@@ -14,6 +14,7 @@
 #include "../src/agent/provider_http.h"
 #include "../src/agent/sysprompt.h"
 #include "../src/agent/tool_schema.h"
+#include "../src/agents.h"
 #include "../src/config.h"
 #include "../src/engine/engine.h"
 #include "../src/ipc/json.h"
@@ -283,7 +284,7 @@ static void test_schema(void) {
         JVal *a = tool_schema_build(anthropic), *b = tool_schema_build(anthropic);
         char *sa = j_dump(a), *sb = j_dump(b);
         CHECK(!strcmp(sa, sb));
-        CHECK(j_arr_len(a) == 28);
+        CHECK(j_arr_len(a) == 34);
         for (size_t i = 0; i < j_arr_len(a); i++) {
             JVal *d = j_arr_get(a, i);
             if (!anthropic) d = j_obj_get(d, "function");
@@ -292,7 +293,8 @@ static void test_schema(void) {
             CHECK(j_as_str(j_obj_get(d, "description"), "")[0]);
         }
         CHECK(strstr(sa, "ExitPlanMode") && strstr(sa, "Glob") && strstr(sa, "Grep") &&
-              strstr(sa, "AskUserQuestion") && strstr(sa, "NotebookEdit"));
+              strstr(sa, "AskUserQuestion") && strstr(sa, "NotebookEdit") &&
+              strstr(sa, "TaskCreate") && strstr(sa, "EnterPlanMode") && !strstr(sa, "TodoWrite"));
         free(sa); free(sb); j_free(a); j_free(b);
     }
     char err[256];
@@ -809,6 +811,80 @@ static void test_message_at_the_end(void) {
     CHECK(n == N);
     for (size_t i = 0; i < n; i++) j_free(v[i]);
     mgr_free(&r.mgr);
+}
+
+/* The window of today's models, the size at which "auto" compacts, and the model
+ * of a subagent and of small requests. Nothing is sent. */
+static void test_models_of_today(void) {
+    fprintf(stderr, "-- models, windows, subagent models\n");
+    static const struct { const char *base, *model; long window, full; } W[] = {
+        { "", "claude-opus-5-6", 1000000, 367000 }, { "", "default", 1000000, 367000 },
+        { "https://api.anthropic.com/", "claude-sonnet-5", 1000000, 367000 },
+        { "", "claude-sonnet-4-6", 200000, 170000 }, { "", "claude-opus-4-8", 1000000, 367000 },
+        { "http://127.0.0.1:1", "claude-opus-5-6", 200000, 170000 },
+    };
+    Config *c = calloc(1, sizeof *c);
+    for (size_t i = 0; i < sizeof W / sizeof *W; i++) {
+        config_defaults(c);
+        snprintf(c->provider, sizeof c->provider, "anthropic");
+        snprintf(c->default_model, sizeof c->default_model, "%s", W[i].model);
+        snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", W[i].base);
+        for (int own = 0; own < 2; own++) {
+            if (own) { c->context_window = 1000000; c->context_window_set = 1; }   /* the person knows better */
+            Provider *p = provider_http_new(c);
+            JVal *st = j_obj();
+            provider_context_stats(p, st);
+            CHECK(j_as_long(j_obj_get(st, "context_window"), 0) == (own ? 1000000 : W[i].window));
+            CHECK(j_as_long(j_obj_get(st, "autocompact_threshold"), 0) == (own ? 967000 : W[i].full));
+            j_free(st);
+            p->free(p);
+        }
+    }
+    config_defaults(c);
+    snprintf(c->provider, sizeof c->provider, "anthropic");
+    snprintf(c->default_model, sizeof c->default_model, "claude-opus-4-7");
+    AgentDef own = { .name = "own", .source = AGENT_SRC_USER }, look = { .name = "Explore", .source = AGENT_SRC_BUILTIN };
+    static const struct { const char *field; int inherit; const char *env, *force, *want, *want_look; } M[] = {
+        { NULL, 0, NULL, NULL, NULL, NULL }, { "haiku", 0, NULL, NULL, "claude-haiku-5-5", NULL },
+        { "opus", 0, NULL, NULL, NULL, NULL },                       /* the Opus that is there */
+        { "claude-opus-5-5", 0, NULL, NULL, "claude-opus-5-5", NULL },
+        { NULL, 0, "sonnet", NULL, "claude-sonnet-5-6", NULL }, { NULL, 1, "sonnet", NULL, NULL, NULL },
+        { "haiku", 0, "sonnet", NULL, "claude-haiku-5-5", NULL }, { NULL, 0, "inherit", NULL, NULL, NULL },
+        { "haiku", 1, "fable", "1", "claude-fable-5-2", "claude-fable-5-2" },
+        { "haiku", 0, NULL, "1", "claude-opus-4-7", "claude-opus-4-7" },
+    };
+    for (size_t i = 0; i < sizeof M / sizeof *M; i++) {
+        char why[200] = "";
+        own.model = (char *)M[i].field;
+        own.inherit = M[i].inherit;
+        if (M[i].env) setenv("CLAUDE_CODE_SUBAGENT_MODEL", M[i].env, 1);
+        if (M[i].force) setenv("CLAUDE_CODE_SUBAGENT_MODEL_FORCE", M[i].force, 1);
+        char *a = engine_subagent_model(c, &own, NULL, c->default_model, why, sizeof why);
+        char *b = engine_subagent_model(c, &look, NULL, c->default_model, why, sizeof why);
+        if (!M[i].want ? a != NULL : !a || strcmp(a, M[i].want)) { fprintf(stderr, "case %zu: %s\n", i, a ? a : "-"); CHECK(!"the model of an own agent"); }
+        if (!M[i].want_look ? b != NULL : !b || strcmp(b, M[i].want_look)) { fprintf(stderr, "case %zu: %s\n", i, b ? b : "-"); CHECK(!"the model of Explore"); }
+        free(a); free(b);
+        unsetenv("CLAUDE_CODE_SUBAGENT_MODEL");
+        unsetenv("CLAUDE_CODE_SUBAGENT_MODEL_FORCE");
+    }
+    char *small = engine_small_model(c);
+    CHECK(!strcmp(small, "claude-haiku-5-5"));
+    free(small);
+    snprintf(c->provider_base_url, sizeof c->provider_base_url, "http://127.0.0.1:1");
+    small = engine_small_model(c);                  /* a gateway may not have it */
+    CHECK(!strcmp(small, "claude-opus-4-7"));
+    free(small);
+    setenv("CLAUDE_CODE_DISABLE_1M_CONTEXT", "1", 1);
+    small = engine_small_model(c);
+    CHECK(!strcmp(small, "claude-opus-4-7"));
+    free(small);
+    unsetenv("CLAUDE_CODE_DISABLE_1M_CONTEXT");
+    setenv("ANTHROPIC_DEFAULT_HAIKU_MODEL", "my-small", 1);
+    small = engine_small_model(c);
+    CHECK(!strcmp(small, "my-small"));
+    free(small);
+    unsetenv("ANTHROPIC_DEFAULT_HAIKU_MODEL");
+    free(c);
 }
 
 static void test_history_ops(int anthropic) {
@@ -2145,6 +2221,7 @@ int main(int argc, char **argv) {
         test_consolidated_reads();
         test_mcp_tools(1);
         test_mcp_tools(0);
+        test_models_of_today();
         test_history_ops(1);
         test_history_ops(0);
         test_switch(1, 1);

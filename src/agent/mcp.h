@@ -34,7 +34,8 @@
  * `entry`: only those may be shown. */
 typedef struct McpServerCfg {
     char name[64];
-    char scope[8];                /* user | project | local */
+    char scope[8];                /* user | project | local | managed */
+    int  managed;                 /* the organization brings it: allowedMcpServers does not matter */
     char type[8];                 /* stdio | http | sse */
     JVal *written;                /* owned: as the file has it, safe to show by mcp_command_text() */
     char *url;                    /* owned; NULL for stdio */
@@ -248,6 +249,12 @@ int mcp_reconnect(McpSet *m, const char *server, int timeout_ms,
  * catalog, or starts it again. */
 int mcp_set_disabled(McpSet *m, const char *server, int disabled, int timeout_ms,
                      char *err, size_t errn);
+
+/* The servers of plugins as they are now: `changed` gets the names of those that
+ * come, go or are different, "a, b". With apply they are stopped and started;
+ * the others go on. Returns the number of plugin servers, or -1 when one is
+ * busy with a call (err says which): then nothing was done. */
+int mcp_reload_plugins(McpSet *m, int apply, Sb *changed, char *err, size_t errn);
 
 /* Persist one server in disabledMcpServers inside
  * <project>/.fdx/settings.local.json. The file is merged (every other key is

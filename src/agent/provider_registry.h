@@ -34,7 +34,7 @@ const ProviderModel *provider_catalog_find(const char *spec);
  * allowed). A provider outside the catalog matches on the model id alone.
  * NULL when nothing matches. */
 const ProviderModel *provider_catalog_match(const char *provider, const char *model);
-/* Is it one of Claude Code's short names (opus, sonnet, haiku, fable)? */
+/* Is it one of Claude Code's short names (opus, sonnet, haiku, fable, best; also with [1m])? */
 int provider_model_alias(const char *spec);
 /* The model of `provider` that such a name means, or NULL. */
 const char *provider_alias_model(const char *provider, const char *alias);

@@ -1,0 +1,34 @@
+✻ fdx · session-3f/work
+
+  Plugins  Discover  Installed  Marketplaces  Errors
+
+  deploy-tools@acme
+  Deploys and reviews
+
+  Skills: /deploy-tools:deploy
+  Agents: deploy-tools:reviewer
+  These run with your rights:
+    hook PostToolUse: "${CLAUDE_PLUGIN_ROOT}/format.sh"
+  || true
+    programs in bin/: deploy
+
+  Make sure you trust a plugin before you install it. Its
+  programs run with your rights, and nobody has checked
+  them for you.
+
+  ❯ Back to the list
+    Install for you (user scope)
+    Install for all collaborators on this repository (proj
+    Install for you, in this repo only (local scope)
+
+
+
+
+
+
+
+
+
+
+
+  ↑↓ select · enter confirm · esc back

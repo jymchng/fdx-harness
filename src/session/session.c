@@ -5,9 +5,11 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "../agent/sandbox.h"
 #include "session.h"
 #include "../runopts.h"
 #include "../agents.h"
+#include "../pluginset.h"
 #include "../styles.h"
 #include "../agent/agent_hooks.h"
 #include "../skills.h"
@@ -263,6 +265,7 @@ int sess_prepare(FdxSession *s, const char *id, const char *project,
         return -1;
     }
     session_socket_path(&s->rt, s->id, s->socket_path, sizeof s->socket_path);
+    sandbox_hide(s->rt.base);
     return 0;
 }
 
@@ -392,11 +395,11 @@ static void sess_initial_prompt(FdxSession *s) {
         size_t n = strcspn(text + 1, " \n");
         char *name = xstrndup(text + 1, n), err[200];
         const char *args = text + 1 + n;
-        int rc = sagent_run_skill(s, name, args + (*args != 0), NULL, err, sizeof err, &queued);
+        int rc = sagent_run_skill(s, name, args + (*args != 0), err, sizeof err, &queued);
         free(name);
         if (rc == 0) return;
     }
-    sagent_send_message(s, text, NULL, NULL, NULL, NULL, &queued);
+    sagent_send_message(s, text, NULL, NULL, NULL, &queued);
 }
 
 /* The mode a session begins in: --permission-mode of the fdx that started it,
@@ -494,6 +497,18 @@ static int sess_print_run_gone(FdxSession *s, int64_t now) {
     pthread_mutex_unlock(&s->mx);
     if (served) s->print_gone = now + 5000;
     return s->print_gone && now > s->print_gone;
+}
+
+/* The files that the commands of the servers name cannot be written in the
+ * sandbox from now on. */
+static void keep_server_files(const McpSet *m, const char *project_root) {
+    for (int i = 0; i < m->n; i++) {
+        const McpServerCfg *c = &m->srv[i].cfg;
+        if (c->helper) sandbox_keep(c->helper_dir ? c->helper_dir : project_root, c->helper);
+        if (strcmp(c->type, "stdio")) continue;
+        sandbox_keep(project_root, c->command);
+        for (int k = 0; k < c->nargs; k++) sandbox_keep(project_root, c->args[k]);
+    }
 }
 
 int sess_run(FdxSession *s) {
@@ -608,6 +623,7 @@ int sess_run(FdxSession *s) {
     s->mcp->print_mode = s->print_mode;
     /* a server is a command to start: not from a directory nobody trusted */
     mcp_config_load(s->mcp, s->cfg.project_level >= PROJECT_PRINT ? s->project : NULL);
+    keep_server_files(s->mcp, s->project);
     {
         /* as documented: a run without a person waits longer for a slow server,
          * and starts one that has exited again when it is needed */
@@ -679,6 +695,7 @@ int sess_run(FdxSession *s) {
         agent_hooks_tick(&s->mgr);
         sagent_monitors(s);
         sagent_scheduled(s);
+        sagent_goal(s);
         sess_sync_state(s);
         /* Crash durability for the flat backend: snapshot at turn
          * boundaries, and every few seconds while an agent works (below). */
@@ -783,4 +800,65 @@ void sess_free(FdxSession *s) {
     runtime_dir_destroy(&s->rt);
     pthread_mutex_destroy(&s->mx);
     memset(s, 0, sizeof *s);
+}
+
+/* ---- /reload-plugins ---- */
+
+JVal *sess_reload_plugins(FdxSession *s, int force) {
+    JVal *r = j_obj();
+    const char *project = s->cfg.project_level >= PROJECT_PRINT ? s->project : NULL;
+    Sb changed;
+    sb_init(&changed);
+    char err[300] = "";
+    int servers = mcp_reload_plugins(s->mcp, 0, &changed, err, sizeof err);
+    int costs = changed.len && s->agent && s->agent->conv.n > 0;     /* the cached start of the conversation has the tools */
+    if (costs && !force) {
+        j_obj_set(r, "mcp", j_str(changed.s));
+        sb_free(&changed);
+        return r;
+    }
+    if (changed.len) {
+        sb_clear(&changed);
+        servers = mcp_reload_plugins(s->mcp, 1, &changed, err, sizeof err);
+        keep_server_files(s->mcp, project);
+    }
+    sb_free(&changed);
+    if (servers < 0) {
+        j_obj_set(r, "error", j_str(err));
+        return r;
+    }
+    HookSet *now = xcalloc(1, sizeof *now);
+    hooks_init(now);
+    plugins_hooks(now, project);
+    hooks_swap_plugins(&s->cfg.hooks, now);
+    char *bins = plugins_path(project);
+    shell_path_set(bins);
+    free(bins);
+
+    PluginSet set;
+    plugins_discover(&set, project);
+    size_t on = 0, skills = 0, errors = 0;
+    for (size_t i = 0; i < set.n; i++) {
+        const PluginEntry *e = &set.v[i];
+        errors += e->p.errors.len != 0;
+        if (!e->on) continue;
+        on++;
+        SkillSet all;
+        skills_init(&all);
+        skills_of_plugin(&all, e);
+        skills += all.n;
+        skills_free(&all);
+    }
+    plugins_free(&set);
+    AgentSet agents;
+    agents_discover(&agents, s->project, s->cfg.project_level, s->print_mode, NULL);
+    j_obj_set(r, "plugins", j_num((double)on));
+    j_obj_set(r, "skills", j_num((double)skills));
+    j_obj_set(r, "agents", j_num((double)agents.n));
+    j_obj_set(r, "hooks", j_num((double)now->n));
+    j_obj_set(r, "servers", j_num(servers));
+    j_obj_set(r, "errors", j_num((double)errors));
+    agents_free(&agents);
+    free(now);
+    return r;
 }

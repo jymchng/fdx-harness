@@ -5,6 +5,7 @@
 #include "util.h"
 
 #include <pthread.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdarg.h>
 #include <stdlib.h>
@@ -496,6 +497,12 @@ int fuzzy_match(const char *pattern, const char *text) {
 }
 
 /* ---- misc ---- */
+long bash_output_setting(long set) {
+    static long now;
+    if (set >= 0) __atomic_store_n(&now, set, __ATOMIC_RELAXED);
+    return __atomic_load_n(&now, __ATOMIC_RELAXED);
+}
+
 long env_number(const char *name, long dflt) {
     const char *v = getenv(name);
     char *end;
@@ -536,6 +543,20 @@ char *xstrdupf(const char *fmt, ...) {
     va_end(ap2);
     return out;
 }
+
+static char *g_shell_path;
+
+void shell_path_set(const char *dirs) {
+    if (!dirs || !*dirs) { g_shell_path = NULL; return; }
+    Sb b;
+    sb_init(&b);
+    sb_add(&b, "PATH=\"$PATH\":");
+    sb_add_shell_word(&b, dirs);
+    sb_add(&b, "; export PATH\n");
+    g_shell_path = b.s;
+}
+
+const char *shell_path_line(void) { return g_shell_path ? g_shell_path : ""; }
 
 void sb_add_shell_word(Sb *b, const char *s) {
     sb_addch(b, '\'');
