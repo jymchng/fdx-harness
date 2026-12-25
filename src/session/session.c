@@ -252,7 +252,7 @@ static int sess_choose_agent(FdxSession *s, int restored) {
     const char *name = asked ? asked : before ? before : restored ? "" : s->cfg.agent;
     if (!*name) return 0;
     AgentSet set;
-    agents_discover(&set, s->project, s->cfg.project_level, NULL);
+    agents_discover(&set, s->project, s->cfg.project_level, s->print_mode, NULL);
     const AgentDef *d = agents_find(&set, name);
     int rc = 0;
     if (d) {

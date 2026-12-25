@@ -716,7 +716,7 @@ static int agent_spawn(Engine *e, Agent *parent, const char *prompt, const JVal 
     AgentSet set;
     const AgentDef *def = NULL;
     AgentRole r;
-    agents_discover(&set, e->mgr->root, e->cfg->project_level, NULL);
+    agents_discover(&set, e->mgr->root, e->cfg->project_level, e->cfg->print_mode, NULL);
     if (kind_from_name(&set, role, &def, &r, err, errn) != 0 ||
         (def && !has_tools(e, def, depth + 1, err, errn))) {
         agents_free(&set);

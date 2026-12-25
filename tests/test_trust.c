@@ -124,7 +124,10 @@ int main(void) {
     snprintf(want, sizeof want, "\"trusted\":[\"%s\"]", dirA);
     CHECK(has(path, want) && has(path, "\"version\":1"));
     CHECK(trust_set(dirA, 0) == 0 && trust_set(dirB, 1) == 0);
-    CHECK(trust_hooks(dirA) == TRUST_HOOKS_NOT_ASKED && !has(path, dirA));
+    CHECK(trust_hooks(dirA) == TRUST_HOOKS_NOT_ASKED);
+    CHECK(trust_refused(dirA) == 1 && trust_refused(dirB) == 0);    /* the no is kept, until the next grant */
+    CHECK(trust_set(dirA, 1) == 0 && trust_refused(dirA) == 0);
+    CHECK(trust_set(dirB, 0) == 0 && trust_refused(dirB) == 1 && trust_clear() == 0 && trust_refused(dirB) == 0);
     /* on the list of hooks alone is nothing, and what a later fdx writes stays */
     put(path, "{\"version\":1,\"trusted\":[],\"hooks\":[\"%s\"],\"later\":{\"a\":\"%s\"}}", dirA);
     CHECK(trust_hooks(dirA) == TRUST_HOOKS_NOT_ASKED && trust_is_trusted(dirA) == 0);

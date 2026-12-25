@@ -1208,7 +1208,7 @@ static SkillVars skill_vars(EngCtx *c) {
  * a project does so only when the person trusts the directory. */
 static int skill_trusted(EngCtx *c, const Skill *sk) {
     return sk->source == SKILL_SRC_USER ||
-           (c->cfg->project_level == PROJECT_TRUSTED && (!sk->claude || c->cfg->claude_covered));
+           (c->cfg->project_level >= PROJECT_PRINT && (!sk->claude || c->cfg->claude_covered));
 }
 
 static void note(Sb *b, const char *text) { sb_addf(b, "%s%s", b->len ? "; " : "", text); }
@@ -1355,7 +1355,7 @@ static JVal *eng_agent_kinds(void *ud) {
     FmList only;
     int limited = c->a->def && is_lead(c) && agentdef_kinds(c->a->def, &only);
     JVal *arr = j_arr();
-    agents_discover(&set, c->mgr->root, c->cfg->project_level, NULL);
+    agents_discover(&set, c->mgr->root, c->cfg->project_level, c->cfg->print_mode, NULL);
     for (size_t i = 0; i < set.n; i++) add_kind(c, arr, limited ? &only : NULL, set.v[i].name, set.v[i].desc);
     for (size_t i = 0; i < sizeof ROLE_KINDS / sizeof *ROLE_KINDS; i++)
         if (!agents_find(&set, ROLE_KINDS[i].name))
@@ -1371,7 +1371,7 @@ static char *mentioned_agents(EngCtx *c, const char *prompt) {
     agents_mentioned(prompt, &names);
     if (!names.n) return NULL;
     AgentSet set;
-    agents_discover(&set, c->mgr->root, c->cfg->project_level, NULL);
+    agents_discover(&set, c->mgr->root, c->cfg->project_level, c->cfg->print_mode, NULL);
     Sb b;
     sb_init(&b);
     for (size_t i = 0; i < names.n; i++) {
