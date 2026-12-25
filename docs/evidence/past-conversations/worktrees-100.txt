@@ -1,10 +1,10 @@
 ✻ fdx / Resume a conversation                                               3 saved in all worktrees
-    session-050aebe4  /tmp/demo/proj · trunk
-      Old attempt                                                       archived · just now · 2 msgs
-  ❯ session-0b0e6c93  /tmp/demo/proj · trunk
-      Repair the login form                                                        just now · 2 msgs
-    session-4c360f70  /tmp/demo/tree · side
+    session-168bae64  /tmp/demo/tree · side
       Tests for the login form                                                     just now · 2 msgs
+    session-de380856  /tmp/demo/proj · trunk
+      Old attempt                                                       archived · just now · 2 msgs
+  ❯ session-0b81e970  /tmp/demo/proj · trunk
+      Repair the login form                                                        just now · 2 msgs
 
 
 

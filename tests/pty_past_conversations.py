@@ -161,18 +161,18 @@ def test_archive_and_name(w):
     a.see("Rename:")
     a.keys("\x15")
     a.say("the \u200bbeta")
-    a.see("the  beta")
+    a.see("the beta")
     a.keys(CTRL["e"])
-    a.gone("the  beta")
+    a.gone("the beta")
     a.keys(CTRL["s"])
-    a.see("the  beta")
+    a.see("the beta")
     a.see("archived · just now")
     a.close()
     b = w.at(w.tree).app("--continue")
     assert b.p.wait(10) == 1, "an archived conversation was continued"
     w.answer("--resume", tree, "again")
     c = w.app("--resume")
-    c.see("the  beta")
+    c.see("the beta")
     assert "archived · just now" not in c.text(), c.text()
 
 

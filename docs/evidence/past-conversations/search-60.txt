@@ -1,5 +1,5 @@
 ✻ fdx / Resume a conversation        1 saved in all projects
-  ❯ session-2e85a388  /tmp/demo/it's other
+  ❯ session-789ba186  /tmp/demo/it's other
       Release notes                        just now · 2 msgs
 
 
