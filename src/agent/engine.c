@@ -1946,7 +1946,8 @@ static int exit_worktree(EngCtx *c, const JVal *in, const char *args, PermDecisi
         char *feedback = NULL;
         char *why = work ? xstrdupf("Removing this worktree and its branch %s deletes %s.", w.branch, what)
                          : xstrdup("A permission rule asks before this tool runs.");
-        int ok = request_approval(c, NAME, removes ? "Remove worktree" : "Leave worktree", tree, why, NULL, 0, 1, NULL, &feedback);
+        int ok = request_approval(c, NAME, removes ? "Remove worktree" : "Leave worktree", tree, why, NULL, 0,
+                                  pd == PERM_ASK, NULL, &feedback);
         free(why);
         c->ran_from = now_ms();
         if (!ok) {

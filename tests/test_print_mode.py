@@ -743,9 +743,9 @@ def test_worktree_tools():
     r = w.run(*ALLOW, calls=[("EnterWorktree", {"name": "one"}), WRITE, ("Bash", {"command": "pwd"})])
     check(r.returncode == 0 and w.written() == [w.trees + "one"], "%s %s" % (w.written(), w.results()))
     # a resumed session is there again; what is in it is not removed without a yes
-    r = w.run("--continue", calls=[("Bash", {"command": "pwd"}), ("ExitWorktree", {"action": "remove"})])
+    r = w.run("--continue", *ALLOW, calls=[("Bash", {"command": "pwd"}), ("ExitWorktree", {"action": "remove"})])
     check("worktrees/one" in w.results() and w.written() == [w.trees + "one"], w.results())
-    check("denied" in w.results() or "not allowed" in w.results(), w.results())
+    check("denied" in w.results(), w.results())
     r = w.run("--continue", calls=[("ExitWorktree", {"action": "keep"}), ("ExitWorktree", {"action": "keep"})])
     check("works in %s again" % w.proj in w.results() and "in no worktree" in w.results(), w.results())
     check(w.written() == [w.trees + "one"], w.written())
