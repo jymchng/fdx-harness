@@ -3328,7 +3328,7 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
             int ok = permission_hook(c, destructive, name, target, pd, &feedback);
             if (ok == 1 && person) ok = -1;
             int by_hook = ok >= 0;
-            if (ok < 0) ok = request_approval(c, c->outside && cls == PC_READ ? "read" : name, title, target, reason.s, preview,
+            if (ok < 0) ok = request_approval(c, name, title, target, reason.s, preview,
                                               destructive, person ? APPROVAL_PERSON : pd == PERM_ASK ? 1 : leaves_box ? APPROVAL_LEAVES_BOX : 0,
                                               remember_key, &feedback);
             c->ran_from = now_ms();

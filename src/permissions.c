@@ -1110,15 +1110,16 @@ static int spec_hits_spelling(const char *spec, const char *root, const char *pa
     return hit;
 }
 
-/* every: the asked path and the file behind it must both match (allow);
- * otherwise either is enough (deny, ask) */
+/* EVERY: the asked path and the file behind it must both match (allow); ASKED,
+ * LEADS: only this one of them; 0: either is enough (deny, ask) */
+enum { EVERY = 1, ASKED, LEADS };
 static int spec_hits_file(const char *spec, const char *root, const char *path, int every) {
     char *asked, *leads;
     path_spellings(root, path, &asked, &leads);
     int hit = glob_match(spec, path) || spec_hits_spelling(spec, root, asked, !every);
     /* an allowed "a/" + "**" must not cover a/../b */
-    if (every) hit = spec_hits_spelling(spec, root, asked, 0);
-    if (leads && hit == every) hit = spec_hits_spelling(spec, root, leads, !every);
+    if (every) hit = spec_hits_spelling(spec, root, every == LEADS && leads ? leads : asked, 0);
+    if (leads && every < ASKED && hit == every) hit = spec_hits_spelling(spec, root, leads, !every);
     free(asked);
     free(leads);
     return hit;
@@ -1281,15 +1282,19 @@ static int rule_matches(const char *rule, const char *root, const char *tool,
     /* where a search looks: a Glob call has its pattern as the argument */
     const char *where = every || strcmp(tool, "glob") ? "" : j_as_str(j_obj_get(input, "path"), "");
     if (*where) { free(text); text = xstrdup(where); }
-    int hit = any ? perm_path_inside(root, text)        /* "Read(*)" ends at the project, "Read" does not */
+    char *full = text[0] == '/' || !root ? xstrdup(text) : path_join(root, text);
+    int hit = any ? (every == ASKED && path_is_within(root, full)) ||
+                    perm_path_inside(root, text)        /* "Read(*)" ends at the project, "Read" does not */
             : is_file_tool(tool) ? spec_hits_file(spec, root, text, every)
                                  : command_match(spec, text);
-    if (!hit && !any && every && (!strcmp(tool, "glob") || !strcmp(tool, "grep") || !strcmp(tool, "list"))) {
+    if (!hit && !any && every && (!strcmp(tool, "glob") || !strcmp(tool, "grep") || !strcmp(tool, "list")) &&
+        !perm_path_inside(root, text)) {
         /* leave to read everything in a folder is leave to search it: a name nobody has, at some depth */
         char *some = path_join(text, "\x01/\x01");
-        hit = spec_hits_file(spec, root, some, 1);
+        hit = spec_hits_file(spec, root, some, every);
         free(some);
     }
+    free(full);
     free(text);
     return hit;
 }
@@ -1404,7 +1409,14 @@ int perm_rules_allow(const char *const *rules, size_t n, const char *root,
         int ok = 0;
         JVal *input = arg && *arg == '{' ? j_parse(arg, strlen(arg)) : NULL;
         for (size_t i = 0; i < n; i++)
-            if (rule_matches(rules[i], root, tool, arg, input, 1)) { ok = 1; break; }
+            if (rule_matches(rules[i], root, tool, arg, input, EVERY)) { ok = 1; break; }
+        /* one rule may be for the link and another for its target */
+        for (int half = ASKED; !ok && is_file_tool(tool) && half <= LEADS; half++) {
+            size_t i = 0;
+            while (i < n && !rule_matches(rules[i], root, tool, arg, input, half)) i++;
+            if (i == n) break;
+            ok = half == LEADS;
+        }
         j_free(input);
         return ok;
     }
