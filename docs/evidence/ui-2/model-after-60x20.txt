@@ -1,0 +1,20 @@
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Select model
+  Your pick is the model of new sessions too. For other
+  models, use --model.
+
+  ❯ 1. openai/standin-1 ✔     current ·
+                              http://127.0.0.1:18432/v1
+    2. openai/gpt-5           OpenAI · 128k ctx · flagship
+    3. mock/default           Built-in · simulated backend
+                              · no key needed
+    4. anthropic/claude-opus… Anthropic · 1m ctx ·
+                              flagship coding model · no
+                              API key
+    5. anthropic/claude-sonn… Anthropic · 1m ctx · lighter
+    ↓ 18 more
+
+  ◐ Medium effort (default) ←/→ to adjust
+
+  s to use this session only · Enter to save · Esc to
+  cancel

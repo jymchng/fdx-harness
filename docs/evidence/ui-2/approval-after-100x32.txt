@@ -1,0 +1,32 @@
+ ▟██████▙  fdx 4.0.179
+ █  ✻   █  session-71f04295 ! · standin-1
+ ▜██████▛  /work/demo
+
+❯ hello
+
+● Hello from the stand-in. You said: hello
+
+  ⎿  Kept model as openai/standin-1
+
+❯ run: touch /tmp/perm-demo "a b"
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ Create a marker file
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ touch /tmp/perm-demo "a   b"
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again this session
+   3. Yes, and don't ask again in this project
+   4. Yes, and switch to auto mode
+   5. No
+
+ Esc to cancel · Tab to amend

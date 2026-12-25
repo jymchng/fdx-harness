@@ -1,24 +1,24 @@
-✻ fdx / Keyboard shortcuts
+  │ ## Plan for: plan write a demo file                      │
+  │                                                          │
+  │ 1. Inspect the project structure and the relevant files. │
+  │ 2. Create plan-demo.txt with a short summary.            │
+  │ 3. Report what changed.                                  │
+  ╰──────────────────────────────────────────────────────────╯
 
-  Enter          send message
-  Ctrl+C         interrupt · clear input · exit
-  Esc            interrupt the agent (work is kept)
-  Esc Esc        clear the draft (Up recalls it)
-  Ctrl+D         exit (press twice)
-  Ctrl+O         transcript viewer (full detail)
-  Ctrl+R         search prompt history
-  Ctrl+T         show / hide the task list
-  Ctrl+G         write the prompt in your editor
-  ←              Agents Hub (empty prompt)
-  Ctrl+B         send what runs to the background
-  Ctrl+Enter     send queued messages now (Ctrl+X Ctrl+S)
-  Ctrl+X Ctrl+K  stop the subagents (press twice)
-  Ctrl+L         redraw screen
-  Ctrl+S         stash / restore the prompt
-  Ctrl+U/K/W     kill to start / end / whitespace
-  Ctrl+Y/_       paste last kill / undo input edit
-  Shift+Tab      cycle permission mode
-  Alt+P/T        model picker / thinking on, off
-↑↓ PgUp/PgDn scroll · rows 1-19 of 29 · ? close                 notices paused
+● Plan decision: Plan rejected; keep planning.
 
-  ? or esc close
+  I'll keep planning and wait for your direction.
+
+  ⎿  Kept model as mock/default
+
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+  ! for shell mode        esc esc to clear input       ctrl+shift+_ to undo
+  / for commands          shift+tab to cycle modes     ctrl+z to suspend
+  @ for file paths        ctrl+x =/- to change effort  ctrl+v to paste images
+  /btw for side question  ctrl+o to see full           alt+p to switch model
+                          transcript                   ctrl+s to stash prompt
+                          ctrl+t to toggle tasks       ctrl+g to edit in $EDITOR
+                          backslash (\) then enter     /keybindings to customize
+                          for newline

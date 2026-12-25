@@ -1,5 +1,3 @@
-  Here is the plan I would like to run:
-
   Plan for: plan write a demo file
 
   1. Inspect the project structure and the relevant files.
@@ -16,7 +14,9 @@
   ╰──────────────────────────────────────────────────────────╯
 
 ● Plan decision: Plan rejected; keep planning.
-                                                ↑ 104 lines above · End = latest
+
+  I'll keep planning and wait for your direction.
+                                                ↑ 106 lines above · End = latest
 
 ────────────────────────────────────────────────────────────────────────────────
 ❯

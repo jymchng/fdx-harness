@@ -13,12 +13,12 @@
   │ 2. Create plan-demo.txt with a short summary.            │
   │ 3. Report what changed.                                  │
   ╰──────────────────────────────────────────────────────────╯
-  ❯ /add-dir [path|remove <path>]    command · Add a folder the tools may wo…
-                                     k in
-    /agents (list-agents, peers)     command · Open the Agents Hub
-    /autocompact [auto|500k]         command · When to compact the context by …
-    /background                      command · Move this session to the Agents…
+
+● Plan decision: Plan rejected; keep planning.
+  ❯ /add-dir                    Add a folder the tools may work in
+    /agents                     Open the Agents Hub
+    /autocompact                When to compact the context by itself
 ────────────────────────────────────────────────────────────────────────────────
 ❯ /
 ────────────────────────────────────────────────────────────────────────────────
-  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab/enter accept · esc cl…
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
