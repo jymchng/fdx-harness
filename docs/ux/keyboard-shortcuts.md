@@ -34,6 +34,8 @@ minor difference · **Adapted** = fdx-architecture variant ·
 | Esc Esc | clear draft (saved to history, Up recalls); empty input → rewind menu | same (rewind menu P2) | Equivalent |
 | Ctrl+Enter / Ctrl+X Ctrl+S | send queued messages now | Ctrl+X prefix binds only Ctrl+E (external editor); queued messages reach the model after its current step (tool calls), without interrupting it | Adapted |
 | Shift+Tab | cycle permission modes default→acceptEdits→plan→bypass(→auto); on file prompts closes comment / session-allow; approves plan | cycles manual→accept-edits→plan→auto (destructive ops always prompt) | Adapted |
+| Alt+T / Option+T | thinking on / off | the same for the session; says so where a model always thinks | Equivalent |
+| Shift+Up / Shift+Down, Ctrl+X then `=` / `-` | effort level | next level up or down, this session only | Equivalent |
 | Alt+P / Option+P | switch model without clearing prompt | model picker overlay | Equivalent |
 | Alt+T / Option+T | toggle extended thinking | no key in the conversation; in the hub: trusted directories | Unsupported |
 | Alt+O / Option+O | toggle fast mode | unsupported (provider-specific) | Unsupported |
@@ -98,5 +100,5 @@ vs select permission option).
    The external-editor flow is on `Ctrl+X Ctrl+E` (`$VISUAL`/`$EDITOR`,
    terminal handed over and restored; the draft survives editor failure).
 2. Fast mode (`Alt+O`) — provider-specific, N/A to fdx's
-   provider-independent runtime. The keys for the effort level are missing.
+   provider-independent runtime.
 3. Vim editing mode exists (`/vim`), with a part of the documented keys.

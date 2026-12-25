@@ -379,13 +379,14 @@ static void emit_block(Run *r, JVal *block, const char *id, const char *stop) {
     emit_line(r, o, 1);
 }
 
-static void emit_assistant(Run *r, const char *text, int idx) {
+/* `kind`: "text", or "thinking", which is never a part of the result */
+static void emit_assistant(Run *r, const char *text, int idx, const char *kind) {
     if (!r->stream_out || !text || !*text) return;
     char mid[64];
-    snprintf(mid, sizeof mid, "msg_%s_%d", r->session_id, idx);
+    snprintf(mid, sizeof mid, "msg_%s_%s%d", r->session_id, strcmp(kind, "text") ? "t" : "", idx);
     JVal *block = j_obj();
-    j_obj_set(block, "type", j_str("text"));
-    j_obj_set(block, "text", j_str(text));
+    j_obj_set(block, "type", j_str(kind));
+    j_obj_set(block, kind, j_str(text));
     emit_block(r, block, mid, "end_turn");
 }
 
@@ -653,17 +654,22 @@ static char *collect_answer(Run *r, size_t base) {
          * the tool calls is in the assistant events */
         Sb last;
         sb_init(&last);
-        int idx = 0, after_tool = 0;
+        int idx = 0, after_tool = 0, thoughts = 0;
         for (size_t i = start; i < n; i++) {
             JVal *m = j_arr_get(hist, i);
             const char *type = j_as_str(j_obj_get(m, "type"), "");
             if (!strcmp(type, "activity")) after_tool = 1;
-            if (strcmp(type, "agent")) continue;
+            int thought = !strcmp(type, "thinking");
+            if (!thought && strcmp(type, "agent")) continue;
+            emit_calls(r, (int)j_as_long(j_obj_get(m, "id"), 0));   /* those before it */
             const char *text = j_as_str(j_obj_get(m, "text"), "");
+            if (thought) {
+                emit_assistant(r, text, ++thoughts, "thinking");
+                continue;
+            }
             add_answer(&last, text, &after_tool);
-            emit_calls(r, (int)j_as_long(j_obj_get(m, "id"), 0));
             part_text(r, ++idx, text, 1);
-            emit_assistant(r, text, idx);
+            emit_assistant(r, text, idx, "text");
         }
         emit_calls(r, 0);
         j_free(hist);
