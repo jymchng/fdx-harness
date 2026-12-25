@@ -1931,13 +1931,14 @@ static int popup_mention_done(App *ap) {
 }
 
 /* 1 when Enter should run the command instead of accepting the menu row:
- * the typed token is already an exact command name (or alias). */
+ * the typed token is already an exact command name (or alias), with or without
+ * arguments: those of "/loop stop" also stand in a description. */
 static int popup_command_done(App *ap) {
     char *token = popup_token(ap);
     int done = 0;
-    if (token[0] && !strchr(token, ' ')) {
+    if (token[0]) {
         char name[160];
-        snprintf(name, sizeof name, "/%s", token);
+        snprintf(name, sizeof name, "/%.*s", (int)strcspn(token, " "), token);
         done = ux_command_find(name) != NULL;
     }
     free(token);

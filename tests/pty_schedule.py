@@ -107,9 +107,9 @@ def test_refusals(w):
     a.new_session("hello")
     a.see("ANSWER to")
     ask(a, "CronCreate", cron="every day", prompt="x")
-    a.see("is not a cron expression")
+    a.see("with numbers, *, lists, ranges and steps")
     ask(a, "CronDelete", id="12345678")
-    a.see("no scheduled task")
+    a.see("CronDelete: no scheduled task '12345678'")
 
 
 def test_turned_off(w):
