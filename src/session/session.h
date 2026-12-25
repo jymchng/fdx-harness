@@ -59,6 +59,7 @@ typedef struct FdxSession {
     IpcServer *srv;
     Config cfg;
     AgentMgr mgr;                      /* agent manager (shared with engine) */
+    int64_t began_ms;                  /* now_ms() when this process started */
     Agent *agent;                      /* primary (lead) agent */
     Engine *eng;                       /* coding agent execution engine */
     McpSet *mcp;                       /* stdio MCP servers + discovered tools */
@@ -128,7 +129,11 @@ int  sagent_run_skill(FdxSession *s, const char *name, const char *args, const c
                       char *err, size_t errn, int *queued);
 int  sagent_send_message(FdxSession *s, const char *text, const char *goal, JVal *attachments,
                          const char *from, const char *reply_to, int *queued);
+/* What a status line shows and the provider does not know, into out. */
+void sagent_status_facts(FdxSession *s, JVal *out);
 int  sagent_rename(FdxSession *s, const char *name);
+/* What a status line shows and the provider does not know, into out. */
+void sagent_status_facts(FdxSession *s, JVal *out);
 void sagent_interrupt(FdxSession *s);
 #define FDX_INTERRUPTED_NOTE "Interrupted — completed work is kept."
 #define FDX_COMPACTED_NOTE   "Compacted (ctrl+o to see full summary)."
