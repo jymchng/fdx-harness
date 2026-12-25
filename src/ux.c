@@ -80,6 +80,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/btw",         "<question>", "Ask a side question in a subagent", 0 },
     { "/export",      "[file]",    "Export the conversation to a file", 0 },
     { "/doctor",      "",          "Check runtime and configuration health", 0 },
+    { "/sandbox",     "[auto-allow|regular|off|strict|retry|status]", "Keep the commands of the agent inside the project", 0 },
     { "/hooks",       "",          "View configured hooks", 0 },
     { "/exit",        "",          "Detach from fdx (sessions keep running)", 0 },
     { "/stop",        "",          "End this session and exit", 0 },
@@ -595,7 +596,12 @@ int ux_hub_hints(int width, int details, char *out, size_t n) {
 int ux_perm_options(int exec, UxPermOption *out) {
     int n = 0;
     out[n++] = UX_PERM_YES;
-    if (exec != 3) out[n++] = UX_PERM_YES_SESSION;
+    if (exec == UX_PERM_FOR_HOST) {     /* its yes is one for the session */
+        out[n++] = UX_PERM_YES_PROJECT;
+        out[n++] = UX_PERM_NO;
+        return n;
+    }
+    if (exec != UX_PERM_ONLY_ONCE) out[n++] = UX_PERM_YES_SESSION;
     if (exec == 1 || exec == 2) {
         out[n++] = UX_PERM_YES_PROJECT;
         if (exec == 1) out[n++] = UX_PERM_YES_AUTO;

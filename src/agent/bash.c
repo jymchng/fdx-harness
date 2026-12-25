@@ -210,7 +210,7 @@ ToolResult tool_bash(BashCall *b) {
     char *spill = results ? xstrdupf("%s/bash-%ld-%u.txt", results, (long)getpid(), nth) : NULL;
     ExecSpec x = { .argv = av, .cwd = b->cwd, .timeout_ms = bash_timeout_ms(b->timeout_ms), .cancel = b->cancel,
                    .keep = keep, .spill = spill, .move = b->move, .adopt = b->adopt, .adopt_ud = b->adopt_ud };
-    ToolResult t = tool_exec(&x);
+    ToolResult t = b->run ? b->run(b->run_ud, &x, where) : tool_exec(&x);
     if (!t.ok && t.code == 1 && t.err && !strcmp(t.err, "exit 1") && exit_1_is_fine(b->cmd)) {
         t.ok = 1;
         free(t.err);

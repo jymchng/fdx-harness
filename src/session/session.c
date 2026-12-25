@@ -5,6 +5,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "../agent/sandbox.h"
 #include "session.h"
 #include "../runopts.h"
 #include "../agents.h"
@@ -97,7 +98,12 @@ static char *session_mcp_loaded(void *ud, const char *names) {
     size_t n = 0;
     run_tools_path(s->project, s->id, path, sizeof path);
     if (!names) return fs_read_file(path, &text, &n) == 0 ? text : NULL;
-    if (!run_options()->no_save && fs_write_file(path, names, strlen(names)) != 0)
+    if (run_options()->no_save) return NULL;
+    char *slash = strrchr(path, '/');       /* only the store of flat files makes this folder by itself */
+    *slash = 0;
+    fs_mkdir_p(path);
+    *slash = '/';
+    if (fs_write_file(path, names, strlen(names)) != 0)
         log_msg(LOG_WARN, "the names of the loaded tools were not saved in %s", path);
     return NULL;
 }
@@ -259,6 +265,7 @@ int sess_prepare(FdxSession *s, const char *id, const char *project,
         return -1;
     }
     session_socket_path(&s->rt, s->id, s->socket_path, sizeof s->socket_path);
+    sandbox_hide(s->rt.base);
     return 0;
 }
 
@@ -492,6 +499,18 @@ static int sess_print_run_gone(FdxSession *s, int64_t now) {
     return s->print_gone && now > s->print_gone;
 }
 
+/* The files that the commands of the servers name cannot be written in the
+ * sandbox from now on. */
+static void keep_server_files(const McpSet *m, const char *project_root) {
+    for (int i = 0; i < m->n; i++) {
+        const McpServerCfg *c = &m->srv[i].cfg;
+        if (c->helper) sandbox_keep(c->helper_dir ? c->helper_dir : project_root, c->helper);
+        if (strcmp(c->type, "stdio")) continue;
+        sandbox_keep(project_root, c->command);
+        for (int k = 0; k < c->nargs; k++) sandbox_keep(project_root, c->args[k]);
+    }
+}
+
 int sess_run(FdxSession *s) {
     /* lifecycle: CREATE -> INITIALIZING (PRD 5.3) */
     sess_set_state(s, SS_INITIALIZING);
@@ -604,6 +623,7 @@ int sess_run(FdxSession *s) {
     s->mcp->print_mode = s->print_mode;
     /* a server is a command to start: not from a directory nobody trusted */
     mcp_config_load(s->mcp, s->cfg.project_level >= PROJECT_PRINT ? s->project : NULL);
+    keep_server_files(s->mcp, s->project);
     {
         /* as documented: a run without a person waits longer for a slow server,
          * and starts one that has exited again when it is needed */
@@ -798,6 +818,7 @@ JVal *sess_reload_plugins(FdxSession *s, int force) {
     if (changed.len) {
         sb_clear(&changed);
         servers = mcp_reload_plugins(s->mcp, 1, &changed, err, sizeof err);
+        keep_server_files(s->mcp, project);
     }
     sb_free(&changed);
     if (servers < 0) {

@@ -103,7 +103,7 @@ was allowed.
   MCP servers of the user and the project. What your own `settings.json` and
   `.fdx/settings.local.json` **forbid** holds all the same: their deny rules, and
   the other settings that restrict. A rule is never lifted; a single value, such
-  as `sandbox.enabled`, only by the same key in `--settings`.
+  as `sandbox.enabled` (README, "Sandbox for commands"), only by the same key in `--settings`.
 - **`--mcp-config`** takes several values, so the prompt goes in front of it or
   behind `--`. fdx connects to local servers only; another entry is left out with
   a warning.
