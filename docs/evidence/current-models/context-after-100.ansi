@@ -1,0 +1,36 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.171[0m
+[1m[36m █  ✻   █  [0m[90msession-249b7852 ✗[39m
+[1m[36m ▜██████▛  [0;2m[90m/tmp/demo[0m
+
+[1m> [0mhello
+
+● provider error: connection refused - the provider may be down, or a firewall or proxy is blocking
+  it (curl 7)
+[1m[31m⏺ Run failed  ✗[0m
+[31m  ⎿ provider error[39m
+[2m[90m· Auto-compact window: auto, 400k tokens for claude-opus-5-6[0m
+[2m[90m· Context · claude-opus-5-6 · 4.7k of 1M tokens (0%), estimated[0m
+[2m[90m  [0m[33m■[2m[90m [0m[36m▣[2m[90m [0m[36m●[2m[90m □ □ □ □ □ □ □[0m
+[2m[90m  □ □ □ □ □ □ □ □ □ □ [0m[33m■[2m[90m System prompt: 265 (0.0%)[0m
+[2m[90m  □ □ □ □ □ □ □ □ □ □ [0m[36m▣[2m[90m Tools: 4.4k (0.4%)[0m
+[2m[90m  □ □ □ □ ▨ ▨ ▨ ▨ ▨ ▨ [0m[36m●[2m[90m Messages: 9 (0.0%)[0m
+[2m[90m  ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ □ Free: 335k (33.5%)[0m
+[2m[90m  ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ Kept free for compacting: 660k (66.0%)[0m
+[2m[90m  ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨[0m
+[2m[90m  ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨[0m
+[2m[90m  ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨[0m
+[2m[90m  ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨[0m
+[2m[90m  /context all lists the tools, the instruction files and what tools returned.[0m
+
+
+
+
+
+
+
+
+
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

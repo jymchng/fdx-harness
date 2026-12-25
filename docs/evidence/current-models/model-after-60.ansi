@@ -1,0 +1,36 @@
+[1m[36m ▟██████▙[0m  [1mfdx 4.0.171[0m
+[1m[36m █  ✻   █[0m  [90mAgents Hub · 1 session · 1 completed[39m
+[1m[36m ▜██████▛[0m  [2m[90m/tmp/demo[0m
+[90m  [1m[39mCompleted[0m
+  [2m[90mFinished sessions wait here for review[0m
+[36m  ❯ [31m✗[39m [1msession-249b7852[0m  [2m[90mclaude-opus-5-6 · 0% ctx[0m      [90mFAILED
+[39m      [90mhello[39m
+
+
+
+
+
+
+
+
+
+
+
+
+[36m  ❯ [1m[39manthropic/default ✔[0m     model · current · https://ap…
+                            .anthropic.com · 1m ctx
+[90m    [39manthropic/claude-opus…  [2m[90mmodel · Anthropic · 1m ctx · M…[0m
+[90m    [39manthropic/claude-sonn…  [2m[90mmodel · Anthropic · 1m ctx · M…[0m
+[90m    [39manthropic/claude-haik…  [2m[90mmodel · Anthropic · 1m ctx · M…[0m
+[90m    [39manthropic/claude-fabl…  [2m[90mmodel · Anthropic · 1m ctx · M…[0m
+[90m    [39manthropic/claude-opus…  [2m[90mmodel · Anthropic · 1m ctx · M…[0m
+[90m    [39manthropic/claude-sonn…  [2m[90mmodel · Anthropic · 1m ctx · M…[0m
+[90m    [39mxai/grok-4              [2m[90mmodel · xAI · 131k ctx · OpenA…[0m
+[90m    [39mopencode/default        [2m[90mmodel · OpenCode · OpenAI-comp…[0m
+[90m    [39mopenai/gpt-5            [2m[90mmodel · OpenAI · 128k ctx · Op…[0m
+[90m    [39mgoogle/gemini-2.5-pro   [2m[90mmodel · Google · 1m ctx · Open…[0m
+[90m    [39mcodex/gpt-5-codex       [2m[90mmodel · Codex · 128k ctx · Ope…[0m
+[90m    [39mmock/default            [2m[90mmodel · Built-in · simulated b…[0m
+
+
+[2m[90m  type a task · enter attach · space reply · ? help[0m

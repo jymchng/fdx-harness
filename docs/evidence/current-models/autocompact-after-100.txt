@@ -1,0 +1,36 @@
+ ▟██████▙  fdx 4.0.171
+ █  ✻   █  session-249b7852 ✗
+ ▜██████▛  /tmp/demo
+
+> hello
+
+● provider error: connection refused - the provider may be down, or a firewall or proxy is blocking
+  it (curl 7)
+⏺ Run failed  ✗
+  ⎿ provider error
+· Auto-compact window: auto, 400k tokens for claude-opus-5-6
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

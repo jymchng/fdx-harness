@@ -1,0 +1,36 @@
+ ▟██████▙  fdx 4.0.171
+ █  ✻   █  session-be3f33f6 ✗
+ ▜██████▛  /tmp/demo
+
+> hello
+
+● provider error: connection refused - the provider may be
+  down, or a firewall or proxy is blocking it (curl 7)
+⏺ Run failed  ✗
+  ⎿ provider error
+· Auto-compact window: auto, 400k tokens for claude-opus-5-6
+· Context · claude-opus-5-6 · 4.7k of 1M tokens (0%),
+  estimated
+  ■ ▣ ● □ □ □ □ □ □ □
+  □ □ □ □ □ □ □ □ □ □
+  □ □ □ □ □ □ □ □ □ □
+  □ □ □ □ ▨ ▨ ▨ ▨ ▨ ▨
+  ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨
+  ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨
+  ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨
+  ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨
+  ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨
+  ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨
+  ■ System prompt: 265 (0.0%)
+  ▣ Tools: 4.4k (0.4%)
+  ● Messages: 9 (0.0%)
+  □ Free: 335k (33.5%)
+  ▨ Kept free for compacting: 660k (66.0%)
+  /context all lists the tools, the instruction files and
+  what tools returned.
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

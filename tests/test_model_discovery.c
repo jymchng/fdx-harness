@@ -506,6 +506,13 @@ static void test_popup_rows(void) {
     CHECK(count_model(items, n, "xai/grok-4") == 1);
     model_discovery_free_rows(items, descs, n);
 
+    /* no model chosen: the window of the one that is used then */
+    config_defaults(&c);
+    snprintf(c.provider, sizeof c.provider, "anthropic");
+    n = model_discovery_rows(&c, NULL, 0, &items, &descs);
+    CHECK(!strcmp(items[0], "anthropic/default ✔") && strstr(descs[0], "1m ctx"));
+    model_discovery_free_rows(items, descs, n);
+
     unsetenv("FDX_AUTH_FILE");
     write_settings("{}");
 }

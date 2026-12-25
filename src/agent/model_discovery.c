@@ -374,10 +374,10 @@ size_t model_discovery_rows(const Config *cfg, char *const *live, size_t nlive,
     const ProviderModel *cur = catalog_for(cfg);
     resolve_base(cfg, cur, base, sizeof base);
     char cur_ctx[24] = "";
-    /* catalog_for() may give the provider's first entry for another model */
+    /* catalog_for() gives the provider's first entry for no model ("default"), and for an unknown one */
+    const char *name = cur && !strcmp(cfg->default_model, "default") ? cur->model : cfg->default_model;
     long window = cfg->context_window_set ? cfg->context_window
-                : model_window_at(base, cfg->default_model,
-                                  cur && !strcmp(cur->model, cfg->default_model) ? cur->context_limit : 0);
+                : model_window_at(base, name, cur && !strcmp(cur->model, name) ? cur->context_limit : 0);
     if (window > 0) context_label(window, cur_ctx, sizeof cur_ctx);
     descs[k] = base[0]
         ? xstrdupf("current · %s%s%s", base, cur_ctx[0] ? " · " : "", cur_ctx)
