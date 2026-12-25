@@ -1,0 +1,36 @@
+ ▟██████▙  fdx 4.0.167
+ █  ✻   █  session-2ceae6cd ✓ · standin-1
+ ▜██████▛  /tmp/demo
+
+· Summarized conversation (ctrl+o to see the summary).
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> remember the login
+────────────────────────────────────────────────────────────
+  ⏵⏵ accept edits on (shift+tab to cycle)

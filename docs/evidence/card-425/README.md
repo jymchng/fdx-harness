@@ -10,3 +10,8 @@ replaced.
 | clear-after | `/clear login work`: a new session, and how to go back |
 | resume-picker | `/resume` after "write a test": both conversations, the earlier one under its name |
 | resume-name | `/resume login work` opens it |
+| rewind-before | the menu before this change: Enter goes back at once, and nothing says which files that changes |
+| rewind-prompts | `/undo` or `/rewind`: the prompts, with what changed in files since each |
+| rewind-actions | a prompt is chosen: the files that would go back, the one that was changed outside of fdx and stays, and the choices |
+| rewind-done | after "Restore code and conversation": the prompt is back in the input |
+| rewind-context, rewind-summary | "Summarize from here" with words for the summary, and the conversation after it |

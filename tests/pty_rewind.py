@@ -99,6 +99,23 @@ def test_undo(w):
     assert (w.read("one.txt"), w.read("two.txt")) == ("first", "second")
 
 
+def test_edited_twice(w):
+    """a file edited in two turns goes back to what it was between them"""
+    a = start(w)
+    a.say("put: one.txt third")
+    a.until("third", lambda: w.read("one.txt") == "third")
+    a.see("ANSWER to")
+    a.gone("esc to interrupt")
+    a.say("/rewind")
+    a.see("1 file changed")
+    a.keys(ENTER)
+    a.see("1. Restore code and conversation")
+    a.keys("1")
+    a.see("estored")
+    a.until("first", lambda: w.read("one.txt") == "first")
+    assert w.read("two.txt") == "second"
+
+
 def test_code_and_conversation(w):
     a = start(w)
     a.say("/rewind")
