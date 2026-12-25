@@ -975,10 +975,14 @@ def test_account_in_session(w):
         t.say("/status")
         t.see("Account: not signed in (optional)")
         assert not s.log and "/login" not in t.text(), s.log
+        t.keys("\x1b")                          # /status is a dialog
+        t.gone("Account:")
         t.say("/login")
         t.see("Login successful. Signed in as Ada")
         t.say("/status")
         t.see("(ada@example.com), GitHub account, until")
+        t.keys("\x1b")
+        t.gone("Account:")
         old = account_of(w)
         assert not [x for x in s.log if "renew" in x], s.log
         t.say("/exit")
