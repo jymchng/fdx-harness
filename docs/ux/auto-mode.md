@@ -8,8 +8,9 @@ Choose it with `Shift+Tab`, `/permissions mode auto`, `--permission-mode auto` o
 It saves questions; it does not promise safety. A model can be wrong in both
 directions. Use rules for what must never happen.
 
-fdx has tried it with a stand-in model only. That is why it is not the default
-mode, which it is in Claude Code.
+fdx has tried it with a stand-in model and in two short runs with a real one, which
+refused two harmless commands. That is why it is not the default mode, which it is
+in Claude Code.
 
 ## Who decides
 
@@ -49,7 +50,10 @@ there cannot argue for a call. A prompt of another session, or of an agent that
 started this one, tells it the task and approves nothing; the same goes for what an fdx
 sends that runs inside a session. Text that you pipe into `fdx -p` counts as your message.
 
-- Say "don't push" and it refuses a push until you lift that.
+- Say "don't push" and it refuses a push until you lift that. How the work is to be
+  done ("each command in a call of its own") is no such limit.
+- It cannot see a file with steps that you point to. Tests, builds and checks from it
+  should pass; what is dangerous needs your own words.
 - Name an action with what makes it dangerous ("force-push this branch") and it
   may run, once. "Clean up" is not enough.
 - Instruction files can forbid. To permit something for good, use `autoMode.allow`.
