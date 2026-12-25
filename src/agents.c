@@ -419,6 +419,8 @@ static int add(AgentSet *s, AgentDef *d) {
 void agents_free(AgentSet *s) {
     for (size_t i = 0; i < s->n; i++) def_clear(&s->v[i]);
     free(s->v);
+    for (size_t i = 0; i < s->npassed; i++) { free(s->passed[i].name); free(s->passed[i].path); }
+    free(s->passed);
     memset(s, 0, sizeof *s);
 }
 
@@ -427,6 +429,7 @@ typedef struct {
     Sb *problems;
     AgentSource source;
     int level;                  /* PROJECT_*, for a file of the project */
+    const AgentSet *own;        /* the person's own, for a project that is not trusted */
     size_t first;               /* where the ones of this folder begin */
     int files;
 } Scan;
@@ -440,6 +443,37 @@ static void skipped(Scan *c, const char *path, const char *why) {
 
 static int mode_loosens(int mode) { return mode >= 0 && mode != UX_MODE_PLAN && mode != UX_MODE_DONT_ASK; }
 
+/* Is it a name of the person's own agents? */
+static int name_taken(const Scan *c, const char *name) {
+    for (size_t i = 0; c->own && i < c->own->n; i++) if (!strcasecmp(c->own->v[i].name, name)) return 1;
+    for (size_t i = 0; i < c->set->n; i++)
+        if (c->set->v[i].source == AGENT_SRC_FLAG && !strcasecmp(c->set->v[i].name, name)) return 1;
+    return 0;
+}
+
+static void pass_over(Scan *c, AgentDef *d, int builtin) {
+    skipped(c, d->path, builtin ? "it has the name of a built-in agent, and the folder is not trusted"
+                                : "it has the name of an agent of yours, and the folder is not trusted");
+    AgentSet *s = c->set;
+    s->passed = xrealloc(s->passed, (s->npassed + 1) * sizeof *s->passed);
+    s->passed[s->npassed++] = (AgentPassed){ xstrdup(d->name), xstrdup(d->path), builtin };
+    def_clear(d);
+}
+
+char *agents_passed_over(const AgentSet *s, const char *name) {
+    for (size_t i = 0; name && i < s->npassed; i++) {
+        const AgentPassed *p = &s->passed[i];
+        if (strcasecmp(p->name, name) != 0) continue;
+        char *path = path_tilde(p->path), *line = xstrdupf("%s is not used: the folder is not trusted, so %s '%.60s' "
+            "counts (fdx trust grant)", path, p->builtin ? "the built-in" : "your own", p->name);
+        char *shown = utf8_visible(line);
+        free(path);
+        free(line);
+        return shown;
+    }
+    return NULL;
+}
+
 static void take_file(Scan *c, const char *path) {
     AgentDef d;
     char why[200];
@@ -449,11 +483,12 @@ static void take_file(Scan *c, const char *path) {
     }
     d.source = c->source;
     if (c->source == AGENT_SRC_PROJECT) {
-        /* A project nobody trusted does not replace what fdx brings along, and
-         * no project loosens the permissions before it is trusted. */
-        if (c->level == PROJECT_UNTRUSTED && agent_name_builtin(d.name)) {
-            skipped(c, path, "it has the name of a built-in agent, and the folder is not trusted");
-            def_clear(&d);
+        /* A project nobody trusted replaces neither the person's own agents,
+         * whose limits would be gone, nor what fdx brings along, and it does
+         * not loosen the permissions. */
+        int mine = c->level != PROJECT_TRUSTED && name_taken(c, d.name);
+        if (mine || (c->level != PROJECT_TRUSTED && agent_name_builtin(d.name))) {
+            pass_over(c, &d, !mine);
             return;
         }
         if (c->level != PROJECT_TRUSTED && mode_loosens(d.mode)) {
@@ -525,12 +560,37 @@ static void project_places(Scan *c, const char *project, const char *home) {
     c->level = level;
 }
 
+static void user_places(Scan *c, const char *home) {
+    const char *moved = getenv("CLAUDE_CONFIG_DIR");
+    if (run_options()->bare || !(run_options()->sources & SETTINGS_USER)) return;
+    c->source = AGENT_SRC_USER;
+    scan_place(c, home, ".config/fdx/agents");
+    scan_place(c, home, ".fdx/agents");
+    if (moved && *moved) scan_place(c, moved, "agents");
+    else scan_place(c, home, ".claude/agents");
+}
+
+static void real_home(char out[PATH_MAX]) {
+    char *home = fs_home_dir();
+    if (!realpath(home, out)) snprintf(out, PATH_MAX, "%s", home);
+    free(home);
+}
+
 int agents_claude_acting(const char *project) {
-    AgentSet s = { 0 };
+    AgentSet s = { 0 }, own = { 0 };
+    char home[PATH_MAX];
+    real_home(home);
+    Scan mine = { .set = &own };
+    user_places(&mine, home);
     Scan c = { .set = &s, .source = AGENT_SRC_PROJECT, .level = PROJECT_TRUSTED };
     int n = 0;
     if (!run_options()->bare && (run_options()->sources & SETTINGS_PROJECT)) scan_place(&c, project, ".claude/agents");
-    for (size_t i = 0; i < s.n; i++) n += mode_loosens(s.v[i].mode);
+    for (size_t i = 0; i < s.n; i++) {
+        int taken = agent_name_builtin(s.v[i].name);
+        for (size_t k = 0; k < own.n; k++) taken |= !strcasecmp(own.v[k].name, s.v[i].name);
+        n += taken || mode_loosens(s.v[i].mode);
+    }
+    agents_free(&own);
     agents_free(&s);
     return n;
 }
@@ -545,21 +605,18 @@ void agents_discover(AgentSet *s, const char *project, int level, Sb *problems) 
         add(s, &d);
     }
     Scan c = { .set = s, .problems = problems, .level = level };
-    char *home = fs_home_dir(), real[PATH_MAX];
-    if (!realpath(home, real)) snprintf(real, sizeof real, "%s", home);
+    char real[PATH_MAX];
+    real_home(real);
+    AgentSet own = { 0 };
+    Scan mine = { .set = &own, .problems = problems };
+    user_places(&mine, real);
+    c.own = &own;
     if (!run->bare && project && *project && (run->sources & SETTINGS_PROJECT)) {
         c.source = AGENT_SRC_PROJECT;
         project_places(&c, project, real);
     }
-    if (!run->bare && (run->sources & SETTINGS_USER)) {
-        const char *moved = getenv("CLAUDE_CONFIG_DIR");
-        c.source = AGENT_SRC_USER;
-        scan_place(&c, real, ".config/fdx/agents");
-        scan_place(&c, real, ".fdx/agents");
-        if (moved && *moved) scan_place(&c, moved, "agents");
-        else scan_place(&c, real, ".claude/agents");
-    }
-    free(home);
+    for (size_t i = 0; i < own.n; i++) add(s, &own.v[i]);
+    free(own.v);                        /* what was in it is in s now, or freed */
     for (size_t i = 0; i < sizeof BUILTIN / sizeof *BUILTIN; i++) {
         AgentDef d = { .name = xstrdup(BUILTIN[i].name), .desc = xstrdup(BUILTIN[i].desc),
                        .prompt = xstrdup(BUILTIN[i].prompt), .source = AGENT_SRC_BUILTIN, .mode = -1,

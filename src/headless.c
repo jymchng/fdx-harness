@@ -857,11 +857,21 @@ static void end_session(Run *r, SessionManager *mgr) {
     if (r->session_id[0] && !r->shared) smgr_stop(mgr, r->session_id, 5000);
 }
 
+/* The setting "agent", for a new conversation. */
+static void warn_setting_agent(const char *project, const char *name) {
+    AgentSet set;
+    char *passed;
+    if (!*name || run_options()->agent) return;
+    agents_discover(&set, project, trust_is_trusted(project) ? PROJECT_TRUSTED : PROJECT_PRINT, NULL);
+    if ((passed = agents_passed_over(&set, name))) fprintf(stderr, "fdx: warning: %s\n", passed);
+    free(passed);
+    agents_free(&set);
+}
+
 /* The conversation ran as an agent whose limits do not hold any more: the
  * session says it in its transcript, which nobody sees here. */
-static void warn_agent_gone(const char *project, const char *id) {
-    char *name = run_options()->agent ? NULL : epersist_agent(project, id);
-    if (!name) return;
+static void warn_agent(const char *project, const char *name) {
+    if (!name || !*name || run_options()->agent) return;        /* main() has looked at --agent */
     AgentSet set;
     agents_discover(&set, project, trust_is_trusted(project) ? PROJECT_TRUSTED : PROJECT_PRINT, NULL);
     if (!agents_find(&set, name)) {
@@ -869,8 +879,10 @@ static void warn_agent_gone(const char *project, const char *id) {
         fprintf(stderr, "fdx: warning: %s\n", said);
         free(said);
     }
+    char *passed = agents_passed_over(&set, name);
+    if (passed) fprintf(stderr, "fdx: warning: %s\n", passed);
+    free(passed);
     agents_free(&set);
-    free(name);
 }
 
 /* Says which remote server of the project this run cannot reach, and which
@@ -925,7 +937,9 @@ static int open_session(Run *r, SessionManager *mgr) {
         if (src == SMGR_OK && run_prompt_kept(r->project, from))
             fprintf(stderr, "fdx: warning: this conversation keeps the system prompt it began with until "
                             "it is compacted (--system-prompt-snapshot off changes that)\n");
-        if (src == SMGR_OK && !r->shared) warn_agent_gone(r->project, from);
+        char *agent = src == SMGR_OK && !r->shared ? epersist_agent(r->project, from) : NULL;
+        warn_agent(r->project, agent);
+        free(agent);
         if (src == SMGR_OK) src = smgr_resume(mgr, r->project, from, id);
         if (src != SMGR_OK && o->resume_id && !g_interrupted) {
             fprintf(stderr, "fdx: cannot resume '%s': %s\n", o->resume_id, smgr_strerror(src));
@@ -1202,6 +1216,7 @@ int headless_main(const char *project, const char *prompt_arg,
             rules_free(r.deny, r.ndeny);
             return 1;
         }
+        if (!opts->resume_id && !opts->continue_latest) warn_setting_agent(proj, eff.agent);
         warn_flag_rules("deny", "--disallowed-tools", r.deny, r.ndeny);
         warn_flag_rules("allow", "--allowed-tools", r.allow, r.nallow);
         if (!eff.provider[0] || !strcmp(eff.provider, "mock"))

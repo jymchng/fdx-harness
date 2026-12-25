@@ -314,7 +314,7 @@ typedef struct {
     int allow, dirs, mode;      /* allow rules, additionalDirectories, a defaultMode */
     int env, other;             /* variables, more settings */
     int skills;                 /* in .claude, that run commands or bring rules (skills.h) */
-    int agents;                 /* in .claude, that set a looser permission mode (agents.h) */
+    int agents;                 /* in .claude: agents_claude_acting() */
     char env_names[120];
     int waiting;                /* the project is trusted, but nobody was asked about these */
     char files[400];            /* ".claude/settings.json, .fdx/settings.json" */

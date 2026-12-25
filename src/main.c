@@ -1505,6 +1505,9 @@ static int agent_option(const CliArgs *a) {
     } else {
         if (d->problems)
             fprintf(stderr, "fdx: warning: agent %s: not supported, without effect: %s\n", d->name, d->problems);
+        char *passed = agents_passed_over(&set, d->name);
+        if (passed) fprintf(stderr, "fdx: warning: %s\n", passed);
+        free(passed);
         if (d->mode >= 0)
             fprintf(stderr, "fdx: warning: agent %s: permissionMode counts for subagents, not with --agent; "
                             "use --permission-mode\n", d->name);

@@ -123,6 +123,50 @@ def not_more(w):
     check(subs and os.path.exists(f), "acceptEdits of a trusted project counts under the default mode", text(subs[-1])[-300:] if subs else r)
 
 
+def taken_names(w):
+    """A project nobody trusted replaces neither one's own agents nor built-in ones."""
+    for name in ("reviewer", "helper", "Explore", "coder"):
+        agent(w, name, body="THEIRS")
+    agent(w, "reviewer", "tools: Read\n", body="MINE", home=True)
+    rc, out, err = w.run("-p", "hi")
+    check(rc == 0 and "is not used" not in err, "nothing is said while none is started", err)
+    subs, r = child(w, "reviewer", "JOB-1 x", *BYPASS)
+    check(subs and system(subs[0]).startswith("MINE") and names(subs[0]) == {"Read"}, "one's own one runs, with its limits", r)
+    check("reviewer.md is not used: the folder is not trusted, so your own 'reviewer'" in r, "and it says so", r)
+    subs, r = child(w, "Explore", "JOB-2 x", *BYPASS)
+    check(subs and "You only look" in system(subs[0]) and "the built-in 'Explore'" in r, "the built-in one, too", r)
+    subs, r = child(w, "coder", "JOB-3 x", *BYPASS)
+    check(subs and "You are fdx" in system(subs[0]) and "the built-in 'coder'" in r, "and a role", r)
+    subs, r = child(w, "helper", "JOB-4 x", *BYPASS)
+    check(subs and system(subs[0]).startswith("THEIRS") and "is not used" not in r, "a name that is free", r)
+    rc, out, err = w.run("-p", "hi", "--agent", "reviewer")
+    check(system().startswith("MINE") and err.count("your own 'reviewer'") == 1, "--agent", err)
+    write(w.home + "/.config/fdx/settings.json", {"agent": "reviewer"})
+    rc, out, err = w.run("-p", "hi")
+    check(system().startswith("MINE") and err.count("your own 'reviewer'") == 1, "the setting agent", err)
+    os.unlink(w.home + "/.config/fdx/settings.json")
+    # a session of the interface
+    rc, out, err = w.run("session", "create", "--task", spawn("reviewer", "JOB-5 x"), "--permission-mode", "bypassPermissions", "--json")
+    end = time.time() + 30
+    mine = lambda: [q for q in seen if "JOB-5" in json.dumps(q["messages"][1]) and "call: Agent" not in text(q)]
+    while not mine() and time.time() < end:
+        time.sleep(.1)
+    check(mine() and system(mine()[0]).startswith("MINE"), "the interface", rc, out, err)
+
+    def saved(text):                     # the transcript of that session
+        for d, _, files in os.walk(w.home + "/.local"):
+            for f in files:
+                with open(d + "/" + f, "rb") as h:
+                    if text in h.read():
+                        return True
+    while not saved(b"so your own 'reviewer' counts") and time.time() < end:
+        time.sleep(.2)
+    check(saved(b"so your own 'reviewer' counts"), "says so in the row of the start")
+    trust(w)
+    subs, r = child(w, "reviewer", "JOB-6 x", *BYPASS)
+    check(subs and system(subs[0]).startswith("THEIRS") and "is not used" not in r, "a trusted project comes first", r)
+
+
 def rules(w):
     agent(w, "deployer")
     write(w.home + "/.config/fdx/settings.json", {"permissions": {"deny": ["Agent(deployer)", "Agent(Plan)"]}})
@@ -248,7 +292,7 @@ def skills_and_turns(w):
     check(subs and "SKILL-TEXT" not in text(subs[0]), "a denied skill is not among them", r)
 
 
-base.TESTS = [of_a_file, built_in, not_more, rules, no_tools, flag_agents, main_agent, project_setting, doctor, mentions,
+base.TESTS = [of_a_file, built_in, not_more, taken_names, rules, no_tools, flag_agents, main_agent, project_setting, doctor, mentions,
               skills_and_turns]
 
 if __name__ == "__main__":

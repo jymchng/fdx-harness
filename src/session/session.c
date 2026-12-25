@@ -273,6 +273,9 @@ static int sess_choose_agent(FdxSession *s, int restored) {
         char *kept = xstrdup(own->name);
         free(before);
         s->eng->agent = kept;
+        char *passed = agents_passed_over(&set, own->name);
+        if (passed) agent_hook_note(s->agent, "Choosing the agent", passed, 0);
+        free(passed);
         if (own->problems) {
             char *row = xstrdupf("Running as agent %.60s", own->name);
             char *said = xstrdupf("not supported, without effect: %s", own->problems);

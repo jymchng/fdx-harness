@@ -729,6 +729,7 @@ static void status_changed(FdxSession *s, AgentStatus st) {
 
     /* the text first: whoever sees the end of the turn has all of it */
     if (st == AG_DONE || st == AG_FAILED || st == AG_STOPPED) {
+        if (s->eng) engine_pump(s->eng, sess_engine_bridge, s);
         pump_deltas(s, INT_MAX);
         if (s->delta_open) publish_text(s, "agent.message.completed", s->delta_msg_id, NULL);
         s->delta_open = 0;

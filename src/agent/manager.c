@@ -137,6 +137,7 @@ void agent_free(Agent *a) {
     free(a->root);
     free(a->skill_paths);
     free(a->model);
+    free(a->passed);
     agentdef_free(a->def);
     conv_free(&a->conv);
     ed_free(&a->ed);

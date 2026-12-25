@@ -1207,7 +1207,8 @@ void config_project_has(const ProjectHooks *ph, Sb *out) {
         { ph->dirs, "added folder", "added folders" },
         { ph->mode, "permission mode", "permission modes" }, { ph->env, "variable", "variables" },
         { ph->skills, "skill with commands or rules", "skills with commands or rules" },
-        { ph->agents, "agent with a permission mode", "agents with permission modes" },
+        { ph->agents, "agent with a permission mode or a name that is taken",
+          "agents with permission modes or names that are taken" },
         { ph->other, "more setting", "more settings" },
     };
     for (size_t i = 0; i < sizeof PART / sizeof PART[0]; i++) {

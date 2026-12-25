@@ -125,6 +125,7 @@ static void test_order(void) {
     agent(g_home, ".fdx/agents/a.md", "one", "USER-FDX");
     agent(g_home, ".claude/agents/b.md", "mine", "MINE");
     agent(g_home, ".claude/agents/e.md", "Explore", "OWN-EXPLORE");
+    CHECK(trust_set(g_proj, 1) == 0 && trust_set(sub, 1) == 0);
     AgentSet s;
     agents_discover(&s, sub, PROJECT_TRUSTED, NULL);
     CHECK(strstr(body_of(&s, "one"), "USER-FDX") && strstr(body_of(&s, "mine"), "MINE"));
@@ -167,7 +168,7 @@ static void test_untrusted(void) {
     agents_free(&s);
     /* trust from before .claude/ was asked about, or a no to it */
     agents_discover(&s, g_proj, PROJECT_TRUSTED, NULL);
-    CHECK(agents_find(&s, "b")->mode == -1 && agents_claude_acting(g_proj) == 2);
+    CHECK(agents_find(&s, "b")->mode == -1 && agents_claude_acting(g_proj) == 4);
     agents_free(&s);
     CHECK(trust_set(g_proj, 1) == 0 && trust_answer(g_proj, TRUST_CLAUDE, 0) == 0);
     agents_discover(&s, g_proj, PROJECT_TRUSTED, NULL);
@@ -189,6 +190,47 @@ static void test_untrusted(void) {
     agents_discover(&s, sub, PROJECT_TRUSTED, NULL);
     CHECK(agents_find(&s, "b") && agents_find(&s, "b")->mode == -1);
     agents_free(&s);
+}
+
+/* While nobody trusts the project, its files take no name of the person's own
+ * agents, of a built-in one or of a role, neither in `fdx -p` nor in the TUI. */
+static void test_taken_names(void) {
+    static const int LEVELS[] = { PROJECT_UNTRUSTED, PROJECT_PRINT, PROJECT_TRUSTED };  /* the last: .claude/ not agreed to */
+    fresh();
+    put(g_home, ".claude/agents/r.md", "---\nname: reviewer\ndescription: d\ntools: Read\npermissionMode: plan\n---\nMINE\n");
+    agent(g_home, ".fdx/agents/h.md", "helper", "MINE");
+    agent(g_proj, ".claude/agents/r.md", "reviewer", "THEIRS");
+    agent(g_proj, ".claude/agents/h.md", "Helper", "THEIRS");
+    agent(g_proj, ".claude/agents/e.md", "Explore", "THEIRS");
+    agent(g_proj, ".claude/agents/c.md", "coder", "THEIRS");
+    agent(g_proj, ".claude/agents/f.md", "flagged", "THEIRS");
+    agent(g_proj, ".claude/agents/n.md", "newone", "THEIRS");
+    CHECK(run_options_set("{\"agents\":{\"flagged\":{\"description\":\"d\",\"prompt\":\"MINE\"}}}") == 0);
+    for (size_t i = 0; i < 3; i++) {
+        Sb bad;
+        sb_init(&bad);
+        AgentSet s;
+        agents_discover(&s, g_proj, LEVELS[i], &bad);
+        const AgentDef *r = agents_find(&s, "reviewer");
+        CHECK(r && r->source == AGENT_SRC_USER && r->mode == UX_MODE_PLAN && !agentdef_offers(r, "Write"));
+        CHECK(strstr(body_of(&s, "Helper"), "MINE") && strstr(body_of(&s, "flagged"), "MINE"));
+        CHECK(agents_find(&s, "Explore")->source == AGENT_SRC_BUILTIN && !agents_find(&s, "coder"));
+        CHECK(strstr(body_of(&s, "newone"), "THEIRS"));
+        CHECK(bad.s && strstr(bad.s, "/r.md: it has the name of an agent of yours") && strstr(bad.s, "/c.md: it has the name of a built-in"));
+        char *said = agents_passed_over(&s, "reviewer"), *none = agents_passed_over(&s, "newone");
+        CHECK(said && strstr(said, "/r.md is not used") && strstr(said, "your own 'reviewer'") && !none);
+        free(said);
+        sb_free(&bad);
+        agents_free(&s);
+    }
+    CHECK(agents_claude_acting(g_proj) == 4);       /* reviewer, Helper, Explore, coder */
+    CHECK(trust_set(g_proj, 1) == 0);
+    AgentSet s;
+    agents_discover(&s, g_proj, PROJECT_TRUSTED, NULL);
+    CHECK(strstr(body_of(&s, "reviewer"), "THEIRS") && strstr(body_of(&s, "Explore"), "THEIRS") && !s.npassed);
+    CHECK(strstr(body_of(&s, "flagged"), "MINE"));
+    agents_free(&s);
+    run_options_set(NULL);
 }
 
 static AgentDef *from(const char *json) {
@@ -301,6 +343,7 @@ int main(void) {
     test_skipped_files();
     test_order();
     test_untrusted();
+    test_taken_names();
     test_tools();
     test_flag();
     test_mentions();
