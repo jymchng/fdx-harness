@@ -1753,7 +1753,15 @@ int headless_main(const char *project, const char *prompt_arg,
     mgr.print_mode = 1;
     mgr.print_wait_ms = mcp_start_timeout(FDX_MCP_PRINT_TIMEOUT_MS);
     mgr.stop = &g_interrupted;
+    /* in auto mode the session asks the classifier before us: our narrow rules
+     * save that. The answer stays with us. */
+    JVal *narrow = j_arr();
+    for (size_t i = 0; i < r.nallow && r.mode == UX_MODE_AUTO; i++)
+        if (!perm_rule_broad(r.allow[i], 0)) j_arr_add(narrow, j_str(r.allow[i]));
+    mgr.unjudged = narrow;
     int rc = open_session(&r, &mgr);
+    mgr.unjudged = NULL;
+    j_free(narrow);
     if (rc != 0) {
         smgr_free(&mgr);
         free(prompt);
@@ -1775,11 +1783,6 @@ int headless_main(const char *project, const char *prompt_arg,
     for (size_t i = 0; i < r.ndeny && !refused; i++)
         if (tui_add_rule(r.t, NULL, "deny", r.deny[i]) != 0)
             refused = "--disallowed-tools";
-    /* in auto mode it asks the classifier before us: the allow rules save that,
-     * too. Not in a session that goes on after this run. */
-    for (size_t i = 0; i < r.nallow && !refused && r.mode == UX_MODE_AUTO && !r.shared; i++)
-        if (!perm_rule_broad(r.allow[i], 0) && tui_add_rule(r.t, NULL, "allow", r.allow[i]) != 0)
-            refused = "--allowed-tools";
     /* one that was already running did not start with our model */
     char hook[512] = "";
     if (!refused && opts->model &&

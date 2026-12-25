@@ -2850,6 +2850,21 @@ static int narrow_rule_allows(EngCtx *c, const char *name, const char *p) {
     return n && perm_rules_allow(kept, n, a_root(c), name, p ? p : "");
 }
 
+/* The same for the rules of --allowed-tools: `fdx -p` itself lets the call run. */
+static int run_rule_allows(EngCtx *c, const char *name, const char *p) {
+    const JVal *all = run_options()->unjudged;
+    size_t n = 0, len = j_arr_len(all);
+    if (!len) return 0;
+    const char **kept = xmalloc(len * sizeof *kept);
+    for (size_t i = 0; i < len; i++) {
+        const char *rule = j_as_str(j_arr_get(all, i), "");
+        if (!perm_rule_broad(rule, c->cfg->auto_all_shell)) kept[n++] = rule;
+    }
+    int yes = n && perm_rules_allow(kept, n, a_root(c), name, p ? p : "");
+    free(kept);
+    return yes;
+}
+
 #define INSTRUCTIONS_MAX 100000     /* bytes of the instruction files */
 #define ACTION_MAX       200000     /* of one call: a longer one is not cut, but refused */
 
@@ -3458,6 +3473,7 @@ static int eng_tool_once(EngCtx *c, const char *name, const char *p, const char 
         if (automatic && (own_file || c->note || (cls == PC_READ && !is_web && !resource) ||
                           (cls == PC_WRITE && perm_accept_edits(name, target, a_root(c))) ||
                           (!strcmp(name, "run") && perm_reads_unjudged(c->cfg, a_root(c), p)) ||
+                          run_rule_allows(c, name, p) ||
                           (pd == PERM_ALLOW && (c->hook_says == HOOK_ALLOW || narrow_rule_allows(c, name, p))))) {
             judged = 1;                 /* nothing to ask the classifier */
         } else if (automatic) {
