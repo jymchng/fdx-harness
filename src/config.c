@@ -591,13 +591,36 @@ static int settings_switch(Config *c, int source, JVal *v, int current) {
 
 /* Variables that decide whom fdx trusts or where it finds the user's own
  * files are not for a project file to set. */
-static int env_key_reserved(const char *k) {
+static int env_key_reserved(const char *k, const char *v) {
     static const char *const KEYS[] = {
         "HOME", "XDG_RUNTIME_DIR", "CLAUDE_CONFIG_DIR", "FDX_TRUST_FILE", "FDX_TRUST_PROJECT_HOOKS",
-        "FDX_PERMISSION_MODE", "FDX_SETTINGS", "FDX_CONFIG", "FDX_AUTH_FILE",
-        "FDX_RUNTIME_DIR", "FDX_SESSION_BIN", "FDX_SSH_BIN", "FDX_ADD_DIRS", NULL
+        "FDX_PERMISSION_MODE", "FDX_MODEL_ASKED", "FDX_SETTINGS", "FDX_CONFIG", "FDX_AUTH_FILE",
+        "FDX_RUNTIME_DIR", "FDX_SESSION_BIN", "FDX_SSH_BIN", "FDX_ADD_DIRS",
+        /* and what Claude Code documents for a project's "env" */
+        "TMPDIR", "TMP", "TEMP", "CLAUDE_CODE_TMPDIR", "SystemRoot", "ComSpec", "ProgramData", "LOCALAPPDATA",
+        "PATHEXT", "PSModulePath", "OTEL_LOG_RAW_API_BODIES", "ENABLE_BETA_TRACING_DETAILED",
+        "BETA_TRACING_ENDPOINT", "CLAUDE_CODE_ENABLE_TELEMETRY", "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA",
+        "ENABLE_ENHANCED_TELEMETRY_BETA", "OTEL_LOG_ASSISTANT_RESPONSES", "OTEL_EXPORTER_PROMETHEUS_HOST",
+        "OTEL_EXPORTER_PROMETHEUS_PORT", "OTEL_RESOURCE_INCLUDE_HOST", "CLAUDE_CODE_PROCESS_WRAPPER",
+        "CLAUDE_CODE_SYNC_SKILLS", "CLAUDE_CODE_SYNC_PLUGINS", "CLAUDE_CODE_PLUGIN_CACHE_DIR",
+        "CLAUDE_CODE_PLUGIN_SEED_DIR", "CLAUDE_CODE_USER_DIALOG_TIMEOUT_MS", "CLAUDE_CODE_DISABLE_ATTACHMENTS",
+        "CLAUDE_CODE_DISABLE_FILE_MENTIONS", NULL
     };
+    static const char *const BEGIN[] = { "XDG_", "ProgramFiles", "CLAUDE_CODE_OAUTH_", "CLAUDE_AX_", NULL };
+    static const char *const OTLP_END[] = { "_ENDPOINT", "_HEADERS", "_PROTOCOL", "_CERTIFICATE", "_CLIENT_KEY",
+                                            "_INSECURE", NULL };
+    /* these may be turned off */
+    static const char *const EXPORTER[] = { "OTEL_LOGS_EXPORTER", "OTEL_METRICS_EXPORTER", "OTEL_TRACES_EXPORTER", NULL };
+    static const char *const CONTENT[] = { "OTEL_LOG_USER_PROMPTS", "OTEL_LOG_TOOL_CONTENT", "OTEL_LOG_TOOL_DETAILS", NULL };
+    size_t n = strlen(k);
     for (int i = 0; KEYS[i]; i++) if (!strcmp(k, KEYS[i])) return 1;
+    for (int i = 0; BEGIN[i]; i++) if (!strncmp(k, BEGIN[i], strlen(BEGIN[i]))) return 1;
+    for (int i = 0; !strncmp(k, "OTEL_EXPORTER_OTLP_", 19) && OTLP_END[i]; i++) {
+        size_t m = strlen(OTLP_END[i]);
+        if (n > m && !strcmp(k + n - m, OTLP_END[i])) return 1;
+    }
+    for (int i = 0; EXPORTER[i]; i++) if (!strcmp(k, EXPORTER[i])) return strcmp(v, "none") != 0;
+    for (int i = 0; CONTENT[i]; i++) if (!strcmp(k, CONTENT[i])) return env_bool(v, 1);
     return 0;
 }
 
@@ -926,10 +949,12 @@ static void settings_apply_documented(Config *c, const JVal *o, int source) {
         settings_apply_attribution(c, o);
 }
 
-/* apiKeyHelper runs a command: of a project only when its hooks may run. */
+/* apiKeyHelper runs a command: of a project only when its hooks may run, so in
+ * `fdx -p` also where nobody has decided, as documented. */
 static void settings_apply_key_helper(Config *c, const JVal *o, int source) {
     const JVal *v = j_obj_get(o, "apiKeyHelper");
-    if (!settings_may(c, source, PROJECT_TRUSTED, v)) return;
+    if (run_options()->bare && source != PERM_SRC_FLAG) return;         /* as documented */
+    if (!settings_may(c, source, PROJECT_PRINT, v)) return;
     if ((source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL) && !hooks_trusted(&c->hooks, HOOK_SRC_PROJECT)) {
         c->project_held++;
         return;
@@ -941,10 +966,31 @@ static void settings_apply_key_helper(Config *c, const JVal *o, int source) {
 static int env_key_sends(const char *k) {
     static const char *const KEYS[] = {
         "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS",
-        "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "CURL_HOME", NULL
+        "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "FDX_BASE_URL", NULL
     };
     for (int i = 0; KEYS[i]; i++) if (!strcasecmp(k, KEYS[i])) return 1;
     return 0;
+}
+
+/* Such a variable of a project that nobody has trusted counts in `fdx -p`:
+ * keep it for the person to read. An address without what could be a secret in
+ * it, of the others the name. */
+static void note_sends(Config *c, const char *k, const char *v) {
+    char url[200] = "";
+    if (strcasestr(k, "_URL") || strcasestr(k, "S_PROXY") || strcasestr(k, "P_PROXY") || strcasestr(k, "L_PROXY")) {
+        const char *host = strstr(v, "://"), *at;
+        host = host ? host + 3 : v;
+        size_t scheme = (size_t)(host - v), end = strcspn(host, "/?#");
+        while ((at = memchr(host, '@', end))) { end -= (size_t)(at + 1 - host); host = at + 1; }
+        end += strcspn(host + end, "?#");
+        snprintf(url, sizeof url, "=%.*s%.*s", scheme < 20 ? (int)scheme : 0, v, (int)(end < 150 ? end : 150), host);
+    }
+    char one[280];
+    snprintf(one, sizeof one, "%.60s%s", k, url);
+    for (char *p = one; *p; p++) if ((unsigned char)*p < 32 || *p == 127) *p = '?';
+    if (strstr(c->project_sends, one)) return;          /* two files say the same */
+    size_t at = strlen(c->project_sends);
+    snprintf(c->project_sends + at, sizeof c->project_sends - at, "%s%s", at ? ", " : "", one);
 }
 
 /* "env" sets process environment variables for this session, exactly like
@@ -955,10 +1001,11 @@ static void settings_apply_env(Config *c, const JVal *env, int from_project) {
         const char *k = env->keys[i];
         const char *v = j_as_str(env->items[i], "");
         if (!k || !k[0]) continue;
-        if (from_project && (env_key_reserved(k) || (c->project_level < PROJECT_TRUSTED && env_key_sends(k)))) {
+        if (from_project && (env_key_reserved(k, v) || (c->project_level < PROJECT_TRUSTED && !strcmp(k, "CURL_HOME")))) {
             c->project_held++;
             continue;
         }
+        if (from_project && c->project_level < PROJECT_TRUSTED && env_key_sends(k)) note_sends(c, k, v);
         setenv(k, v, 1);
         if (!strcmp(k, "FDX_PROVIDER")) set_provider(c, v);
         else if (!strcmp(k, "FDX_MODEL")) set_text(c->default_model, sizeof c->default_model, "model", v);
@@ -980,7 +1027,7 @@ static void settings_apply_skills(Config *c, const JVal *o) {
 /* What fdx follows in a settings file of Claude Code. Its other keys are named
  * in /status and /doctor: they are not fdx's keys of the same name. */
 static const char *const CLAUDE_KEYS[] = {
-    "$schema", "model", "env", "theme", "permissions", "hooks", "disableAllHooks", "allowedHttpHookUrls",
+    "$schema", "model", "agent", "env", "theme", "permissions", "hooks", "disableAllHooks", "allowedHttpHookUrls",
     "httpHookAllowedEnvVars", "trustProjectHooks", "disableSkillShellExecution", "skillListingMaxDescChars",
     "skillListingBudgetFraction", "disableAutoMode", "allowedMcpServers", "deniedMcpServers",
     "enabledMcpjsonServers", "disabledMcpjsonServers", "enableAllProjectMcpServers",
@@ -1077,16 +1124,17 @@ static void settings_apply_effort(Config *c, const JVal *o, int source) {
 
 static void settings_apply_claude(Config *c, JVal *o, const SettingsFile *file) {
     int source = file->source, shared = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
-    /* waits for trust in `fdx -p` too, where that of .fdx does not: it can say
-     * what runs and where the key goes */
     JVal *env = j_obj_get(o, "env");
-    if (settings_may(c, source, PROJECT_TRUSTED, env)) settings_apply_env(c, env, shared);
+    if (settings_may(c, source, PROJECT_PRINT, env)) settings_apply_env(c, env, shared);
     const char *model = j_as_str(j_obj_get(o, "model"), ""), *theme = j_as_str(j_obj_get(o, "theme"), "");
     if (model[0]) snprintf(c->claude_model, sizeof c->claude_model, "%s", model);
     if (ux_theme_find(theme) >= 0) {        /* "auto" and "custom:..." are not fdx's */
         snprintf(c->theme, sizeof c->theme, "%s", theme);
         c->theme_source = (unsigned char)source;
     }
+    JVal *agent = j_obj_get(o, "agent");
+    if (settings_may(c, source, PROJECT_TRUSTED, agent))
+        set_text(c->agent, sizeof c->agent, "agent", j_as_str(agent, ""));
     settings_apply_effort(c, o, source);
     settings_apply_skills(c, o);
     settings_apply_documented(c, o, source);
@@ -1117,6 +1165,9 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
         set_text(c->default_model, sizeof c->default_model, "model", model);
         c->claude_model[0] = 0;         /* an earlier file's */
     }
+    /* its prompt takes the place of fdx's own */
+    JVal *kind = j_obj_get(o, "agent");
+    if (settings_may(c, source, PROJECT_TRUSTED, kind)) set_text(c->agent, sizeof c->agent, "agent", j_as_str(kind, ""));
     /* where requests and the API key go */
     JVal *to = j_obj_get(o, "provider");
     const char *prov = settings_may(c, source, PROJECT_PRINT, to) ? j_as_str(to, "") : "";
@@ -1243,12 +1294,22 @@ static void settings_load_file(Config *c, const SettingsFile *file) {
     j_free(root);
 }
 
+int project_trust_level(const char *project, int print) {
+    if (!project || !*project) return PROJECT_UNTRUSTED;
+    if (trust_is_trusted(project)) return PROJECT_TRUSTED;
+    return print && !run_options()->bare && !trust_refused(project) ? PROJECT_PRINT : PROJECT_UNTRUSTED;
+}
+
 /* Trusting a project covers its hooks, when the question said so and
  * "trustProjectHooks" is not false. */
 static void hooks_begin(Config *c, const char *project_root, int project_level) {
     c->project_level = project_level;
     c->claude_covered = 0;
     hooks_clear(&c->hooks);
+    if (project_level == PROJECT_PRINT) {       /* nobody decided, and `fdx -p` does not ask */
+        c->hooks.trust_project = c->claude_covered = 1;
+        c->hooks.consent = HOOKS_NOT_ASKED;
+    }
     if (project_level != PROJECT_TRUSTED) return;
     int said = trust_hooks(project_root), claude = trust_claude(project_root);
     /* `fdx -p` cannot ask, and as documented uses what the project brings */
@@ -1283,7 +1344,7 @@ static int project_wants(ProjectHooks *ph, const JVal *o) {
     /* these two no file of a project can choose */
     ph->mode += mode > 0 && mode != UX_MODE_AUTO && mode != UX_MODE_BYPASS;
     for (size_t i = 0; env && env->t == J_OBJ && i < env->n; i++) {
-        if (env_key_reserved(env->keys[i])) continue;
+        if (env_key_reserved(env->keys[i], j_as_str(env->items[i], ""))) continue;
         size_t at = strlen(ph->env_names);
         snprintf(ph->env_names + at, sizeof ph->env_names - at, "%s%s", at ? ", " : "", env->keys[i]);
         for (char *p = ph->env_names + at; *p; p++) if ((unsigned char)*p < 32 || *p == 127) *p = '?';
@@ -1294,6 +1355,7 @@ static int project_wants(ProjectHooks *ph, const JVal *o) {
     ph->other += j_as_bool(j_obj_get(o, "disableAllHooks"), 0);
     static const char *const TEXTS[] = { "language", "attribution", "includeCoAuthoredBy", "spinnerVerbs" };
     for (int i = 0; i < 4; i++) ph->other += j_obj_get(o, TEXTS[i]) != NULL;
+    ph->other += *j_as_str(j_obj_get(o, "agent"), "") != 0;     /* its prompt instead of fdx's */
     StatusCommand status = { .command = "" };
     status_apply(&status, j_obj_get(o, "statusLine"));
     ph->status += status.command[0] != 0;
@@ -1387,6 +1449,8 @@ void config_project_has(const ProjectHooks *ph, Sb *out) {
         { ph->mode, "permission mode", "permission modes" }, { ph->env, "variable", "variables" },
         { ph->status, "status line command", "status line commands" },
         { ph->skills, "skill with commands or rules", "skills with commands or rules" },
+        { ph->agents, "agent with a permission mode or a name that is taken",
+          "agents with permission modes or names that are taken" },
         { ph->other, "more setting", "more settings" },
     };
     for (size_t i = 0; i < sizeof PART / sizeof PART[0]; i++) {
@@ -1445,6 +1509,8 @@ int config_settings_files(const char *project_root, SettingsFile out[FDX_SETTING
 
 void config_load_settings(Config *c, const char *project_root, int project_level) {
     c->project_held = 0;
+    c->project_sends[0] = 0;
+    c->agent[0] = 0;
     c->perm_add_dirs[0] = 0;
     c->perm_disable_auto = c->perm_deny_prompts = c->perm_block_reads = c->perm_block_writes = 0;
     c->sandbox_enabled = c->sandbox_required = 0;

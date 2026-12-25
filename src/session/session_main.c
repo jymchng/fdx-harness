@@ -9,6 +9,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "../agents.h"
 #include "session.h"
 #include "../runopts.h"
 #include "../log.h"
@@ -154,13 +155,13 @@ int main(int argc, char **argv) {
     config_load(&cfg, NULL);
     fs_private_state();
     cfg.print_mode = print_mode;
-    config_load_settings(&cfg, rpath, trust_is_trusted(rpath) ? PROJECT_TRUSTED
-                                      : print_mode ? PROJECT_PRINT : PROJECT_UNTRUSTED);
+    config_load_settings(&cfg, rpath, project_trust_level(rpath, print_mode));
     const char *model = provider_claude_model(cfg.provider, cfg.claude_model);
     if (model) snprintf(cfg.default_model, sizeof cfg.default_model, "%s", model);
     if (cfg.project_held)
         log_msg(LOG_WARN, "%d project setting(s) not used: the directory is not trusted",
                 cfg.project_held);
+    agents_announce(rpath, cfg.project_level, print_mode);
     Sb unread; sb_init(&unread);
     if (perm_rules_report(&cfg, &unread))
         log_msg(LOG_WARN, "permission rules that are not understood:\n%s", unread.s);

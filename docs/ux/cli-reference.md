@@ -108,10 +108,15 @@ was allowed.
 - **`--tools`** decides what the model is offered. A tool that is left out cannot
   be called either, whatever the rules allow. MCP tools are not affected. An
   unknown name gives a warning.
-- **`--bare`** still reads settings and rules. There are no background commands.
+- **`--bare`** still reads settings and rules, but in a folder that is not trusted
+  only what they forbid. Use it with `-p` in a folder you do not know: without it
+  `fdx -p` runs the hooks, servers and skills that the folder brings along. There are no background commands.
 - **`--max-turns N`** (with `-p`) counts the answers of the model to one message:
   each one with tool calls, and the final text. `--max-turns 1` is enough for an
   answer without tools. At the limit the run ends with exit code 1.
+- **`--agent NAME`** gives the session the prompt, tools and model of an agent;
+  **`--agents JSON`** defines agents for this run, with `-p` also from a file
+  ([Subagents](subagents.md)).
 - **`--fallback-model a,b`** (setting: `fallbackModel`, a list) names up to three
   models. When the model answers with a server error (5xx, after the usual
   retries) or is not there (404), the next one answers instead, for this prompt;
@@ -133,8 +138,8 @@ compaction and at another address.
 The level is the first of these that is given:
 
 1. `CLAUDE_CODE_EFFORT_LEVEL`; `auto` sends none
-2. `effort` of a skill, until the prompt ends; for subagents
-   `CLAUDE_CODE_SUBAGENT_EFFORT`
+2. `effort` of a skill, until the prompt ends, or of an
+   [agent](subagents.md); for subagents `CLAUDE_CODE_SUBAGENT_EFFORT`
 3. `/effort` in this session
 4. `--effort`
 5. the settings: `modelSettings.<model>.effortLevel`, then `effortLevel` (`low`
@@ -220,8 +225,12 @@ name the files that were read and the keys in them that do nothing in fdx.
 | `HTTPS_PROXY`, `NO_PROXY` | the way to the model |
 | `DISABLE_AUTO_COMPACT`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | as the two keys |
 
-None of the addresses, tokens, headers and proxies, and no `apiKeyHelper`, is
-taken from the files of a project that you have not trusted, with `-p` neither.
+From the files of a project the addresses, tokens, headers and proxies, and
+`apiKeyHelper`, count once you trusted it. `fdx -p` asks nothing and, like Claude
+Code, uses them in a folder that nobody decided about, too: **such a folder can
+have your key sent to an address that it names.** stderr shows the address. After
+a no to the folder, and with `--bare`, none of them counts. With `--bare`
+`apiKeyHelper` comes from `--settings` only.
 
 ## `fdx doctor`
 

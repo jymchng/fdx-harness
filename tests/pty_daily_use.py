@@ -618,12 +618,12 @@ def test_claude_project(w):
 
 
 def test_claude_project_untrusted(w):
-    """A folder nobody trusted: its deny rules count, what loosens does not."""
+    """A folder nobody trusted: its deny rules count, its allow rules do not."""
     claude_project(w)
     os.unlink(w.env["FDX_TRUST_FILE"])
     r = subprocess.run([BIN, "-p", "run: touch made"], env=w.env, cwd=w.proj, stdin=subprocess.DEVNULL,
                        capture_output=True, text=True, timeout=60)
-    assert r.returncode == 0 and "this directory has not been trusted, so 2 settings" in r.stderr, r
+    assert r.returncode == 0 and "this directory has not been trusted, so 1 setting " in r.stderr, r
     assert not os.path.exists(os.path.join(w.proj, "made"))
 
 

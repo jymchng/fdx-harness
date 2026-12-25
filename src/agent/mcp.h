@@ -116,7 +116,8 @@ enum { MCP_TOOLS = 1, MCP_RESOURCES = 2, MCP_PROMPTS = 4, MCP_ALL = 7 };
 
 typedef struct McpSet {
     /* set before mcp_config_load(): */
-    int  untrusted;               /* the project's folder is not trusted: no .mcp.json */
+    int  untrusted;               /* the project's folder is not trusted: .mcp.json only in
+                                   * fdx -p, and no secret for its servers */
     int  print_mode;              /* fdx -p: nobody can be asked, so a server that waits for
                                    * its yes starts, and is marked as unasked */
     int  asking;                  /* to put the questions: a server that waits for its yes
@@ -163,7 +164,7 @@ int mcp_project_choose(const char *project_root, const McpServerCfg *c, int yes,
 /* Forget the answers of one project. 0 on success. */
 int mcp_project_reset(const char *project_root);
 /* The names of the project's servers that fdx -p starts without a yes, or with
- * started 0 those that it does not start in a folder that is not trusted:
+ * started 0 those of .mcp.json, for a folder that the user said no to:
  * "a, b (https://host)" for a terminal, malloc'd, or NULL. */
 char *mcp_unasked(const char *project_root, int untrusted, int started);
 /* Where a remote server is, for the question: "this machine", "the private

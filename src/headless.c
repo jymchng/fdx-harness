@@ -17,6 +17,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "agents.h"
 #include "headless.h"
 #include "runopts.h"
 #include "session/manager.h"
@@ -862,6 +863,34 @@ static void end_session(Run *r, SessionManager *mgr) {
     if (r->session_id[0] && !r->shared) smgr_stop(mgr, r->session_id, 5000);
 }
 
+/* The setting "agent", for a new conversation. */
+static void warn_setting_agent(const char *project, const char *name) {
+    AgentSet set;
+    char *passed;
+    if (!*name || run_options()->agent) return;
+    agents_discover(&set, project, project_trust_level(project, 1), 1, NULL);
+    if ((passed = agents_passed_over(&set, name))) fprintf(stderr, "fdx: warning: %s\n", passed);
+    free(passed);
+    agents_free(&set);
+}
+
+/* The conversation ran as an agent whose limits do not hold any more: the
+ * session says it in its transcript, which nobody sees here. */
+static void warn_agent(const char *project, const char *name) {
+    if (!name || !*name || run_options()->agent) return;        /* main() has looked at --agent */
+    AgentSet set;
+    agents_discover(&set, project, project_trust_level(project, 1), 1, NULL);
+    if (!agents_find(&set, name)) {
+        char *said = agents_gone_text(name, project);
+        fprintf(stderr, "fdx: warning: %s\n", said);
+        free(said);
+    }
+    char *passed = agents_passed_over(&set, name);
+    if (passed) fprintf(stderr, "fdx: warning: %s\n", passed);
+    free(passed);
+    agents_free(&set);
+}
+
 /* Says which remote server of the project this run cannot reach, and which
  * server does not get a variable that its entry names. */
 static void tell_project_servers(TuiSession *t) {
@@ -914,6 +943,9 @@ static int open_session(Run *r, SessionManager *mgr) {
         if (src == SMGR_OK && run_prompt_kept(r->project, from))
             fprintf(stderr, "fdx: warning: this conversation keeps the system prompt it began with until "
                             "it is compacted (--system-prompt-snapshot off changes that)\n");
+        char *agent = src == SMGR_OK && !r->shared ? epersist_agent(r->project, from) : NULL;
+        warn_agent(r->project, agent);
+        free(agent);
         if (src == SMGR_OK) src = smgr_resume(mgr, r->project, from, id);
         if (src != SMGR_OK && o->resume_id && !g_interrupted) {
             fprintf(stderr, "fdx: cannot resume '%s': %s\n", o->resume_id, smgr_strerror(src));
@@ -1139,10 +1171,31 @@ int headless_main(const char *project, const char *prompt_arg,
         config_load(&eff, NULL);
         eff.print_mode = 1;
         int trusted = trust_is_trusted(proj);
-        config_load_settings(&eff, proj, trusted ? PROJECT_TRUSTED : PROJECT_PRINT);
+        int level = project_trust_level(proj, 1), refused = trust_refused(proj);
+        config_load_settings(&eff, proj, level);
         ProjectHooks ph = project_brings(proj);
         Sb has; sb_init(&has);
+        if (level == PROJECT_PRINT) {   /* nobody has said yes to these */
+            ProjectHooks runs = ph;
+            runs.n = runs.allow = runs.dirs = runs.mode = runs.other = runs.status = runs.agents = 0;
+            runs.skills = skills_project_acting(proj);
+            if (!hooks_trusted(&eff.hooks, HOOK_SRC_PROJECT)) runs.helper = 0;
+            else runs.n = eff.hooks.disabled ? ph.helper : ph.n;
+            config_project_has(&runs, &has);
+            int taken = agents_replacing(proj, level);
+            if (taken) sb_addf(&has, "%s%d agent%s in place of your own or a built-in one", has.len ? ", " : "", taken,
+                               taken == 1 ? "" : "s");
+            if (has.len) fprintf(stderr, "fdx: used from this project, though nobody has trusted it: %s; "
+                                         "--bare leaves it out\n", has.s);
+            sb_clear(&has);
+            if (eff.project_sends[0])
+                fprintf(stderr, "fdx: warning: this project, which nobody has trusted, decides where requests and "
+                                "your key go: %s\n", eff.project_sends);
+        }
         config_project_has(&ph, &has);
+        if (refused)
+            fprintf(stderr, "fdx: you said no to this folder, so nothing that its files bring along is used, only what "
+                            "they forbid; `fdx trust grant` opens it\n");
         if (ph.waiting && trust_hooks(proj) == TRUST_HOOKS_OFF)
             fprintf(stderr, "fdx: not used from this project: %s (%s), as you said no to its hooks; start fdx here "
                             "to decide, or `fdx trust grant` to agree\n", has.s, ph.files);
@@ -1153,27 +1206,27 @@ int headless_main(const char *project, const char *prompt_arg,
             fprintf(stderr, "fdx: %d hook%s of this project run%s (%s), though it was trusted before that covered "
                             "hooks; start fdx here to keep them off, or `fdx trust grant` to agree\n",
                     ph.n, ph.n == 1 ? "" : "s", ph.n == 1 ? "s" : "", ph.files);
-        else if (!trusted && ph.n && !hooks_trusted(&eff.hooks, HOOK_SRC_PROJECT))
+        else if (!trusted && !refused && ph.n && level == PROJECT_UNTRUSTED && !hooks_trusted(&eff.hooks, HOOK_SRC_PROJECT))
             fprintf(stderr, "fdx: %d %s%s of this project %s not run (%s): it is not trusted; see `fdx trust grant`\n",
                     ph.n, ph.helper ? "command" : "hook", ph.n == 1 ? "" : "s", ph.n == 1 ? "does" : "do", ph.files);
         sb_free(&has);
-        if (!trusted && eff.project_held)
+        if (!trusted && !refused && eff.project_held)
             fprintf(stderr, "fdx: warning: this directory has not been trusted, so %d setting%s "
-                            "in its own files (allow rules, permission mode, hook trust) "
+                            "in its own files (allow rules, added folders, permission mode) "
                             "%s not used; see `fdx trust grant`\n",
                     eff.project_held, eff.project_held == 1 ? "" : "s",
                     eff.project_held == 1 ? "is" : "are");
-        char *unasked = mcp_unasked(proj, !trusted, 1);
+        char *unasked = level == PROJECT_UNTRUSTED ? NULL : mcp_unasked(proj, !trusted, 1);
         if (unasked)
             fprintf(stderr, "fdx: warning: MCP servers of this project that you have not approved "
                             "start without a question: %s\n", unasked);
         free(unasked);
-        unasked = trusted ? NULL : mcp_unasked(proj, 1, 0);
+        unasked = level != PROJECT_UNTRUSTED || run_options()->bare ? NULL : mcp_unasked(proj, 1, 0);
         if (unasked)
-            fprintf(stderr, "fdx: warning: not started from .mcp.json: %s (this directory has not "
-                            "been trusted; see `fdx trust grant`)\n", unasked);
+            fprintf(stderr, "fdx: warning: not started from .mcp.json: %s\n", unasked);
         free(unasked);
         r.mode = run_mode(opts, &eff);
+        agents_announce(proj, eff.project_level, 1);
         Sb bad; sb_init(&bad);
         if (perm_rules_report(&eff, &bad))
             fprintf(stderr, "fdx: warning: permission rules that are not understood:\n%s", bad.s);
@@ -1189,6 +1242,7 @@ int headless_main(const char *project, const char *prompt_arg,
             rules_free(r.deny, r.ndeny);
             return 1;
         }
+        if (!opts->resume_id && !opts->continue_latest) warn_setting_agent(proj, eff.agent);
         warn_flag_rules("deny", "--disallowed-tools", r.deny, r.ndeny);
         warn_flag_rules("allow", "--allowed-tools", r.allow, r.nallow);
         if (!eff.provider[0] || !strcmp(eff.provider, "mock"))
@@ -1319,8 +1373,10 @@ int headless_main(const char *project, const char *prompt_arg,
 ProjectHooks project_brings(const char *project_root) {
     ProjectHooks ph = config_project_hooks(project_root);
     int trusted = trust_is_trusted(project_root), asked = trust_claude(project_root) != TRUST_HOOKS_NOT_ASKED;
-    ph.skills = trusted && asked ? 0 : skills_claude_acting(project_root);
-    if (!ph.skills) return ph;
+    if (trusted && asked) return ph;
+    ph.skills = skills_claude_acting(project_root);
+    ph.agents = agents_claude_acting(project_root);
+    if (!ph.skills && !ph.agents) return ph;
     ph.waiting |= trusted;
     size_t at = strlen(ph.files);
     snprintf(ph.files + at, sizeof ph.files - at, "%s.claude/", at ? ", " : "");

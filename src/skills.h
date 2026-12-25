@@ -9,6 +9,7 @@
 #define FDX_SKILLS_H
 
 #include <stddef.h>
+#include "frontmatter.h"
 
 /* Injected body cap: keeps one skill from flooding the context. A longer
  * body is truncated at a UTF-8 boundary and the render adds a notice. */
@@ -26,7 +27,7 @@ typedef enum {
     SKILL_SRC_PROJECT = 1   /* <project>/.fdx, <project>/.claude */
 } SkillSource;
 
-typedef struct { char **v; size_t n; } SkillList;
+typedef FmList SkillList;
 
 typedef struct {
     char *name;        /* command name, without the leading '/' */
@@ -71,6 +72,8 @@ size_t skills_discover(SkillSet *s, const char *project_root);
 /* How many skills in .claude of this project run commands or bring rules that
  * allow something: they wait for the user's trust as its settings do. */
 int skills_claude_acting(const char *project_root);
+/* The same for all of the project's own, for `fdx -p`. */
+int skills_project_acting(const char *project_root);
 
 /* Exact lookup by command name (no leading slash). */
 const Skill *skills_find(const SkillSet *s, const char *name);

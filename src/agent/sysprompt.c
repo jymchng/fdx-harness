@@ -242,20 +242,22 @@ static void add_dir_memory(Sb *out, const char *base, const char *dir,
     }
 }
 
-static char *build(const char *root, StrList *sources, int texts) {
+static char *build(const char *root, StrList *sources, int texts, const char *prompt, int no_memory) {
     if (!root || !*root) root = ".";
     Sb out;
     sb_init(&out);
     const RunOptions *run = run_options();
     char *own = NULL, *append = NULL;
     if (texts) run_prompt_texts(&own, &append);
+    if (texts && !own && prompt) own = xstrdup(prompt);
     if (own) {                       /* --system-prompt: instead of all of fdx's own */
         char *clean = utf8_sanitize(own, strlen(own));
         sb_add(&out, clean);
         sb_addch(&out, '\n');
         free(clean);
     } else {
-    sb_add(&out, RULES);
+    sb_add(&out, prompt ? prompt : RULES);
+    if (prompt) sb_addch(&out, '\n');
 
     char cwd[PATH_MAX];
     if (!realpath(root, cwd)) snprintf(cwd, sizeof cwd, "%s", root);
@@ -292,7 +294,7 @@ static char *build(const char *root, StrList *sources, int texts) {
     char *home = fs_home_dir();
     char *userdir = path_join(home, ".config/fdx");
     static const char *const user_names[] = { "AGENTS.md", "CLAUDE.md" };
-    if (run->sources & SETTINGS_USER)
+    if (!no_memory && (run->sources & SETTINGS_USER))
         add_dir_memory(&mem, home, userdir, user_names, 2, "~/.config/fdx/", &seen,
                        sources);
     free(userdir);
@@ -319,7 +321,7 @@ static char *build(const char *root, StrList *sources, int texts) {
     }
     static const char *const proj_names[] = { "CLAUDE.md", "AGENTS.md" };
     static const char *const local_names[] = { "CLAUDE.local.md", "AGENTS.local.md" };
-    for (size_t i = ndirs; i > 0; i--) {
+    for (size_t i = no_memory ? 0 : ndirs; i > 0; i--) {
         if (run->sources & SETTINGS_PROJECT)
             add_dir_memory(&mem, dirs[i - 1], dirs[i - 1], proj_names, 2, "", &seen,
                            sources);
@@ -351,16 +353,20 @@ static char *build(const char *root, StrList *sources, int texts) {
 }
 
 char *sysprompt_build(const char *root) {
-    return build(root, NULL, 0);
+    return build(root, NULL, 0, NULL, 0);
 }
 
 char *sysprompt_build_main(const char *root) {
-    return build(root, NULL, 1);
+    return build(root, NULL, 1, NULL, 0);
+}
+
+char *sysprompt_build_agent(const char *root, int lead, const char *prompt, int no_memory) {
+    return build(root, NULL, lead, prompt, no_memory && !lead);
 }
 
 char *sysprompt_memory_list(const char *root) {
     StrList sources = { 0 };
-    char *prompt = build(root, &sources, 0);
+    char *prompt = build(root, &sources, 0, NULL, 0);
     free(prompt);
     if (!sources.n) { sl_free(&sources); return NULL; }
     Sb b;

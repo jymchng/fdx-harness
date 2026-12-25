@@ -27,6 +27,12 @@ char *sysprompt_build(const char *root);
  * front of the memory files). Subagents keep the default prompt. */
 char *sysprompt_build_main(const char *root);
 
+/* The same for one kind of agent: `prompt` stands in for fdx's rules (NULL: it
+ * does not), no_memory leaves the memory files out. For the main agent
+ * (`lead`) it also stands in for the environment, as --system-prompt does,
+ * and that option wins over it. */
+char *sysprompt_build_agent(const char *root, int lead, const char *prompt, int no_memory);
+
 /* Newline-separated list of the top-level memory files loaded for `root`
  * (imports excluded), tilde-shortened and in load order. malloc'd; NULL when
  * there are none. Reads the files once; the project walk is the same one
