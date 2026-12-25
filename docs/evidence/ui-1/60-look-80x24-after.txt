@@ -1,0 +1,24 @@
+✻ Baked for 1s · done 10:24 AM
+
+❯ LOOK
+
+● Let me look around.
+
+  Searched for 2 patterns, read 2 files
+
+● That is done.
+
+✻ Worked for 3s · done 10:24 AM
+
+❯ MISS
+
+  Read 1 file · 1 failed
+
+● That is done.
+
+✻ Baked for 2s · done 10:24 AM
+
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

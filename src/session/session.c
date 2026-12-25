@@ -643,6 +643,7 @@ int sess_run(FdxSession *s) {
 
     /* ---- MCP servers (stdio discovery + tool calls through the engine) ---- */
     s->mcp = mcp_set_new();
+    s->mcp->folder = s->project;
     s->mcp->untrusted = s->cfg.project_level != PROJECT_TRUSTED;
     s->mcp->print_mode = s->print_mode;
     /* a server is a command to start: not from a directory nobody trusted */
@@ -726,6 +727,7 @@ int sess_run(FdxSession *s) {
          * boundaries, and every few seconds while an agent works (below). */
         if (!mgr_working_count(&s->mgr)) sagent_flush(s);
 
+        mcp_tend(s->mcp);
         int64_t now = now_ms();
         if (sess_print_run_gone(s, now)) {
             log_msg(LOG_INFO, "the fdx -p of this session has gone: stopping");

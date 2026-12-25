@@ -589,7 +589,9 @@ char *utf8_sanitize(const char *s, size_t n) {
 
 int utf8_invisible(unsigned cp) {
     return cp < 0x20 || (cp >= 0x7F && cp < 0xA0) || (cp >= 0x200B && cp <= 0x200F) ||
-           (cp >= 0x202A && cp <= 0x202E) || (cp >= 0x2060 && cp <= 0x206F) || cp == 0xFEFF || cp == 0xAD;
+           (cp >= 0x2028 && cp <= 0x202E) || (cp >= 0x2060 && cp <= 0x206F) || cp == 0xFEFF || cp == 0xAD ||
+           cp == 0x61C || cp == 0x180E || cp == 0x115F || cp == 0x1160 || cp == 0x3164 || cp == 0xFFA0 ||
+           (cp >= 0xE0000 && cp <= 0xE0FFF);
 }
 
 static size_t visible_char(const char *p, unsigned *cp, int *hidden) {
@@ -690,7 +692,7 @@ unsigned char *base64_decode(const char *text, size_t *len) {
 int env_name_is_secret(const char *name) {
     if (!name) return 0;
     static const char *const parts[] = {
-        "TOKEN", "SECRET", "PASSWORD", "PASSWD", "CREDENTIAL", "COOKIE",
+        "TOKEN", "SECRET", "PASSWORD", "PASSWD", "PASSPHRASE", "CREDENTIAL", "COOKIE",
         "PRIVATE", "API_KEY", "APIKEY", "ACCESS_KEY", "AUTH", NULL,
     };
     for (int i = 0; parts[i]; i++)
@@ -816,6 +818,238 @@ int fs_remove_below(const char *dir, const char *name) {
     close(fd);
     errno = why;
     return rc;
+}
+
+/* ---- the way out ---- */
+
+static const char *variable(const char *name) {
+    const char *v = getenv(name);
+    return v && *v ? v : NULL;
+}
+
+/* host in lower case without brackets and final dots; the port behind it */
+static int url_host(const char *url, char *host, size_t n) {
+    const char *p = strstr(url, "://");
+    int port = !strncasecmp(url, "https:", 6) ? 443 : 80;
+    p = p ? p + 3 : url;
+    size_t len = strcspn(p, "/?#");
+    for (const char *at; (at = memchr(p, '@', len)); ) { len -= (size_t)(at + 1 - p); p = at + 1; }
+    size_t name = *p == '[' ? strcspn(p, "]") : strcspn(p, ":");
+    if (name > len) name = len;
+    const char *behind = p + name + (*p == '[' && p[name] == ']');
+    if (behind < p + len && *behind == ':') port = atoi(behind + 1);
+    if (*p == '[') { p++; name--; }
+    while (name && p[name - 1] == '.') name--;
+    if (name >= n) name = n - 1;
+    for (size_t i = 0; i < name; i++) host[i] = (char)tolower((unsigned char)p[i]);
+    host[name] = 0;
+    return port;
+}
+
+static int all_digits_and_dots(const char *s) { return s[strspn(s, "0123456789.")] == 0; }
+
+static int goes_direct(const char *url) {
+    char host[256], entry[300];
+    int port = url_host(url, host, sizeof host), literal = strchr(host, ':') || all_digits_and_dots(host);
+    if (!strcmp(host, "localhost") || !strcmp(host, "::1") || (!strncmp(host, "127.", 4) && literal)) return 1;
+    const char *no = variable("no_proxy");
+    if (!no) no = variable("NO_PROXY");
+    size_t hn = strlen(host);
+    for (const char *p = no ? no : ""; *p; ) {
+        size_t n = strcspn(p, ", \t");
+        snprintf(entry, sizeof entry, "%.*s", n < sizeof entry ? (int)n : 0, p);
+        p += n;
+        p += strspn(p, ", \t");
+        char *e = entry, *colon = strrchr(e, ':');
+        if (!strcmp(e, "*")) return 1;
+        if (colon && colon[1] && strspn(colon + 1, "0123456789") == strlen(colon + 1) &&
+            (strchr(e, ':') == colon || colon[-1] == ']')) {
+            if (atoi(colon + 1) != port) continue;
+            *colon = 0;
+        }
+        if (*e == '[') { e++; e[strcspn(e, "]")] = 0; }
+        if (!strncmp(e, "*.", 2)) e++;
+        while (*e == '.') e++;
+        size_t en = strlen(e);
+        while (en && e[en - 1] == '.') en--;
+        if (en && en <= hn && !strncasecmp(host + hn - en, e, en) &&
+            (en == hn || (!literal && host[hn - en - 1] == '.'))) return 1;
+    }
+    return 0;
+}
+
+const char *net_proxy(const char *url) {
+    static const char *const NAMES[] = { "https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY" };
+    const char *v = NULL;
+    /* a proxy for https says nothing of a model in the own network at http:// */
+    for (size_t i = strncasecmp(url, "https:", 6) ? 2 : 0; i < sizeof NAMES / sizeof *NAMES && !v; i++) v = variable(NAMES[i]);
+    return v && !goes_direct(url) ? v : NULL;
+}
+
+/* The whole certificates of a PEM file. *left: parts that are none. */
+static void pem_certificates(const char *text, Sb *out, int *left) {
+    static const char BEGIN[] = "-----BEGIN ", CERT[] = "-----BEGIN CERTIFICATE-----", END[] = "-----END CERTIFICATE-----";
+    for (const char *p = text; (p = strstr(p, BEGIN)); ) {
+        const char *end = strstr(p, END), *next = strstr(p + 1, BEGIN);
+        size_t digits = 0;
+        int ok = !strncmp(p, CERT, sizeof CERT - 1) && end && (!next || end < next);
+        for (const char *c = p + sizeof CERT - 1; ok && c < end; c++) {
+            if (isalnum((unsigned char)*c) || *c == '+' || *c == '/' || *c == '=') digits++;
+            else if (!strchr(" \t\r\n", *c)) ok = 0;
+        }
+        if (ok && digits >= 64 && digits % 4 == 0) {
+            sb_addn(out, p, (size_t)(end - p) + sizeof END - 1);
+            sb_addch(out, '\n');
+        } else ++*left;
+        p = next ? next : p + strlen(p);
+    }
+}
+
+/* What curl trusts without being told. */
+static int system_certificates(char **text, size_t *n) {
+    const char *own[] = { variable("CURL_CA_BUNDLE"), variable("SSL_CERT_FILE") };
+    static const char *const AT[] = { "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt",
+                                      "/etc/ssl/ca-bundle.pem", "/etc/ssl/cert.pem", "/etc/pki/tls/cacert.pem" };
+    for (int i = 0; i < 2; i++) if (own[i] && fs_read_file(own[i], text, n) == 0) return 0;
+    for (size_t i = 0; i < sizeof AT / sizeof *AT; i++) if (fs_read_file(AT[i], text, n) == 0) return 0;
+    return -1;
+}
+
+int net_ca_problem(char *buf, size_t n) {
+    const char *extra = variable("NODE_EXTRA_CA_CERTS");
+    char *text = NULL;
+    size_t len = 0;
+    int left = 0;
+    if (!extra) return 0;
+    if (fs_read_file(extra, &text, &len) != 0) {
+        snprintf(buf, n, "NODE_EXTRA_CA_CERTS names a file that cannot be read: %.200s", extra);
+        return 1;
+    }
+    Sb b;
+    sb_init(&b);
+    pem_certificates(text, &b, &left);
+    int none = !b.len;
+    free(text);
+    sb_free(&b);
+    if (none) snprintf(buf, n, "the file of NODE_EXTRA_CA_CERTS holds no certificate in PEM form: %.200s", extra);
+    else if (left) snprintf(buf, n, "%d part%s of the file of NODE_EXTRA_CA_CERTS %s no whole certificate: %.200s", left,
+                            left == 1 ? "" : "s", left == 1 ? "is" : "are", extra);
+    return none || left;
+}
+
+/* The system's certificates and the extra ones in one file (malloc'd path),
+ * for curl takes only one. NULL: nothing to add, or no place for it. */
+static char *all_certificates(void) {
+    static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER;
+    static char *made, *made_of;
+    const char *extra = variable("NODE_EXTRA_CA_CERTS");
+    struct stat st;
+    if (!extra || stat(extra, &st) != 0) return NULL;
+    char *of = xstrdupf("%s %lld %lld %s", extra, (long long)st.st_mtime, (long long)st.st_size, getenv("HOME") ? getenv("HOME") : "");
+    char *text = NULL, *path = NULL;
+    size_t n = 0;
+    int left = 0;
+    pthread_mutex_lock(&mx);
+    if (made && !strcmp(of, made_of) && access(made, R_OK) == 0) path = xstrdup(made);
+    else if (fs_read_file(extra, &text, &n) == 0) {
+        Sb own, all;
+        sb_init(&own);
+        sb_init(&all);
+        pem_certificates(text, &own, &left);
+        free(text);
+        text = NULL;
+        char *home = fs_home_dir(), *dir = home && *home ? path_join(home, ".fdx/ca") : NULL;
+        if (own.len && dir && fs_mkdir_p(dir) == 0) {
+            if (system_certificates(&text, &n) == 0) sb_addn(&all, text, n);
+            sb_addch(&all, '\n');
+            sb_addn(&all, own.s, own.len);
+            char name[40];
+            snprintf(name, sizeof name, "%016llx.pem", (unsigned long long)hash_str(all.s));
+            path = path_join(dir, name);
+            if (access(path, R_OK) != 0) {
+                char *tmp = xstrdupf("%s.XXXXXX", path);
+                int fd = mkstemp(tmp);
+                int ok = fd >= 0 && write(fd, all.s, all.len) == (ssize_t)all.len;
+                if (fd >= 0) close(fd);
+                if (!ok || rename(tmp, path) != 0) { if (fd >= 0) unlink(tmp); free(path); path = NULL; }
+                free(tmp);
+            }
+        }
+        free(dir);
+        free(home);
+        free(text);
+        sb_free(&own);
+        sb_free(&all);
+        if (path) {
+            free(made);
+            free(made_of);
+            made = xstrdup(path);
+            made_of = of;
+            of = NULL;
+        }
+    }
+    pthread_mutex_unlock(&mx);
+    free(of);
+    return path;
+}
+
+static void curl_setting(Sb *b, const char *key, const char *value) {
+    sb_addf(b, "%s = \"", key);
+    for (; *value; value++) {
+        if (*value == '\n' || *value == '\r') continue;
+        if (*value == '"' || *value == '\\') sb_addch(b, '\\');
+        sb_addch(b, *value);
+    }
+    sb_add(b, "\"\n");
+}
+
+char *net_curl_config(const char *url, int client) {
+    static const char *const ANY[] = { "https_proxy", "HTTPS_PROXY", "http_proxy", "all_proxy", "ALL_PROXY" };
+    Sb b;
+    sb_init(&b);
+    sb_add(&b, "");
+    const char *proxy = net_proxy(url);
+    if (proxy) {
+        curl_setting(&b, "proxy", proxy);
+        curl_setting(&b, "noproxy", "");
+    }
+    for (size_t i = 0; !proxy && i < sizeof ANY / sizeof *ANY; i++)
+        if (variable(ANY[i])) { curl_setting(&b, "noproxy", "*"); break; }     /* curl reads them, too */
+    if (!strncasecmp(url, "https:", 6)) {
+        char *ca = all_certificates();
+        if (ca) curl_setting(&b, "cacert", ca);
+        if (ca && proxy && !strncasecmp(proxy, "https:", 6)) curl_setting(&b, "proxy-cacert", ca);
+        free(ca);
+        const char *cert = variable("CLAUDE_CODE_CLIENT_CERT"), *key = variable("CLAUDE_CODE_CLIENT_KEY"),
+                   *pass = variable("CLAUDE_CODE_CLIENT_KEY_PASSPHRASE");
+        if (client && cert && key) {
+            curl_setting(&b, "cert", cert);
+            curl_setting(&b, "key", key);
+            if (pass) curl_setting(&b, "pass", pass);
+        }
+    }
+    return b.s;
+}
+
+int net_curl_open(const char *url, int client) {
+    char *text = net_curl_config(url, client);
+    int p[2], fd = -1;
+    size_t n = strlen(text);
+    if (n && n < 4096 && pipe(p) == 0) {        /* it fits into the pipe */
+        fcntl(p[0], F_SETFD, FD_CLOEXEC);
+        fcntl(p[1], F_SETFD, FD_CLOEXEC);
+        fd = p[0];
+        if (write(p[1], text, n) != (ssize_t)n) { close(fd); fd = -1; }
+        close(p[1]);
+    }
+    free(text);
+    return fd;
+}
+
+void net_config_arg(int fd, char *buf, size_t n) {
+    if (fd >= 0) fcntl(fd, F_SETFD, 0);
+    if (fd >= 0) snprintf(buf, n, "/dev/fd/%d", fd);
+    else snprintf(buf, n, "/dev/null");
 }
 
 static char *hook_note(const char *path) {

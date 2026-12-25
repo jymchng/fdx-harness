@@ -796,9 +796,11 @@ int auth_exchange_curl(const char *token_url, const char *code,
         snprintf(err, err_n, "could not start the token exchange");
         return -1;
     }
+    int net = net_curl_open(token_url, 0);
     pid_t pid = fork();
     if (pid < 0) {
         close(inp[0]); close(inp[1]); close(outp[0]); close(outp[1]);
+        if (net >= 0) close(net);
         sb_free(&body);
         snprintf(err, err_n, "could not start the token exchange");
         return -1;
@@ -809,12 +811,15 @@ int auth_exchange_curl(const char *token_url, const char *code,
         close(inp[0]); close(inp[1]); close(outp[0]); close(outp[1]);
         int devnull = open("/dev/null", O_WRONLY);
         if (devnull >= 0) { dup2(devnull, STDERR_FILENO); close(devnull); }
-        execlp("curl", "curl", "-sS", "--max-time", "30", "-X", "POST", token_url,
+        char way[40];
+        net_config_arg(net, way, sizeof way);
+        execlp("curl", "curl", "-sS", "-K", way, "--max-time", "30", "-X", "POST", token_url,
                "-H", "content-type: application/x-www-form-urlencoded",
                "-H", "accept: application/json",
                "--data-binary", "@-", (char *)NULL);
         _exit(127);
     }
+    if (net >= 0) close(net);
     close(inp[0]);
     close(outp[1]);
     size_t off = 0;
@@ -953,9 +958,11 @@ static int post_form_curl(const char *url, const char *body, Sb *resp,
         snprintf(err, errn, "could not start the request");
         return -1;
     }
+    int net = net_curl_open(url, 0);
     pid_t pid = fork();
     if (pid < 0) {
         close(inp[0]); close(inp[1]); close(outp[0]); close(outp[1]);
+        if (net >= 0) close(net);
         snprintf(err, errn, "could not start the request");
         return -1;
     }
@@ -965,12 +972,15 @@ static int post_form_curl(const char *url, const char *body, Sb *resp,
         close(inp[0]); close(inp[1]); close(outp[0]); close(outp[1]);
         int devnull = open("/dev/null", O_WRONLY);
         if (devnull >= 0) { dup2(devnull, STDERR_FILENO); close(devnull); }
-        execlp("curl", "curl", "-sS", "--max-time", "30", "-X", "POST", url,
+        char way[40];
+        net_config_arg(net, way, sizeof way);
+        execlp("curl", "curl", "-sS", "-K", way, "--max-time", "30", "-X", "POST", url,
                "-H", "content-type: application/x-www-form-urlencoded",
                "-H", "accept: application/json",
                "--data-binary", "@-", (char *)NULL);
         _exit(127);
     }
+    if (net >= 0) close(net);
     close(inp[0]); close(outp[1]);
     size_t off = 0, len = strlen(body);
     while (off < len) {

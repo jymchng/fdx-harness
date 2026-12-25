@@ -161,9 +161,11 @@ static int http_get(const char *url, const char *auth,
         return -1;
     }
 
+    int net = net_curl_open(url, 1);
     pid_t pid = fork();
     if (pid < 0) {
         close(op[0]); close(op[1]); close(ap[0]);
+        if (net >= 0) close(net);
         return -1;
     }
     if (pid == 0) {
@@ -176,13 +178,16 @@ static int http_get(const char *url, const char *auth,
         if (devnull >= 0) { dup2(devnull, 2); close(devnull); }
         char timeout[16];
         snprintf(timeout, sizeof timeout, "%d", timeout_s);
-        execlp("curl", "curl", "-sS", "--max-time", timeout, "-X", "GET", "-g", "--url", url,
+        char way[40];
+        net_config_arg(net, way, sizeof way);
+        execlp("curl", "curl", "-sS", "-K", way, "--max-time", timeout, "-X", "GET", "-g", "--url", url,
                "-H", "@-", "-H", "accept: application/json",
                "-w", "\n" MODELS_STATUS_MARKER "%{http_code}\n", (char *)NULL);
         _exit(127);
     }
     close(op[1]);
     close(ap[0]);
+    if (net >= 0) close(net);
 
     Sb b;
     sb_init(&b);
@@ -423,8 +428,13 @@ size_t model_discovery_rows(const Config *cfg, char *const *live, size_t nlive,
         }
     }
 
-    for (size_t i = 0; i < cn; i++) {
-        const ProviderModel *p = &cat[i];
+    /* first the ones that can be used now, then those without a key */
+    for (size_t at = 0; at < 2 * cn; at++) {
+        const ProviderModel *p = &cat[at % cn];
+        char *key = p->key_env ? auth_resolve_key(p->provider, p->key_env) : NULL;
+        int key_ok = !p->key_env || (key && *key);
+        free(key);
+        if (key_ok != (at < cn)) continue;
         if (!strcmp(p->provider, cfg->provider) &&
             !strcmp(p->model, cfg->default_model)) continue;   /* current row */
         char spec[FDX_PROVIDER_ID_MAX + 66];
@@ -433,7 +443,6 @@ size_t model_discovery_rows(const Config *cfg, char *const *live, size_t nlive,
         for (size_t j = 0; j < k && !seen; j++)
             seen = !strcmp(items[j], spec);
         if (seen) continue;
-        int key_ok = !p->key_env || getenv(p->key_env);
         char row_ctx[24] = "";
         long limit = model_window_at(!strcmp(p->provider, cfg->provider) ? base : p->base_url, p->model, p->context_limit);
         if (limit > 0) context_label(limit, row_ctx, sizeof row_ctx);
@@ -441,7 +450,7 @@ size_t model_discovery_rows(const Config *cfg, char *const *live, size_t nlive,
         descs[k] = xstrdupf("%s · %s%s%s%s", p->label,
                             row_ctx[0] ? row_ctx : "", row_ctx[0] ? " · " : "",
                             p->desc,
-                            p->key_env && !key_ok ? " · no API key" : "");
+                            key_ok ? "" : " · no API key");
         k++;
     }
 

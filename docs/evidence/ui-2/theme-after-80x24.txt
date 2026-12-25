@@ -1,0 +1,24 @@
+      1028 1029 1030…)
+  ⎿  Denied
+
+● The command said: Error: Operation denied by the user.
+
+✻ Baked for 1s · done 10:46 AM
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Theme
+
+  Choose the text style that looks best with your terminal
+
+  ❯ ✔ Dark mode
+      Light mode
+      Dark mode (colorblind-friendly)
+      Light mode (colorblind-friendly)
+      Dark mode (ANSI colors only)
+      Light mode (ANSI colors only)
+
+   1  function greet() {
+   2 -  console.log("Hello, World!");
+   2 +  console.log("Hello, fdx!");
+   3  }
+
+  Enter to select · / to search · n for a new theme · Esc to cancel

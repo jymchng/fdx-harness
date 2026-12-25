@@ -37,9 +37,9 @@ override CFLAGS += $(SAN)
 CORE = src/util.c src/usagelog.c src/runopts.c src/text.c src/conversation.c src/contextview.c src/diffutil.c src/permissions.c src/shellwords.c \
        src/input.c src/ux.c src/skills.c src/bundled_skills.c src/frontmatter.c src/yaml.c src/agents.c src/plugins.c src/pluginset.c src/styles.c src/config.c src/managed.c src/shellstate.c src/events.c src/log.c \
        src/auth.c src/mention.c src/notebook.c \
-       src/agent/manager.c src/agent/checkpoint.c src/agent/engine.c src/agent/agent_hooks.c src/agent/elicit.c src/agent/tools.c src/agent/grep.c src/agent/bash.c src/agent/sandbox.c src/agent/boxnet.c src/agent/media.c src/agent/weburl.c src/agent/mcp.c src/agent/mcp_http.c src/agent/mcp_oauth.c src/sha256.c src/agent/provider_mock.c \
+       src/agent/manager.c src/agent/checkpoint.c src/agent/engine.c src/agent/agent_hooks.c src/agent/elicit.c src/agent/tools.c src/agent/grep.c src/agent/bash.c src/agent/sandbox.c src/agent/boxnet.c src/agent/media.c src/agent/weburl.c src/agent/mcp.c src/agent/mcp_http.c src/agent/mcp_modern.c src/agent/mcp_oauth.c src/sha256.c src/agent/provider_mock.c \
        src/agent/provider_registry.c \
-       src/agent/provider_http.c \
+       src/agent/provider_http.c src/agent/http_retry.c \
        src/agent/model_discovery.c \
        src/agent/prompt_cache.c src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/effort.c src/agent/sysprompt.c src/agent/memory.c src/agent/automem.c src/agent/webtools.c src/agent/tasks.c src/agent/tool_schema.c src/agent/tool_search.c \
        src/engine/task_board.c src/engine/workspace.c src/engine/toolreg.c \
@@ -59,7 +59,7 @@ SESSION_SRC = src/session/session.c src/session/session_ipc.c \
 	      src/session/session_agent.c src/session/session_main.c src/session/sidecar.c src/session/titles.c
 
 # ---- TUI + manager + CLI (PRD 6, 13, 14, 20) ----
-UI_SRC = src/main.c src/form.c src/cli.c src/mcp_cli.c src/plugin_cli.c src/plugin_store.c src/plugin_panel.c src/mcp_login.c src/copyblocks.c src/purge.c src/keymap.c src/app.c src/cmdtext.c src/fileindex.c src/headless.c src/headless_cmd.c src/render.c src/statusbar.c src/statusline.c src/term.c src/tui_client.c src/update.c \
+UI_SRC = src/main.c src/form.c src/cli.c src/mcp_cli.c src/plugin_cli.c src/plugin_store.c src/plugin_panel.c src/mcp_login.c src/copyblocks.c src/purge.c src/keymap.c src/doctor.c src/app.c src/cmdtext.c src/fileindex.c src/headless.c src/headless_cmd.c src/render.c src/statusbar.c src/statusline.c src/term.c src/tui_client.c src/update.c \
 	 src/session/manager.c src/session/persisted.c src/session/sidecar.c src/session/sweep.c src/session/respawn.c src/session/actions.c src/session/fdxsession.c
 
 SRC = $(UI_SRC) $(CORE) $(RUNTIME) $(IPC)
@@ -101,6 +101,9 @@ TESTS = tests/test_util tests/test_text tests/test_diff tests/test_config \
 
 tests: $(TESTS)
 
+# a model that does not answer is asked ten times, for minutes: not in a test
+export CLAUDE_CODE_MAX_RETRIES ?= 2
+
 # RUN: a command to start each suite with, such as one that limits its time
 test: $(TESTS)
 	@fail=0; for t in $(TESTS); do \
@@ -139,7 +142,7 @@ tests/test_yaml: tests/test_yaml.c src/yaml.c src/util.c src/ipc/json.c
 tests/test_skills: tests/test_skills.c src/skills.c src/bundled_skills.c src/agent/effort.c $(AGENTS_SRC)
 	$(CC) $(CFLAGS) -o $@ tests/test_skills.c src/skills.c src/bundled_skills.c src/agent/effort.c $(AGENTS_SRC) $(LDLIBS)
 # what mcp.c needs, here and for its fuzz program
-MCP_NEEDS = src/agent/mcp_http.c src/agent/mcp_oauth.c src/auth.c src/agent/provider_registry.c src/agent/weburl.c $(AGENTS_SRC) src/log.c
+MCP_NEEDS = src/agent/mcp_http.c src/agent/mcp_modern.c src/agent/mcp_oauth.c src/auth.c src/agent/provider_registry.c src/agent/weburl.c $(AGENTS_SRC) src/log.c
 tests/test_mcp: tests/test_mcp.c src/agent/mcp.c $(MCP_NEEDS)
 	$(CC) $(CFLAGS) -o $@ tests/test_mcp.c src/agent/mcp.c $(MCP_NEEDS) $(LDLIBS)
 tests/test_statusline: tests/test_statusline.c src/statusline.c src/engine/hooks.c src/text.c src/util.c src/ipc/json.c
@@ -147,11 +150,11 @@ tests/test_statusline: tests/test_statusline.c src/statusline.c src/engine/hooks
 tests/test_hooks: tests/test_hooks.c src/engine/hooks.c src/util.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_hooks.c src/engine/hooks.c src/util.c src/ipc/json.c $(LDLIBS)
 MEMORY_NEEDS = src/config.c src/managed.c src/engine/hooks.c src/trust.c src/ux.c src/text.c src/frontmatter.c src/permissions.c src/shellwords.c
-tests/test_provider_retry: tests/test_provider_retry.c src/agent/provider_http.c \
+tests/test_provider_retry: tests/test_provider_retry.c src/agent/provider_http.c src/agent/http_retry.c \
 		src/agent/provider_registry.c src/agent/prompt_cache.c \
 		src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/effort.c src/agent/sysprompt.c src/agent/memory.c src/agent/automem.c src/agent/tasks.c src/agent/tool_schema.c src/agent/tool_search.c \
 		src/agent/media.c src/agent/tools.c src/agent/grep.c src/agent/weburl.c src/diffutil.c src/auth.c src/ipc/json.c src/util.c src/runopts.c src/log.c $(MEMORY_NEEDS)
-	$(CC) $(CFLAGS) -o $@ tests/test_provider_retry.c src/agent/provider_http.c \
+	$(CC) $(CFLAGS) -o $@ tests/test_provider_retry.c src/agent/provider_http.c src/agent/http_retry.c \
 		src/agent/provider_registry.c src/agent/prompt_cache.c \
 		src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/effort.c src/agent/sysprompt.c src/agent/memory.c src/agent/automem.c src/agent/tasks.c src/agent/tool_schema.c src/agent/tool_search.c \
 		src/agent/media.c src/agent/tools.c src/agent/grep.c src/agent/weburl.c src/diffutil.c src/auth.c src/ipc/json.c src/util.c src/runopts.c src/log.c $(MEMORY_NEEDS) $(LDLIBS)
@@ -419,7 +422,7 @@ FUZZ_SECONDS ?= 20
 FUZZ_SEED    ?= 1
 FUZZ_FMT  = src/ipc/json.c src/util.c src/runopts.c src/log.c
 FUZZ_CONF = src/config.c src/managed.c src/trust.c src/engine/hooks.c src/ux.c src/text.c src/permissions.c src/shellwords.c
-FUZZ_HTTP = src/agent/provider_registry.c src/agent/prompt_cache.c src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/effort.c \
+FUZZ_HTTP = src/agent/http_retry.c src/agent/provider_registry.c src/agent/prompt_cache.c src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/effort.c \
 	src/agent/sysprompt.c src/agent/memory.c src/agent/automem.c src/agent/tasks.c src/agent/tool_schema.c src/agent/tool_search.c src/agent/media.c src/agent/tools.c src/agent/grep.c src/agent/weburl.c src/diffutil.c src/auth.c
 FUZZ = json sse ipc mcp config keys shell yaml
 

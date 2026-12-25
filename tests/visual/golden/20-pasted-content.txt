@@ -1,8 +1,6 @@
+  ⎿  Kept model as mock/default
 
-● Plan decision: Plan rejected; keep planning.
-
-  I'll keep planning and wait for your direction.
-> hello
+❯ hello
 
 ● Hi — I'm an fdx agent working in this project.
 
@@ -17,8 +15,10 @@
   - git status / git diff / git log
 
   Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
-· Press Ctrl+C again to end this session (Ctrl+D detaches instead).
+
+  ⎿  Press Ctrl+C again to end this session (Ctrl+D detaches instead).
+
 ────────────────────────────────────────────────────────────────────────────────
-> [Pasted text #1 +46 lines]
+❯ [Pasted text #1 +46 lines]
 ────────────────────────────────────────────────────────────────────────────────
   ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

@@ -27,6 +27,7 @@
 #include "plugin_store.h"
 #include "styles.h"
 #include "app.h"
+#include "doctor.h"
 #include "runopts.h"
 #include "engine/engine.h"
 #include "render.h"
@@ -114,6 +115,7 @@ static void app_screen_settings(App *ap) {
     config_load_settings(c, ap->root, app_project_level(ap));
     to->vim = c->vim;
     to->hide_turn_time = c->hide_turn_time;
+    to->hide_tips = c->hide_tips;
     to->hide_progress = c->hide_progress;
     int row = config_setting_find("notifications");
     to->notif = c->notif;
@@ -208,12 +210,13 @@ static void note_turn_time(App *ap, TuiSession *t) {
     int64_t took = t->turn_took;
     t->turn_took = 0;
     if (took < 1000 || ap->cfg.hide_turn_time) return;      /* the row of a quick one says nothing */
+    static const char *const DID[] = { "Worked", "Brewed", "Crunched", "Baked", "Cogitated" };
     char how_long[32], at[16];
     time_t now = time(NULL);
     struct tm tm;
     ux_duration((long)(took / 1000), how_long, sizeof how_long);
-    strftime(at, sizeof at, "%H:%M", localtime_r(&now, &tm));
-    char *text = xstrdupf("Worked for %s · done %s", how_long, at);
+    strftime(at, sizeof at, "%I:%M %p", localtime_r(&now, &tm));
+    char *text = xstrdupf("✻ %s for %s · done %s", DID[took % 5], how_long, at + (at[0] == '0'));
     conv_add_system(&t->conv, text);
     free(text);
     ap->dirty = 1;
@@ -956,6 +959,9 @@ static const char *app_mode_off(const App *ap, UxMode mode, const char *project)
 
 /* Say which permission rules are not understood and which restricting settings
  * have no effect: they protect nothing. */
+#define SAFE_MODE_OFF "CLAUDE.md, skills, plugins, hooks, agents, MCP servers, output styles, themes, keys and " \
+                      "status line of yours and of the project are off"
+
 static void app_report_rules(App *ap, const char *project) {
     Config *c = app_rules_of(ap, project);
     Sb b; sb_init(&b);
@@ -994,6 +1000,10 @@ const char *app_start_refused(const App *ap) {
 void app_rules_at_start(App *ap) {
     const char *project = ap->cur ? ap->cur->project : ap->root;
     if (app_mode_off(ap, ap->mode, project)) ap->mode = UX_MODE_MANUAL;
+    if (run_options()->safe) {
+        if (ap->cur) sys_msg(ap, "Safe mode: " SAFE_MODE_OFF ".");
+        else snprintf(ap->hub_note, sizeof ap->hub_note, "Safe mode: /doctor in a session names what is off");
+    }
     if (ap->cur) { app_report_rules(ap, project); return; }
     Config *c = app_rules_of(ap, project);
     Sb b; sb_init(&b);
@@ -1709,7 +1719,11 @@ void app_build_shell_popup(App *ap, Editor *e) {
     app_popup_filter(ap);
 }
 
-void app_build_model_popup(App *ap) { app_build_model_popup_ex(ap, 0); }
+static void model_popup_effort(App *ap);
+void app_build_model_popup(App *ap) {
+    app_build_model_popup_ex(ap, 0);
+    model_popup_effort(ap);
+}
 
 static void perm_scope_path(App *ap, const char *scope, char *buf, size_t n);
 
@@ -1736,14 +1750,12 @@ static void app_theme_update_notice(App *ap) {
                      "Delete \"%s\"? Enter delete · Esc cancel", p->theme_original);
             break;
         default: {
-            char scope_name[96], scope[128];
-            (void)config_theme_resolve(&ap->cfg, ap->workspace_id, ap->board_id, scope_name, sizeof scope_name);
-            ux_theme_scope_badge(scope_name, scope, sizeof scope);
-            snprintf(p->notice, sizeof p->notice,
-                     "%s · %s · ↑/↓ preview · Enter select · / search%s%s · f category (%s) · * favorite · l local · u reset user · n new · c clone · e edit · r rename · d delete · Esc close",
-                     p->theme_searching ? "Searching" : "Gallery", scope,
-                     p->theme_query[0] ? ": " : "", p->theme_query,
-                     ux_theme_category_name(p->theme_category));
+            /* the other keys of the list are in docs/themes.md */
+            if (p->theme_searching || p->theme_query[0])
+                snprintf(p->notice, sizeof p->notice, "Search: %s_ · Enter to select · Esc to clear", p->theme_query);
+            else
+                snprintf(p->notice, sizeof p->notice, "%s%sEnter to select · / to search · n for a new theme · Esc to cancel",
+                         p->theme_category ? ux_theme_category_name(p->theme_category) : "", p->theme_category ? " · " : "");
             break;
         }
     }
@@ -2738,6 +2750,20 @@ static void app_open_effort(App *ap) {
 }
 
 /* The next level up or down, for this session only. */
+/* The line of the model dialog about the effort of this session. */
+static void model_popup_effort(App *ap) {
+    static const char *const MARK[] = { "○", "◐", "●" };
+    TuiEffort e;
+    ap->popup.notice[0] = 0;
+    if (!ap->cur || tui_effort(ap->cur, NULL, &e) != 0 || !e.levels) return;
+    int level = e.level ? e.level : EFFORT_MEDIUM;
+    char name[32];
+    snprintf(name, sizeof name, "%s", effort_name(level));
+    name[0] = (char)toupper((unsigned char)name[0]);
+    snprintf(ap->popup.notice, sizeof ap->popup.notice, "%s %s effort%s ←/→ to adjust",
+             MARK[level < EFFORT_MEDIUM ? 0 : level == EFFORT_MEDIUM ? 1 : 2], name, e.level ? "" : " (default)");
+}
+
 static void app_step_effort(App *ap, int by) {
     TuiEffort e;
     if (!ap->cur || tui_effort(ap->cur, NULL, &e) != 0) { toast(ap, UX_TOAST_ERROR, "No session attached."); return; }
@@ -3475,7 +3501,7 @@ void app_start_shell(App *ap, TuiSession *t, const char *cmd) {
     ap->shell_busy = 1;
     /* local mirror: the command itself shows immediately */
     char label[560];
-    snprintf(label, sizeof label, "Bash(%.*s)", (int)sizeof label - 16, cmd);
+    snprintf(label, sizeof label, "! %.*s", (int)sizeof label - 16, cmd);
     Msg *m = conv_add_activity(&t->conv, label, NULL, ACT_RUNNING);
     (void)m;
     ap->dirty = 1;
@@ -3506,7 +3532,7 @@ static void finish_shell(App *ap) {
             /* NULL keeps the existing summary: passing m->act.summary here
              * would be a use-after-free (conv_set_activity frees it first) */
             conv_set_activity(m, NULL,
-                              ap->shell_out.len ? ap->shell_out.s : "(no output)", st);
+                              ap->shell_out.len ? ap->shell_out.s : "(No output)", st);
             break;
         }
     }
@@ -3728,6 +3754,18 @@ void app_doctor_text(Sb *b, const Config *c, const Config *rules, const char *pr
     sb_addf(b, "\n· config: %s", fs_exists(path) ? path : "(defaults) (none loaded)");
     free(path);
     free(home);
+    char wrong[300];
+    const char *way = net_proxy(c->provider_base_url[0] ? c->provider_base_url : "https://api.anthropic.com/");
+    if (way) {
+        const char *login = strrchr(way, '@'), *host = strstr(way, "://");
+        char *shown = utf8_visible(login ? login + 1 : host ? host + 3 : way);
+        sb_addf(b, "\n· proxy to the provider: %s%s", shown, login ? " (with a login)" : "");
+        free(shown);
+    }
+    if (net_ca_problem(wrong, sizeof wrong)) sb_addf(b, "\n✗ certificates: %s", wrong);
+    else if (getenv("NODE_EXTRA_CA_CERTS") && *getenv("NODE_EXTRA_CA_CERTS"))
+        sb_addf(b, "\n· certificates: the system's and those of %s", getenv("NODE_EXTRA_CA_CERTS"));
+    if (run_options()->safe) sb_add(b, "\n· safe mode: " SAFE_MODE_OFF);
     sb_add(b, "\n· settings files: ");
     config_sources_report(rules, project, b);
     const ManagedSettings *org = managed_settings(0);
@@ -3801,6 +3839,7 @@ static void cmd_doctor(App *ap) {
     pthread_mutex_unlock(&ap->smgr_mx);
     app_doctor_agents(&b, ap->cur ? ap->cur->project : ap->root, c->project_level);
     app_doctor_styles(&b, ap->cur ? ap->cur->project : ap->root, c->project_level);
+    doctor_problems(&b, c, ap->cur ? ap->cur->project : ap->root);
     free(c);
     sys_msg(ap, b.s);
     sb_free(&b);
@@ -4208,6 +4247,23 @@ static void text_row(TextRows *r, char *item, char *desc, char *text) {
     r->texts[r->n++] = text;
 }
 
+/* A text to read in the place of the prompt. Takes it. */
+static void show_text(App *ap, int kind, char *text) {
+    char **items = NULL, **descs = NULL;
+    size_t n = 0;
+    for (char *p = text, *end; p; p = end ? end + 1 : NULL) {
+        end = strchr(p, '\n');
+        items = xrealloc(items, (n + 1) * sizeof *items);
+        descs = xrealloc(descs, (n + 1) * sizeof *descs);
+        items[n] = end ? xstrndup(p, (size_t)(end - p)) : xstrdup(p);
+        descs[n++] = xstrdup("");
+    }
+    free(text);
+    popup_set_owned(ap, kind, items, descs, n);
+    snprintf(ap->popup.notice, sizeof ap->popup.notice, "↑/↓ to scroll · Esc to close");
+    ap->dirty = 1;
+}
+
 static void open_text_popup(App *ap, int kind, TextRows *r, const char *notice) {
     popup_set_owned(ap, kind, r->items, r->descs, r->n);
     ap->popup.payload = r->texts;
@@ -4273,7 +4329,7 @@ static void copy_reply(App *ap, const char *arg) {
             v[i].text = NULL;
             free(first);
         }
-        open_text_popup(ap, POPUP_COPY, &rows, "enter copies · w writes a file · esc");
+        open_text_popup(ap, POPUP_COPY, &rows, "Enter to copy · w to write a file · Esc to cancel");
     }
     copy_blocks_free(v, n);
     free(text);
@@ -4292,7 +4348,7 @@ static void cmd_export(App *ap, const char *arg) {
         TextRows rows = { 0 };
         text_row(&rows, xstrdup("Copy to clipboard"), xstrdupf("%zu characters", utf8_len(text)), xstrdup(text));
         text_row(&rows, xstrdup("Save to a file"), xstrdupf("fdx-session-%.40s.txt in the project", t->id), text);
-        open_text_popup(ap, POPUP_EXPORT, &rows, "enter · /export <file> chooses the name · esc");
+        open_text_popup(ap, POPUP_EXPORT, &rows, "Enter to select · /export <file> names it · Esc to cancel");
         free(name);
         return;
     }
@@ -4378,6 +4434,47 @@ static void persist_approval_rule(App *ap, TuiSession *t) {
 /* Resolve one approval with the chosen option. The scope matters: the
  * session option lives in the agent manager, the project option in the
  * project's local settings, and the auto option changes the session mode. */
+/* A long command or plan: the drawing keeps the place within the text. */
+static void approval_scroll(App *ap, int key) {
+    ap->appr_plan_off += key == K_PGUP ? -5 : 5;
+    if (ap->appr_plan_off < 0) ap->appr_plan_off = 0;
+    ap->dirty = 1;
+}
+
+/* Another question than the one that was shown: it starts from its first
+ * answer, whatever was chosen or typed for the one before. */
+static void approval_follow(App *ap) {
+    TuiSession *t = ap->state == ST_APPROVAL ? app_pending_approval_session(ap) : NULL;
+    if (t == ap->appr_shown && (!t || t->appr_seq == ap->appr_shown_seq)) return;
+    ap->appr_shown = t;
+    if (!t) return;
+    ap->appr_shown_seq = t->appr_seq;
+    ap->appr_sel = 0;
+    ap->appr_plan_off = 0;
+    ap->appr_plan_edited = 0;
+    ap->appr_comment_open = !strcmp(t->appr_kind, "question");
+    sb_clear(&ap->appr_comment);
+    ap->appr_fresh = 1;
+    ap->dirty = 1;
+}
+
+static void paste_insert(App *ap, Editor *e, const char *paste, size_t len);
+/* What was typed before the question was on the screen was not meant for it:
+ * text goes to the prompt, and no other key counts. */
+static void approval_drop_early_keys(App *ap) {
+    Key k;
+    ap->appr_fresh = 0;
+    for (int i = 0; i < 4096 && term_read_key(&k, 0); i++) {
+        if (!ap->cur) continue;
+        if (k.code == K_CHAR) ed_insert_cp(&ap->cur->ed, k.cp);
+        else if (k.code == K_PASTE) {
+            size_t len = 0;
+            const char *paste = term_paste(&len);
+            paste_insert(ap, &ap->cur->ed, paste, len);
+        }
+    }
+}
+
 static void apply_perm_option(App *ap, TuiSession *t, UxPermOption option, const char *comment) {
     switch (option) {
         case UX_PERM_YES_SESSION:
@@ -5226,7 +5323,7 @@ static void cmd_keybindings(App *ap) {
         sys_msg_error(ap, "Could not write keybindings.json.");
     } else {
         int rc = run_editor(ap, path);
-        keymap_refresh();
+        if (!run_options()->safe) keymap_refresh();
         sys_msg_owned(ap, xstrdupf("%s %s%s\n%s", made ? "Made" : "Opened", path,
                                    rc ? "; the editor ended with an error" : "", ux_keybinding_help()));
     }
@@ -5695,8 +5792,7 @@ void app_do_command(App *ap, const char *line) {
                  t->op[0] ? t->op : "-",
                  t->state, t->project, ux_mode_label(ap->mode), files.s);
         sb_free(&files);
-        sys_msg(ap, msg.s);
-        sb_free(&msg);
+        show_text(ap, POPUP_STATUS, msg.s);
     } else if (!strcmp(cmd, "/permissions")) cmd_permissions(ap, arg);
     else if (!strcmp(cmd, "/hooks")) cmd_hooks(ap);
     else if (!strcmp(cmd, "/sandbox")) cmd_sandbox(ap, arg);
@@ -5993,7 +6089,9 @@ void app_do_command(App *ap, const char *line) {
     }
     else if (!strcmp(cmd, "/usage")) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
-        say(ap, cmdtext_usage(ap->cur), 0);
+        char *text = cmdtext_usage(ap->cur);
+        if (!strncmp(text, "Usage\n", 6)) memmove(text, text + 6, strlen(text + 6) + 1);     /* the title says it */
+        show_text(ap, POPUP_USAGE, text);
     }
     else if (!strcmp(cmd, "/bg")) send_to_background(ap);
     else if (!strcmp(cmd, "/recap")) {
@@ -6467,6 +6565,9 @@ static void dispatch_conversation(App *ap, Key *k) {
     /* the double-Esc arm only lives until the next key (the hint in the
      * footer is shown while it is armed) */
     if (k->code != K_ESC) ap->esc_arm = 0;
+    int panel = ap->help_panel;             /* any key closes it; Esc does nothing else */
+    ap->help_panel = 0;
+    if (panel && k->code == K_ESC) return;
     /* Likewise a double-press confirmation (Ctrl+C ends, Ctrl+D detaches)
      * only counts while it is the very next key: typing or pasting between
      * the two presses withdraws it. */
@@ -6561,14 +6662,14 @@ static void dispatch_conversation(App *ap, Key *k) {
                 return;
             case K_PGUP: case K_PGDN: case K_HOME: case K_END: {
                 if (popup_over_prompt(&ap->popup)) break;       /* the text is what they move in */
-                int page = ap->popup.kind == POPUP_JOB_OUTPUT ? 15 : 8;
+                int page = popup_is_text(&ap->popup) ? 15 : 8;
                 popup_move(ap, k->code == K_PGUP ? -page : k->code == K_PGDN ? page
                              : k->code == K_HOME ? -(int)ap->popup.n : (int)ap->popup.n);
                 return;
             }
             case K_LEFT:
                 if ((ap->popup.kind == POPUP_AUTOCOMPACT || ap->popup.kind == POPUP_EFFORT) && ap->popup.sel > 0) { ap->popup.sel--; ap->dirty = 1; return; }
-                if (ap->popup.kind == POPUP_MODEL && ap->cur) { app_step_effort(ap, -1); return; }
+                if (ap->popup.kind == POPUP_MODEL && ap->cur) { app_step_effort(ap, -1); model_popup_effort(ap); return; }
                 if (ap->popup.kind == POPUP_SETTINGS) { app_settings_adjust(ap, -1); return; }
                 if (ap->popup.kind == POPUP_MEMORY && ap->popup.sel == 0) { app_accept_memory(ap); return; }
                 if (ap->popup.kind == POPUP_THEME && ap->popup.theme_mode == 1) {
@@ -6580,7 +6681,7 @@ static void dispatch_conversation(App *ap, Key *k) {
                 break;
             case K_RIGHT:
                 if ((ap->popup.kind == POPUP_AUTOCOMPACT || ap->popup.kind == POPUP_EFFORT) && ap->popup.sel < (int)ap->popup.n - 1) { ap->popup.sel++; ap->dirty = 1; return; }
-                if (ap->popup.kind == POPUP_MODEL && ap->cur) { app_step_effort(ap, 1); return; }
+                if (ap->popup.kind == POPUP_MODEL && ap->cur) { app_step_effort(ap, 1); model_popup_effort(ap); return; }
                 if (ap->popup.kind == POPUP_SETTINGS) { app_settings_adjust(ap, 1); return; }
                 if (ap->popup.kind == POPUP_MEMORY && ap->popup.sel == 0) { app_accept_memory(ap); return; }
                 if (ap->popup.kind == POPUP_THEME && ap->popup.theme_mode == 1) {
@@ -6591,7 +6692,7 @@ static void dispatch_conversation(App *ap, Key *k) {
                 }
                 break;
             case K_ENTER:
-                if (ap->popup.kind == POPUP_JOB_OUTPUT) { app_popup_close(ap); return; }
+                if (popup_is_text(&ap->popup)) { app_popup_close(ap); return; }
                 if (ap->popup.kind == POPUP_THEME) {
                     if (ap->popup.theme_mode == 1) {
                         int role = ap->popup.theme_role;
@@ -6670,6 +6771,8 @@ static void dispatch_conversation(App *ap, Key *k) {
                         return;
                     }
                 }
+                if (ap->popup.kind == POPUP_MODEL && ap->cur && !ap->hub_model_pick)
+                    sys_msg(ap, xstrdupf("Kept model as %s/%s", ap->cfg.provider, ap->cfg.default_model));
                 app_popup_close(ap);
                 return;
             case K_PASTE: {
@@ -6697,6 +6800,14 @@ static void dispatch_conversation(App *ap, Key *k) {
                 }
                 if (ap->popup.kind == POPUP_EFFORT) {
                     if (k->cp == 's') app_accept_effort(ap, 1);
+                    return;
+                }
+                if (ap->popup.kind == POPUP_MODEL) {        /* a dialog: nothing is typed into the prompt */
+                    if (k->cp == 's') app_accept_model_popup(ap, 1);
+                    else if (k->cp >= '1' && k->cp <= '9' && k->cp - '0' <= ap->popup.n) {
+                        ap->popup.sel = (int)(k->cp - '1');
+                        ap->dirty = 1;
+                    }
                     return;
                 }
                 if (ap->popup.kind == POPUP_THEME) {
@@ -7097,7 +7208,7 @@ static void dispatch_conversation(App *ap, Key *k) {
                 }
             }
             if (k->cp == '?' && e->buf.len == 0) {
-                app_show_help(ap);
+                ap->help_panel = !panel;
                 return;
             }
             if (k->cp == '!' && e->buf.len == 0) {
@@ -8312,7 +8423,7 @@ static void subagent_lines_build(App *ap) {
         const char *type = j_as_str(j_obj_get(m, "type"), "agent");
         const char *text = j_as_str(j_obj_get(m, "text"), "");
         const char *prefix = "· ";
-        if (!strcmp(type, "user")) prefix = "> ";
+        if (!strcmp(type, "user")) prefix = "❯ ";
         else if (!strcmp(type, "agent")) prefix = "● ";
         else if (!strcmp(type, "activity")) prefix = "⏺ ";
         else if (!strcmp(type, "error")) prefix = "✗ ";
@@ -8762,7 +8873,7 @@ static void form_question(App *ap, TuiSession *t, const Key *k) {
 static void dispatch(App *ap, Key *k) {
     int typing;
     unsigned contexts = key_contexts(ap, &typing);
-    if (k->code != K_MOUSEMOVE) keymap_refresh();
+    if (k->code != K_MOUSEMOVE && !run_options()->safe) keymap_refresh();
     /* the names of settings.json, unless the file has something for the key */
     int kb = key_binding_index(ap, k);
     if (kb >= 0 && !keymap_pending() && !(contexts && keymap_names(k, contexts, typing))) {
@@ -10526,6 +10637,7 @@ static void dispatch_key(App *ap, Key *k) {
             if (ap->appr_comment_open) {
                 switch (k->code) {
                     case K_TAB: ap->appr_comment_open = 0; return;
+                    case K_PGUP: case K_PGDN: approval_scroll(ap, k->code); return;
                     case K_ENTER: {
                         if (t) {
                             if (is_question) {
@@ -10592,8 +10704,7 @@ static void dispatch_key(App *ap, Key *k) {
                         ap->dirty = 1;
                     }
                     break;
-                case K_PGUP: if (is_plan && ap->appr_plan_off > 0) ap->appr_plan_off--; break;
-                case K_PGDN: if (is_plan) ap->appr_plan_off++; break;
+                case K_PGUP: case K_PGDN: approval_scroll(ap, k->code); break;
                 case K_TAB:
                     ap->appr_comment_open = 1;
                     sb_clear(&ap->appr_comment);
@@ -11037,10 +11148,16 @@ int app_run(App *ap) {
         if (term_check_resize()) { term_clear_screen(); ap->dirty = 1; }
         statusbar_tick(ap);
 
+        approval_follow(ap);
         if (ap->dirty) {
+            if (ap->state == ST_CONVERSATION && ap->cur && ap->cur->attached && !ap->cur->effort_known) {
+                TuiEffort asked;
+                tui_effort(ap->cur, NULL, &asked);      /* for the row above the input */
+            }
             ui_render(ap);
             ap->dirty = 0;
         }
+        if (ap->appr_fresh) approval_drop_early_keys(ap);
 
         Key k;
         int has = term_read_key(&k, 50);

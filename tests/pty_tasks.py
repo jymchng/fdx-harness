@@ -69,7 +69,7 @@ def test_list(w):
     b.gone("Tasks ·")
     b.close()
     c = w.app("-c")
-    c.see("> go")
+    c.see("❯ go")
     c.pump(0.5)
     assert "Tasks ·" not in c.text(), c.text()
 
@@ -96,7 +96,7 @@ def test_enter_plan_mode(w):
     assert "plan mode on" not in a.text(), a.text()
     assert "ask again" not in a.text(), a.text()
     a.keys("2\r")
-    a.see("feedback:")
+    a.see("tell fdx what to do differently")
     a.keys("not now\r")
     a.until("an answer", lambda: len(w.api.requests) > n + 1)
     assert "does not want plan mode" in str(results(w)[-1]) and "not now" in str(results(w)[-1]), results(w)[-1]

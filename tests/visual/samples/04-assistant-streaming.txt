@@ -1,7 +1,3 @@
-> hello
-
-● Hi — I'm an fdx agent working in this project.
-
   On the simulated backend you can ask me to:
 
   - list the files — inspect the project structure
@@ -13,12 +9,16 @@
   - git status / git diff / git log
 
   Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
-> hi
 
-● Hi — I'm an fdx agent working in this pro
-✻ Thinking… (Ns) · ↓ 11 tokens
-────────────────────────────────────────────────────────────────────────────────
-> Try "how does this project work?"
-────────────────────────────────────────────────────────────────────────────────
+❯ hi
 
-  ⏸ manual mode on (shift+tab to cycle) · esc to interrupt · 1 background task
+● Hi — I'm an fdx agent worki
+
+✻ Thinking… (Ns · ↓ 8 tokens)
+  ⎿  Tip: Use plan mode to prepare for a complex request before making changes.
+     Press shift+tab to get there.
+
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · esc to interrupt

@@ -1,4 +1,3 @@
-
 ● Hi — I'm an fdx agent working in this project.
 
   On the simulated backend you can ask me to:
@@ -14,7 +13,8 @@
 
   Anything else becomes a plan you can steer. Ctrl+C
   interrupts me at any time.
+
 ────────────────────────────────────────────────────────────
-> Try "how does this project work?"
+❯
 ────────────────────────────────────────────────────────────
   ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

@@ -1,0 +1,20 @@
+
+● Hello from the stand-in. You said: hello
+                                          ◐ auto · /effort
+────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────
+  ! for shell mode        esc esc to clear input
+  / for commands          shift+tab to cycle modes
+  @ for file paths        ctrl+x =/- to change effort
+  /btw for side question  ctrl+o to see full transcript
+                          ctrl+t to toggle tasks
+                          backslash (\) then enter for
+                          newline
+                          ctrl+shift+_ to undo
+                          ctrl+z to suspend
+                          ctrl+v to paste images
+                          alt+p to switch model
+                          ctrl+s to stash prompt
+                          ctrl+g to edit in $EDITOR
+                          /keybindings to customize

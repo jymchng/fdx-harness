@@ -412,7 +412,7 @@ def render_main():
     try:
         # 42 workspace trust prompt (first run in a directory); accepting it
         # makes the rest of this sweep run in a trusted project.
-        shot(app, goldens, "42-workspace-trust", "enter confirm · esc cancel")
+        shot(app, goldens, "42-workspace-trust", "Enter to confirm · Esc to cancel")
         send(app, "\x1b[B", 0.1)                        # Down -> Yes
         see(app, "❯ Yes, I trust this folder")
         send(app, "\r", 0.1)                            # trust this folder
@@ -479,7 +479,7 @@ def render_main():
 
         # 09 tool failure (read of a missing file)
         prompt(app, "read @missing.txt")
-        assert wait_for(app, "cannot read file", 30.0), "read failure"
+        assert wait_for(app, "1 failed", 30.0), "read failure"
         assert wait_idle(app), "idle after failed read"
         settle(app)
         goldens["09-tool-failure"] = frame(app)
@@ -493,9 +493,9 @@ def render_main():
 
         # 15 expanded tool output (transcript viewer)
         send(app, "\x0f", 0.5)                          # Ctrl+O
-        shot(app, goldens, "15-expanded-tool-output", "/ Transcript", "Q close")
+        shot(app, goldens, "15-expanded-tool-output", "Showing detailed transcript")
         send(app, "q", 0.1)
-        gone(app, "/ Transcript")
+        gone(app, "Showing detailed transcript")
 
         # 10 permission request (file creation needs approval)
         send(app, "\x15", 0.3)
@@ -507,15 +507,15 @@ def render_main():
         send(app, "3", 0.1)                             # select No
         see(app, "❯ 3. No")
         send(app, "\r", 0.1)                            # opens the feedback field
-        see(app, "feedback:")
+        see(app, "and tell fdx what to do differently")
         send(app, "use a safer path", 0.1)
-        shot(app, goldens, "10b-denial-feedback", "feedback: use a safer path")
+        shot(app, goldens, "10b-denial-feedback", "No, use a safer path")
         send(app, "\t", 0.1)                            # close the field
-        see(app, "Tab to add a comment")
+        see(app, "Esc to cancel · Tab to amend")
         send(app, "1", 0.1)                             # back to Yes
         see(app, "❯ 1. Yes")
         send(app, "\r", 0.1)                            # approve once
-        assert wait_for(app, "Created notes.txt", 30.0), "file created"
+        assert wait_for(app, "Write(notes.txt)", 30.0), "file created"
         assert wait_idle(app), "idle after create"
         settle(app)
         # 33 write result: numbered content preview under the tool row
@@ -540,7 +540,7 @@ def render_main():
         # 11 command autocomplete
         send(app, "\x15", 0.3)                          # Ctrl+U clears input
         send(app, "/", 0.1)
-        shot(app, goldens, "11-command-autocomplete", "/autocompact [auto|500k]")
+        shot(app, goldens, "11-command-autocomplete", "/autocompact")
         send(app, "\x1b", 0.1)                          # close popup
         gone(app, "/autocompact")
         send(app, "\x15", 0.3)
@@ -562,16 +562,16 @@ def render_main():
 
         # 13 model selector (Alt+P opens the actual picker)
         send(app, "\x1bp", 0.6)
-        shot(app, goldens, "13-model-selector", "codex/gpt-5-codex")
+        shot(app, goldens, "13-model-selector", "Select model", "Esc to cancel")
         send(app, "\x1b", 0.1)
-        gone(app, "codex/gpt-5-codex")
+        gone(app, "Select model")
 
         # 14 help view
         send(app, "\x15", 0.3)
         send(app, "?", 0.5)
-        shot(app, goldens, "14-help-view", "/ Keyboard shortcuts")
+        shot(app, goldens, "14-help-view", "/btw for side question")
         send(app, "\x1b", 0.1)
-        gone(app, "/ Keyboard shortcuts")
+        gone(app, "/btw for side question")
 
         # 17 long conversation (one more full exchange)
         send(app, "\x15", 0.3)
@@ -618,12 +618,11 @@ def render_main():
         assert wait_for(app, "Do you want to proceed?", 30.0), "approval for resize"
         fcntl.ioctl(app["master"], termios.TIOCSWINSZ,
                     struct.pack("HHHH", 30, 100, 0, 0))
+        app["scr"] = StreamScreen(30, 100)              # the app draws all of it anew
         os.killpg(os.getpgid(app["p"].pid), signal.SIGWINCH)
-        # the virtual screen keeps its 24 rows: redrawn at 30, the footer is below it
-        gone(app, "Esc to cancel · Tab to amend")
-        shot(app, goldens, "21-terminal-resize", "Tab to add a comment")
+        shot(app, goldens, "21-terminal-resize", "Do you want to proceed?")
         send(app, "\r", 2.0)                            # approve; file created
-        assert wait_for(app, "Created report.md", 30.0), "resize flow done"
+        assert wait_for(app, "Write(report.md)", 30.0), "resize flow done"
         assert wait_idle(app), "idle after resize flow"
         settle(app)
 
@@ -632,9 +631,10 @@ def render_main():
         prompt(app, "hi")
         fcntl.ioctl(app["master"], termios.TIOCSWINSZ,
                     struct.pack("HHHH", 24, 80, 0, 0))
+        app["scr"] = StreamScreen(24, 80)
         os.killpg(os.getpgid(app["p"].pid), signal.SIGWINCH)
         invs["21-terminal-resize-live"] = invariant_mixed(
-            app, "21-terminal-resize-live", ["esc to interrupt"], ["⏺"],
+            app, "21-terminal-resize-live", ["esc to interrupt"], ["●"],
             samples=3, gap=0.15)
         assert wait_for(app, "Anything else becomes a plan", 30.0), "post-resize run"
         assert wait_idle(app), "idle after post-resize run"
@@ -649,7 +649,7 @@ def render_main():
         send(app, "add a comment to @src/main.c\r", 0.6)
         assert wait_for(app, "Do you want to proceed?", 30.0), "approval for edit"
         send(app, "\r", 2.0)
-        assert wait_for(app, "Modified src/main.c", 30.0), "edit done"
+        assert wait_for(app, "Update(src/main.c)", 30.0), "edit done"
         assert wait_idle(app), "idle after edit"
         settle(app)
         goldens["34-edit-diff"] = frame(app)
@@ -724,7 +724,7 @@ def render_main():
         # 10c exec approval: wider option set (project allow + switch to auto)
         send(app, "\x15", 0.3)
         send(app, "run touch hello\r", 0.6)
-        assert wait_for(app, "Execute command", 30.0), "exec approval card"
+        assert wait_for(app, "Bash command", 30.0), "exec approval card"
         settle(app)
         goldens["10c-exec-approval"] = frame(app)
         send(app, "\r", 2.0)                            # approve once; echo runs
@@ -743,7 +743,7 @@ def render_main():
         assert wait_for(app, "Interrupted", 30.0), "interrupt notice"
         settle(app)
         settled = app["scr"].text()
-        assert "Interrupted — completed work is kept." in settled, "interrupt text"
+        assert "Interrupted · What should fdx do instead?" in settled, "interrupt text"
         assert "esc to interrupt" not in settled, "spinner stopped after interrupt"
         invs["23-interrupted-response"] = settled
 
@@ -765,9 +765,9 @@ def render_model():
         assert wait_idle(app), "idle model run"
         settle(app)
         send(app, "\x1bp", 0.6)                          # Alt+P model picker
-        see(app, "codex/gpt-5-codex")
-        send(app, "\x13", 0.1)                          # Ctrl+S session only
-        assert wait_for(app, "session only", 30.0), "session-only model note"
+        see(app, "Select model")
+        send(app, "\x13", 0.1)                          # Ctrl+S, as s: session only
+        assert wait_for(app, "· session only", 30.0), "session-only model note"
         settle(app)
         goldens["37-model-session-only"] = frame(app)
     finally:

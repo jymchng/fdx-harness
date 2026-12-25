@@ -172,7 +172,7 @@ def test_keys_while_a_session_starts(w):
     a.keys(HUB_NEW)
     a.keys("first task\rand these words")
     a.see("ANSWER to first task")
-    a.see("> and these words")
+    a.see("❯ and these words")
     a.keys("\r")
     a.see("ANSWER to and these words")
 

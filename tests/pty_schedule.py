@@ -94,7 +94,7 @@ def test_closed_window(w):
     time.sleep(8)
     assert not sent("COFFEE"), "a prompt went out with no window attached"
     b = w.app("--resume", second)
-    b.see("> drink the COFFEE")
+    b.see("❯ drink the COFFEE")
     b.gone("esc to interrupt")
     ask(b, "CronList")
     b.see("0 scheduled prompts")
@@ -104,7 +104,7 @@ def test_closed_window(w):
     b.see("next run")
     b.gone("esc to interrupt")
     b.say("/clear")
-    b.see("wait there")
+    b.see("its scheduled prompts")
     b.see("New conversation")
 
 
@@ -193,7 +193,7 @@ def test_monitor(w):
     ask(a, "Monitor", command="tail -n 0 -f app.log", description="errors in app.log")
     a.see("1. Yes")
     a.keys("\r")
-    a.see("Monitoring `tail -n 0 -f app.log`")
+    a.see("Monitor(tail -n 0 -f app.log)")
     a.gone("esc to interrupt")
     a.pump(1)
     before = len(Model.requests)

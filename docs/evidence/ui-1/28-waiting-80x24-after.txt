@@ -1,0 +1,24 @@
+ ▟██████▙  fdx 4.0.176
+ █  ✻   █  session-c7caad29 ● · standin-1
+ ▜██████▛  /data/workspace/wt/tmp-fdx-ui1/run/80x24-3477593/fdx
+
+❯ hello
+
+
+
+
+
+
+
+
+
+
+
+
+✶ Composing… (0s)
+  ⎿  Tip: Press esc twice on an empty prompt to go back to an earlier message
+                                                              ◐ auto · /effort
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · esc to interrupt · ← for agents

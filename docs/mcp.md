@@ -57,6 +57,13 @@
   (30 s) limits the connection, `MCP_TOOL_TIMEOUT` a call, and a call without a
   sign of life for five minutes ends (`CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT`, in ms,
   0 for never).
+- **Protocol.** fdx asks each server first whether it speaks revision 2026-07-28
+  of the protocol, which has no handshake and no session, and uses the handshake
+  of before with the others (not with `"type": "sse"`). A local server that says
+  nothing to that is waited for up to 3 s, one that ends at it is started again,
+  and neither is asked again for 7 days (`~/.config/fdx/mcp-older.json`).
+  `MCP_PROTOCOL_NEGOTIATION=legacy` asks no server, `auto` asks also those;
+  `MCP_SDK_GENERATION=v1` is as `legacy`.
 - Redirects are followed only at the same scheme, host and port.
 - **What you see.** A call shows the server and the tool, several in a row are one
   line (Ctrl+O shows all), and the model sees pictures that a server returns.

@@ -197,6 +197,7 @@ static void delete_sessions(Purge *p, const char *project) {
         if (others) continue;
         remove_file(p, xstrdupf("%s/" STATE "/notes-%s.md", p->home, s->id));
         remove_file(p, xstrdupf("%s/" STATE "/sessions/%s.log", p->home, s->id));
+        remove_file(p, xstrdupf("%s/.fdx/debug/%s.txt", p->home, s->id));      /* --debug */
         remove_folder(p, path_join(p->home, SHARE "/tool-results"), s->id);
         remove_folder(p, path_join(p->home, SHARE "/hooks"), s->id);
     }

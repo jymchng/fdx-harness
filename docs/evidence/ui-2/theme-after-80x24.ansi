@@ -1,0 +1,24 @@
+      1028 1029 1030…)                                                          
+[90m  ⎿  [31mDenied[39m                                                                     
+                                                                                
+● The command said: Error: Operation denied by the user.                        
+                                                                                
+[90m✻ Baked for 1s · done 10:46 AM[39m                                                  
+[38;5;147m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+[39m  [1m[38;5;147mTheme[0m                                                                         
+                                                                                
+  [90mChoose the text style that looks best with your terminal[39m                      
+                                                                                
+  [38;5;147m❯ ✔ Dark mode[39m                                                                 
+      Light mode                                                                
+      Dark mode (colorblind-friendly)                                           
+      Light mode (colorblind-friendly)                                          
+      Dark mode (ANSI colors only)                                              
+      Light mode (ANSI colors only)                                             
+                                                                                
+   1  function greet() {                                                        
+   [31m2 -  console.log("Hello, World!");[39m                                           
+   [32m2 +  console.log("Hello, fdx!");[39m                                             
+   3  }                                                                         
+                                                                                
+  [90mEnter to select · / to search · n for a new theme · Esc to cancel[39m             
