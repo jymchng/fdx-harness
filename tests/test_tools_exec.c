@@ -198,10 +198,15 @@ static void test_background(void) {
     tr_free(&t);
 }
 
+/* It writes without end, but not 5 GB in a second as a fast `yes` can: that
+ * is a limit of its own. */
+#define FLOOD "while :; do echo yes, and once more, as long as nobody stops it; done"
+
 static void test_kill(void) {
     int code; int64_t ms;
     /* the inner sleep belongs to the group: it must die with the shell */
-    ToolResult t = run("sleep 60 & echo $! > k1; yes", 1, NULL, &code, &ms);
+    ToolResult t = run("sleep 60 & echo $! > k1; " FLOOD, 1, NULL, &code, &ms);
+    if (code != 128 + SIGKILL || ms < 1000) fprintf(stderr, "ended after %lld ms: %s\n", (long long)ms, t.err ? t.err : "");
     CHECK(!t.ok && t.err && strcmp(t.err, "command timed out") == 0);
     CHECK(code == 128 + SIGKILL && ms >= 1000 && ms < 4000);
     CHECK(t.out && strstr(t.out, NOTICE));
@@ -212,9 +217,10 @@ static void test_kill(void) {
     pthread_t th;
     cancel_flag = 0;
     pthread_create(&th, NULL, cancel_later, NULL);
-    t = run("sleep 60 & echo $! > k2; yes", 60, &cancel_flag, &code, &ms);
+    t = run("sleep 60 & echo $! > k2; " FLOOD, 60, &cancel_flag, &code, &ms);
     pthread_join(th, NULL);
     CHECK(!t.ok && t.err && strcmp(t.err, "command cancelled") == 0);
+    if (t.err && strcmp(t.err, "command cancelled")) fprintf(stderr, "ended after %lld ms: %s\n", (long long)ms, t.err);
     CHECK(code == 128 + SIGKILL && ms < 3000);
     tr_free(&t);
     pid = read_pid("k2");
@@ -750,6 +756,7 @@ static void test_grep(void) {
         }
     }
     /* a program of the project is not started, wherever PATH points */
+    setenv("PATH", path, 1);
     char *own = path_join(d, "rg"), *mark = path_join(d, "started");
     cmd = xstrdupf("printf '#!/bin/sh\\ntouch %s\\n' >%s && chmod +x %s", mark, own, own);
     CHECK(system(cmd) == 0);
