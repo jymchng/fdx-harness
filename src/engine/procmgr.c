@@ -56,6 +56,8 @@ typedef struct BgProc {
     Watch *watch;              /* its lines go to the model */
     int tell_end;              /* the model is to hear that it ended */
     int stopped;               /* by pm_stop() */
+    volatile int *cancel;      /* no process: a call of an MCP tool, which ends soon after this is set */
+    int call;
 } BgProc;
 
 struct ProcMgr {
@@ -145,7 +147,8 @@ void pm_free(ProcMgr *m) {
     pthread_mutex_lock(&m->mx);
     for (int i = 0; i < m->n; i++) {
         BgProc *p = &m->p[i];
-        if (p->running) kill(-p->pid, SIGKILL);
+        if (p->running && p->pid > 0) kill(-p->pid, SIGKILL);
+        if (p->cancel) *p->cancel = 1;
         pm_close_fds(p);
         sb_free(&p->out);
         watch_free(p);
@@ -293,6 +296,14 @@ char *pm_watch_take(ProcMgr *m, const char *agent, int settled, char **shown) {
             char *cmd = one_line(p->cmd, sizeof p->cmd), *cut = one_line(p->cmd, 60);
             const char *more = strlen(cut) < strlen(cmd) ? "…" : "";
             sb_addf(&b, "%sproc-%d, `%s`: ", b.len ? "\n" : "", p->id, cmd);
+            if (p->call) {
+                sb_addf(&b, p->stopped ? "the user stopped this call.\n" : p->exit_code ? "the call has failed:\n%s\n"
+                            : "the call has ended. Its result:\n%s\n", p->out.s ? p->out.s : "");
+                sb_addf(&s, "%s%s%s %s", s.len ? " · " : "", cut, more, p->stopped ? "was stopped" : p->exit_code ? "failed" : "ended");
+                free(cmd); free(cut);
+                p->tell_end = 0;
+                continue;
+            }
             if (p->stopped) sb_add(&b, "the user stopped this command.");
             else sb_addf(&b, "this command has ended with exit code %d.", p->exit_code);
             sb_add(&b, p->out.len ? " BashOutput shows its output.\n" : " It wrote nothing.\n");
@@ -354,6 +365,46 @@ int pm_adopt(ProcMgr *m, const char *cmd, const char *agent, pid_t pid, int fd,
     }
     pthread_mutex_unlock(&m->mx);
     return id;
+}
+
+int pm_call(ProcMgr *m, const char *label, const char *agent, volatile int *cancel) {
+    char err[80];
+    pthread_mutex_lock(&m->mx);
+    BgProc *p = pm_slot(m, label, agent, err, sizeof err);
+    int id = p ? p->id : -1;
+    if (p) {
+        p->pid = -1;
+        p->running = p->call = p->tell_end = 1;
+        p->cancel = cancel;
+        sb_init(&p->out);
+        m->n++;
+    }
+    pthread_mutex_unlock(&m->mx);
+    return id;
+}
+
+void pm_call_end(ProcMgr *m, int id, int ok, const char *text) {
+    pthread_mutex_lock(&m->mx);
+    for (int i = 0; i < m->n; i++) {
+        BgProc *p = &m->p[i];
+        if (p->id != id) continue;
+        p->cancel = NULL;
+        p->running = 0;
+        p->ended = time(NULL);
+        p->exit_code = !ok;
+        sb_add(&p->out, text ? text : "");
+    }
+    pthread_mutex_unlock(&m->mx);
+}
+
+void pm_end_calls(ProcMgr *m) {
+    for (int64_t until = now_ms() + 5000; now_ms() < until; msleep(10)) {
+        int n = 0;
+        pthread_mutex_lock(&m->mx);
+        for (int i = 0; i < m->n; i++) if (m->p[i].cancel) { *m->p[i].cancel = 1; n++; }
+        pthread_mutex_unlock(&m->mx);
+        if (!n) return;
+    }
 }
 
 void pm_pump(ProcMgr *m) {
@@ -469,6 +520,10 @@ int pm_stop(ProcMgr *m, int id) {
         p->stopped = 1;
         if (p->watch) p->watch->ended = p->watch->told = 1;      /* who stopped it knows */
         rc = 0;
+    } else if (p && p->cancel) {
+        *p->cancel = 1;
+        p->stopped = 1;
+        rc = 0;
     }
     pthread_mutex_unlock(&m->mx);
     return rc;
@@ -553,6 +608,7 @@ JVal *pm_list_json(ProcMgr *m) {
         j_obj_set(o, "command", j_str(p->cmd));
         j_obj_set(o, "agent", j_str(p->agent));
         if (p->watch) j_obj_set(o, "monitor", j_str(p->watch->desc));
+        if (p->call) j_obj_set(o, "mcp", j_bool(1));
         j_obj_set(o, "running", j_bool(p->running));
         j_obj_set(o, "exit_code", j_num(p->exit_code));
         j_obj_set(o, "output_bytes", j_num((double)p->out.len));

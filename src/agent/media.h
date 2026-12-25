@@ -30,6 +30,7 @@ JVal *media_block(const char *kind, const char *type, const char *data);
 
 /* A picture that a tool returned, `n` pictures after the first of its result:
  * it goes to the model, and its bytes into a file of `dir` (NULL: none).
+ * (slot->images < 0: only that, the model is not there to see it).
  * Returns what stands for it in the text, or NULL when it is no PNG, JPEG, GIF
  * or WebP picture. */
 char *media_tool_picture(MediaSlot *slot, const char *base64, int n, const char *dir);

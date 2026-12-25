@@ -429,7 +429,8 @@ char *media_tool_picture(MediaSlot *slot, const char *base64, int n, const char 
     char *path = save_picture(dir, type, data, len);
     for (size_t i = 0; i < j_arr_len(slot->blocks); i++)
         sent += strlen(j_as_str(j_obj_get(j_obj_get(slot->blocks->items[i], "source"), "data"), ""));
-    const char *why = !slot->images ? "the model in use takes none"
+    const char *why = slot->images < 0 ? "the call went on in the background; Read shows the file"
+                    : !slot->images ? "the model in use takes none"
                     : len > MEDIA_IMAGE_MAX ? "too large to show"
                     : n >= TOOL_PICTURES || sent + len / 3 * 4 > PAGES_TOTAL ? "too many to show in one result" : NULL;
     if (!why) {

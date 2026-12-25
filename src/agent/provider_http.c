@@ -786,6 +786,7 @@ static char *filter_lines(const char *text, const char *needle) {
 }
 
 static char *search_tools(AgentOps *ops, const JVal *in, int *fail);
+static char *wait_for_servers(AgentOps *ops, const JVal *in, int *fail);
 static int not_loaded(const HttpCtx *h, const char *name);
 
 /* Execute one model-requested call. Everything goes through ops->tool(), so
@@ -804,6 +805,10 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
     }
     if (!strcmp(name, TOOL_SEARCH)) {
         *out = search_tools(ops, in, fail);
+        return 0;
+    }
+    if (!strcmp(name, TOOL_MCP_WAIT) && !((HttpCtx *)ops->prov_ctx)->searches && run_tool_offered(name)) {
+        *out = wait_for_servers(ops, in, fail);
         return 0;
     }
     if (!run_tool_offered(name)) {        /* it was not declared either */
@@ -1376,14 +1381,13 @@ static void tell_ultra(HttpCtx *h, AgentOps *ops) {
  * the first prompt, and again when it is another text. */
 static void tell_mcp(HttpCtx *h, AgentOps *ops, int start) {
     JVal *servers = ops->mcp_notes ? ops->mcp_notes(ops->ud, 0) : NULL;
-    char *now = tool_search_note(h->deferred, h->searches ? servers : NULL);
+    char *now = tool_search_note(h->deferred, h->searches ? servers : NULL, TOOL_SEARCH);
     if (!h->searches) {     /* the instructions of a server count in any case */
         for (size_t i = 0; i < j_arr_len(servers); i++) {
             j_obj_set(j_arr_get(servers, i), "problem", j_str(""));
-            j_obj_set(j_arr_get(servers, i), "connecting", j_bool(0));
         }
         free(now);
-        now = tool_search_note(NULL, servers);
+        now = tool_search_note(NULL, servers, TOOL_MCP_WAIT);
     }
     j_free(servers);
     if (!strcmp(now, h->mcp_told ? h->mcp_told : "")) { free(now); return; }
@@ -2316,6 +2320,13 @@ static void declare_mcp(HttpCtx *h, AgentOps *ops, JVal *arr, const JVal *mcp) {
     for (size_t i = 0; !h->searches && i < later->n; i++) j_arr_add(now, cut_tool(later->items[i], 0));
     tool_schema_add_mcp(arr, now, anthropic, left);
     j_free(now);
+    if (!h->searches && h->mcp_waits && run_tool_offered(TOOL_MCP_WAIT) &&
+        (!ops->offered || ops->offered(ops->ud, TOOL_MCP_WAIT))) {
+        now = j_arr();
+        j_arr_add(now, tool_wait_decl());
+        tool_schema_add_mcp(arr, now, anthropic, left);
+        j_free(now);
+    }
     if (h->searches && (later->n || h->mcp_waits)) {
         now = j_arr();
         j_arr_add(now, tool_search_decl());
@@ -2358,6 +2369,44 @@ static int not_loaded(const HttpCtx *h, const char *name) {
     for (size_t i = 0; i < j_arr_len(h->deferred); i++)
         if (!strcmp(j_as_str(j_obj_get(j_arr_get(h->deferred, i), "name"), ""), name)) return 1;
     return 0;
+}
+
+/* The tool WaitForMcpServers: one server that is named and still connects, or
+ * any of them when none is named, holds it up. */
+static char *wait_for_servers(AgentOps *ops, const JVal *in, int *fail) {
+    HttpCtx *h = ops->prov_ctx;
+    const JVal *names = j_obj_get(in, "servers");
+    JVal *servers = NULL;
+    int64_t until = now_ms() + TOOL_SEARCH_WAIT_MS;
+    int waits = 1;
+    ops->op(ops->ud, "Waiting for an MCP server");
+    while (ops->mcp_notes && waits && now_ms() < until) {
+        waits = 0;
+        j_free(servers);
+        servers = ops->mcp_notes(ops->ud, 0);
+        for (size_t i = 0; i < j_arr_len(servers); i++) {
+            const JVal *s = j_arr_get(servers, i);
+            if (j_arr_len(names) && !has_name(names, j_as_str(j_obj_get(s, "name"), ""))) continue;
+            waits |= j_as_bool(j_obj_get(s, "connecting"), 0);
+        }
+        if (ops->cancel && *ops->cancel) break;
+        if (waits) msleep(50);
+    }
+    refresh_tools(h, ops, 1);
+    Sb b;
+    sb_init(&b);
+    for (size_t i = 0; i < j_arr_len(servers); i++) {
+        const JVal *s = j_arr_get(servers, i);
+        const char *name = j_as_str(j_obj_get(s, "name"), ""), *why = j_as_str(j_obj_get(s, "problem"), "");
+        if (j_arr_len(names) && !has_name(names, name)) continue;
+        if (j_as_bool(j_obj_get(s, "connecting"), 0)) sb_addf(&b, "%s is still connecting.\n", name);
+        else if (*why) sb_addf(&b, "%s is not available: %.200s\n", name, why);
+        else sb_addf(&b, "%s is connected; its tools can be called now.\n", name);
+    }
+    j_free(servers);
+    if (!b.len) sb_add(&b, "No such MCP server is connecting.");
+    *fail = 0;
+    return b.s;
 }
 
 /* The tool ToolSearch: its tools are in the next request. */

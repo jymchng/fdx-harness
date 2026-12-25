@@ -123,7 +123,7 @@ over, or at once on Esc.
 | `PostToolUse` | a tool call succeeded | the tool | the model reads stderr |
 | `PostToolUseFailure` | a tool call failed | the tool | the model reads stderr |
 | `PostToolBatch` | every call of one reply has a result | - | ends the turn |
-| `Notification` | a question has been open for 6 seconds; a session has waited for a minute and no agent works in the background | `permission_prompt`, `idle_prompt` | ignored |
+| `Notification` | a question has been open for 6 seconds; a session has waited for a minute and no agent works in the background | `permission_prompt`, `idle_prompt`, `elicitation_dialog`, `elicitation_url_dialog` | ignored |
 | `SubagentStart` | a subagent begins | the agent type | shown to you |
 | `SubagentStop` | a subagent is done | the agent type | sends it back to work |
 | `Stop` | the turn is over | - | sends the agent back to work |
@@ -135,6 +135,8 @@ over, or at once on Esc.
 | `PostModelSwitch` | after it | the new model | shown to you |
 | `FileChanged` | a watched file changed, was made or removed | the names of the files, separated by `\|` | shown to you |
 | `DirectoryAdded` | `/add-dir` | `slash_command` | ignored |
+| `Elicitation` | an MCP server asks the person something | the server | declines |
+| `ElicitationResult` | the person has answered, before the server gets it | the server | declines |
 | `SessionEnd` | the session process ends (`other`), also of a conversation left with `/clear` (`clear`) | the reason | shown to you |
 
 These are accepted and listed, and never happen in fdx:
@@ -149,7 +151,6 @@ These are accepted and listed, and never happen in fdx:
 | `ConfigChange` | a session reads its settings files only when it starts |
 | `CwdChanged` | every command starts in the project directory |
 | `WorktreeCreate`, `WorktreeRemove` | not done: fdx makes worktrees with git only |
-| `Elicitation`, `ElicitationResult` | questions from MCP servers are not supported |
 
 ## Input
 
@@ -178,7 +179,14 @@ where they are known `prompt_id`, `permission_mode`, `agent_id` and `agent_type`
 | `PreModelSwitch`, `PostModelSwitch` | `from_model`, `to_model`, `requested_model`, `source`, `context_tokens` |
 | `FileChanged` | `file_path`, `event` (`change`, `add`, `unlink`) |
 | `DirectoryAdded` | `directory`, `source` |
+| `Elicitation` | `mcp_server_name`, `message`, `mode` (`form`, `url`), `url`, `elicitation_id`, `requested_schema` |
+| `ElicitationResult` | `mcp_server_name`, `action`, `mode`, `elicitation_id`, `content` |
 | `SessionEnd` | `reason` |
+
+`Elicitation` and `ElicitationResult` answer with `hookSpecificOutput`: `action`
+(`accept`, `decline`, `cancel`) and `content`, the values of the form. Then nobody is
+asked, or this counts instead of the answer. One `decline` goes before every other
+answer.
 
 **Tool names** are Claude Code's:
 

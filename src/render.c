@@ -9,6 +9,7 @@
 #include "render.h"
 #include "app.h"
 #include "agent/mcp_http.h"
+#include "form.h"
 #include "term.h"
 #include "conversation.h"
 #include "diffutil.h"
@@ -1157,7 +1158,9 @@ static void draw_footer(App *ap, int y0) {
             hints = ap->tasks_confirm ? "y confirm stop · n cancel"
                                       : "↑↓ select · x stop · X stop visible · s status · a agent · o sort · g group · r refresh · esc back";
         else if (ap->state == ST_APPROVAL)
-            hints = (app_pending_approval_session(ap) &&
+            hints = app_pending_approval_session(ap) && app_pending_approval_session(ap)->form
+                    ? "↑↓ or tab move · ←→ or space choose · enter next · esc cancel"
+                  : (app_pending_approval_session(ap) &&
                      !strcmp(app_pending_approval_session(ap)->appr_kind, "question"))
                     ? ap->appr_comment_open ? "type your answer · enter to send · esc to cancel"
                                             : "enter to type an answer · esc to cancel"
@@ -2655,12 +2658,70 @@ static void draw_question_approval(App *ap, TuiSession *t, int y0, int rows) {
     }
 }
 
+/* One text over as many rows as there are; returns the next row. */
+static int draw_wrapped(const char *text, int x, int y, int ymax, int fg, int attr) {
+    SegLines sl;
+    wrap_text(text, term_w() - x - 1, "", fg, attr, "", fg, attr, fg, attr, &sl);
+    for (size_t i = 0; i < sl.n && y < ymax; i++, y++) {
+        int at = x;
+        for (size_t k = 0; k < sl.lines[i].n; k++) {
+            put_text(at, y, sl.lines[i].segs[k].text, fg, attr, term_w() - at);
+            at += str_disp_width(sl.lines[i].segs[k].text);
+        }
+    }
+    seglines_free(&sl);
+    return y;
+}
+
+/* The question of an MCP server: a form or a link. */
+static void draw_form(App *ap, const Form *f, int y0, int rows) {
+    int W = term_w(), y = y0, ymax = y0 + rows;
+    for (int i = 0; i < 8; i++) ap->appr_opt_y[i] = -1;
+    char head[160];
+    snprintf(head, sizeof head, f->url ? "The MCP server %.64s wants to open a link" : "The MCP server %.64s asks", f->server);
+    if (y < ymax) put_text(1, y++, head, FG_DEFAULT, AT_BOLD, W - 2);
+    if (y < ymax) draw_fence(y++, W);
+    y = draw_wrapped(f->message, 1, y, y + (ymax - y) / 2, FG_DEFAULT, 0);
+    y++;
+    if (f->url) y = draw_wrapped(f->url, 1, y, ymax - 4, ux_color(UXC_ACCENT), 0) + 1;
+    /* as many fields as fit, the selected one among them */
+    int room = (ymax - y - 5) / 2, from = f->sel >= room ? f->sel - room + 1 : 0;
+    if (from > f->n - room) from = f->n - room;
+    if (from < 0) from = 0;
+    for (int i = from; i < f->n && y < ymax - 4; i++) {
+        const FormField *x = &f->f[i];
+        int here = f->sel == i;
+        char *shown = form_shown(f, i), *end = ux_bidi_clip(shown, W - 8 > 20 ? W - 8 : 20);
+        char *row = xstrdupf("%s %s%s: %s", here ? "❯" : " ", x->label, x->required ? " *" : "", x->kind <= FORM_WHOLE ? end : shown);
+        put_text(1, y++, row, here ? FG_DEFAULT : FG_GRAY, here ? AT_BOLD : 0, W - 2);
+        if (here && x->hint[0] && y < ymax - 4) put_text(3, y++, x->hint, FG_GRAY, AT_DIM, W - 4);
+        free(row); free(end); free(shown);
+    }
+    if (f->n > room && y < ymax - 3) {
+        char more[64];
+        snprintf(more, sizeof more, "field %d of %d", f->sel < f->n ? f->sel + 1 : f->n, f->n);
+        put_text(3, y++, more, FG_GRAY, AT_DIM, W - 4);
+    }
+    if (f->bad[0] && y < ymax - 2) put_text(1, y++, f->bad, ux_color(UXC_ERROR), 0, W - 2);
+    const char *yes = !f->url ? "Submit" : strlen(f->url) > FORM_LINK_MAX ? "(too long to open)" : "Open the link";
+    for (int i = 0; i < 2 && y < ymax; i++) {
+        int here = f->sel == f->n + i;
+        char row[64];
+        snprintf(row, sizeof row, "%s %s", here ? "❯" : " ", i ? "Decline" : yes);
+        put_text(1, y++, row, here ? FG_DEFAULT : FG_GRAY, here ? AT_BOLD : 0, W - 2);
+    }
+}
+
 static void draw_approval(App *ap, int y0, int rows) {
     int W = term_w();
     TuiSession *t = app_pending_approval_session(ap);
     int y = y0;
     int ymax = y0 + rows;
     if (y >= ymax) return;
+    if (t && t->form) {
+        draw_form(ap, t->form, y0, rows);
+        return;
+    }
     if (t && !strcmp(t->appr_kind, "question")) {
         draw_question_approval(ap, t, y0, rows);
         return;

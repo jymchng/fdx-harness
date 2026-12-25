@@ -737,6 +737,7 @@ int sess_run(FdxSession *s) {
     mgr_reap_finished(&s->mgr);
     if (s->eng) agent_hooks_stop(&s->mgr, s->leaving ? "clear" : "other");     /* before what they use goes */
     sagent_save_all(s);
+    if (s->eng && s->eng->pm) pm_end_calls(s->eng->pm);
     if (s->mcp) { mcp_set_free(s->mcp); s->mcp = NULL; }
     if (s->eng) {
         engine_state_save(s->eng);       /* final checkpoint (PRD 12.5) */

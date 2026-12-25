@@ -222,7 +222,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `EnterWorktree`, `ExitWorktree` | partly | the settings stay those of the folder the session was started in; the conversation stays listed there; only the main conversation has them; `test_print_mode.py` worktree_tools, worktree_rules |
 | `CronCreate`, `CronList`, `CronDelete`, `ScheduleWakeup` | same | `test_schedule`, `pty_schedule`; no `.claude/scheduled_tasks.json` |
 | `Monitor` | partly | `test_background`, `pty_schedule`; no WebSocket source; in `fdx -p` the lines come only while the turn runs |
-| `ToolSearch`, `WaitForMcpServers` | partly | `ToolSearch` also waits for a server that still connects; no `WaitForMcpServers` for when it is off (`test_tool_search.py`) |
+| `ToolSearch`, `WaitForMcpServers` | same | `ToolSearch` also waits for a server that still connects; `WaitForMcpServers` is there while tool search is off and a server connects (`test_tool_search.py`, `pty_mcp_json.py` wait_for_servers) |
 | `ListMcpResourcesTool`, `ReadMcpResourceTool` | partly | text only: an image or other data is named, not shown; `test_mcp_resources` |
 | `LSP`, `Workflow`, `REPL`, `PushNotification` | missing | |
 | `ReportFindings` | missing | fdx keeps findings of its own reviews: `/findings` |
@@ -239,7 +239,8 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | Feature | Status | Difference, and proof |
 | --- | --- | --- |
 | `SessionStart`, `InstructionsLoaded`, `UserPromptSubmit`, `UserPromptExpansion`, `PreSkillShellCommand`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `PostToolUseFailure`, `PostToolBatch`, `Notification`, `SubagentStart`, `SubagentStop`, `Stop`, `StopFailure`, `Interrupt`, `PreCompact`, `PostCompact`, `PreModelSwitch`, `PostModelSwitch`, `FileChanged`, `DirectoryAdded`, `SessionEnd` | partly | some fields are empty or have other values, named in the reference; `tests/hooks_events.py` |
-| `ConfigChange`, `CwdChanged`, `Elicitation`, `ElicitationResult`, `MessageDisplay`, `PermissionDenied`, `Setup`, `TaskCompleted`, `TaskCreated`, `TeammateIdle`, `WorktreeCreate`, `WorktreeRemove` | missing | accepted and listed, never happen: the reason is in the reference |
+| `ConfigChange`, `CwdChanged`, `MessageDisplay`, `PermissionDenied`, `Setup`, `TaskCompleted`, `TaskCreated`, `TeammateIdle`, `WorktreeCreate`, `WorktreeRemove` | missing | accepted and listed, never happen: the reason is in the reference |
+| `Elicitation`, `ElicitationResult` | same | `test_tool_search.py` questions |
 | Matchers, exit codes, JSON answers, `if`, `async`, `onFailure` | same | `tests/hooks_events.py`, `test_hooks` |
 | Type `command` | same | `test_hooks` |
 | Types `http`, `mcp_tool`, `prompt`, `agent` | partly | without a `model` the last two use the model of the session; `tests/hooks_events.py` |
@@ -285,7 +286,9 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | Resources, `@server:resource` | same | `mcp_in_the_prompt`, `test_read_resource`; plain text with `-p` |
 | Reconnecting by itself | partly | three more tries at the start, and the next call connects anew; no tries in the background (`test_http_session_lost`) |
 | Changed lists of tools, prompts and resources (`list_changed`) | same | fetched before the next request to the model, with `-p` only the tools; `test_changed_lists` |
-| Elicitation | missing | |
+| Elicitation (questions of a server) | partly | a form with the fields of the server, or a link that opens after a yes; only `http://` and `https://` links, others are declined; cancelled with `-p` unless a hook answers; `pty_mcp_json.py` form, form_no, link, `test_form` |
+| A call of more than two minutes goes on in the background (`CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS`) | same | listed by `/tasks`; not with `-p`, not in subagents; `pty_mcp_json.py` long_call |
+| `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT`, `timeout` in the entry of a server | same | `test_tool_search.py` idle |
 | The row of a call: server and tool, calls in a row as `Called <server> N times`, each with its input under `Ctrl+O` | same | `test_tool_search.py rows` |
 | Pictures in a result (PNG, JPEG, GIF, WebP) | same | the model sees them, and gets the path of a private file with the bytes; not kept with `--no-session-persistence`; 20 pictures and 15 MB a result, 3.75 MB a picture; `test_tool_search.py pictures`, `test_media` |
 | Limits: `MCP_TIMEOUT`, `MCP_TOOL_TIMEOUT`, `MAX_MCP_OUTPUT_TOKENS` | partly | a longer result is cut, not saved to a file: at 50,000 characters, or at `MAX_MCP_OUTPUT_TOKENS` times four |

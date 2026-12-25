@@ -34,6 +34,7 @@
 #include "../log.h"
 #include "../engine/engine.h"
 #include "agent_hooks.h"
+#include "elicit.h"
 #include "memory.h"
 #include "../permissions.h"
 #include "../ipc/json.h"
@@ -557,10 +558,173 @@ static void classify_tool(const char *name, PermClass *cls, const char **verb,
     else { *cls = PC_READ; *verb = "Did"; *title = "Operation"; }
 }
 
-/* A picture in the result of an MCP tool. */
-static char *take_picture(void *ud, const char *base64, int n) {
-    EngCtx *c = ud;
-    return media_tool_picture(&c->media, base64, n, run_options()->no_save ? NULL : c->results);
+/* ---- a call of an MCP tool ----
+ * In the main conversation it runs in a thread of its own: past a time it goes
+ * on in the background, and the model gets the result when it has ended. */
+
+#define MCP_AUTO_BACKGROUND_MS 120000
+
+typedef struct {
+    Engine *eng;
+    Agent *a;
+    char *name, *args, *results;
+    int may_ask;
+    MediaSlot media;
+    volatile int own_cancel, *cancel;
+    char *out, err[256];
+    int rc;
+    /* guarded by mx */
+    pthread_mutex_t mx;
+    pthread_cond_t cv;
+    int threaded, done, asking;
+    int left;               /* nobody waits for it: the thread cleans up */
+    int proc;               /* .. and tells its result under this number, 0 = to nobody */
+} McpCall;
+
+static char *mcp_picture(void *ud, const char *base64, int n) {
+    McpCall *m = ud;
+    if (m->threaded) {
+        pthread_mutex_lock(&m->mx);
+        if (m->left) m->media.images = -1;
+        pthread_mutex_unlock(&m->mx);
+    }
+    return media_tool_picture(&m->media, base64, n, run_options()->no_save ? NULL : m->results);
+}
+
+static void mcp_asking(McpCall *m, int on) {
+    if (!m->threaded) return;
+    pthread_mutex_lock(&m->mx);
+    m->asking = on;
+    pthread_mutex_unlock(&m->mx);
+}
+
+static JVal *mcp_question(void *ud, const char *server, const JVal *params, volatile int *cancel) {
+    McpCall *m = ud;
+    mcp_asking(m, 1);
+    JVal *v = agent_elicit(m->a, m->may_ask, server, params, cancel);
+    mcp_asking(m, 0);
+    return v;
+}
+
+static void mcp_run(McpCall *m) {
+    mcp_take_pictures(mcp_picture, m);
+    mcp_take_questions(mcp_question, m);
+    m->rc = m->eng->mcp_call(m->eng->mcp_ud, m->name, m->args, m->cancel, &m->out, m->err, sizeof m->err);
+    mcp_take_pictures(NULL, NULL);
+    mcp_take_questions(NULL, NULL);
+}
+
+static void mcp_call_free(McpCall *m) {
+    if (m->threaded) {
+        pthread_mutex_destroy(&m->mx);
+        pthread_cond_destroy(&m->cv);
+    }
+    j_free(m->media.blocks);
+    free(m->name); free(m->args); free(m->results); free(m->out);
+    free(m);
+}
+
+static void *mcp_thread(void *arg) {
+    McpCall *m = arg;
+    mcp_run(m);
+    pthread_mutex_lock(&m->mx);
+    m->done = 1;
+    int left = m->left, proc = m->proc;
+    pthread_cond_signal(&m->cv);
+    pthread_mutex_unlock(&m->mx);
+    if (!left) return NULL;             /* the one who waits has it now */
+    if (proc) pm_call_end(m->eng->pm, proc, m->rc == 0, m->out && *m->out ? m->out : m->err);
+    mcp_call_free(m);
+    return NULL;
+}
+
+static int moving_allowed(EngCtx *c);
+
+static int auto_background_ms(EngCtx *c) {
+    const char *v = getenv("CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS");
+    long ms = v && *v ? atol(v) : MCP_AUTO_BACKGROUND_MS;
+    return !is_lead(c) || c->answer || !moving_allowed(c) || !c->mgr->eng->pm || ms <= 0 ? 0 : ms > 1000000000 ? 1000000000 : (int)ms;
+}
+
+static ToolResult mcp_tool(EngCtx *c, const char *name, const char *p) {
+    Agent *a = c->a;
+    McpCall *m = xcalloc(1, sizeof *m);
+    int after = auto_background_ms(c);
+    m->eng = c->mgr->eng;
+    m->a = a;
+    m->name = xstrdup(name);
+    m->args = xstrdup(p ? p : "{}");
+    m->results = c->results ? xstrdup(c->results) : NULL;
+    m->media.images = c->media.images;
+    m->may_ask = !c->answer && !c->cfg->print_mode;
+    m->cancel = &a->cancel;
+    pthread_t th;
+    if (after) {
+        m->threaded = 1;
+        m->cancel = &m->own_cancel;
+        pthread_mutex_init(&m->mx, NULL);
+        pthread_cond_init(&m->cv, NULL);
+        if (pthread_create(&th, NULL, mcp_thread, m) != 0) {
+            pthread_mutex_destroy(&m->mx);
+            pthread_cond_destroy(&m->cv);
+            m->threaded = 0;
+            m->cancel = &a->cancel;
+        }
+    }
+    if (!m->threaded) mcp_run(m);
+    else {
+        int64_t began = now_ms(), gave_up = 0;
+        int id = -1;
+        pthread_mutex_lock(&m->mx);
+        while (!m->done) {
+            struct timespec until;
+            clock_gettime(CLOCK_REALTIME, &until);
+            until.tv_nsec += 50000000;
+            if (until.tv_nsec >= 1000000000) { until.tv_sec++; until.tv_nsec -= 1000000000; }
+            pthread_cond_timedwait(&m->cv, &m->mx, &until);
+            if (m->done) break;
+            if (a->cancel) {
+                m->own_cancel = 1;
+                if (!gave_up) gave_up = now_ms();
+                if (now_ms() - gave_up < 3000) continue;
+                m->left = 1;                        /* it ends when the server lets it */
+                break;
+            }
+            if (m->asking || now_ms() - began < after) continue;
+            char *label = xstrdupf("MCP %s", strncmp(name, "mcp__", 5) ? name : name + 5);
+            id = pm_call(m->eng->pm, label, a->name, &m->own_cancel);
+            free(label);
+            if (id < 0) { began = now_ms(); continue; }     /* no room: later */
+            m->proc = id;
+            m->left = 1;
+            break;
+        }
+        int left = m->left;
+        pthread_mutex_unlock(&m->mx);
+        if (left) {
+            pthread_detach(th);
+            return id < 0 ? tr_err("cancelled")
+                 : tr_ok(xstrdupf("This call takes long and goes on in the background as proc-%d. You are told its result when it "
+                                  "ends, also after your turn: do not wait, poll or call it again. TaskStop ends it.", id));
+        }
+        pthread_join(th, NULL);
+    }
+    ToolResult tr;
+    if (m->rc == 0) {
+        tr = tr_ok(m->out);             /* takes ownership */
+        m->out = NULL;
+    } else {
+        tr = tr_err("%s", m->err[0] ? m->err : "MCP call failed");
+        /* err is short: give the model the tool's whole error text */
+        if (m->out && *m->out) { free(tr.err); tr.err = m->out; m->out = NULL; }
+    }
+    for (size_t i = 0; i < j_arr_len(m->media.blocks); i++) {
+        if (!c->media.blocks) c->media.blocks = j_arr();
+        j_arr_add(c->media.blocks, m->media.blocks->items[i]);
+        m->media.blocks->items[i] = j_null();
+    }
+    mcp_call_free(m);
+    return tr;
 }
 
 /* capability required per tool (PRD 6.2); network tools would require
@@ -662,13 +826,7 @@ static int request_approval(EngCtx *c, const char *tool, const char *title,
     }
     Approval *ap = approval_new(tool, title, target, reason, preview, destructive);
     ap->by_rule = by_rule;
-    eng_lock(a);
-    a->req = ap;
-    a->status = AG_WAITING;
-    a->updated = time(NULL);
-    eng_unlock(a);
-    ev_post(EV_APPROVAL, a->id);
-    ev_post(EV_STATUS, a->id);
+    agent_ask_open(a, ap, &a->cancel);
     /* approval center (PRD 6.4): persists beyond any UI, carries risk
      * classification + expiry */
     if (a->mgr->eng)
@@ -677,7 +835,7 @@ static int request_approval(EngCtx *c, const char *tool, const char *title,
 
     wait_for_answer(c, ap);
     eng_lock(a);
-    a->req = NULL;
+    if (a->req == ap) a->req = NULL;
     int allow = ap->resolved && ap->allow;
     int always = ap->always;
     if (comment_out)
@@ -788,13 +946,7 @@ static int eng_plan_tool(EngCtx *c, const char *p, char **out, size_t *outlen,
     }
 
     Approval *ap = approval_new_plan(plan);
-    eng_lock(a);
-    a->req = ap;
-    a->status = AG_WAITING;
-    a->updated = time(NULL);
-    eng_unlock(a);
-    ev_post(EV_APPROVAL, a->id);
-    ev_post(EV_STATUS, a->id);
+    agent_ask_open(a, ap, &a->cancel);
     if (a->mgr->eng)
         engine_approval_raise(a->mgr->eng, a, "ExitPlanMode", "",
                               "Plan ready for review", 1);
@@ -805,7 +957,7 @@ static int eng_plan_tool(EngCtx *c, const char *p, char **out, size_t *outlen,
     int allow = ap->resolved && ap->allow;
     int choice = ap->choice;
     char *comment = ap->comment ? xstrdup(ap->comment) : NULL;
-    a->req = NULL;
+    if (a->req == ap) a->req = NULL;
     if (!a->cancel) a->status = AG_WORKING;
     a->updated = time(NULL);
     eng_unlock(a);
@@ -880,13 +1032,7 @@ static int eng_question_tool(EngCtx *c, const char *p, char **out, size_t *outle
                                 "The agent asked a question.", NULL, 0);
     snprintf(ap->kind, sizeof ap->kind, "question");
     ap->plan = text;                       /* owned by the approval now */
-    eng_lock(a);
-    a->req = ap;
-    a->status = AG_WAITING;
-    a->updated = time(NULL);
-    eng_unlock(a);
-    ev_post(EV_APPROVAL, a->id);
-    ev_post(EV_STATUS, a->id);
+    agent_ask_open(a, ap, &a->cancel);
     if (a->mgr->eng)
         engine_approval_raise(a->mgr->eng, a, "AskUserQuestion", "",
                               "Waiting for an answer", 0);
@@ -895,7 +1041,7 @@ static int eng_question_tool(EngCtx *c, const char *p, char **out, size_t *outle
     eng_lock(a);
     int allow = ap->resolved && ap->allow;
     char *answer = ap->comment ? xstrdup(ap->comment) : NULL;
-    a->req = NULL;
+    if (a->req == ap) a->req = NULL;
     if (!a->cancel) a->status = AG_WORKING;
     a->updated = time(NULL);
     eng_unlock(a);
@@ -2647,22 +2793,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     else if (!strncmp(name, "mcp__", 5) || is_mcp_reader(name)) {
         Engine *eng = a->mgr ? a->mgr->eng : NULL;
         if (!eng || !eng->mcp_call) tr = tr_err("MCP is not available in this session");
-        else {
-            char *mout = NULL;
-            char merr[256] = "";
-            mcp_take_pictures(take_picture, c);
-            int mrc = eng->mcp_call(eng->mcp_ud, name, p ? p : "{}", &a->cancel,
-                                    &mout, merr, sizeof merr);
-            mcp_take_pictures(NULL, NULL);
-            if (mrc == 0) {
-                tr = tr_ok(mout);          /* takes ownership */
-            } else {
-                tr = tr_err("%s", merr[0] ? merr : "MCP call failed");
-                /* merr is short: give the model the tool's whole error text */
-                if (mout && *mout) { free(tr.err); tr.err = mout; }
-                else free(mout);
-            }
-        }
+        else tr = mcp_tool(c, name, p);
     }
     else tr = tr_err("unknown tool '%s'", name);
     tools_set_hidden(NULL, NULL);
@@ -3203,7 +3334,7 @@ int agent_mode_answers(int mode, PermDecision pd, const char *root, const char *
     if (pd == PERM_ASK || by_rule)                      /* ask always prompts */
         return declines ? UX_DECIDE_DECLINE : UX_DECIDE_ASK;
     /* a question to the user has no answer but the user's */
-    if (!strcmp(kind, "question") && !declines) return UX_DECIDE_ASK;
+    if ((!strcmp(kind, "question") || !strcmp(kind, "form") || !strcmp(kind, "link")) && !declines) return UX_DECIDE_ASK;
     /* what runs later or holds settings (.git/hooks, shell start files):
      * neither a rule nor auto mode answers for the user */
     if (mode != UX_MODE_BYPASS && !declines && perm_writes_protected(tool, target, root))

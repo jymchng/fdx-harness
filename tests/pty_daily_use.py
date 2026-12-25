@@ -62,7 +62,7 @@ ROWS, COLS = 30, 100
 class Model(http.server.BaseHTTPRequestHandler):
     """The last text picks the answer: `run: CMD` calls bash (`again: CMD` in
     the output of a command does it once more), `read: FILE` and
-    `write: FILE` do that, `hang` says
+    `write: FILE` do that, `call: TOOL JSON` calls any tool, `hang` says
     nothing at all, `column` puts a number on each line, `busy` gets a 429, `slowly` streams for a while, the rest is echoed."""
     requests = []
     release = threading.Event()
@@ -113,6 +113,10 @@ class Model(http.server.BaseHTTPRequestHandler):
                                    "content": "new\n"})
                 call = {"index": 0, "id": "call_4", "type": "function",
                         "function": {"name": "Write", "arguments": args}}
+                self.chunk({"role": "assistant", "tool_calls": [call]}, "tool_calls")
+            elif last["role"] == "user" and "call: " in text:
+                call = {"index": 0, "id": "call_5", "type": "function",
+                        "function": dict(zip(("name", "arguments"), text.rsplit("call: ", 1)[1].split("\n")[0].split(" ", 1)))}
                 self.chunk({"role": "assistant", "tool_calls": [call]}, "tool_calls")
             elif last["role"] == "user" and "read: " in text:
                 args = json.dumps({"file_path": text.rsplit("read: ", 1)[1].split("\n")[0]})

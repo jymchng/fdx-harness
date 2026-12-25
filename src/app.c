@@ -30,6 +30,7 @@
 #include "shellstate.h"
 #include "agent/provider_registry.h"
 #include "mcp_login.h"
+#include "form.h"
 #include "keymap.h"
 #include "auth.h"
 #include "log.h"
@@ -166,6 +167,7 @@ static void notify_away(App *ap, TuiSession *t) {
         t->asked_at = -1;                                   /* once for each question */
         const char *tool = t->appr_tool && t->appr_tool[0] ? agent_hook_tool(t->appr_tool) : "a tool";
         char *say = !strcmp(t->appr_kind, "plan") ? xstrdup("fdx needs your approval for the plan")
+                  : t->form ? xstrdupf("%s has a question for you", t->form->server)
                   : !strcmp(t->appr_kind, "question") ? xstrdup("fdx has a question for you")
                   : xstrdupf("fdx needs your permission to use %s", tool);
         notify(ap, say);
@@ -233,6 +235,12 @@ TuiSession *app_pending_approval_session(App *ap) {
     for (size_t i = 0; i < ap->nsess; i++)
         if (ap->sess[i]->appr_pending) return ap->sess[i];
     return NULL;
+}
+
+/* Is the question of an MCP server on the screen? */
+static int form_open(const App *ap) {
+    const TuiSession *t = app_pending_approval_session((App *)ap);
+    return t && t->form;
 }
 
 /* adopt discovered sessions as TuiSession records (metadata + tile state) */
@@ -8048,7 +8056,7 @@ static unsigned key_contexts(const App *ap, int *typing) {
                 default: return KC_GLOBAL | KC_SELECT;
             }
         case ST_APPROVAL:
-            *typing = ap->appr_comment_open;
+            *typing = ap->appr_comment_open || form_open(ap);
             return KC_GLOBAL | KC_CONFIRMATION | KC_PERMISSION | KC_TABS | KC_KILL_AGENTS;
         case ST_TRANSCRIPT: return KC_GLOBAL | KC_TRANSCRIPT;
         case ST_HELP: return KC_GLOBAL | KC_HELP;
@@ -8131,6 +8139,34 @@ static void edit_prompt(App *ap) {
 }
 
 static void dispatch_key(App *ap, Key *k);
+
+/* A key for the question of an MCP server. */
+static void form_question(App *ap, TuiSession *t, const Key *k) {
+    Form *f = t->form;
+    ap->dirty = 1;
+    if (k->code == K_PASTE) {
+        size_t n = 0;
+        const char *text = term_paste(&n);
+        form_paste(f, text, n);
+        return;
+    }
+    FormEnd end = form_key(f, k->code, k->cp);
+    if (end == FORM_STAYS) return;
+    if (end == FORM_ACCEPT && f->url) {
+        if (strlen(f->url) > FORM_LINK_MAX) return;
+        int opened = mcp_has_browser() && mcp_open_browser(f->url) == 0;
+        sys_msg(ap, xstrdupf(opened ? "Opened in the browser: %s" : "Open this address in a browser: %s", f->url));
+        tui_approve(t, 0);
+    } else if (end == FORM_ACCEPT) {
+        JVal *v = form_content(f);
+        if (!v) return;
+        char *json = j_dump(v);
+        j_free(v);
+        tui_approve_ex(t, 0, json);
+        free(json);
+    } else tui_reject_ex(t, end == FORM_DECLINE ? "declined" : NULL);
+    ap->state = ap->cur ? ST_CONVERSATION : ST_AGENTS_HUB;
+}
 
 static void dispatch(App *ap, Key *k) {
     int typing;
@@ -9964,6 +10000,7 @@ static void dispatch_key(App *ap, Key *k) {
         }
         case ST_APPROVAL: {
             TuiSession *t = app_pending_approval_session(ap);
+            if (t && t->form) { form_question(ap, t, k); break; }
             int is_plan = t && !strcmp(t->appr_kind, "plan");
             int is_question = t && !strcmp(t->appr_kind, "question");
             int is_exec = t && ux_perm_is_exec(t->appr_tool, t->appr_title);

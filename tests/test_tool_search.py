@@ -31,6 +31,19 @@ for line in sys.stdin:
         r = {"content": [{"type": "text", "text": "did %s" % q["params"]["name"]}]}
         what = q["params"].get("arguments", {}).get("what", "")
         if what == "fail": r["isError"] = True
+        if what.startswith("sleep "): time.sleep(float(what[6:]))
+        if what == "beat":
+            for i in range(6):
+                print(json.dumps({"jsonrpc": "2.0", "method": "notifications/progress",
+                                  "params": {"progressToken": q["params"]["_meta"]["progressToken"], "progress": i}}), flush=True)
+                time.sleep(0.5)
+        if what in ("form", "link"):
+            ask = {"message": "Which one?", "requestedSchema": {"type": "object", "required": ["name"], "properties": {
+                "name": {"type": "string", "title": "Your name"}, "big": {"type": "boolean"},
+                "size": {"type": "integer", "minimum": 2}, "color": {"type": "string", "enum": ["red", "green"]}}}}
+            if what == "link": ask = {"message": "Sign in", "mode": "url", "url": "https://example.test/in?a=1", "elicitationId": "e1"}
+            print(json.dumps({"jsonrpc": "2.0", "id": "q1", "method": "elicitation/create", "params": ask}), flush=True)
+            r["content"] = [{"type": "text", "text": "GOT " + json.dumps(json.loads(sys.stdin.readline())["result"], sort_keys=True)}]
         if what.startswith("picture "):
             r["content"] += [{"type": "image", "mimeType": "image/png", "data": what[8:]}] * 2
     print(json.dumps({"jsonrpc": "2.0", "id": q["id"], "result": r}), flush=True)
@@ -264,7 +277,43 @@ def init(w):
     check("improve its" not in told(seen[0]), "only text without commands")
 
 
-TESTS = [init, pictures, rows, load_and_call, compaction, words, upfront, switched_off, too_many, failed]
+def questions(w):
+    """a server asks: cancelled with -p, unless a hook answers"""
+    conf = w.servers(small=({"n": 1}, {"alwaysLoad": True}))
+    ask = [["mcp__small__tool_0", {"what": "form"}]]
+    w.run(ask, *conf)
+    check('GOT {\\"action\\": \\"cancel\\"}' in told(seen[-1]), "cancelled", told(seen[-1])[-600:])
+    os.mkdir(w.d + "/home/.claude")
+    log = w.d + "/asked.json"
+
+    def hook(text, end=0):
+        with open(w.d + "/hook.sh", "w") as f:
+            f.write("cat > %s\ncat <<'EOF'\n%s\nEOF\nexit %d\n" % (log, text, end))
+        with open(w.d + "/home/.claude/settings.json", "w") as f:
+            json.dump({"hooks": {"Elicitation": [{"matcher": "small", "hooks": [{"type": "command", "command": "sh " + w.d + "/hook.sh"}]}]}}, f)
+        w.run(ask, *conf)
+        return told(seen[-1])
+    text = hook('{"hookSpecificOutput": {"hookEventName": "Elicitation", "action": "accept", "content": {"name": "Ann"}}}')
+    check('\\"action\\": \\"accept\\", \\"content\\": {\\"name\\": \\"Ann\\"}' in text, "a hook answers", text[-600:])
+    with open(log) as f: got = json.load(f)
+    check(got["mcp_server_name"] == "small" and got["message"] == "Which one?" and got["mode"] == "form" and
+          "name" in got["requested_schema"]["properties"], "what the hook gets", got)
+    check("decline" in hook("", 2), "exit 2 declines", told(seen[-1])[-600:])
+
+
+def idle(w):
+    """a call without a word of the server ends; one with progress goes on"""
+    conf = w.servers(small=({"n": 1}, {"alwaysLoad": True}))
+    w.run([["mcp__small__tool_0", {"what": "sleep 4"}]], *conf, CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT="1200")
+    check("no answer and no progress for 1 s" in told(seen[-1]), "too quiet", told(seen[-1])[-600:])
+    w.run([["mcp__small__tool_0", {"what": "beat"}]], *conf, CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT="1200")
+    check("did tool_0" in told(seen[-1]), "progress counts", told(seen[-1])[-600:])
+    conf = w.servers(small=({"n": 1}, {"alwaysLoad": True, "timeout": 1000}))
+    w.run([["mcp__small__tool_0", {"what": "sleep 3"}]], *conf)
+    check("longer than its time limit" in told(seen[-1]), "the limit of the server", told(seen[-1])[-600:])
+
+
+TESTS = [questions, idle, init, pictures, rows, load_and_call, compaction, words, upfront, switched_off, too_many, failed]
 
 if __name__ == "__main__":
     for t in TESTS:

@@ -172,6 +172,11 @@ int  pm_start(ProcMgr *m, const char *cwd, const char *cmd, const char *agent,
  * non-blocking pipe with its output, of which out was read. -1: no room. */
 int  pm_adopt(ProcMgr *m, const char *cmd, const char *agent, pid_t pid, int fd,
               const char *out, size_t n);
+/* A call of an MCP tool that goes on in the background, told and listed like a
+ * command. pm_stop() sets *cancel, which stays valid until pm_call_end(). */
+int  pm_call(ProcMgr *m, const char *label, const char *agent, volatile int *cancel);
+void pm_call_end(ProcMgr *m, int id, int ok, const char *text);
+void pm_end_calls(ProcMgr *m);       /* cancels them and waits until they have ended */
 /* pump output + reap exits; call periodically from the owning thread */
 void pm_pump(ProcMgr *m);
 /* The Monitor tool: a background command whose lines are for the model of

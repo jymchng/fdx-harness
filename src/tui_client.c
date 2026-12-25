@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #endif
 #include "tui_client.h"
+#include "form.h"
 #include "agent/effort.h"
 #include "runtime/runtime.h"
 #include "util.h"
@@ -78,6 +79,8 @@ void tui_detach(TuiSession *t) {
 }
 
 static void approval_clear(TuiSession *t) {
+    form_free(t->form);
+    t->form = NULL;
     free(t->appr_tool); free(t->appr_title); free(t->appr_target); free(t->appr_reason);
     free(t->appr_preview);
     free(t->appr_plan);
@@ -103,7 +106,10 @@ static void approval_show(TuiSession *t, JVal *pl) {
     snprintf(t->appr_kind, sizeof t->appr_kind, "%s",
              j_as_str(j_obj_get(pl, "kind"), "tool"));
     const char *plan = j_as_str(j_obj_get(pl, "plan"), NULL);
-    if (plan) ux_plan_history_push(&t->plan_hist, plan);
+    form_free(t->form);
+    t->form = NULL;
+    if (plan && (!strcmp(t->appr_kind, "form") || !strcmp(t->appr_kind, "link"))) t->form = form_new(plan);
+    else if (plan) ux_plan_history_push(&t->plan_hist, plan);
     const char *current = ux_plan_history_current(&t->plan_hist);
     t->appr_plan = current ? xstrdup(current) : NULL;
     free(t->appr_plan_diff);
