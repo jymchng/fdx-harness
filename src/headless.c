@@ -543,6 +543,7 @@ static void add_usage(Run *r, JVal *o) {
 
 static void emit_result(Run *r, const char *subtype, const char *text,
                         int is_error, int num_turns) {
+    if (run_options()->init_only) return;
     if (!strcmp(r->o->format, "text")) {
         if (text && *text) {
             fputs(text, stdout);
@@ -758,7 +759,7 @@ static char *collect_answer(Run *r, size_t base) {
                 emit_assistant(r, text, ++thoughts, "thinking");
                 continue;
             }
-            add_answer(&last, text, &after_tool);
+            add_answer(&last, strcmp(r->o->format, "text") ? text : j_as_str(j_obj_get(m, "shown"), text), &after_tool);
             part_text(r, ++idx, text, 1);
             emit_assistant(r, text, idx, "text");
         }
@@ -873,6 +874,7 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
                         record_denial(r);
                         tui_reject_ex(t, dec == UX_DECIDE_DECLINE
                                              ? "declined by permission mode"
+                                             : pm == UX_MODE_AUTO ? UX_AUTO_REFUSED
                                              : "headless mode: approval not available");
                     }
                 }

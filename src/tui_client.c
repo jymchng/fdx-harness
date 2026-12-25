@@ -233,7 +233,7 @@ static void mirror_set_history(TuiSession *t, JVal *hist) {
     for (size_t i = 0; i < n; i++) {
         JVal *m = j_arr_get(hist, i);
         const char *type = j_as_str(j_obj_get(m, "type"), "");
-        const char *text = j_as_str(j_obj_get(m, "text"), "");
+        const char *text = j_as_str(j_obj_get(m, "shown"), j_as_str(j_obj_get(m, "text"), ""));
         if (!strcmp(type, "user")) conv_add_user(&t->conv, text, NULL, 0);
         else if (!strcmp(type, "agent")) {
             Msg *am = conv_add_agent(&t->conv);

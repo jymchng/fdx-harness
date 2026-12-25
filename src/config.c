@@ -1594,7 +1594,12 @@ void config_project_folders(const char *project, const char *kind, int level, in
             if (here == PROJECT_TRUSTED && said != TRUST_HOOKS_ON)
                 here = said == TRUST_HOOKS_OFF ? PROJECT_UNTRUSTED : PROJECT_PRINT;
             snprintf(sub, sizeof sub, "%s/%s", claude ? ".claude" : ".fdx", kind);
-            char *dir = path_join(at, sub);
+            char *dir = path_join(at, sub), main_dir[PATH_MAX];
+            /* a linked worktree that has none uses those of the main checkout */
+            if (!strcmp(kind, "agents") && !fs_is_dir(dir) && wt_main_of(at, main_dir, sizeof main_dir)) {
+                free(dir);
+                dir = path_join(main_dir, sub);
+            }
             each(ud, dir, here);
             free(dir);
         }

@@ -54,21 +54,18 @@ typedef struct {
 
 static const EventDef EVENTS[HOOK_EVENT_COUNT] = {
     [HOOK_SESSION_START]           = { "SessionStart", TELLS_USER, 1, 0, 1, 0, NULL },
-    [HOOK_SETUP]                   = { "Setup", IGNORED, 1, 0, 0, 0,
-                                       "fdx has no --init and --maintenance options" },
+    [HOOK_SETUP]                   = { "Setup", IGNORED, 1, 0, 0, 0, NULL },
     [HOOK_INSTRUCTIONS_LOADED]     = { "InstructionsLoaded", IGNORED, 1, 0, 0, 0, NULL },
     [HOOK_USER_PROMPT_SUBMIT]      = { "UserPromptSubmit", BLOCKS, 0, 0, 1, 30, NULL },
     [HOOK_USER_PROMPT_EXPANSION]   = { "UserPromptExpansion", BLOCKS, 1, 0, 1, 0, NULL },
     [HOOK_PRE_SKILL_SHELL_COMMAND] = { "PreSkillShellCommand", BLOCKS, 1, 1, 0, 0, NULL },
-    [HOOK_MESSAGE_DISPLAY]         = { "MessageDisplay", IGNORED, 0, 0, 0, 10,
-                                       "fdx does not let a hook replace text on the screen" },
+    [HOOK_MESSAGE_DISPLAY]         = { "MessageDisplay", IGNORED, 0, 0, 0, 10, NULL },
     [HOOK_PRE_TOOL_USE]            = { "PreToolUse", BLOCKS, 1, 1, 0, 0, NULL },
     [HOOK_PERMISSION_REQUEST]      = { "PermissionRequest", IGNORED, 1, 1, 0, 0, NULL },
     [HOOK_POST_TOOL_USE]           = { "PostToolUse", TELLS_MODEL, 1, 1, 0, 0, NULL },
     [HOOK_POST_TOOL_USE_FAILURE]   = { "PostToolUseFailure", TELLS_MODEL, 1, 1, 0, 0, NULL },
     [HOOK_POST_TOOL_BATCH]         = { "PostToolBatch", BLOCKS, 0, 0, 0, 0, NULL },
-    [HOOK_PERMISSION_DENIED]       = { "PermissionDenied", IGNORED, 1, 1, 0, 0,
-                                       "fdx has no classifier that refuses calls in auto mode" },
+    [HOOK_PERMISSION_DENIED]       = { "PermissionDenied", IGNORED, 1, 1, 0, 0, NULL },
     [HOOK_NOTIFICATION]            = { "Notification", IGNORED, 1, 0, 0, 0, NULL },
     [HOOK_SUBAGENT_START]          = { "SubagentStart", TELLS_USER, 1, 0, 0, 0, NULL },
     [HOOK_SUBAGENT_STOP]           = { "SubagentStop", BLOCKS, 1, 0, 0, 0, NULL },
@@ -79,16 +76,12 @@ static const EventDef EVENTS[HOOK_EVENT_COUNT] = {
     [HOOK_INTERRUPT]               = { "Interrupt", IGNORED, 1, 0, 0, 30, NULL },
     [HOOK_TEAMMATE_IDLE]           = { "TeammateIdle", BLOCKS, 0, 0, 0, 0,
                                        "fdx has no agent teams" },
-    [HOOK_CONFIG_CHANGE]           = { "ConfigChange", BLOCKS, 1, 0, 0, 0,
-                                       "a session reads its settings files only when it starts" },
-    [HOOK_CWD_CHANGED]             = { "CwdChanged", TELLS_USER, 0, 0, 0, 0,
-                                       "fdx does not tell hooks about a cd of the agent" },
+    [HOOK_CONFIG_CHANGE]           = { "ConfigChange", BLOCKS, 1, 0, 0, 0, NULL },
+    [HOOK_CWD_CHANGED]             = { "CwdChanged", TELLS_USER, 0, 0, 0, 0, NULL },
     [HOOK_DIRECTORY_ADDED]         = { "DirectoryAdded", IGNORED, 1, 0, 0, 0, NULL },
     [HOOK_FILE_CHANGED]            = { "FileChanged", TELLS_USER, 1, 0, 0, 0, NULL },
-    [HOOK_WORKTREE_CREATE]         = { "WorktreeCreate", BLOCKS, 0, 0, 0, 0,
-                                       "fdx makes worktrees with git only" },
-    [HOOK_WORKTREE_REMOVE]         = { "WorktreeRemove", BLOCKS, 0, 0, 0, 0,
-                                       "fdx makes worktrees with git only" },
+    [HOOK_WORKTREE_CREATE]         = { "WorktreeCreate", BLOCKS, 0, 0, 0, 0, NULL },
+    [HOOK_WORKTREE_REMOVE]         = { "WorktreeRemove", BLOCKS, 0, 0, 0, 0, NULL },
     [HOOK_PRE_COMPACT]             = { "PreCompact", BLOCKS, 1, 0, 0, 0, NULL },
     [HOOK_POST_COMPACT]            = { "PostCompact", TELLS_USER, 1, 0, 0, 0, NULL },
     [HOOK_PRE_MODEL_SWITCH]        = { "PreModelSwitch", BLOCKS, 1, 0, 0, 30, NULL },
@@ -1584,6 +1577,33 @@ static void digest_verdict(HookOutcome *o, HookEvent ev, const HookHandler *h, c
     refuse(o, ev, why, NULL);
 }
 
+/* The last line that is not empty, without colours: what a WorktreeCreate
+ * command has made. */
+static void made_worktree(HookOutcome *o, const char *out) {
+    char *plain = xstrdup(out ? out : ""), *to = plain, *last = NULL, *save = NULL;
+    for (const char *p = plain; *p; ) {
+        if (*p == '\033' && p[1] == '[') {
+            p += 2;
+            while (*p && (*p < '@' || *p > '~')) p++;
+            if (*p) p++;
+        } else if (*p == '\033' && p[1] == ']') {
+            while (*p && *p != '\a' && !(*p == '\033' && p[1] == '\\')) p++;
+            p += *p == '\a' ? 1 : *p ? 2 : 0;
+        } else if (*p == '\033' && p[1]) p += 2;
+        else *to++ = *p++;
+    }
+    *to = 0;
+    for (char *l = strtok_r(plain, "\r\n", &save); l; l = strtok_r(NULL, "\r\n", &save))
+        if (l[strspn(l, " \t")]) last = l;
+    if (last) {
+        char *path = trimmed(last);
+        if (!o->specific) o->specific = j_obj();
+        if (!j_obj_get(o->specific, "worktreePath")) j_obj_set(o->specific, "worktreePath", j_str(path));
+        free(path);
+    }
+    free(plain);
+}
+
 static void digest(HookOutcome *o, const HookCall *call, const HookHandler *h, Ran *r) {
     HookEvent ev = call->event;
     if (r->cancelled) { o->ran++; return; }
@@ -1591,7 +1611,7 @@ static void digest(HookOutcome *o, const HookCall *call, const HookHandler *h, R
     char *label = hook_label(call), *cmd = hooks_text(h);
     char *err = trimmed(r->err), *bad = NULL;
     /* the path of the new worktree is no JSON, and may look like anything */
-    JVal *v = r->timed_out || r->start_error || ev == HOOK_WORKTREE_CREATE
+    JVal *v = r->timed_out || r->start_error || (ev == HOOK_WORKTREE_CREATE && strcmp(h->type, "http"))
             ? NULL : read_answer(r->out, ev, 0, &bad);
     int code = r->exit_code, two = !r->timed_out && !r->start_error && code == 2;
     int lenient = ev == HOOK_STOP || ev == HOOK_SUBAGENT_STOP || ev == HOOK_TASK_COMPLETED ||
@@ -1630,7 +1650,14 @@ static void digest(HookOutcome *o, const HookCall *call, const HookHandler *h, R
         const char *seq = j_as_str(j_obj_get(v, "terminalSequence"), "");
         if (hooks_terminal_sequence_ok(seq)) append_line(&o->terminal_sequence, seq);
     }
-    if (EVENTS[ev].exit2 == IGNORED && ev != HOOK_PERMISSION_REQUEST) { j_free(v); goto done; }
+    if (EVENTS[ev].exit2 == IGNORED && ev != HOOK_PERMISSION_REQUEST) {
+        /* of these one field counts: displayContent, retry */
+        JVal *s = v && !code && (ev == HOOK_MESSAGE_DISPLAY || ev == HOOK_PERMISSION_DENIED)
+                ? j_obj_get(v, "hookSpecificOutput") : NULL;
+        if (s) take_specific(o, call, s);
+        j_free(v);
+        goto done;
+    }
 
     int json_blocks = 0;
     if (v) {
@@ -1657,7 +1684,8 @@ static void digest(HookOutcome *o, const HookCall *call, const HookHandler *h, R
         }
         j_free(v);
     } else if (!two) {
-        append_capped(&o->output, r->out, call->spill_dir);
+        if (ev == HOOK_WORKTREE_CREATE && strcmp(h->type, "http")) made_worktree(o, r->out);
+        else append_capped(&o->output, r->out, call->spill_dir);
         if (EVENTS[ev].plain_context) {
             char *t = trimmed(r->out);
             append_capped(&o->context, t, call->spill_dir);

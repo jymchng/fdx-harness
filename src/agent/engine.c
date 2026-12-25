@@ -92,6 +92,9 @@ typedef struct {
     Bucket bucket;
     Msg *cur_msg;      /* streaming agent message */
     int text_open;
+    size_t shown_to;            /* MessageDisplay: so much of cur_msg has been to the hooks */
+    int shown_n;                /* in so many batches */
+    char shown_id[48];
     int tool_calls;
     char *note;        /* the call is about this note of the auto memory (automem.h) */
     AutoMem notes;     /* which is there */
@@ -407,18 +410,78 @@ static void bucket_ensure_live(EngCtx *c) {
 /* ---- ops callbacks ---- */
 static void clear_retry_note(EngCtx *c);
 
+static int hook_begin(EngCtx *c, AgentHook *h, HookEvent ev, const char *match);
+static void uuid_new(char *out, size_t n) {
+    unsigned char b[16];
+    FILE *f = fopen("/dev/urandom", "r");
+    if (!f || fread(b, 1, sizeof b, f) != sizeof b)
+        for (size_t i = 0; i < sizeof b; i++) b[i] = (unsigned char)(now_ms() >> (i % 8) * 8);
+    if (f) fclose(f);
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    size_t at = 0;
+    for (int i = 0; i < 16; i++)
+        at += (size_t)snprintf(out + at, n - at, "%s%02x", i == 4 || i == 6 || i == 8 || i == 10 ? "-" : "", b[i]);
+}
+
+/* MessageDisplay: what the screen shows of the message that streams. The hook
+ * gets each batch of complete lines before they are shown, at the end the rest;
+ * in `fdx -p` the whole message once, when it is complete. raw: no hook, what is
+ * left is shown as it is. */
+static void show_lines(EngCtx *c, int final, int raw) {
+    Msg *m = c->cur_msg;
+    int whole = c->cfg->print_mode;
+    if (!m || (!whole && !m->shown) || (whole && (!final || raw || !is_lead(c)))) return;
+    eng_lock(c->a);
+    const char *from = m->text + c->shown_to, *nl = strrchr(from, '\n');
+    size_t n = final ? strlen(from) : nl ? (size_t)(nl - from) + 1 : 0;
+    char *delta = n || final ? xstrndup(from, n) : NULL;
+    eng_unlock(c->a);
+    if (!delta) return;
+    c->shown_to += n;
+    const JVal *put = NULL;
+    AgentHook h;
+    int hook = !raw && hook_begin(c, &h, HOOK_MESSAGE_DISPLAY, NULL);
+    if (hook) {
+        agent_hook_str(&h, "turn_id", c->a->prompt_id);
+        agent_hook_str(&h, "message_id", c->shown_id);
+        agent_hook_set(&h, "index", j_num(c->shown_n++));
+        agent_hook_set(&h, "final", j_bool(final));
+        agent_hook_str(&h, "delta", delta);
+        agent_hook_fire(&h);
+        put = j_obj_get(h.o.specific, "displayContent");
+        if (put && put->t != J_STR) put = NULL;
+    }
+    if (!whole || put) {
+        eng_lock(c->a);
+        char *all = xstrdupf("%s%s", m->shown ? m->shown : "", put ? j_as_str(put, "") : delta);
+        free(m->shown);
+        m->shown = all;
+        eng_unlock(c->a);
+    }
+    if (hook) agent_hook_end(&h);
+    free(delta);
+    ev_post(EV_MSG, c->a->id);
+}
+
 static void eng_text(void *ud, const char *s, size_t n) {
     EngCtx *c = ud;
     if (c->bucket.n) bucket_flush(c, (ActStatus)-1);
     clear_retry_note(c);
+    int displayed = is_lead(c) && agent_hooks_wanted(c->mgr, c->a, HOOK_MESSAGE_DISPLAY);
     eng_lock(c->a);
     if (!c->text_open || !c->cur_msg) {
         c->cur_msg = conv_add_agent(&c->a->conv);
         c->text_open = 1;
+        c->shown_to = 0;
+        c->shown_n = 0;
+        uuid_new(c->shown_id, sizeof c->shown_id);
+        if (displayed && !c->cfg->print_mode) c->cur_msg->shown = xstrdup("");
     }
     msg_append(c->cur_msg, s, n);
     eng_unlock(c->a);
     ev_post(EV_MSG, c->a->id);
+    if (memchr(s, '\n', n)) show_lines(c, 0, 0);
 }
 
 static void eng_brk(void *ud);
@@ -448,6 +511,7 @@ static void eng_thought(void *ud, const char *text) {
 static void eng_brk(void *ud) {
     EngCtx *c = ud;
     bucket_flush(c, (ActStatus)-1);
+    if (c->text_open) show_lines(c, 1, c->a->cancel);
     eng_lock(c->a);
     if (c->text_open && c->cur_msg) {
         Msg *m = c->cur_msg;
@@ -2383,6 +2447,7 @@ static int call_refused(EngCtx *c, const char *name, const char *title, const ch
 }
 
 /* The user's note on "No" (owned) is the retry hint the model needs. */
+static char *auto_refused(EngCtx *c, const char *why);
 static int user_refused(EngCtx *c, const char *name, const char *title, const char *p,
                         char *feedback, char **out, size_t *outlen, int *fail) {
     char *said = feedback && *feedback
@@ -2418,6 +2483,12 @@ static int kept_in_tree(EngCtx *c, WtPlace *p) {
     Agent *a = c->a;
     const char *root = a_root(c);
     Worktree w;
+    if (wt_load_hooked(&w, root) == 0) {        /* made by a hook: perhaps not git's */
+        memset(p, 0, sizeof *p);
+        snprintf(p->top, sizeof p->top, "%s", w.path);
+        snprintf(p->main, sizeof p->main, "%s", w.main);
+        return p->linked = 1;
+    }
     if (wt_place(root, p) != 0 || !p->linked) return 0;
     return (a->tree && !strcmp(a->tree, root)) || (a->root && a->def && a->def->worktree) || wt_load(&w, p->top) == 0;
 }
@@ -2480,19 +2551,26 @@ static int enter_worktree(EngCtx *c, const JVal *in, const char *args, PermDecis
     WtPlace here, there;
     char real[PATH_MAX], err[500] = "", made_up[40];
     const char *root = a_root(c);
-    int inside = kept_in_tree(c, &here);
+    int inside = kept_in_tree(c, &here), hook = agent_hooks_wanted(c->mgr, c->a, HOOK_WORKTREE_CREATE);
     if (name && path) snprintf(err, sizeof err, "Give either name or path, not both.");
     else if (inside && !path)
         snprintf(err, sizeof err, "This session is in the worktree %.300s already. Use path to go to another one, or "
                                   "ExitWorktree first.", here.top);
-    else if (wt_place(root, &here) != 0)
-        snprintf(err, sizeof err, "Can only use a worktree in a git repository.");
+    else if (!inside && wt_place(root, &here) != 0) {
+        if (!hook) snprintf(err, sizeof err, "Can only use a worktree in a git repository.");
+        memset(&here, 0, sizeof here);
+        snprintf(here.main, sizeof here.main, "%s", root);
+    }
 
     /* a rule is asked about before anything is answered */
-    int ask = pd == PERM_ASK, elsewhere = 0;
+    int ask = pd == PERM_ASK, elsewhere = 0, ours = 0;
+    Worktree w;
     if (path && !*err) {
         char *full = path[0] == '/' ? xstrdup(path) : path_join(root, path);
-        if (!realpath(full, real) || wt_place(real, &there) != 0 || strcmp(there.top, real) || !there.linked)
+        if (wt_load_hooked(&w, full) == 0 && !strcmp(w.main, here.main)) {      /* the hook made it for this checkout */
+            snprintf(real, sizeof real, "%s", w.path);
+            ours = 1;
+        } else if (!realpath(full, real) || wt_place(real, &there) != 0 || strcmp(there.top, real) || !there.linked)
             snprintf(err, sizeof err, "%.300s is not a git worktree.", path);
         else if (strcmp(there.main, here.main) && (inside || !path_is_within(here.main, there.main)))
             snprintf(err, sizeof err, "%.300s is a worktree of another repository.", path);
@@ -2500,7 +2578,7 @@ static int enter_worktree(EngCtx *c, const JVal *in, const char *args, PermDecis
             snprintf(err, sizeof err, "From a worktree only another one under %.250s/.claude/worktrees/ can be entered. "
                                       "Leave this one first (ExitWorktree).", here.main);
         free(full);
-        elsewhere = !*err && !wt_ours(here.main, real);
+        elsewhere = !*err && !ours && !wt_ours(here.main, real);
     }
     /* A folder elsewhere takes the right to write along. No rule and no "don't
      * ask again" answers that, only bypass mode. */
@@ -2516,11 +2594,10 @@ static int enter_worktree(EngCtx *c, const JVal *in, const char *args, PermDecis
         free(feedback);
     }
     if (*err) return tree_result(c, NAME, args, NULL, xstrdup(err), 0, out, outlen, fail);
-    Worktree w;
     if (!path) {
-        WtOptions o = { c->cfg->wt_from_head, c->cfg->wt_links };
+        WtOptions o = { .from_head = c->cfg->wt_from_head, .links = c->cfg->wt_links };
         if (!name) { wt_random_name(made_up, sizeof made_up); name = made_up; }
-        if (wt_open(&w, root, name, &o, err, sizeof err) != 0)
+        if (agent_tree_open(c->mgr, c->a, root, name, &o, &w, err, sizeof err) != 0)
             return tree_result(c, NAME, args, NULL, xstrdupf("No worktree was made: %s.", err), 0, out, outlen, fail);
         snprintf(real, sizeof real, "%s", w.path);
     }
@@ -2529,8 +2606,13 @@ static int enter_worktree(EngCtx *c, const JVal *in, const char *args, PermDecis
                                                path_base(real)),
                        xstrdupf("The session now works in the worktree %s%s%s. Relative paths and commands start there. "
                                 "Files of the main checkout %s are not to be changed from here.",
-                                real, path ? "" : " on the branch ", path ? "" : w.branch, here.main),
+                                real, path || !w.branch[0] ? "" : " on the branch ", path ? "" : w.branch, here.main),
                        1, out, outlen, fail);
+}
+
+static int remove_tree(EngCtx *c, const Worktree *w, char *err, size_t errn) {
+    int by_hook = w->hooked ? agent_hook_tree_remove(c->mgr, c->a, NULL, w->main, w, err, errn) : 0;
+    return by_hook ? (by_hook > 0 ? 0 : -1) : wt_remove(w, err, errn);
 }
 
 static int exit_worktree(EngCtx *c, const JVal *in, const char *args, PermDecision pd,
@@ -2545,7 +2627,10 @@ static int exit_worktree(EngCtx *c, const JVal *in, const char *args, PermDecisi
     char err[500] = "", what[120];
     if (!removes && strcmp(action, "keep")) snprintf(err, sizeof err, "action is \"keep\" or \"remove\".");
     else if (!kept_in_tree(c, &here)) snprintf(err, sizeof err, "This session is in no worktree: there is nothing to leave.");
-    else if (removes && (wt_load(&w, here.top) != 0 || !wt_ours(here.main, here.top)))
+    else if (removes && wt_load_hooked(&w, here.top) == 0) {
+        if (!force) snprintf(err, sizeof err, "A WorktreeCreate hook made %.250s, and fdx cannot be sure to see all work in it. "
+                                              "Leave it with action \"keep\", or pass discard_changes.", here.top);
+    } else if (removes && (wt_load(&w, here.top) != 0 || !wt_ours(here.main, here.top)))
         snprintf(err, sizeof err, "%.300s was not made by fdx, so fdx does not remove it. Leave it with action \"keep\".",
                  here.top);
     else if (removes && e && e->tree_used && e->tree_used(e->tree_ud, here.top))
@@ -2568,7 +2653,7 @@ static int exit_worktree(EngCtx *c, const JVal *in, const char *args, PermDecisi
      * and bypass modes. */
     if (pd == PERM_ASK || (work && pd != PERM_ALLOW && !agent_mode_is(c->a, AGM_AUTO) && !agent_mode_is(c->a, AGM_BYPASS))) {
         char *feedback = NULL;
-        char *why = work ? xstrdupf("Removing this worktree and its branch %s deletes %s.", w.branch, what)
+        char *why = work ? xstrdupf("Removing this worktree%s%s deletes %s.", w.hooked ? "" : " and its branch ", w.branch, what)
                          : xstrdup("A permission rule asks before this tool runs.");
         int ok = request_approval(c, NAME, removes ? "Remove worktree" : "Leave worktree", tree, why, NULL, 0,
                                   pd == PERM_ASK, NULL, &feedback);
@@ -2593,9 +2678,10 @@ static int exit_worktree(EngCtx *c, const JVal *in, const char *args, PermDecisi
     if (!removes) {
         said = xstrdupf("The session works in %s again. The worktree %s stays as it is.", a_root(c), tree);
         row = xstrdupf("Left worktree %s", path_base(tree));
-    } else if (wt_remove(&w, err, sizeof err) == 0) {
-        said = xstrdupf("The session works in %s again. The worktree %s and its branch %s are removed (%s).",
-                        a_root(c), tree, w.branch, what);
+    } else if (remove_tree(c, &w, err, sizeof err) == 0) {
+        said = w.hooked ? xstrdupf("The session works in %s again. The worktree %s is removed.", a_root(c), tree)
+                        : xstrdupf("The session works in %s again. The worktree %s and its branch %s are removed (%s).",
+                                   a_root(c), tree, w.branch, what);
         row = xstrdupf("Removed worktree %s", path_base(tree));
     } else {
         ok = 0;
@@ -2965,7 +3051,14 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
                 free(feedback);
                 return call_refused(c, name, title, p, "", said, out, outlen, fail);
             }
-            if (!ok) return user_refused(c, name, title, p, feedback, out, outlen, fail);
+            if (!ok) {
+                if (feedback && !strcmp(feedback, UX_AUTO_REFUSED)) {
+                    char *said = auto_refused(c, feedback);
+                    free(feedback);
+                    return call_refused(c, name, title, p, "", said, out, outlen, fail);
+                }
+                return user_refused(c, name, title, p, feedback, out, outlen, fail);
+            }
             free(feedback);
         }
         free(remember_key);
@@ -3750,6 +3843,21 @@ int agent_mode_answers(int mode, PermDecision pd, const char *root, const char *
     return ux_mode_decide((UxMode)mode, perm_accept_edits(tool, target, root), destructive);
 }
 
+/* Auto mode itself refused the call in `fdx -p`: what the model is told. The
+ * PermissionDenied hooks may say that it can try again; the no stays. */
+static char *auto_refused(EngCtx *c, const char *why) {
+    AgentHook h;
+    int retry = 0;
+    if (call_begin(c, &h, HOOK_PERMISSION_DENIED)) {
+        agent_hook_str(&h, "reason", why);
+        agent_hook_fire(&h);
+        retry = j_as_bool(j_obj_get(h.o.specific, "retry"), 0);
+        agent_hook_end(&h);
+    }
+    return xstrdupf("Operation denied: %s.%s", why,
+                    retry ? " A PermissionDenied hook says that you may try this call again." : "");
+}
+
 /* PermissionRequest: 1 = allowed, 0 = denied, -1 = ask the user. Only where a
  * person would be asked, or the mode would refuse for him. */
 static int permission_hook(EngCtx *c, int destructive, const char *name, const char *target,
@@ -4083,7 +4191,7 @@ static ToolResult run_bash(EngCtx *c, const char *cmd, const char *ms, int boxed
     if (b.move) can_move(c, 0);
     free(env);
     if (b.ended_in && is_lead(c) && !c->answer && !(off && !strcmp(off, "1"))) {
-        char real[PATH_MAX];
+        char real[PATH_MAX], *before = xstrdup(cwd ? cwd : root);
         free(c->a->cwd);
         c->a->cwd = NULL;
         if (!perm_path_inside(root, b.ended_in)) {
@@ -4095,6 +4203,16 @@ static ToolResult run_bash(EngCtx *c, const char *cmd, const char *ms, int boxed
             c->a->cwd = b.ended_in;
             b.ended_in = NULL;
         }
+        const char *now = c->a->cwd ? c->a->cwd : root;
+        AgentHook h;
+        if (strcmp(before, now) && hook_begin(c, &h, HOOK_CWD_CHANGED, NULL)) {
+            agent_hook_str(&h, "old_cwd", before);
+            agent_hook_str(&h, "new_cwd", now);
+            agent_hook_str(&h, "cwd", now);
+            agent_hook_fire(&h);            /* the next command has its variables */
+            agent_hook_end(&h);
+        }
+        free(before);
     }
     free(b.ended_in);
     return t;
@@ -4215,6 +4333,12 @@ static void session_start(EngCtx *c) {
     const char *source = e->start_source;
     e->start_source = NULL;
     AgentHook h;
+    const char *setup = run_options()->setup;
+    if (setup && hook_begin(c, &h, HOOK_SETUP, setup)) {
+        agent_hook_str(&h, "trigger", setup);
+        agent_hook_fire(&h);
+        agent_hook_end(&h);
+    }
     if (hook_begin(c, &h, HOOK_SESSION_START, source)) {
         agent_hook_str(&h, "source", source);
         session_title(c, &h);
@@ -4235,18 +4359,10 @@ static void session_start(EngCtx *c) {
 }
 
 static void new_prompt_id(Agent *a) {
-    unsigned char b[16];
-    FILE *f = fopen("/dev/urandom", "r");
-    if (!f || fread(b, 1, sizeof b, f) != sizeof b)
-        for (size_t i = 0; i < sizeof b; i++) b[i] = (unsigned char)(now_ms() >> (i % 8) * 8);
-    if (f) fclose(f);
-    b[6] = (b[6] & 0x0f) | 0x40;
-    b[8] = (b[8] & 0x3f) | 0x80;
+    char id[sizeof a->prompt_id];
+    uuid_new(id, sizeof id);
     eng_lock(a);
-    size_t at = 0;
-    for (int i = 0; i < 16; i++)
-        at += (size_t)snprintf(a->prompt_id + at, sizeof a->prompt_id - at, "%s%02x",
-                               i == 4 || i == 6 || i == 8 || i == 10 ? "-" : "", b[i]);
+    memcpy(a->prompt_id, id, sizeof id);
     eng_unlock(a);
 }
 
@@ -5067,6 +5183,12 @@ next_prompt:
         eng_unlock(c.a);
         turn_reset(&c);
         session_start(&c);
+        if (run_options()->init_only) {     /* there is no conversation */
+            free(c.held_prompt);
+            c.held_prompt = NULL;
+            free(prompt);
+            continue;
+        }
         if (c.held_prompt) {        /* the hook's message first, this one after it */
             eng_lock(c.a);
             agent_push_queue(c.a, "");
@@ -5109,6 +5231,7 @@ next_prompt:
             run_rc = c.a->prov->run(&c.ops, prompt);
             free(prompt);
             prompt = NULL;
+            if (c.text_open) show_lines(&c, 1, c.a->cancel);
             if (c.a->cancel) break;
             eng_lock(c.a);
             c.a->turns = c.ops.turns;

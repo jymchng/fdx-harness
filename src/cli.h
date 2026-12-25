@@ -41,6 +41,8 @@ typedef struct {
     double max_budget;            /* USD, 0 = none */
     const char *json_schema, *fallback;
     int partial, no_save;
+    const char *setup;                  /* --init, --maintenance */
+    int init_only;
     const char *agent, *agents;   /* a name; JSON, or with -p also a file */
     Sb allowed, disallowed;       /* comma separated tool rules */
     Sb add_dirs;                  /* folders of --add-dir, resolved, one a line */

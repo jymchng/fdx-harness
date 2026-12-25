@@ -55,6 +55,8 @@ int run_options_set(const char *json) {
         n.debug = debug || n.debug_file ? j_as_str(debug, "") : NULL;
         n.no_save = j_as_bool(j_obj_get(n.doc, "noSave"), 0);
         if (n.safe) n.mcp = n.agents = n.plugin_dirs = NULL;     /* additions, too */
+        n.setup = text_of(n.doc, "setup");
+        n.init_only = j_as_bool(j_obj_get(n.doc, "initOnly"), 0);
     }
     free(G.text);
     j_free(G.doc);

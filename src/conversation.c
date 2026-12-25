@@ -176,6 +176,7 @@ void msg_set_detail(Msg *m, const char *detail) {
 void msg_free(Msg *m) {
     if (!m) return;
     free(m->text);
+    free(m->shown);
     free(m->act.summary);
     free(m->act.detail);
     free(m->act.expanded);
