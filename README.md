@@ -96,6 +96,8 @@ Execution engine (per session):
 ./fdx tool list|exec a91f4e2c [tool] [args...]
 ```
 
+Releases have ready-made files for Linux (x64 and arm64); on a Mac, build fdx from source as above.
+
 Requires a POSIX system (Linux/macOS), a UTF-8 terminal, a C17 compiler and pthreads. SQLite is used for persistence when `sqlite3.h` is present at build time (auto-detected by the Makefile); otherwise a dependency-free file backend is compiled instead. HTTP providers use the host `curl` binary, so no HTTP library is linked.
 
 ## The multi-session runtime
@@ -391,7 +393,8 @@ Add an entry to `CATALOG` in `src/agent/provider_registry.c` (provider id, label
 | `Alt+B/F/D` | Word left / right / delete |
 | `↑`/`↓` | Move cursor, then input history |
 | `PgUp`/`PgDn`/`Home`/`End` | Scroll conversation |
-| `/` `@` `!` `#` `?` | Commands / file mention / shell mode / note / help |
+| `/` `@` `!` `#` `?` | Commands / file mention (`@picture.png` attaches the picture) / shell mode / note / help |
+| `Ctrl+V` | Paste a picture from the clipboard (needs `wl-clipboard` or `xclip` on Linux) |
 
 In the hub: `↑↓` navigate, `Enter`/`→` attach, `Space` reply, `Ctrl+R` rename, `Tab` details pane, `Alt+A` spawn subagent and `Alt+S` twice stop agent (details open), `Ctrl+X` twice stop session, `Alt+P` model, `Alt+T` or `/trust` trusted directories, `Alt+D` detach, `Ctrl+C` twice quit. Anything else you type is a task for a new session (`Ctrl+N` opens the empty prompt); `/model`, `/resume`, `/trust`, `/help` and `/exit` work there too.
 

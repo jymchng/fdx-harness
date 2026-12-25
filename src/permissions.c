@@ -846,7 +846,7 @@ static const struct { const char *tool, *name, *field, *params; } TOOL_NAMES[] =
     { "terminal.start", "Bash",            "command",       "description timeout run_in_background" },
     { "terminal.read",  "BashOutput",      "",              "shell_id filter" },
     { "terminal.stop",  "KillShell",       "",              "shell_id" },
-    { "read",           "Read",            "file_path",     "offset limit" },
+    { "read",           "Read",            "file_path",     "offset limit pages" },
     { "list",           "LS",              "path",          "" },
     { "glob",           "Glob",            "path",          "pattern" },
     { "grep",           "Grep",            "path",          "pattern glob type -i -o -n -A -B -C context output_mode head_limit offset multiline" },

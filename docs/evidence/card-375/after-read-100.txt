@@ -1,0 +1,40 @@
+ ▟██████▙  fdx 4.0.151
+ █  ✻   █  session-dedf56f6 ✓ · standin-1
+ ▜██████▛  /data/workspace/wt/tmp-fdx-375/cap/demo
+
+> read screen.png
+⏺ Read screen.png  ✓
+
+● The tool said: screen.png (image/png, 665 bytes)
+
+  Pictures in this request: image/png 320x200
+> read sales.ipynb
+⏺ Read sales.ipynb  ✓
+
+● The tool said: <cell index="0" id="a" type="markdown">
+
+  Sales
+
+  </cell>
+  <cell index="1" id="b" type="code">
+  plot(sales)
+  </cell>
+  <output>
+  12 rows
+  [picture 1, shown below]
+  </output>
+
+  Pictures in this request: image/png 320x200, image/png 64x48
+> read report.pdf
+⏺ Read report.pdf · 1 failed  ✗
+  ⎿ Error: report.pdf has 14 pages, too much to read at once. Read a part with pages, such as "...
+    … +1 lines (ctrl+o to expand)
+
+● The tool said: Error: report.pdf has 14 pages, too much to read at once. Read a part with pages,
+  such as "1-5", at most 20 pages at a time.
+
+  Pictures in this request: image/png 320x200, image/png 64x48
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
