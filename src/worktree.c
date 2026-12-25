@@ -66,15 +66,25 @@ void wt_random_name(char *out, size_t n) {
 
 /* ---- git ---- */
 
-typedef struct { const char *v[64]; size_t n; } Args;
+typedef struct { const char *v[128]; size_t n; } Args;
 
 static void arg(Args *a, const char *s) { if (a->n < sizeof a->v / sizeof *a->v - 1) a->v[a->n++] = s; a->v[a->n] = NULL; }
+
+/* Nobody trusts the folder: nothing that the repository names may run, and
+ * nothing goes over the network. */
+static int g_careful;
+
+void wt_careful(int on) { g_careful = on; }
 
 /* Run git in dir. The exit status, or -1 when it did not end in time. */
 static int git_run(const char *dir, const Args *more, int timeout_ms, Sb *out, Sb *err) {
     Args a = { .n = 0 };
     arg(&a, "git");
     arg(&a, "-c"); arg(&a, "core.fsmonitor=false");
+    if (g_careful) {
+        arg(&a, "-c"); arg(&a, "core.hooksPath=/dev/null");
+        arg(&a, "-c"); arg(&a, "merge.verifySignatures=false");     /* would run gpg.program */
+    }
     arg(&a, "-C"); arg(&a, dir);
     for (size_t i = 0; i < more->n; i++) arg(&a, more->v[i]);
 
@@ -83,15 +93,19 @@ static int git_run(const char *dir, const Args *more, int timeout_ms, Sb *out, S
                                         "GIT_TERMINAL_PROMPT=", "GIT_ASKPASS=", "SSH_ASKPASS_REQUIRE=", "LC_ALL=" };
     static const char *const SET[] = { "GIT_NO_REPLACE_OBJECTS=1", "GIT_TERMINAL_PROMPT=0", "GIT_ASKPASS=true",
                                        "SSH_ASKPASS_REQUIRE=never", "LC_ALL=C" };
+    /* a checkout in a partial clone fetches by itself: no protocol is allowed */
+    static const char *const ALONE[] = { "GIT_ALLOW_PROTOCOL=none", "GIT_NO_LAZY_FETCH=1" };
     size_t ne = 0, k = 0;
     while (environ[ne]) ne++;
-    char **envp = xmalloc((ne + 6) * sizeof *envp);
+    char **envp = xmalloc((ne + 8) * sizeof *envp);
     for (size_t i = 0; i < ne; i++) {
         int drop = 0;
         for (size_t d = 0; d < sizeof DROP / sizeof *DROP; d++) drop |= !strncmp(environ[i], DROP[d], strlen(DROP[d]));
+        for (int d = 0; d < 2 && g_careful; d++) drop |= !strncmp(environ[i], ALONE[d], strcspn(ALONE[d], "=") + 1);
         if (!drop) envp[k++] = environ[i];
     }
     for (size_t i = 0; i < sizeof SET / sizeof *SET; i++) envp[k++] = (char *)SET[i];
+    for (int i = 0; i < 2 && g_careful; i++) envp[k++] = (char *)ALONE[i];
     envp[k] = NULL;
 
     int po[2], pe[2];
@@ -172,23 +186,48 @@ static void last_line(const Sb *err, char *out, size_t n, const char *what) {
     snprintf(out, n, "%s%s%.*s", what, *s ? ": " : "", (int)strcspn(s, "\r\n"), s);
 }
 
-/* Filter programs that the repository's own config names do not run: anything
- * that can write to the repository could have put them there. The words that
- * switch them off go into *a; `keep` owns them. */
-static int filters_off(const char *main, Args *a, Sb *keep, char *err, size_t errn) {
+/* The names in the repository's own config, one of its files each time */
+static int config_names(const char *main, const char *file, Sb *out) {
     Args q = { .n = 0 };
+    arg(&q, "config"); arg(&q, file); arg(&q, g_careful ? "--includes" : "--no-includes");
+    arg(&q, "--name-only"); arg(&q, "-z"); arg(&q, "--list");
+    return git_run(main, &q, 10000, out, NULL);
+}
+
+/* one more word for -c, once */
+static void switch_off(Sb *keep, size_t *at, size_t *n, const char *key, int len, const char *off) {
+    char *word = xstrdupf("%.*s%s", len, key, off);
+    int there = 0;
+    for (size_t i = 0; i < *n && !there; i++) there = !strcmp(keep->s + at[i], word);
+    if (!there) {
+        at[(*n)++] = keep->len;
+        sb_add(keep, word);
+        sb_addch(keep, 0);
+    }
+    free(word);
+}
+
+/* Filter programs that the repository's own config names do not run: anything
+ * that can write to the repository could have put them there. In a folder
+ * nobody trusts neither do the hooks in the config, and what it includes
+ * counts as well. The words that switch them off go into *a; `keep` owns them. */
+static int programs_off(const char *main, Args *a, Sb *keep, char *err, size_t errn) {
     Sb out; sb_init(&out);
-    arg(&q, "config"); arg(&q, "--local"); arg(&q, "--no-includes"); arg(&q, "--name-only"); arg(&q, "-z"); arg(&q, "--list");
-    int rc = git_run(main, &q, 10000, &out, NULL);
+    int rc = config_names(main, "--local", &out);
     if (rc != 0) {
         snprintf(err, errn, "Could not read the repository git config to neutralize filter drivers");
         sb_free(&out);
         return -1;
     }
-    size_t at[24], n = 0;
-    rc = 0;
+    if (g_careful) {
+        Sb more; sb_init(&more);
+        if (config_names(main, "--worktree", &more) == 0 && more.len) sb_addn(&out, more.s, more.len);
+        sb_free(&more);
+    }
+    size_t at[48], n = 0;
     for (size_t i = 0; i < out.len && !rc; i += strlen(out.s + i) + 1) {
         const char *key = out.s + i;
+        int hook = g_careful && !strncmp(key, "hook.", 5);
         if (!strncmp(key, "includeif.", 10)) {
             snprintf(err, errn, "The repository git config has a conditional include (includeIf): move what it "
                                 "brings into .git/config itself, and try again");
@@ -198,20 +237,20 @@ static int filters_off(const char *main, Args *a, Sb *keep, char *err, size_t er
             snprintf(err, errn, "Git was not run: the repository's own git config sets %.100s. If it is yours, move "
                                 "it to your global git config", key);
             rc = -1;
-        } else if (!strncmp(key, "filter.", 7)) {
+        } else if (hook || !strncmp(key, "filter.", 7)) {
             const char *dot = strrchr(key, '.');
-            if (dot <= key + 7) continue;
-            if (strpbrk(key, "=\n") || n + 3 > sizeof at / sizeof *at) {
-                snprintf(err, errn, "The repository git config defines a filter driver whose name cannot be neutralized");
+            if (dot <= key + (hook ? 5 : 7)) continue;
+            if (strpbrk(key, "=\n") || n + 4 > sizeof at / sizeof *at) {
+                snprintf(err, errn, "The repository git config defines a %s whose name cannot be neutralized",
+                         hook ? "hook" : "filter driver");
                 rc = -1;
                 break;
             }
+            int len = (int)(dot - key);
+            if (hook) { switch_off(keep, at, &n, key, len, ".enabled=false"); continue; }
             static const char *const OFF[] = { ".smudge=", ".process=", ".required=false" };
-            for (int k = 0; k < 3; k++) {
-                at[n++] = keep->len;
-                sb_addf(keep, "%.*s%s", (int)(dot - key), key, OFF[k]);
-                sb_addch(keep, 0);
-            }
+            for (int k = 0; k < 3; k++) switch_off(keep, at, &n, key, len, OFF[k]);
+            if (g_careful) switch_off(keep, at, &n, key, len, ".clean=");      /* git status runs it */
         }
     }
     for (size_t i = 0; i < n && !rc; i++) { arg(a, "-c"); arg(a, keep->s + at[i]); }
@@ -227,7 +266,7 @@ static char *fresh_base(const char *main) {
     free(url);
     int64_t end = now_ms() + FETCH_MS;
     char *ref = git_line(main, 10000, "symbolic-ref", "-q", "refs/remotes/origin/HEAD", NULL);
-    if (!ref) {
+    if (!ref && !g_careful) {
         free(git_line(main, FETCH_MS, "remote", "set-head", "origin", "--auto", NULL));
         ref = git_line(main, 10000, "symbolic-ref", "-q", "refs/remotes/origin/HEAD", NULL);
     }
@@ -237,7 +276,7 @@ static char *fresh_base(const char *main) {
     int old = stat(last, &st) != 0 || time(NULL) - st.st_mtime > 24 * 3600;
     free(last);
     int left = (int)(end - now_ms());
-    if (old && left > 0)
+    if (old && left > 0 && !g_careful)
         free(git_line(main, left, "fetch", "-q", "--no-tags", "--no-recurse-submodules", "origin", ref + 20, NULL));
     char *spec = xstrdupf("%s^{commit}", ref);
     char *base = git_line(main, 10000, "rev-parse", "--verify", "-q", spec, NULL);
@@ -485,7 +524,7 @@ static void catch_up(Worktree *w, const WtOptions *o) {
     Args off = { .n = 0 };
     Sb keep; sb_init(&keep);
     char err[300];
-    if (head && strcmp(head, base) && filters_off(w->main, &off, &keep, err, sizeof err) == 0) {
+    if (head && strcmp(head, base) && programs_off(w->main, &off, &keep, err, sizeof err) == 0) {
         arg(&off, "merge"); arg(&off, "-q"); arg(&off, "--ff-only"); arg(&off, base);
         if (git_run(w->path, &off, 120000, NULL, NULL) == 0) {
             snprintf(w->base, sizeof w->base, "%s", base);
@@ -566,7 +605,7 @@ int wt_open(Worktree *w, const char *from, const char *name, const WtOptions *o,
     if (!base) snprintf(err, errn, "the repository has no commit yet: make a first one, and try again");
     else if (branch_elsewhere(p.main, w->branch, w->path))
         snprintf(err, errn, "the branch %s is already checked out in another worktree", w->branch);
-    else rc = filters_off(p.main, &a, &keep, err, errn);
+    else rc = programs_off(p.main, &a, &keep, err, errn);
     if (rc == 0) {
         snprintf(w->base, sizeof w->base, "%s", base);
         /* -f: a folder that was deleted by hand is still on git's list */
@@ -615,18 +654,22 @@ static int own_link(const Worktree *w, const char *rel) {
 int wt_work(const Worktree *w, WtWork *k) {
     memset(k, 0, sizeof *k);
     Args a = { .n = 0 };
+    Sb keep; sb_init(&keep);
+    char err[300];
+    if (g_careful && programs_off(w->main, &a, &keep, err, sizeof err) != 0) k->unknown = 1;
     arg(&a, "status"); arg(&a, "--porcelain"); arg(&a, "-z"); arg(&a, "--untracked-files=all");
     arg(&a, "--ignore-submodules=none"); arg(&a, "--no-renames");
     Sb out; sb_init(&out);
     WtPlace p;
     /* asked in a folder that lost its .git, git would answer for the main checkout */
-    if (wt_place(w->path, &p) != 0 || !p.linked || strcmp(p.top, w->path) ||
+    if (k->unknown || wt_place(w->path, &p) != 0 || !p.linked || strcmp(p.top, w->path) ||
         git_run(w->path, &a, 60000, &out, NULL) != 0) k->unknown = 1;
     for (size_t i = 0; !k->unknown && i < out.len; i += strlen(out.s + i) + 1) {
         const char *l = out.s + i;
         if (strlen(l) > 3 && !(l[0] == '?' && own_link(w, l + 3))) k->files++;
     }
     sb_free(&out);
+    sb_free(&keep);
     if (k->unknown) return 1;
     char *range = xstrdupf("%s..HEAD", w->base);
     char *count = git_line(w->path, 20000, "rev-list", "--count", range, NULL);
@@ -669,15 +712,22 @@ int wt_remove(const Worktree *w, char *err, size_t errn) {
         snprintf(err, errn, "%.300s is no worktree that fdx made", w->path);
         return -1;
     }
-    Args a = { .n = 0 };
-    arg(&a, "worktree"); arg(&a, "remove"); arg(&a, "--force"); arg(&a, w->path);
-    Sb said; sb_init(&said);
-    int rc = git_run(w->main, &a, 300000, NULL, &said);
-    if (rc != 0) last_line(&said, err, errn, "git worktree remove failed");
+    Args a = { .n = 0 }, b;
+    Sb said, keep; sb_init(&said); sb_init(&keep);
+    int rc = g_careful ? programs_off(w->main, &a, &keep, err, errn) : 0;
+    b = a;
+    if (rc == 0) {
+        arg(&a, "worktree"); arg(&a, "remove"); arg(&a, "--force"); arg(&a, w->path);
+        rc = git_run(w->main, &a, 300000, NULL, &said);
+        if (rc != 0) last_line(&said, err, errn, "git worktree remove failed");
+    }
+    if (rc == 0 && !branch_elsewhere(w->main, w->branch, w->path)) {
+        arg(&b, "branch"); arg(&b, "-D"); arg(&b, w->branch);
+        git_run(w->main, &b, 20000, NULL, NULL);
+    }
     sb_free(&said);
+    sb_free(&keep);
     if (rc != 0) return -1;
-    if (!branch_elsewhere(w->main, w->branch, w->path))
-        free(git_line(w->main, 20000, "branch", "-D", w->branch, NULL));
     log_msg(LOG_INFO, "worktree %s removed", w->path);
     return 0;
 }

@@ -28,6 +28,12 @@ typedef struct {
     int created;                /* 0: it was there already */
 } Worktree;
 
+/* For a folder that nobody trusts (config.h: PROJECT_UNTRUSTED), for the whole
+ * process: git runs no hook, filter or other program that the repository names,
+ * and nothing goes over the network. A new worktree then begins at the
+ * origin/HEAD that is there already, or at HEAD. */
+void wt_careful(int on);
+
 /* 1 when name may name a worktree: letters, digits, '.', '_', '-' and '/'
  * between parts, 64 characters, no part that leads elsewhere. */
 int wt_name_ok(const char *name);

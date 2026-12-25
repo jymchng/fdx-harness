@@ -191,6 +191,47 @@ static void test_base(void) {
           !fs_exists(at("clone/.claude/worktrees/fresh/last.txt")));
 }
 
+/* A repository that names programs: hooks, how to connect, a filter. Each
+ * leaves a line in ran.txt. */
+static void test_careful(void) {
+    Worktree w;
+    WtWork k;
+    char err[500];
+    repo(at("origin2"));
+    sh(at("origin2"), "echo '*.dat filter=f' > .gitattributes && echo x > x.dat && git add . && git commit -qm two");
+    sh(top, "git clone -q origin2 bad && mkdir hooks && for h in post-checkout post-index-change reference-transaction post-merge; "
+            "do printf '#!/bin/sh\\necho %s >> \"%s/ran.txt\"\\n' $h \"$PWD\" > hooks/$h; chmod +x hooks/$h; done && "
+            "printf '#!/bin/sh\\necho ssh >> \"%s/ran.txt\"\\nexit 1\\n' \"$PWD\" > ssh.sh && "
+            "printf '#!/bin/sh\\necho filter >> \"%s/ran.txt\"\\ncat\\n' \"$PWD\" > filter.sh && chmod +x ssh.sh filter.sh");
+    sh(at("bad"), "git config core.hooksPath \"$PWD/../hooks\" && git config core.sshCommand \"$PWD/../ssh.sh\" && "
+                  "git config remote.origin.url ssh://nowhere.invalid/x && "
+                  "printf '[filter \"f\"]\\n\\tclean = %s\\n\\tsmudge = %s\\n' \"$PWD/../filter.sh\" \"$PWD/../filter.sh\" > .git/more && "
+                  "git config include.path more && git config hook.x.event post-checkout && "
+                  "git config hook.x.command \"echo config-hook >> '$PWD/../ran.txt'\"");     /* git 2.54 and later */
+    char r[PATH_MAX], ran[PATH_MAX];
+    snprintf(r, sizeof r, "%s", at("bad"));
+    snprintf(ran, sizeof ran, "%s", at("ran.txt"));
+    /* the trap works: with trust git does what the repository says */
+    CHECK(wt_open(&w, r, "one", &FRESH, err, sizeof err) == 0);
+    CHECK(has(ran, "ssh") && has(ran, "post-checkout"));
+    unlink(ran);
+    wt_careful(1);
+    CHECK(wt_open(&w, r, "two", &FRESH, err, sizeof err) == 0 && w.created);
+    CHECK(has(at("bad/.claude/worktrees/two/x.dat"), "x"));
+    CHECK(!wt_work(&w, &k));
+    sh(w.path, "touch -d 2001-01-01 x.dat 2>/dev/null || touch -t 200101010000 x.dat");
+    CHECK(!wt_work(&w, &k));
+    CHECK(wt_open(&w, r, "two", &FRESH, err, sizeof err) == 0 && !w.created);
+    sh(w.path, "echo more >> x.dat");
+    CHECK(wt_work(&w, &k) && k.files == 1);
+    CHECK(wt_remove(&w, err, sizeof err) == 0 && !fs_exists(w.path));
+    char *text = NULL;
+    size_t n = 0;
+    if (fs_read_file(ran, &text, &n) == 0) { fprintf(stderr, "FAIL these ran: %s\n", text); fails++; }
+    free(text);
+    wt_careful(0);
+}
+
 static void test_trust(void) {
     char main_dir[PATH_MAX], forged[4 * PATH_MAX];
     const char *r = at("trusted");
@@ -276,6 +317,7 @@ int main(void) {
     test_no_way_out();
     test_files_that_come_along();
     test_base();
+    test_careful();
     test_trust();
     test_leaving();
     if (!strncmp(top, "/tmp/fdx_worktree_", 18) || !strncmp(top, "/private/tmp/fdx_worktree_", 26)) {

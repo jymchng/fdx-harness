@@ -544,6 +544,7 @@ int sess_run(FdxSession *s) {
             log_msg(LOG_ERROR, "orchestrator thread failed to start");
     }
 
+    wt_careful(s->cfg.project_level == PROJECT_UNTRUSTED);
     sess_restore_tree(s, restored);
 
     /* folders added to the project: the saved ones came with the engine's state */

@@ -1100,15 +1100,16 @@ static int worktree_start(CliArgs *a) {
         fprintf(stderr, "fdx: --worktree from a pull request is not supported yet; nothing was started\n");
         return 2;
     }
-    int trusted = trust_is_trusted(from) || trust_is_trusted(p.main);
-    if (!a->print && !trusted) {
+    int level = project_trust_level(from, a->print);
+    if (!a->print && level != PROJECT_TRUSTED) {
         fprintf(stderr, "fdx: %s is not trusted yet. Start fdx there once without --worktree and accept the "
                         "question, then try again.\n", p.main);
         return 1;
     }
     static Config cfg;
     config_load(&cfg, NULL);
-    config_load_settings(&cfg, from, trusted ? PROJECT_TRUSTED : PROJECT_PRINT);
+    config_load_settings(&cfg, from, level);
+    wt_careful(level == PROJECT_UNTRUSTED);
     WtOptions o = { cfg.wt_from_head, cfg.wt_links };
     if (!name) { wt_random_name(made_up, sizeof made_up); name = made_up; }
     Worktree w;
@@ -1158,6 +1159,7 @@ static int worktree_end(App *ap, int started_here, char **said) {
     WtWork k;
     char what[120], err[400] = "";
     *said = NULL;
+    wt_careful(ap->cfg.project_level == PROJECT_UNTRUSTED);
     if (!at || wt_load(&w, at) != 0 || !wt_ours(w.main, w.path)) return 0;
     char *back = xstrdupf("fdx --worktree %s%s%s", w.name, id ? " --resume " : "", id ? id : "");
     for (char *c = back; *c; c++) if (*c == '+') *c = '/';

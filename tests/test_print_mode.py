@@ -738,6 +738,32 @@ def test_worktree_option():
     w.close()
 
 
+def test_worktree_of_a_stranger():
+    """What the repository's git config names runs only where that is documented:
+    not after a no to the folder, and not with --bare."""
+    w = git_world()
+    ran = w.top + "/ran"
+    os.mkdir(w.top + "/hooks")
+    for name in ("hooks/post-checkout", "ssh"):
+        with open(w.top + "/" + name, "w") as f:
+            f.write("#!/bin/sh\necho %s >> '%s'\nexit 1\n" % (name, ran))
+        os.chmod(w.top + "/" + name, 0o755)
+    w.git("config", "core.hooksPath", w.top + "/hooks")
+    w.git("config", "core.sshCommand", w.top + "/ssh")
+    w.git("config", "remote.origin.url", "ssh://nowhere.invalid/x")
+    w.git("update-ref", "refs/remotes/origin/main", "HEAD")
+    w.git("symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main")
+    r = w.run("--bare", "-w", "one", calls=[("Read", {"file_path": "notes"})])
+    check(r.returncode == 0 and os.path.isdir(w.trees + "one") and "THE-NOTES" in w.results(), repr(r))
+    check(not os.path.exists(ran), "ran: " + (open(ran).read() if os.path.exists(ran) else ""))
+    subprocess.run([FDX, "trust", "revoke", w.proj], cwd=w.proj, check=True, capture_output=True,
+                   env={"PATH": os.environ["PATH"], "HOME": w.home, "XDG_RUNTIME_DIR": w.top + "/run"})
+    r = w.run("-w", "two", calls=[("Read", {"file_path": "notes"})])
+    check(r.returncode == 0 and os.path.isdir(w.trees + "two") and "THE-NOTES" in w.results(), repr(r))
+    check(not os.path.exists(ran), "ran: " + (open(ran).read() if os.path.exists(ran) else ""))
+    w.close()
+
+
 def test_worktree_tools():
     w = git_world()
     r = w.run(*ALLOW, calls=[("EnterWorktree", {"name": "one"}), WRITE, ("Bash", {"command": "pwd"})])

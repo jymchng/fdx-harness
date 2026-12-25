@@ -252,7 +252,7 @@ tests/test_worktree: tests/test_worktree.c src/worktree.c src/trust.c src/ipc/js
 IPC_NOJSON = src/ipc/framing.c src/ipc/socket.c src/ipc/server.c \
 	src/ipc/client.c src/ipc/protocol.c src/ipc/events.c
 ENGINE_IPC_SRC = $(RUNTIME) $(IPC_NOJSON) src/session/manager.c src/session/respawn.c src/tui_client.c \
-	src/session/session.c src/session/session_ipc.c src/session/session_agent.c src/shellstate.c $(ENGINE_CORE)
+	src/session/session.c src/session/session_ipc.c src/session/session_agent.c src/session/sidecar.c src/shellstate.c $(ENGINE_CORE)
 tests/test_engine_ipc: tests/test_engine_ipc.c src/session/session.h $(ENGINE_IPC_SRC)
 	$(CC) $(CFLAGS) -o $@ tests/test_engine_ipc.c $(ENGINE_IPC_SRC) $(LDLIBS)
 tests/test_recovery2: tests/test_recovery2.c $(RUNTIME) $(IPC_NOJSON) src/session/manager.c $(ENGINE_CORE)
