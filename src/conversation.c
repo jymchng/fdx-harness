@@ -434,7 +434,16 @@ typedef struct {
     SegLines *out;
     int width;
     int first;   /* the next emitted line is the first line of the message */
+    int prose;   /* the width for text, not above `width` */
 } Md;
+
+static int look_prose;
+static unsigned look_rev;
+
+void conv_look(int prose_width) {
+    look_prose = prose_width;
+    look_rev++;
+}
 
 static const char *md_skip_ws(const char *s) {
     while (*s == ' ' || *s == '\t') s++;
@@ -512,7 +521,7 @@ static void md_wrap_block(Md *md, const char *text, const char *prefix,
         fp = fbuf;
     }
     SegLines tmp;
-    wrap_text(text, md->width, fp, fg, attr, cont, fg, attr, fg, attr, &tmp);
+    wrap_text(text, md->prose, fp, fg, attr, cont, fg, attr, fg, attr, &tmp);
     for (size_t i = 0; i < tmp.n; i++) {
         push_line(md->out, tmp.lines[i]);
         md->first = 0;
@@ -1033,7 +1042,7 @@ static void md_heading_block(Md *md, const char *t) {
 /* One paragraph line with inline bold segments, when it fits unwrapped.
  * Returns 0 so the caller falls back to the plain wrapping path. */
 static int md_push_styled(Md *md, const char *text, const char *mask) {
-    int avail = md->width - 2;
+    int avail = md->prose - 2;
     if (avail < 4) avail = 4;
     if (str_disp_width(text) > avail) return 0;
     SegLine l; memset(&l, 0, sizeof l);
@@ -1257,7 +1266,7 @@ static void md_apply_links(SegLines *out, size_t start, MdLink *links, size_t n)
 static void md_render(SegLines *out, int width, const char *text, int cont) {
     /* A continued reply block keeps the 2-column indent instead of a new
      * ● bullet: the reference marks the start of a reply once (CC 29/32). */
-    Md md = { out, width, cont ? 0 : 1 };
+    Md md = { out, width, cont ? 0 : 1, look_prose > 0 && look_prose < width ? look_prose : width };
     size_t first = out->n;
     MdLink *links = NULL; size_t nlinks = 0;
     if (ux_hyperlinks_supported()) md_collect_links(text ? text : "", &links, &nlinks);
@@ -1618,11 +1627,11 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
                             int expand_all, int cont, int sep) {
     seglines_free(&m->cache);
     memset(&m->cache, 0, sizeof m->cache);
-    char tsbuf[16] = "";
+    char tsbuf[80] = "";
     if (show_ts) {
-        struct tm tmv;
-        localtime_r(&m->ts, &tmv);
-        strftime(tsbuf, sizeof tsbuf, "[%H:%M] ", &tmv);
+        char at[64];
+        clock_text(at, sizeof at, m->ts, "%H:%M");
+        snprintf(tsbuf, sizeof tsbuf, "[%s] ", at);
     }
     if (sep) { SegLine l = { 0 }; push_line(&m->cache, l); }
     switch (m->type) {
@@ -1772,6 +1781,7 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
         }
     }
     m->cache_w = width;
+    m->cache_look = look_rev;
     m->act_expand = expand_all;
     m->cache_cont = cont;
     m->cache_sep = sep;
@@ -1981,7 +1991,7 @@ size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
         int cont = pv && m->type == MSG_AGENT && pv->type == MSG_AGENT;
         int sep = blank_before(pv, m);
         int ea = m->force_expand ? 1 : expand_all;
-        if (m->dirty || m->cache_w != width || m->act_expand != ea ||
+        if (m->dirty || m->cache_w != width || m->cache_look != look_rev || m->act_expand != ea ||
             m->cache_cont != cont || m->cache_sep != sep) {
             msg_build_cache(m, width, spin, ea == 1, ea, cont, sep);
             rebuilt = 1;

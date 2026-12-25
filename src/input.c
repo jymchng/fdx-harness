@@ -944,9 +944,41 @@ static void vim_lines(Editor *e, int count, size_t *start, size_t *end) {
     }
 }
 
+static char vim_remaps[64];
+
+void ed_vim_remaps(const char *pairs) { snprintf(vim_remaps, sizeof vim_remaps, "%s", pairs ? pairs : ""); }
+
+/* second 0: does one begin with `first`? */
+static int remap_has(uint32_t first, uint32_t second) {
+    for (const char *p = vim_remaps; *p; ) {
+        uint32_t cp[2] = { 0, 0 };
+        for (int k = 0; k < 2 && *p; k++) {
+            size_t i = 0;
+            int w;
+            cp[k] = utf8_next(p, strlen(p), &i, &w);
+            p += i ? i : 1;
+        }
+        if (first == cp[0] && (!second || second == cp[1])) return 1;
+        if (*p == ',') p++;
+    }
+    return 0;
+}
+
+/* 1: the pair is complete, its first half is gone from the text. */
+static int vim_remapped(Editor *e, int code, uint32_t cp) {
+    int64_t now = now_ms(), began = e->remap_ms;
+    uint32_t first = e->remap_cp;
+    e->remap_ms = 0;
+    if (code != K_CHAR) return 0;
+    if (began && now - began <= 1000 && remap_has(first, cp)) { ed_backspace(e); return 1; }
+    if (remap_has(cp, 0)) { e->remap_ms = now; e->remap_cp = cp; }
+    return 0;
+}
+
 /* Vim subset round 2: counts, r/c/o/O/gg/G and linewise visual ranges. */
 int ed_vim_key(Editor *e, int code, uint32_t cp) {
     if (!e || !e->vim) return 0;
+    if (e->vim_mode == 0 && vim_remaps[0] && vim_remapped(e, code, cp)) code = K_ESC;
     if (code == K_ESC) {
         e->vim_pending = 0;
         e->vim_count = 0;

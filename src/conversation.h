@@ -47,6 +47,7 @@ typedef struct Msg {
     int cache_w;
     int act_expand;               /* cache built with expand_all */
     int force_expand;             /* per-message expand override (mouse) */
+    unsigned cache_look;          /* and with these settings of the screen */
     int cache_cont;               /* cache built as a continued reply block */
     int cache_sep;                /* cache built with a leading blank line */
     int dirty;
@@ -142,6 +143,10 @@ void conv_toggle_last_attachment(Conv *c);
    rebuilds the view or by conv_clear/conv_free. spin = current spinner glyph
    or NULL. When expand_all is set (transcript view) nothing is collapsed and
    timestamps are shown. */
+/* maxProseWidth: paragraphs, headings, lists and quotes of an answer are no wider,
+ * tables and code are. 0 = as wide as the screen. Call it, too, when the format
+ * of times has changed: what is drawn already is drawn again. */
+void conv_look(int prose_width);
 /* expand_all: 1 for the transcript, with the time of each row; CONV_VERBOSE
  * for the same without it. */
 #define CONV_VERBOSE 2

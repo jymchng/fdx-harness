@@ -71,7 +71,7 @@ events `src/engine/hooks.c`. What is still open stands in
 | `/notifications` | same | `app_do_command()` in `src/app.c` |
 | `/output-style` | partly | lists and switches; saved in `.fdx/settings.local.json`; also with `-p` ([Output styles](output-styles.md), `pty_output_style`) |
 | `/permissions` | partly | tabs Allow, Ask, Deny and Workspace, rules added and deleted by file; no tabs Recently blocked and Auto mode; `pty_panels.py` a_rule_comes_and_goes, other_files_stay, workspace |
-| `/plan` | partly | a task, or `open`; the plan is a part of the conversation, not a file, so a change made in the editor is sent as a message (`pty_branch_fork`) |
+| `/plan` | partly | a task, or `open`; the plan is kept as a file too (`plansDirectory`), but a change made in the editor is sent as a message (`pty_branch_fork`) |
 | `/plugin` | partly | Discover, Installed, Marketplaces, Errors (`src/plugin_panel.c`, `pty_plugins`); no statistics, favourites or options of a plugin |
 | `/reload-plugins` | same | `pty_plugins.py` servers; no LSP |
 | `/plugin-authoring` | missing | |
@@ -449,8 +449,14 @@ last (`src/managed.c`). `/doctor` names the keys without effect.
 | `showTurnDuration` | same | shown from one second on |
 | `spinnerTipsEnabled` | same | fdx has tips of its own; `spinnerTipsOverride` is not read |
 | `bashOutputMaxChars` | same | `tests/test_print_mode.py` |
-| `respectGitignore`, `defaultShell`, `taskOutputMaxChars` | missing | no card |
-| `askUserQuestionTimeout`, `autoContinueAtUsageLimit`, `awaySummaryEnabled`, `axScreenReader`, `bashEditDiffEnabled`, `companyAnnouncements`, `copyFullResponse`, `copyOnSelect`, `crossSessionInbound`, `customHeadersHelper`, `defaultToAgentsView`, `dialogExpiry`, `diffTool`, `disableAgentView`, `emojiCompletionEnabled`, `externalEditorContext`, `fileCheckpointingEnabled`, `fileSuggestion`, `footerLinksRegexes`, `idleCompaction`, `includeGitInstructions`, `inputNeededNotifEnabled`, `isolatePeerMachines`, `keybindingFlavor`, `leftArrowOpensAgents`, `maxProseWidth`, `modelOverrides`, `modelPicker`, `permissionExplainerEnabled`, `plansDirectory`, `precomputeCompactionEnabled`, `processWrapper`, `promptCacheTtl`, `promptSuggestionEnabled`, `prStatusFooterEnabled`, `prUrlTemplate`, `respondToBashCommands`, `showClearContextOnPlanAccept`, `showNotificationPreviews`, `skipDangerousModePermissionPrompt`, `spellcheck`, `syntaxHighlightingDisabled`, `teammateDefaultModel`, `teammateMode`, `terminalTitleFromRename`, `timeFormat`, `timeZone`, `tui`, `viewMode`, `vimInsertModeRemaps`, `wheelScrollAccelerationEnabled` | missing | |
+| `defaultShell`, `taskOutputMaxChars` | missing | no card |
+| `autoContinueAtUsageLimit`, `awaySummaryEnabled`, `axScreenReader`, `bashEditDiffEnabled`, `companyAnnouncements`, `copyFullResponse`, `copyOnSelect`, `crossSessionInbound`, `customHeadersHelper`, `defaultToAgentsView`, `dialogExpiry`, `diffTool`, `disableAgentView`, `emojiCompletionEnabled`, `externalEditorContext`, `fileCheckpointingEnabled`, `fileSuggestion`, `footerLinksRegexes`, `idleCompaction`, `includeGitInstructions`, `inputNeededNotifEnabled`, `isolatePeerMachines`, `keybindingFlavor`, `leftArrowOpensAgents`, `modelOverrides`, `modelPicker`, `permissionExplainerEnabled`, `precomputeCompactionEnabled`, `processWrapper`, `promptCacheTtl`, `prStatusFooterEnabled`, `prUrlTemplate`, `respondToBashCommands`, `showNotificationPreviews`, `skipDangerousModePermissionPrompt`, `spellcheck`, `syntaxHighlightingDisabled`, `teammateDefaultModel`, `teammateMode`, `terminalTitleFromRename`, `timeZone`, `tui`, `wheelScrollAccelerationEnabled` | missing | |
+| `respectGitignore`, `timeFormat`, `viewMode`, `maxProseWidth` | same | each with a row in `/config`; [captures](../evidence/screen-settings/README.md), `tests/pty_screen_settings.py`, `test_config`, `test_conversation`, `test_fileindex` |
+| `vimInsertModeRemaps` | same | only `<Esc>` as the target; `/config` shows and sets `jj`, `jk`, `kj`; `test_input` |
+| `askUserQuestionTimeout` | partly | a half-typed answer is not sent, the agent hears that nobody answered; the questions of a session in the background wait |
+| `showClearContextOnPlanAccept` | same | the new conversation starts in accept edits |
+| `plansDirectory` | partly | fdx keeps the plan there when it is shown, one file for each conversation; it does not read a change of the file back |
+| `promptSuggestionEnabled` | missing | on purpose: the documentation sends a request with the whole conversation to the session's model after each turn and leaves it off for providers other than Anthropic |
 | `autoUpdatesChannel`, `minimumVersion`, `requiredMinimumVersion`, `requiredMaximumVersion` | missing | `[update] auto` in `config.toml` |
 | Workflows: `disableWorkflows`, `enableWorkflows`, `workflowKeywordTriggerEnabled`, `workflowSizeGuideline`, `ultracode` | missing | |
 | `enabledPlugins` | same | [Plugins](plugins.md) |

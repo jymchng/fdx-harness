@@ -525,6 +525,25 @@ void now_str(char *buf, size_t n) {
     localtime_r(&t, &tmv);
     strftime(buf, n, "%Y-%m-%d %H:%M", &tmv);
 }
+static char clock_format[64];
+
+void clock_format_set(const char *format) {
+    snprintf(clock_format, sizeof clock_format, "%s", format ? format : "");
+}
+
+void clock_text(char *out, size_t n, time_t t, const char *own) {
+    const char *f = clock_format;
+    int utc = !strcmp(f, "24-hour-utc"), half = !strcmp(f, "12-hour");
+    if (utc) f = "%H:%MZ";
+    else if (half) f = "%I:%M %p";
+    else if (!strcmp(f, "24-hour")) f = "%H:%M";
+    else if (!strchr(f, '%')) f = own;
+    struct tm tm;
+    if (!n) return;
+    if (!(utc ? gmtime_r(&t, &tm) : localtime_r(&t, &tm)) || !strftime(out, n, f, &tm)) *out = 0;
+    if (half && *out == '0') memmove(out, out + 1, strlen(out));
+}
+
 uint64_t hash_str(const char *s) {
     uint64_t h = 1469598103934665603ULL;
     for (; s && *s; s++) { h ^= (unsigned char)*s; h *= 1099511628211ULL; }

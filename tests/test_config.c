@@ -992,7 +992,7 @@ int main(void) {
     config_setting_value(&c, notif, way, sizeof way);
     CHECK(!strcmp(way, "auto") && config_setting_set(&c, notif, "bell") == 0);
     CHECK(config_setting_adjust(&c, notif, 1) == 1 && config_setting_adjust(&c, notif, 1) == 1);
-    CHECK(config_setting_diff(&c, notif, 0, NULL, way, sizeof way) == 1 && strstr(way, "auto") && strstr(way, "iterm2"));
+    CHECK(config_setting_diff(&c, notif, "auto", way, sizeof way) == 1 && strstr(way, "auto") && strstr(way, "iterm2"));
     CHECK(config_setting_set(&c, notif, "auto") == 1);
 
     char err[192];
@@ -1002,20 +1002,20 @@ int main(void) {
     CHECK(strstr(err, "on or off") != NULL);
     CHECK(config_setting_validate(0, "off", err, sizeof err) == 0);
 
-    int rows[16];
-    CHECK(config_setting_filter(&c, "", rows, 16) == config_setting_count());
+    int rows[FDX_SETTING_ROWS];
+    CHECK(config_setting_filter(&c, "", rows, FDX_SETTING_ROWS) == config_setting_count());
     CHECK(config_setting_filter(&c, "animation", rows, 16) == 1 && rows[0] == 0);
     CHECK(config_setting_filter(&c, "permission", rows, 16) >= 1);
     CHECK(config_setting_filter(&c, "no-such-setting", rows, 16) == 0);
 
     char one[160];
     c.animation = 0;
-    CHECK(config_setting_diff(&c, 0, 1, NULL, one, sizeof one) == 1);
+    CHECK(config_setting_diff(&c, 0, "on", one, sizeof one) == 1);
     CHECK(strstr(one, "Animation on→off") != NULL);
     c.animation = 1;
-    CHECK(config_setting_diff(&c, 0, 1, NULL, one, sizeof one) == 0);
+    CHECK(config_setting_diff(&c, 0, "on", one, sizeof one) == 0);
     snprintf(c.perm_default_mode, sizeof c.perm_default_mode, "auto");
-    CHECK(config_setting_diff(&c, mode_row, 0, "manual", one, sizeof one) == 1);
+    CHECK(config_setting_diff(&c, mode_row, "manual", one, sizeof one) == 1);
     CHECK(strstr(one, "manual→auto") != NULL);
 
     /* per-key and reset-all restore defaults and clear the scope marker */
@@ -1453,6 +1453,42 @@ int main(void) {
         unlink("/tmp/fdx_test_cfg_range/.fdx/settings.json");
         rmdir("/tmp/fdx_test_cfg_range/.fdx");
         rmdir("/tmp/fdx_test_cfg_range");
+    }
+
+    /* the documented settings of the screen; a project has no say in two of them */
+    {
+        static const char SCREEN[] =
+            "{\"askUserQuestionTimeout\":\"5m\",\"timeFormat\":\"%H.%M\",\"viewMode\":\"focus\",\"maxProseWidth\":90,"
+            "\"plansDirectory\":\"docs/p\",\"vimInsertModeRemaps\":{\"jj\":\"<Esc>\",\"abc\":\"<Esc>\",\"jk\":\"x\"},"
+            "\"respectGitignore\":false,\"showClearContextOnPlanAccept\":true}";
+        static const char BAD[] =
+            "{\"askUserQuestionTimeout\":\"3h\",\"timeFormat\":\"%H\\u001b[2J\",\"viewMode\":\"wide\",\"maxProseWidth\":5,"
+            "\"plansDirectory\":\"../p\",\"vimInsertModeRemaps\":\"jj\",\"respectGitignore\":\"no\"}";
+        system("rm -rf /tmp/fdx_test_cfg_screen; mkdir -p /tmp/fdx_test_cfg_screen/.fdx");
+        for (int bad = 0; bad < 2; bad++) {
+            f = fopen("/tmp/fdx_test_cfg_screen/.fdx/settings.json", "w");
+            fputs(bad ? BAD : SCREEN, f);
+            fclose(f);
+            config_defaults(&c);
+            config_load_settings(&c, "/tmp/fdx_test_cfg_screen", PROJECT_TRUSTED);
+            CHECK(!c.question_wait[0] && !c.vim_remaps[0]);
+            CHECK(!strcmp(c.time_format, bad ? "" : "%H.%M") && !strcmp(c.view_mode, bad ? "" : "focus"));
+            CHECK(!strcmp(c.prose_width, bad ? "" : "90") && !strcmp(c.plans_dir, bad ? "" : "docs/p"));
+            CHECK(c.respect_gitignore == bad && c.clear_on_plan == !bad);
+        }
+        mkdir("/tmp/fdx_test_cfg_screen/home", 0755);
+        mkdir("/tmp/fdx_test_cfg_screen/home/.claude", 0755);
+        char *was = getenv("HOME") ? strdup(getenv("HOME")) : NULL;
+        setenv("HOME", "/tmp/fdx_test_cfg_screen/home", 1);
+        f = fopen("/tmp/fdx_test_cfg_screen/home/.claude/settings.json", "w");
+        fputs(SCREEN, f);
+        fclose(f);
+        config_defaults(&c);
+        config_load_settings(&c, NULL, PROJECT_TRUSTED);
+        CHECK(!strcmp(c.question_wait, "5m") && !strcmp(c.vim_remaps, "jj"));
+        if (was) setenv("HOME", was, 1);
+        free(was);
+        system("rm -rf /tmp/fdx_test_cfg_screen");
     }
 
     /* missing file keeps defaults */

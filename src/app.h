@@ -102,10 +102,9 @@ typedef struct {
     int theme_nrecent;
     /* POPUP_SETTINGS: search, row mapping, baseline and confirmation state */
     char query[64];
-    int settings_rows[16];
+    int settings_rows[FDX_SETTING_ROWS];
     int settings_count;
-    int settings_before[16];
-    char settings_mode_before[24];
+    char settings_before[FDX_SETTING_ROWS][64];
     int searching;
     int confirm_leave;
     char notice[512];
@@ -215,6 +214,7 @@ typedef struct {
     Popup popup;
     const char *tree_ask, *tree_work, *tree_branch;    /* of ST_TREE_ASK: folder, what is in it, branch */
     int tree_sel;                    /* 0 = keep, 1 = remove */
+    int files_ignored;                /* the index has what .gitignore names */
     char files_place[PATH_MAX];      /* the folder that files is about */
     FileIndex *files;                /* "@" candidates; created on first use */
     Editor new_ed;                   /* New Session screen */
@@ -437,6 +437,9 @@ typedef struct {
     Sb search_orig;            /* pre-search draft (restored on cancel) */
     /* transcript overlay (Ctrl+O) */
     int transcript_off;
+    int64_t ask_since;                /* the question on the screen waits for a key since then */
+    const void *ask_of;               /* whose question, NULL = none is timed */
+    int ask_left;                     /* seconds until it goes on, 0 = not shown */
     int focus;                        /* focus view: last prompt, tools, reply */
     int help_panel;                   /* `?` at the prompt: the keys stand below it */
     int help_off;                     /* first visible row of the help overlay */

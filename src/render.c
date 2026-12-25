@@ -2930,9 +2930,13 @@ static int plan_dialog(App *ap, TuiSession *t) {
     dlg_fill(&d, 0x254C, FG_GRAY, DLG_NOTE);
     dlg_air(&d);
     dlg_text(&d, 1, "Would you like to proceed?", FG_DEFAULT, 0, DLG_KEEP);
-    for (int i = 0; i < UX_PLAN_OPTION_COUNT; i++) {
-        int no = i == UX_PLAN_KEEP;
-        const char *label = ux_plan_label((UxPlanOption)i);
+    UxPlanOption opts[UX_PLAN_OPTION_COUNT + 1];
+    int nopts = ux_plan_options(ap->cfg.clear_on_plan, opts);
+    for (int i = 0; i < nopts; i++) {
+        int no = opts[i] == UX_PLAN_KEEP;
+        char label[96], used[32] = "";
+        if (opts[i] == UX_PLAN_CLEAR && t->context_known) snprintf(used, sizeof used, " (%d%% used)", t->context_pct);
+        snprintf(label, sizeof label, "%s%s", ux_plan_label(opts[i]), used);
         char *row = option_with_note(ap, ap->appr_sel == i, label, no ? "No" : label,
                                      no ? "and tell fdx what to change" : "and tell fdx what to do next");
         dlg_option(&d, 1, i, i + 1, ap->appr_sel == i, row);
@@ -2960,6 +2964,12 @@ static int question_dialog(App *ap, TuiSession *t) {
                 said[0] ? xstrdupf("%s█", said) : xstrdup("█Type something");
     dlg_option(&d, 1, 0, 0, 1, row);
     free(row); free(said);
+    if (ap->ask_left > 0) {
+        dlg_air(&d);
+        char *left = xstrdupf("No answer: goes on in %d s · any key starts the time again", ap->ask_left);
+        dlg_text(&d, 1, left, ux_color(UXC_WARNING), 0, DLG_KEEP);
+        free(left);
+    }
     dlg_air(&d);
     dlg_text(&d, 1, ap->appr_comment_open ? "Enter to send · Esc to cancel" : "Enter to type an answer · Esc to cancel",
              FG_GRAY, AT_DIM, DLG_KEYS);

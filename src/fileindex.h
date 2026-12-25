@@ -32,6 +32,8 @@ FileIndex *fileindex_new(const char *root, size_t max_files,
 /* Cancels a running build (bounded wait) and frees everything. All lists
  * must have been released. */
 void fileindex_free(FileIndex *ix);
+/* respectGitignore: false. Before the first build. */
+void fileindex_with_ignored(FileIndex *ix);
 /* Starts a background build unless one is running. */
 void fileindex_refresh(FileIndex *ix);
 int  fileindex_busy(FileIndex *ix);
