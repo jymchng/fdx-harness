@@ -40,7 +40,8 @@ typedef struct Msg {
     char *text;
     char *shown;                  /* what the screen shows of it (MessageDisplay hooks), NULL = text */
     Activity act;                 /* MSG_ACTIVITY */
-    Attachment **atts; size_t natt; /* borrowed pointers, MSG_USER */
+    Attachment **atts; size_t natt; /* borrowed pointers, MSG_USER ... */
+    int own_atts;                   /* ... unless the storage made them for this message */
     time_t ts;
     /* render cache (owned by UI thread only) */
     SegLines cache;

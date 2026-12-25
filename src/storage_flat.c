@@ -256,6 +256,7 @@ int storage_load(AgentMgr *m) {
             at->lines = lines;
             cur_msg->atts = xrealloc(cur_msg->atts, (cur_msg->natt + 1) * sizeof *cur_msg->atts);
             cur_msg->atts[cur_msg->natt++] = at;
+            cur_msg->own_atts = 1;
             free(content);
         }
     }
