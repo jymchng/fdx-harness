@@ -244,7 +244,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | Feature | Status | Difference, and proof |
 | --- | --- | --- |
 | `SessionStart`, `InstructionsLoaded`, `UserPromptSubmit`, `UserPromptExpansion`, `PreSkillShellCommand`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `PostToolUseFailure`, `PostToolBatch`, `Notification`, `SubagentStart`, `SubagentStop`, `Stop`, `StopFailure`, `Interrupt`, `PreCompact`, `PostCompact`, `PreModelSwitch`, `PostModelSwitch`, `FileChanged`, `DirectoryAdded`, `TaskCreated`, `TaskCompleted`, `SessionEnd` | partly | some fields are empty or have other values, named in the reference; `tests/hooks_events.py` |
-| `Setup`, `CwdChanged`, `MessageDisplay` | same | `hooks_events.py` setup, init_only, cwd_changed, message_display; `-p` replaces the text only in the format `text` |
+| `Setup`, `CwdChanged`, `MessageDisplay` | same | `hooks_events.py` setup, init_only, cwd_changed, message_display, [captures](../evidence/card-R7/README.md); `-p` replaces the text only in the format `text` |
 | `ConfigChange` | partly | it tells of the change; there is no reload that it could stop; `hooks_events.py` config_change |
 | `PermissionDenied` | partly | only in `fdx -p`, for calls that auto mode leaves to a person: fdx has no classifier; `hooks_events.py` permission_denied |
 | `WorktreeCreate`, `WorktreeRemove` | same | no `session_id` in the input of `--worktree`, where there is no session yet; `test_print_mode.py` worktree_hook, worktree_hook_tools, `test_worktree` |
