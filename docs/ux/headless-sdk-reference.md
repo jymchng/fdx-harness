@@ -237,7 +237,8 @@ A prompt that begins with `/name` runs a skill or a command, as in a session.
 | --- | --- |
 | `/skill args`, a file of `commands/` | runs it; the rest of the text are its arguments, only the first skill counts. When one of its shell lines fails, the run ends with exit code 1 and nothing goes to the model |
 | `/goal condition` | works on until the condition is met, as one run; `/goal` says how it stands, `/goal clear` ends it |
-| `/init`, `/code-review`, `/security-review` | the prompt of the command goes to the model |
+| `/init` | the prompt of the command goes to the model |
+| `/code-review`, `/security-review` and the other [skills of fdx](skills-reference.md#skills-that-come-with-fdx) | like skills of your own; the run waits for the review, and a level is not remembered |
 | `/compact [focus]` | summarizes the conversation, useful with `--continue`; `stream-json` has a `compact_boundary` line |
 | `/context [all]`, `/cost` (`/usage`), `/mcp` | print their text |
 | `/model name`, `/effort level` (`auto`, `status`) | count for this session and are not saved |

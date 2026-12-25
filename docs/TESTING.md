@@ -81,6 +81,7 @@ python3 tests/test_own_agents.py [name…]  # kinds of subagents: files, --agent
 python3 tests/test_agent_messages.py [name…]  # SendMessage, ListAgents, model and effort of one Agent call, limits (part of smoke)
 python3 tests/test_skill_scope.py [name…]  # hooks in skills and agent files, skills above and below the folder, skillOverrides (part of smoke)
 python3 tests/pty_skills.py [name…]     # /skills, hooks of a skill you run, /add-dir of a folder below (part of smoke)
+python3 tests/pty_bundled_skills.py [name…]  # the skills that come with fdx: /code-review, /security-review, /debug, disableBundledSkills (part of smoke)
 python3 tests/test_plugin_parts.py [name…]  # plugins: each part of one in the real program, and what keeps it out
 python3 tests/test_plugin_store.py [name…]  # marketplaces and installed plugins, with local git repositories
 python3 tests/pty_plugins.py [name…]        # /plugin, /reload-plugins, and the question about plugins of Claude Code

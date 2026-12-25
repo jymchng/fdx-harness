@@ -23,8 +23,8 @@
 
 /* The commands of fdx that work here. The others need the screen. */
 static const char *const HERE[] = {
-    "code-review", "compact", "config", "context", "cost", "effort", "goal", "init", "mcp", "model", "output-style",
-    "rename", "security-review", "usage", NULL
+    "compact", "config", "context", "cost", "effort", "goal", "init", "mcp", "model", "output-style",
+    "rename", "usage", NULL
 };
 
 /* A command of fdx has this name, so no skill runs by it. As documented, two of
@@ -225,8 +225,6 @@ HeadlessCmdOut headless_command(const HeadlessCmd *c, const char *prompt) {
         o.text = xstrdup(arg);
     } else if (!strcmp(name, "init")) {
         o.text = ux_init_prompt(c->project, arg);
-    } else if (!strcmp(name, "code-review") || !strcmp(name, "security-review")) {
-        o.text = ux_review_prompt(name[0] == 's', arg);
     } else {
         o.kind = HCMD_TEXT;
         if (!strcmp(name, "compact")) o.text = compact_command(c, arg, &o.compacted, &bad);

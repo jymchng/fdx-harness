@@ -35,7 +35,7 @@ override CFLAGS += $(SAN)
 
 # ---- shared core (conversation, agent engine, tools, persistence) ----
 CORE = src/util.c src/runopts.c src/text.c src/conversation.c src/contextview.c src/diffutil.c src/permissions.c src/shellwords.c \
-       src/input.c src/ux.c src/skills.c src/frontmatter.c src/yaml.c src/agents.c src/plugins.c src/pluginset.c src/styles.c src/config.c src/managed.c src/shellstate.c src/events.c src/log.c \
+       src/input.c src/ux.c src/skills.c src/bundled_skills.c src/frontmatter.c src/yaml.c src/agents.c src/plugins.c src/pluginset.c src/styles.c src/config.c src/managed.c src/shellstate.c src/events.c src/log.c \
        src/auth.c src/mention.c src/notebook.c \
        src/agent/manager.c src/agent/checkpoint.c src/agent/engine.c src/agent/agent_hooks.c src/agent/elicit.c src/agent/tools.c src/agent/grep.c src/agent/bash.c src/agent/sandbox.c src/agent/boxnet.c src/agent/media.c src/agent/weburl.c src/agent/mcp.c src/agent/mcp_http.c src/agent/mcp_oauth.c src/sha256.c src/agent/provider_mock.c \
        src/agent/provider_registry.c \
@@ -136,8 +136,8 @@ AGENTS_SRC = src/agents.c src/plugins.c src/pluginset.c src/sha256.c src/frontma
 	src/trust.c src/ux.c src/text.c src/util.c src/runopts.c src/ipc/json.c
 tests/test_yaml: tests/test_yaml.c src/yaml.c src/util.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_yaml.c src/yaml.c src/util.c src/ipc/json.c $(LDLIBS)
-tests/test_skills: tests/test_skills.c src/skills.c $(AGENTS_SRC)
-	$(CC) $(CFLAGS) -o $@ tests/test_skills.c src/skills.c $(AGENTS_SRC) $(LDLIBS)
+tests/test_skills: tests/test_skills.c src/skills.c src/bundled_skills.c src/agent/effort.c $(AGENTS_SRC)
+	$(CC) $(CFLAGS) -o $@ tests/test_skills.c src/skills.c src/bundled_skills.c src/agent/effort.c $(AGENTS_SRC) $(LDLIBS)
 # what mcp.c needs, here and for its fuzz program
 MCP_NEEDS = src/agent/mcp_http.c src/agent/mcp_oauth.c src/auth.c src/agent/provider_registry.c src/agent/weburl.c $(AGENTS_SRC) src/log.c
 tests/test_mcp: tests/test_mcp.c src/agent/mcp.c $(MCP_NEEDS)
@@ -322,6 +322,7 @@ SMOKE = tests/pty_smoke.py \
         tests/pty_thinking.py \
         tests/pty_tasks.py \
         tests/pty_skills.py \
+        tests/pty_bundled_skills.py \
         tests/pty_schedule.py \
         tests/pty_automem.py \
         tests/test_print_run.py \

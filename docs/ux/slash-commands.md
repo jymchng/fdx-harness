@@ -119,7 +119,7 @@ filtering (`/res` finds `/clear (reset)`) `[OBSERVED]`; `/help` appends
 | `/output-style [style]` | lists the output styles or switches to one, from the next message on; also a row in `/config` ([details](output-styles.md)) | Equivalent |
 | `/hooks` | read-only listing of the hooks configured in settings.json (see `docs/ux/hooks-reference.md`) | Exact |
 | `/install-github-app` `/ide` `/mcp` `/chrome` | integrations fdx does not have | N/A |
-| `/code-review` `/security-review` `/review` | fdx executes an adversarial review in its engine (`/diff` + review surface); not a bundled-skill clone | Adapted |
+| `/code-review` (`/review`) `/security-review` `/simplify` `/verify` `/run` `/fewer-permission-prompts` `/debug` | skills that come with fdx, in its own words ([details](skills-reference.md#skills-that-come-with-fdx)) | Equivalent, no `ultra` review in the cloud |
 | `/focus` `/recap` `/insights` `/export`-class reporting | `/export` implemented; reporting extras P3 | Partial |
 | `/todos` `/keybindings` `/fork` `/branch` `/notifications` `/bug` `/import` `/reload-*` | not implemented; tracked in roadmap with notes (`/list-agents`, `/peers` and other CC aliases resolve to their fdx target) | Unsupported |
 

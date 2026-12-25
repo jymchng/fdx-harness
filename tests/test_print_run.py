@@ -404,7 +404,7 @@ def commands(w):
     check(len(mark) == 1 and mark[0]["compact_metadata"]["trigger"] == "manual" and mark[0]["compact_metadata"]["pre_tokens"] > 0,
           "compact_boundary", mark, res[5:])
     init = ev[0]
-    check({"compact", "context", "cost", "mcp", "model", "greet", "own"} <= set(init.get("slash_commands", [])) and
+    check({"compact", "context", "cost", "mcp", "model", "greet", "own", "code-review", "debug"} <= set(init.get("slash_commands", [])) and
           not {"theme", "quiet"} & set(init["slash_commands"]) and
           {"greet", "quiet"} <= set(init.get("skills", [])) and "general-purpose" in init.get("agents", []),
           "init names commands, skills and agents", {k: init.get(k) for k in ("slash_commands", "skills", "agents")})

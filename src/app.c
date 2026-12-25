@@ -1433,7 +1433,7 @@ static void mention_extras_build(App *ap, MentionExtra **v, size_t *n, size_t *c
         free(desc);
     }
     agents_free(&set);
-    for (size_t i = 0; i < ap->skills.n; i++) {
+    for (size_t i = 0; i < skills_own(&ap->skills); i++) {
         const Skill *sk = &ap->skills.v[i];
         char *dir = xstrdupf("%s/", sk->dir);
         mention_extra_push(v, n, cap, dir, NULL, MENT_DIR);
@@ -3744,30 +3744,6 @@ static void cmd_doctor(App *ap) {
     sb_free(&b);
 }
 
-/* /debug: where things live, for a bug report or a stuck session. */
-static void cmd_debug(App *ap) {
-    Sb b; sb_init(&b);
-    pthread_mutex_lock(&ap->smgr_mx);
-    const char *rt = ap->smgr.rt.base[0] ? ap->smgr.rt.base : "(unset)";
-    char logpath[1200];
-    snprintf(logpath, sizeof logpath, "%s/fdx.log", ap->smgr.rt.logs);
-    pthread_mutex_unlock(&ap->smgr_mx);
-    const char *level = getenv("FDX_LOG_LEVEL");
-    sb_addf(&b, "fdx %s · pid %d\n", FDX_VERSION, (int)getpid());
-    sb_addf(&b, "  project:  %s\n", ap->root ? ap->root : "(none)");
-    sb_addf(&b, "  runtime:  %s\n", rt);
-    sb_addf(&b, "  log:      %s (%s)\n", logpath, fs_exists(logpath) ? "present" : "not created yet");
-    sb_addf(&b, "  log level: %s\n", level && *level ? level : "info (default)");
-    sb_addf(&b, "  provider: %s · model: %s · dialect: %s\n", ap->cfg.provider,
-            ap->cfg.default_model, ap->cfg.dialect[0] ? ap->cfg.dialect : "auto");
-    if (ap->cur) sb_addf(&b, "  session:  session-%s (%s)\n", ap->cur->id, ap->cur->state);
-    else sb_add(&b, "  session:  none attached\n");
-    sb_addf(&b, "  terminal: %dx%d · color: %s\n", term_w(), term_h(),
-            term_has_color() ? "yes" : "no");
-    sys_msg(ap, b.s);
-    sb_free(&b);
-}
-
 static void cmd_context(App *ap, const char *arg) {
     TuiSession *t = ap->cur;
     if (!t) { sys_msg(ap, "No session attached."); return; }
@@ -4390,14 +4366,15 @@ static void cmd_permissions(App *ap, const char *arg) {
 /* ---- /skills ---- */
 
 static void skills_open(App *ap) {
-    if (!ap->skills.n) {
+    size_t n = skills_own(&ap->skills);
+    if (!n) {
         char *text = skills_list_text(&ap->skills);
         sys_msg(ap, text);
         free(text);
         return;
     }
-    ap->skills_state = xrealloc(ap->skills_state, ap->skills.n);
-    for (size_t i = 0; i < ap->skills.n; i++) ap->skills_state[i] = (unsigned char)ap->skills.v[i].state;
+    ap->skills_state = xrealloc(ap->skills_state, n);
+    for (size_t i = 0; i < n; i++) ap->skills_state[i] = (unsigned char)ap->skills.v[i].state;
     ap->skills_sel = 0;
     ap->state = ST_SKILLS;
     ap->dirty = 1;
@@ -4407,7 +4384,7 @@ static void skills_open(App *ap) {
 static void skills_close(App *ap) {
     Sb now; sb_init(&now);
     int n = 0;
-    for (size_t i = 0; i < ap->skills.n; i++) {
+    for (size_t i = 0; i < skills_own(&ap->skills); i++) {
         if (ap->skills_state[i] == ap->skills.v[i].state) continue;
         sb_addf(&now, "%s %s\n", skill_state_name((SkillState)ap->skills_state[i]), ap->skills.v[i].name);
         n++;
@@ -4430,7 +4407,7 @@ static void skills_close(App *ap) {
 }
 
 static void dispatch_skills(App *ap, Key *k) {
-    int n = (int)ap->skills.n;
+    int n = (int)skills_own(&ap->skills);
     unsigned char *st = &ap->skills_state[ap->skills_sel];
     ap->dirty = 1;
     switch (k->code) {
@@ -5027,6 +5004,8 @@ void app_do_command(App *ap, const char *line) {
     }
     /* aliases dispatch as their target (/reset -> /clear, /quit -> /exit …) */
     const char *canon = ux_command_alias(cmd);
+    const Skill *mine = canon && !strcmp(canon, "/code-review") ? skills_find(&ap->skills, cmd + 1) : NULL;
+    if (mine && mine->source != SKILL_SRC_BUNDLED) canon = NULL;      /* a skill of one's own called review */
     if (canon) snprintf(cmd, sizeof cmd, "%s", canon);
 
     if (run_options()->no_commands)
@@ -5502,11 +5481,6 @@ void app_do_command(App *ap, const char *line) {
         char *text = ux_toast_list_text(&ap->toasts);
         sys_msg(ap, text);
         free(text);
-    } else if (!strcmp(cmd, "/code-review") || !strcmp(cmd, "/security-review")) {
-        if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
-        char *prompt = ux_review_prompt(!strcmp(cmd, "/security-review"), arg);
-        app_send_user_message(ap, ap->cur, prompt, NULL, 0);
-        free(prompt);
     } else if (!strcmp(cmd, "/add-dir")) {
         cmd_add_dir(ap, arg);
     } else if (!strcmp(cmd, "/terminal-setup")) {
@@ -5762,7 +5736,6 @@ void app_do_command(App *ap, const char *line) {
         else sys_msg(ap, clear ? "Status line removed." : "Status line updated.");
         ap->dirty = 1;
     }
-    else if (!strcmp(cmd, "/debug")) cmd_debug(ap);
     else if (!strcmp(cmd, "/cost")) {
         int bad = 0;
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
@@ -5782,7 +5755,7 @@ void app_do_command(App *ap, const char *line) {
         skills_load(ap);
         char note[96];
         snprintf(note, sizeof note, "Reloaded %zu skill%s.",
-                 ap->skills.n, ap->skills.n == 1 ? "" : "s");
+                 skills_own(&ap->skills), skills_own(&ap->skills) == 1 ? "" : "s");
         sys_msg(ap, note);
     } else if (!strcmp(cmd, "/skills")) {
         skills_open(ap);

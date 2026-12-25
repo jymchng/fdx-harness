@@ -28,7 +28,8 @@
 
 typedef enum {
     SKILL_SRC_USER = 0,     /* ~/.config/fdx, ~/.claude */
-    SKILL_SRC_PROJECT = 1   /* <project>/.fdx, <project>/.claude */
+    SKILL_SRC_PROJECT = 1,  /* <project>/.fdx, <project>/.claude */
+    SKILL_SRC_BUNDLED = 2   /* comes with fdx (bundled_skills.h) */
 } SkillSource;
 
 typedef FmList SkillList;
@@ -66,6 +67,7 @@ typedef struct {
     int level;         /* and what that one may do: PROJECT_* */
     char *nested;      /* from a folder below the project: which, or NULL */
     SkillState state;  /* skillOverrides */
+    const char *alias; /* of one that comes with fdx: another name for it, or NULL */
     char *problems;    /* fields without effect here, "effort, hooks", or NULL */
 } Skill;
 
@@ -84,10 +86,13 @@ void skills_free(SkillSet *s);
  * Returns the number of
  * skills loaded (s->n). */
 size_t skills_discover(SkillSet *s, const char *project_root);
-/* The same with what the settings say about each (skillOverrides). */
+/* The same, then the skills that come with fdx, and what the settings say about
+ * each (skillOverrides, disableBundledSkills). One's own of the same name wins. */
 struct Config;
 size_t skills_for(SkillSet *s, const char *project_root, const struct Config *cfg);
 void skills_override(SkillSet *s, const char *states);
+/* Those that are not from fdx itself: the first of the set. */
+size_t skills_own(const SkillSet *s);
 /* skillOverrides covers it: every one but those of plugins */
 int skills_can_override(const Skill *sk);
 

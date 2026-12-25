@@ -88,9 +88,6 @@ char *ux_statusline_format(const char *tmpl, const char *model, const char *mode
 char *ux_bug_report_text(const char *desc, const char *version, const char *system,
                          const char *project, const char *runtime, const char *log,
                          const char *provider, const char *model, const char *session);
-/* Prompt sent to the agent by /code-review and /security-review; focus may be
- * NULL. Caller frees. */
-char *ux_review_prompt(int security, const char *focus);
 /* /init: what the model is asked, for the files that `project` has. */
 char *ux_init_prompt(const char *project, const char *more);
 /* How to make Shift+Enter send a newline in `term` (TERM_PROGRAM or TERM).

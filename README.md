@@ -555,6 +555,10 @@ Inside the `/config` popup, `p` opens the profile picker: search, active marker,
 
 `/init` lets the model read the project and write `CLAUDE.md`, or improve the one that is there; also `fdx -p /init`.
 
+Skills that come with fdx: `/code-review` (`/review`), `/security-review`, `/simplify`, `/verify`, `/run`, `/fewer-permission-prompts` and `/debug` ([what they take](docs/ux/skills-reference.md#skills-that-come-with-fdx)). Yours of the same name replace them, and `"disableBundledSkills": true` turns them off.
+
+A prompt of `fdx -p` can begin with a skill or a command: `fdx -p "/skill args"`, `/compact`, `/context`, `/model`, `/config key=value` and others ([list](docs/ux/headless-sdk-reference.md#commands-and-skills-in-a-prompt)).
+
 `/theme` previews the highlighted palette live as you move through the picker: `Enter` keeps it and writes it to the settings file, `Esc` restores the palette you started with. The stored theme is applied on the next start.
 
 ## Configuration
