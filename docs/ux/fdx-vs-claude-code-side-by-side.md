@@ -191,7 +191,7 @@ not implement it; only tool/activity lines get any structural treatment.
 | Footer while working | Mode pill + `esc to interrupt` **[O]** (25/37) | Mode pill + `esc to interrupt` **[F]** (`draw_footer`) | Match |
 | Turn completion | `✻ {Verb} for {n}s · done {h:mm AM/PM}` **[O]** (29/32) | None **[F]** | Missing |
 | Interrupt | Partial text + `⎿ Interrupted · What should Claude do instead?` **[O]** (37/40) | Partial text + `· Interrupted — completed work is kept.` **[F]** (`src/app.c`) | Different |
-| Waiting / retry | `✻ Waiting for API response · will retry in 3m 37s · check your network` **[O]** (27) | No waiting/retry state; no retry loop in the provider **[F]** (`src/agent/provider_http.c`) | Missing |
+| Waiting / retry | `✻ Waiting for API response · will retry in 3m 37s · check your network` **[O]** (27) | The same words; between two tries the verb and `retrying in 8s · attempt 4/10 · HTTP 529` **[F]** (`ux_countdown`) | Close |
 | Queued message | `⎿ Queued · ctrl+x ctrl+s to send now` **[O]** (27) | System note only **[F]** | Close |
 | Resize mid-stream | Re-wraps, work continues **[O]** (39) | Same; visual screen 21-part-B asserts `esc to interrupt` and live content after a resize **[F]** | Match |
 
@@ -372,12 +372,10 @@ consecutive entries), and cap the file size.
 ### 7. Working-status detail
 
 The reference status line carries the token counter and a rotating tip, and
-has a distinct waiting/retry state. fdx shows only spinner + verb + elapsed,
-so long turns give no progress signal and provider waits look like work.
+has a distinct waiting/retry state. fdx has the counter and, since card R1,
+that state with its countdown; the rotating tip is missing.
 
-**Fix:** surface provider usage tokens in the status row, add the
-`⎿ Tip: …` line, and add a waiting/backoff state (with retry countdown) when
-the provider is not responding. Keep the elapsed timer and the state-driven
+**Fix:** add the `⎿ Tip: …` line. Keep the elapsed timer and the state-driven
 spinner.
 
 **Files:** `src/render.c` (`draw_status_row`), `src/tui_client.c` (event

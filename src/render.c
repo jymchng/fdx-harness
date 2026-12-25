@@ -282,7 +282,7 @@ static void draw_status_row(App *ap, int y) {
         snprintf(line, sizeof line, "%s %s…", spin, verb);
     if (ap->cur) {
         long tokens = ux_estimate_tokens((size_t)ap->cur->turn_output_chars);
-        if (tokens > 0) {
+        if (tokens > 0 && !ap->cur->retry_note[0]) {
             char counter[48];
             ux_token_counter(tokens, counter, sizeof counter);
             size_t used = strlen(line);
@@ -291,7 +291,11 @@ static void draw_status_row(App *ap, int y) {
         }
         if (ap->cur->retry_note[0] && !ap->shell_busy) {
             size_t used = strlen(line);
-            snprintf(line + used, sizeof line - used, " · %s", ap->cur->retry_note);
+            char note[sizeof ap->cur->retry_note + 8];
+            ux_countdown(ap->cur->retry_note, (long)(now_ms() - ap->cur->retry_at), note, sizeof note);
+            /* a long silence is all there is to say: it needs the width */
+            if (!strncmp(note, OP_WAIT, strlen(OP_WAIT))) snprintf(line, sizeof line, "%s %s", spin, note);
+            else snprintf(line + used, sizeof line - used, " · %s", note);
         }
     }
     put_text(0, y, line, ux_color(UXC_ACCENT), 0, W);

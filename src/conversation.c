@@ -129,6 +129,12 @@ void msg_append(Msg *m, const char *text, size_t n) {
     m->text[old + n] = 0;
     m->dirty = 1;
 }
+void msg_restart(Msg *m) {
+    if (!m || !m->text) return;
+    m->text[0] = 0;
+    m->restarts++;
+    m->dirty = 1;
+}
 void conv_set_activity(Msg *m, const char *summary, const char *detail, ActStatus st) {
     if (!m || m->type != MSG_ACTIVITY) return;
     if (summary) { free(m->act.summary); m->act.summary = xstrdup(summary); }

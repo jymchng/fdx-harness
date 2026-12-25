@@ -116,6 +116,24 @@ int fuzzy_match(const char *pattern, const char *text);  /* 1 = subsequence matc
  * 0 on success, -1 when the system does not say. */
 int self_exe_path(char *buf, size_t n);
 
+/* ---- the way out: what curl is told of the network ----
+ * The variables have the names that Claude Code documents (network-config).
+ * Every request that fdx itself makes goes this way. */
+/* The proxy for an address, or NULL. This machine is always reached directly. */
+const char *net_proxy(const char *url);
+/* Lines for curl -K (malloc'd): the proxy, the certificates of
+ * NODE_EXTRA_CA_CERTS beside those of the system and, for the provider
+ * (`client`), the client's own certificate. They hold passwords: never an
+ * argument. */
+char *net_curl_config(const char *url, int client);
+/* The same to read from a descriptor, or -1: there is nothing to say. It is
+ * closed on exec until the child calls net_config_arg(). */
+int net_curl_open(const char *url, int client);
+/* In the child: "/dev/fd/N", or /dev/null when there is none. */
+void net_config_arg(int fd, char *buf, size_t n);
+/* What is wrong with NODE_EXTRA_CA_CERTS; 0 = nothing. */
+int net_ca_problem(char *buf, size_t n);
+
 /* ---- misc ---- */
 int64_t now_ms(void);
 /* A variable that holds a number above 0, else dflt. */

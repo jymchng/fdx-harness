@@ -153,6 +153,32 @@ no step follows, it runs as the next prompt. A task ends after `[agent] max_iter
 Which instruction files (`CLAUDE.md`, `AGENTS.md`, rules) are loaded, and when:
 [settings.md](../settings.md#instruction-files).
 
+## A company's network
+
+Requests to the provider, for the list of models, a sign-in, remote MCP
+servers, WebFetch and `http` hooks go out the same way:
+
+- **Proxy.** For an `https://` address the first that is set of `https_proxy`,
+  `HTTPS_PROXY`, `http_proxy`, `HTTP_PROXY`; for `http://` the last two. fdx also
+  knows `all_proxy` and `ALL_PROXY`. A login stands in the address
+  (`http://name:password@proxy.example.com:8080`). `NO_PROXY` lists names,
+  domains and addresses, with spaces or commas between them, also with a port;
+  `*` means all. This machine (`localhost`, `127.*`, `::1`) is always reached
+  directly.
+- **Certificates.** When the company opens TLS connections, set
+  `NODE_EXTRA_CA_CERTS` to a PEM file with its certificate. It counts beside those
+  of the system; fdx joins both in a file below `~/.fdx/ca`. `/doctor` and the
+  error say what is wrong with the file.
+- **A certificate of your own** (mTLS), for the provider only:
+  `CLAUDE_CODE_CLIENT_CERT`, `CLAUDE_CODE_CLIENT_KEY` and, for an encrypted key,
+  `CLAUDE_CODE_CLIENT_KEY_PASSPHRASE`. The files are read for each request, so
+  they can be replaced while fdx runs.
+
+All of it can stand in `env` of your settings. From a project that you have not
+trusted the certificates never count, also with `-p`. Passwords do not show in
+the list of processes. The commands that the agent runs get the variables as they
+are, and in the sandbox the proxy of the sandbox.
+
 ## Transient failures and retries
 
 `provider_http.c` captures the HTTP status of every curl attempt and retries
@@ -160,15 +186,40 @@ only transient failures:
 
 | outcome | retried |
 |---|---|
-| HTTP 429, 500, 502, 503, 504, 529 | yes |
-| curl transport errors 6 (resolve), 7 (connect), 28 (timeout), 35 (TLS), 52 (empty reply), 56 (send/recv) | yes |
-| other 4xx (400/401/403/404) or other curl errors | no, fails immediately |
+| HTTP 429, 500, 502, 503, 504, 529 | yes, unless the answer has `x-should-retry: false` |
+| another status with `x-should-retry: true` | yes |
+| curl 5, 6 (resolve), 7 (connect), 16, 92 (HTTP/2), 18 (cut off), 28 (timeout), 35 (TLS), 52 (empty reply), 55, 56 (send, receive) | yes |
+| broken off before anything of the answer was complete, or with an overload or server error in the stream | yes; the text that had come is void and leaves the screen |
+| broken off after the thinking, before text or a call | twice, a quarter of a second apart |
+| the answer began and then stopped | once |
+| other 4xx (400/401/403/404), a certificate that is not trusted, other curl errors | no, fails immediately |
 
-A turn gets at most 3 attempts. The wait between attempts is exponential
-(250 ms, then double) with jitter, capped at 30 s; a `Retry-After` response
-header takes precedence and is capped the same way. Cancellation is checked
-before each retry and every 50 ms while waiting, so an interrupt never sleeps
-out a long `Retry-After`.
+A request is sent again up to 10 times. The waits begin at half a second,
+double, are spread a little and end at 32 seconds; `Retry-After` takes their
+place up to the same limit. While another model of `--fallback-model` can
+answer, an overload or server error is retried twice. An interrupt ends the
+wait at once.
+
+Broken off behind a complete block of text, a complete tool call, or the
+thinking and the beginning of the text, the answer is not asked for again: the
+model could do the same thing twice. What is complete stays, half a call is
+dropped, complete calls run, and the person reads that the answer is
+incomplete. With `fdx -p` and for a subagent, where nobody can say "go on", fdx
+asks the model to, up to three times. An OpenAI-style stream that closes in an
+orderly way without a finish mark is kept too: some servers never send one.
+
+| variable | effect |
+|---|---|
+| `CLAUDE_CODE_MAX_RETRIES` | how often, 0 to 15 |
+| `CLAUDE_CODE_RETRY_WATCHDOG` | `1`: 429 and 529 are retried without an end, other failures 300 times or as often as the variable above says |
+| `CLAUDE_CODE_RETRY_WATCHDOG_MAX_WAIT_MS` | the longest that one request waits for 429 and 529 then |
+| `CLAUDE_CODE_OVERLOADED_RETRY_BASE_DELAY_MS`, `CLAUDE_CODE_OVERLOADED_RETRY_MAX_DELAY_MS` | the first wait (500 to 32000) and the longest (32000 to 300000) after a 529 |
+| `API_TIMEOUT_MS` | the wait for the head of an answer, 600000 by default, 0 for none |
+| `CLAUDE_STREAM_IDLE_TIMEOUT_MS`, `CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS` | the longest silence, 5 (10 seconds with the second) to 30 minutes. Default 5 minutes, 3 with Anthropic itself; at another address the wait for the head counts too |
+| `CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS` | Anthropic itself: the first wait for the head, 10 seconds to 30 minutes; the second lasts nearly as long as `API_TIMEOUT_MS`, and there is no third |
+
+With `--output-format stream-json` every repetition is a line
+`{"type":"system","subtype":"api_retry"}` with the documented fields.
 
 A failed attempt is discarded: its partial assistant text is never appended to
 the conversation history and its tool calls are never executed, so a retry
@@ -182,7 +233,7 @@ OpenAI-compatible endpoints disagree on the output-limit field. fdx sends
 `max_tokens`; if a 400 names it, fdx switches to `max_completion_tokens` when
 the message suggests that, or drops the field, and remembers the choice.
 
-The local Messages mock injects faults for tests: put
+`MOCK_BREAK=<what>x<count>` loses answers on the way. The local Messages mock injects faults for tests: put
 `MOCK_FAULT=<status>x<count>[:ra=<seconds>]` in the last user message and the
 next `<count>` requests fail with that status (optionally with `Retry-After`)
 before normal replies. `MOCK_STEPS=<json>` scripts tool calls and `--strict`

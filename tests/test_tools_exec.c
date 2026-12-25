@@ -853,7 +853,7 @@ static void test_search_deny_cut(void) {
 int main(void) {
     test_added_folder();
     test_search_deny_cut();
-    static const char *const PROXY[] = { "http_proxy", "https_proxy", "HTTPS_PROXY",
+    static const char *const PROXY[] = { "http_proxy", "HTTP_PROXY", "https_proxy", "HTTPS_PROXY",
                                          "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY" };
     for (size_t i = 0; i < sizeof PROXY / sizeof PROXY[0]; i++) unsetenv(PROXY[i]);
     test_heavy_patterns();

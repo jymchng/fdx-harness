@@ -762,7 +762,7 @@ static unsigned times_killed(void) {
  * variables whose names look like secrets. */
 static int env_sensitive(const char *entry) {
     static const char *const markers[] = {
-        "TOKEN", "SECRET", "PASSWORD", "PASSWD", "API_KEY", "APIKEY",
+        "TOKEN", "SECRET", "PASSWORD", "PASSWD", "PASSPHRASE", "API_KEY", "APIKEY",
         "CREDENTIAL", "PRIVATE_KEY", NULL
     };
     const char *eq = strchr(entry, '=');
@@ -1100,6 +1100,9 @@ static void run_http(const HookSet *hs, const HookHandler *h, const HookCall *ca
     curl.args = ARGS;
     Sb b; sb_init(&b);
     curl_line(&b, "url", h->url);
+    char *way = net_curl_config(h->url, 0);
+    sb_add(&b, way);
+    free(way);
     sb_add(&b, "globoff\nproto = \"=http,https\"\n");
     curl_line(&b, "write-out", "\n%{http_code}");
     curl_line(&b, "header", "Content-Type: application/json");

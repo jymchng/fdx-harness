@@ -136,7 +136,7 @@ was allowed.
   **`--agents JSON`** defines agents for this run, with `-p` also from a file
   ([Subagents](subagents.md)).
 - **`--fallback-model a,b`** (setting: `fallbackModel`, a list) names up to three
-  models. When the model answers with a server error (5xx, after the usual
+  models. When the model answers with a server error (5xx, after two
   retries) or is not there (404), the next one answers instead, for this prompt;
   the next prompt begins with the first model again. fdx says so in the
   conversation. The models are asked at the same address with the same key.

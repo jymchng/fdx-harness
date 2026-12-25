@@ -79,7 +79,9 @@ name the files that were read and the keys in them that do nothing in fdx.
 | `ENABLE_TOOL_SEARCH` | `true`, `auto`, `auto:N` or `false`: whether the model loads MCP tools when it needs them |
 | `CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH` | where the description of an MCP tool and the instructions of a server are cut |
 | `MAX_MCP_OUTPUT_TOKENS` | where the result of an MCP tool is cut |
-| `HTTPS_PROXY`, `NO_PROXY` | the way to the model |
+| `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | the proxy for every request that fdx itself makes: [A company's network](ux/provider-reference.md#a-companys-network) |
+| `NODE_EXTRA_CA_CERTS`, `CLAUDE_CODE_CLIENT_CERT`, `CLAUDE_CODE_CLIENT_KEY`, `CLAUDE_CODE_CLIENT_KEY_PASSPHRASE` | certificates to believe, and the one to show: same place |
+| `CLAUDE_CODE_MAX_RETRIES`, `CLAUDE_CODE_RETRY_WATCHDOG`, `API_TIMEOUT_MS`, `CLAUDE_STREAM_IDLE_TIMEOUT_MS` | how often a failed request is sent again and how long one is waited for: [Transient failures and retries](ux/provider-reference.md#transient-failures-and-retries), with the rarer ones |
 | `DEBUG`, `CLAUDE_CODE_DEBUG_LOG_LEVEL`, `CLAUDE_CODE_DEBUG_LOGS_DIR` | the log of a session, how much of it and where: [`--debug`](ux/cli-reference.md) |
 | `DISABLE_AUTO_COMPACT`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | as the two keys, before `--autocompact` and the settings; also `200k` or `1M` |
 

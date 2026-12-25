@@ -59,6 +59,7 @@ typedef struct FdxSession {
     /* agent -> protocol event bridge state */
     int delta_msg_id;                  /* currently streamed agent message */
     size_t delta_sent;
+    int delta_restarts;                /* how often its text had begun anew by then */
     int delta_open;
     int row_told;                      /* a row of this turn has been published */
     char retry_told[256];              /* what was said of a wait before any row */
