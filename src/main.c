@@ -1562,6 +1562,7 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
      * No/Esc. Nothing in the project is opened before the answer. */
     int trust_ok = 1;
     char wanted_id[FDX_SESSION_ID_LEN + 1];      /* outlives app_run() */
+    account_renew_behind();
     if (!login_prompt(&ap)) {
         term_restore();
         printf("fdx did not start because no model provider is connected.\n");
