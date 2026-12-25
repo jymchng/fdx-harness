@@ -113,6 +113,7 @@ typedef struct {
     char *hook_context;         /* for the model, next to the result */
     JVal *changed;              /* PermissionRequest: run it with these instead */
     int answered;               /* PermissionRequest has spoken about this call */
+    int by_host;                /* so has the tool of --permission-prompt-tool; 2: it allowed `changed` */
     int denied;                 /* it never ran */
     int64_t ran_from;           /* when it really started */
     JVal *batch;                /* the calls of this reply so far */
@@ -911,6 +912,79 @@ static void wait_a_little(Agent *a) {
     pthread_cond_timedwait(&a->cv, &a->mx, &t);
 }
 
+/* ---- a program answers in place of a person (--permission-prompt-tool) ---- */
+
+#define HOST_INVALID "Permission prompt tool returned an invalid result. Expected a single text block param with " \
+                     "type=\"text\" and a string text value."
+
+/* 1 = allowed, with *changed as its other arguments, if any. On a no *said is
+ * for the model. What cannot be read is a no. */
+static int host_decides(Agent *a, const char *host, const char *tool, const JVal *in, const char *id,
+                        volatile int *cancel, JVal **changed, char **said) {
+    Engine *e = a->mgr->eng;
+    char err[600] = "", *out = NULL, *text, *same = in ? j_dump(in) : xstrdup("{}");
+    JVal *args = j_obj();
+    j_obj_set(args, "tool_name", j_str(tool));
+    j_obj_set(args, "input", j_parse(same, strlen(same)));
+    j_obj_set(args, "tool_use_id", j_str(id));
+    text = j_dump(args);
+    j_free(args);
+    mcp_take_whole(1);
+    int rc = e && e->mcp_call ? e->mcp_call(e->mcp_ud, host, text, cancel, &out, err, sizeof err) : -1;
+    mcp_take_whole(0);
+    free(text);
+    *changed = NULL;
+    *said = NULL;
+    if (rc != 0) {
+        *said = xstrdupf("The permission prompt tool %s gave no answer, so this did not run: %s", host, err);
+        log_msg(LOG_WARN, "%s: %s", host, err);
+        free(out);
+        free(same);
+        return 0;
+    }
+    JVal *v = out ? j_parse(out, strlen(out)) : NULL, *other = j_obj_get(v, "updatedInput");
+    const char *does = j_as_str(j_obj_get(v, "behavior"), ""), *message = j_as_str(j_obj_get(v, "message"), NULL);
+    int allow = !strcmp(does, "allow") && (!other || other->t == J_OBJ);
+    if (allow && other && other->n) {
+        char *now = j_dump(other);
+        if (strcmp(now, same)) *changed = j_obj_take(v, "updatedInput");
+        free(now);
+    } else if (!allow) {
+        *said = xstrdup(!strcmp(does, "deny") && message ? *message ? message : "Denied." : HOST_INVALID);
+    }
+    log_msg(LOG_INFO, "%s %s %s", host, allow ? "allowed" : "denied", tool);
+    j_free(v);
+    free(out);
+    free(same);
+    return allow;
+}
+
+/* An MCP server wants a person to approve each call of this tool. */
+static int needs_person(EngCtx *c, const char *tool) {
+    Engine *e = c->mgr->eng;
+    return e && e->mcp_person && !strncmp(tool, "mcp__", 5) && e->mcp_person(e->mcp_ud, tool);
+}
+
+/* The same for the tool call in progress. Other arguments go back to the rules
+ * first: 0 and c->changed. */
+static int host_answers(EngCtx *c, const char *host, char **said) {
+    JVal *other;
+    int ok = host_decides(c->a, host, c->call_tool ? c->call_tool : "", c->call_in, c->call_id, &c->a->cancel, &other, said);
+    c->by_host = 1;
+    if ((ok || other) && c->call_tool && needs_person(c, c->call_tool)) {       /* as documented: a program is no person */
+        j_free(other);
+        free(*said);
+        *said = xstrdup("MCP tool requires user interaction; not supported via --permission-prompt-tool");
+        return 0;
+    }
+    if (!other) return ok;
+    j_free(c->changed);
+    c->changed = other;
+    c->by_host = 2;
+    c->answered = 1;
+    return 0;
+}
+
 static int request_approval(EngCtx *c, const char *tool, const char *title,
                             const char *target, const char *reason,
                             const char *preview, int destructive, int by_rule,
@@ -927,6 +1001,7 @@ static int request_approval(EngCtx *c, const char *tool, const char *title,
         if (comment_out) *comment_out = xstrdup("This agent does not ask (permissionMode: dontAsk).");
         return 0;
     }
+    if (c->by_host == 2) return 1;      /* it has seen these arguments: they are its own */
     Approval *ap = approval_new(tool, title, target, reason, preview, destructive);
     ap->by_rule = by_rule;
     agent_ask_open(a, ap, &a->cancel);
@@ -941,9 +1016,17 @@ static int request_approval(EngCtx *c, const char *tool, const char *title,
     if (a->req == ap) a->req = NULL;
     int allow = ap->resolved && ap->allow;
     int always = ap->always;
-    if (comment_out)
-        *comment_out = ap->comment && ap->comment[0] ? xstrdup(ap->comment) : NULL;
+    char *comment = ap->comment && ap->comment[0] ? xstrdup(ap->comment) : NULL;
+    int to_host = ap->to_host && !a->cancel;
     eng_unlock(a);
+    if (to_host) {
+        char *said;
+        allow = host_answers(c, comment, &said);
+        free(comment);
+        comment = said;
+    }
+    if (comment_out) *comment_out = comment;
+    else free(comment);
 
     settle_record(a, allow);
     if (allow && always) mgr_always_add(c->mgr, remember_key ? remember_key : target);
@@ -960,6 +1043,7 @@ static int request_approval(EngCtx *c, const char *tool, const char *title,
 /* ---- plan mode (read-only until the plan is approved) ---- */
 
 static void note_fail(EngCtx *c, const char *tool, const char *target);
+static void tell_denied(EngCtx *c, const char *type, const char *why, const char *said);
 static void skill_row(EngCtx *c, const char *summary, const char *detail, ActStatus st);
 
 static int agent_plan_mode(Agent *a) {
@@ -996,20 +1080,21 @@ static PlanTold eng_plan(void *ud) {
     EngCtx *c = ud;
     if (!agent_plan_mode(c->a)) return PLAN_OFF;
     if (c->mgr->n && c->a != c->mgr->a[0]) return PLAN_REPORT;     /* a subagent */
-    return c->cfg->print_mode || c->cfg->perm_deny_prompts ? PLAN_ANSWER : PLAN_ASK;
+    return config_asks(c->cfg) == ASKS_NOBODY ? PLAN_ANSWER : PLAN_ASK;
 }
 
 /* Refuse one tool call in plan mode: no prompt, no side effect. */
 static int plan_refuse(EngCtx *c, const char *name, const char *p,
                        const char *title, char **out, size_t *outlen, int *fail) {
     Agent *a = c->a;
-    const char *msg = c->cfg->print_mode || c->cfg->perm_deny_prompts
+    const char *msg = config_asks(c->cfg) == ASKS_NOBODY
         ? "plan mode: read-only; nobody can approve a plan in this run, so give it as your answer"
         : "plan mode: read-only; present a plan with ExitPlanMode";
     *fail = 1;
     *out = xstrdup(msg);
     *outlen = strlen(*out);
     record_tool_call(c, name, p ? p : "", TI_DENIED, msg);
+    tell_denied(c, "mode", NULL, msg);
     if (c->bucket.live || c->bucket.n) bucket_flush(c, (ActStatus)-1);
     char summary[512];
     snprintf(summary, sizeof summary, "Denied %s · %s (plan mode)", title, p ? p : "");
@@ -1070,13 +1155,26 @@ static int eng_plan_tool(EngCtx *c, const char *p, char **out, size_t *outlen,
     int allow = ap->resolved && ap->allow;
     int choice = ap->choice;
     char *comment = ap->comment ? xstrdup(ap->comment) : NULL;
+    int to_host = ap->to_host && !a->cancel;
     if (a->req == ap) a->req = NULL;
     if (!a->cancel) a->status = AG_WORKING;
     a->updated = time(NULL);
     eng_unlock(a);
     ev_post(EV_STATUS, a->id);
     approval_free(ap);
+    if (to_host) {                      /* what follows is asked about like in manual mode */
+        char *said;
+        allow = host_answers(c, comment, &said);
+        if (c->changed) allow = 1;
+        j_free(c->changed);
+        c->changed = NULL;
+        c->by_host = 1;
+        choice = 2;
+        free(comment);
+        comment = said;
+    }
     settle_record(a, allow);
+    if (!allow) tell_denied(c, "mode", NULL, comment ? comment : "Plan rejected; keep planning.");
 
     if (allow) {
         AgentMode next = choice == 2 ? AGM_MANUAL : AGM_ACCEPT_EDITS;
@@ -1125,7 +1223,7 @@ static int eng_enter_plan_tool(EngCtx *c, PermDecision pd, char **out, size_t *o
     Agent *a = c->a;
     char *feedback = NULL;
     const char *no = !is_lead(c) ? "Only the main agent of a session can enter plan mode."
-                   : c->cfg->print_mode || c->cfg->perm_deny_prompts ? "Nobody is there to approve a plan. Go on without plan mode."
+                   : config_asks(c->cfg) == ASKS_NOBODY ? "Nobody is there to approve a plan. Go on without plan mode."
                    : agent_plan_mode(a) ? "Plan mode is on already. Present your plan with ExitPlanMode." : NULL;
     if (no) {
         *fail = 1;
@@ -1133,12 +1231,14 @@ static int eng_enter_plan_tool(EngCtx *c, PermDecision pd, char **out, size_t *o
     } else if (pd != PERM_ALLOW &&
                !request_approval(c, "EnterPlanMode", "Enter plan mode?", "",
                                  "The agent wants to look around and write a plan first. It changes no files until you approve "
-                                 "the plan.", NULL, 0, 1, NULL, &feedback)) {
+                                 "the plan.", NULL, 0, 1, NULL, &feedback) && !c->changed) {
         *fail = 0;                       /* the question was put; that is what the tool does */
         *out = xstrdupf("The user does not want plan mode. Go on without it.%s%s", feedback && *feedback ? "\nUser note: " : "",
                         feedback ? feedback : "");
     } else {
         *fail = 0;
+        j_free(c->changed);             /* it has no arguments that could be others */
+        c->changed = NULL;
         mode_by_tool(c->mgr, AGM_PLAN);
         *out = xstrdup("Plan mode is on. Only read now: look at what matters, weigh the ways to do it, and present your plan "
                        "with ExitPlanMode. Change nothing before it is approved.");
@@ -1190,17 +1290,29 @@ static int eng_question_tool(EngCtx *c, const char *p, char **out, size_t *outle
     eng_lock(a);
     int allow = ap->resolved && ap->allow;
     char *answer = ap->comment ? xstrdup(ap->comment) : NULL;
+    int to_host = ap->to_host && !a->cancel;
     if (a->req == ap) a->req = NULL;
     if (!a->cancel) a->status = AG_WORKING;
     a->updated = time(NULL);
     eng_unlock(a);
     ev_post(EV_STATUS, a->id);
     approval_free(ap);
+    char *no = NULL;
+    if (to_host) {
+        host_answers(c, answer, &no);
+        free(answer);
+        answer = ux_answers_text(c->changed);
+        allow = answer != NULL;
+        j_free(c->changed);
+        c->changed = NULL;
+        c->by_host = 1;
+    }
     settle_record(a, allow);
 
     Sb reply; sb_init(&reply);
     if (allow && answer && answer[0]) sb_add(&reply, answer);
-    else sb_add(&reply, "The user did not answer the question.");
+    else sb_addf(&reply, "The user did not answer the question.%s%s", no ? " " : "", no ? no : "");
+    free(no);
     *out = reply.s;
     *outlen = reply.len;
     *fail = 0;
@@ -1359,8 +1471,10 @@ static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
         /* what a skill forbids for this prompt is not to be had through an agent */
         JVal *item = c->rules && c->rules->deny.n && p && *p ? prompt_item(p, NULL, &c->rules->deny) : NULL;
         SpawnAsk ask;
+        snprintf(a->call_now, sizeof a->call_now, "%s", c->call_id);
         int rc = spawn_ask(c, &ask, err, sizeof err) ? -1
                       : engine_agent_spawn_asked(e, a, p, item, q, r, &ask, nm, sizeof nm, err, sizeof err);
+        a->call_now[0] = 0;
         j_free(item);
         if (rc == 0) {
             Agent *child = mgr_by_name(c->mgr, nm);
@@ -2181,8 +2295,12 @@ static char *skill_fork(EngCtx *c, const Skill *sk, const JVal *item, int *wait,
     char *label = xstrdupf("skill %s", sk->name);
     *wait = !sk->background || c->cfg->print_mode ||
             (sk->source == SKILL_SRC_BUNDLED && (!background_allowed() || skill_running(c, label)));
+    /* as documented for one that the prompt began: there is no call */
+    if (c->in_call) snprintf(c->a->call_now, sizeof c->a->call_now, "%s", c->call_id);
+    else snprintf(c->a->call_now, sizeof c->a->call_now, "forked-command-%.60s", sk->name);
     int rc = engine_agent_spawn_item(e, c->a, item, sk->agent, label,
                                      nm, n, err, errn);
+    c->a->call_now[0] = 0;
     free(label);
     if (rc != 0 || !*wait) return NULL;
     char op[96];
@@ -2490,12 +2608,13 @@ static int permission_hook(EngCtx *c, int destructive, const char *name, const c
 /* One call that does not run: the model reads `said` (owned by the caller of
  * the tool afterwards), the conversation gets a line. */
 static int call_refused(EngCtx *c, const char *name, const char *title, const char *p,
-                        const char *note, char *said, char **out, size_t *outlen, int *fail) {
+                        const char *note, const char *type, char *said, char **out, size_t *outlen, int *fail) {
     Agent *a = c->a;
     *fail = 1;
     *out = said;
     *outlen = strlen(said);
     record_tool_call(c, name, p ? p : "", TI_DENIED, said);
+    tell_denied(c, type, NULL, said);
     if (c->bucket.live || c->bucket.n) bucket_flush(c, (ActStatus)-1);
     char summary[512];
     snprintf(summary, sizeof summary, "Denied %s · %s%s", title, p ? p : "", note);
@@ -2510,18 +2629,27 @@ static int call_refused(EngCtx *c, const char *name, const char *title, const ch
 
 /* The user's note on "No" (owned) is the retry hint the model needs. */
 static char *auto_refused(EngCtx *c, const char *why);
-static int user_refused(EngCtx *c, const char *name, const char *title, const char *p,
+static int user_refused(EngCtx *c, const char *name, const char *title, const char *p, PermDecision pd,
                         char *feedback, char **out, size_t *outlen, int *fail) {
-    char *said = feedback && *feedback
+    if (c->changed) {                   /* not refused: the call comes again with other arguments */
+        free(feedback);
+        *out = xstrdup("");
+        *outlen = 0;
+        return 0;
+    }
+    char *said = feedback && *feedback && c->by_host ? xstrdup(feedback)
+        : feedback && *feedback && c->cfg->print_mode ? xstrdupf("Operation denied: %s", feedback)
+        : feedback && *feedback
         ? xstrdupf("Operation denied by the user. User feedback: %s", feedback)
         : xstrdup("Operation denied by the user.");
     free(feedback);
-    return call_refused(c, name, title, p, "", said, out, outlen, fail);
+    return call_refused(c, name, title, p, "", c->by_host ? "permissionPromptTool" : pd == PERM_ASK ? "rule" : "mode",
+                        said, out, outlen, fail);
 }
 
 static int rule_refused(EngCtx *c, const char *name, const char *title, const char *p,
                         char **out, size_t *outlen, int *fail) {
-    return call_refused(c, name, title, p, " (permission rule)",
+    return call_refused(c, name, title, p, " (permission rule)", "rule",
                         xstrdup("Operation denied by a permission rule."), out, outlen, fail);
 }
 
@@ -2652,7 +2780,7 @@ static int enter_worktree(EngCtx *c, const JVal *in, const char *args, PermDecis
                                   NULL, 0, 1, NULL, &feedback);
         free(why);
         c->ran_from = now_ms();
-        if (!ok) return user_refused(c, NAME, "Enter worktree", path ? path : name, feedback, out, outlen, fail);
+        if (!ok) return user_refused(c, NAME, "Enter worktree", path ? path : name, pd, feedback, out, outlen, fail);
         free(feedback);
     }
     if (*err) return tree_result(c, NAME, args, NULL, xstrdup(err), 0, out, outlen, fail);
@@ -2723,7 +2851,7 @@ static int exit_worktree(EngCtx *c, const JVal *in, const char *args, PermDecisi
         c->ran_from = now_ms();
         if (!ok) {
             free(tree);
-            return user_refused(c, NAME, "Leave worktree", args, feedback, out, outlen, fail);
+            return user_refused(c, NAME, "Leave worktree", args, pd, feedback, out, outlen, fail);
         }
         free(feedback);
     }
@@ -2843,7 +2971,7 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
     const char *known = c->in_call && c->call_tool ? c->call_tool : hooks_tool_name(name);
     if (!eng_offered(c, known)) {
         char *said = xstrdupf("%.80s is not available to the agent '%.60s'.", known, a->def->name);
-        return call_refused(c, name, title, p, " (not a tool of this agent)", said, out, outlen, fail);
+        return call_refused(c, name, title, p, " (not a tool of this agent)", "other", said, out, outlen, fail);
     }
     /* a PreToolUse hook that asks is like an ask rule */
     if (c->hook_says == HOOK_ASK && pd != PERM_DENY) pd = PERM_ASK;
@@ -2865,7 +2993,7 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
         if (pd == PERM_DENY) return rule_refused(c, name, title, p, out, outlen, fail);
         char *feedback = NULL;
         if (pd == PERM_ASK && (todo || skill || task || cron) && !rule_asks(c, name, title, p, &feedback))
-            return user_refused(c, name, title, p, feedback, out, outlen, fail);
+            return user_refused(c, name, title, p, pd, feedback, out, outlen, fail);
         free(feedback);
         if (todo) return eng_todo_tool(c, p, out, outlen, fail);
         if (task) return eng_task_tool(c, name, p, out, outlen, fail);
@@ -2946,10 +3074,10 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
     int guarded = !c->note && perm_writes_protected(name, target, a_root(c));
     if (pd == PERM_DENY) return rule_refused(c, name, title, p, out, outlen, fail);
     char *leaves = c->note ? NULL : leaves_tree(c, name, cls, p, q);
-    if (leaves) return call_refused(c, name, title, p, " (outside the worktree)", leaves, out, outlen, fail);
+    if (leaves) return call_refused(c, name, title, p, " (outside the worktree)", "other", leaves, out, outlen, fail);
     if (c->cfg->perm_block_writes && cls == PC_WRITE &&
         (perm_is_settings_file(a_root(c), p) || perm_is_settings_file(a_root(c), q)))
-        return call_refused(c, name, title, p, " (settings file)",
+        return call_refused(c, name, title, p, " (settings file)", "rule",
                             xstrdup("A settings file cannot be changed here: the settings block writes outside "
                                     "the project (permissions.blockWritesOutsideWorkingDirectories), and a "
                                     "settings file could lift that. Ask the user to edit it."),
@@ -2960,6 +3088,8 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
     if (c->hook_says == HOOK_ASK) pd = PERM_ASK;       /* a second path may have changed it */
     else if (c->hook_says == HOOK_ALLOW && pd == PERM_NONE && !planmode)
         pd = PERM_ALLOW;                /* in plan mode nothing is changed before the approval */
+    int person = needs_person(c, name);
+    if (person) pd = PERM_ASK;          /* no rule, hook or mode answers for them */
 
     /* --- subagent delegation (PRD 3.2D): no filesystem target, handled by
      * the execution engine; permissions are inherited by the child --- */
@@ -2967,7 +3097,7 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
         !strcmp(name, "send_message") || !strcmp(name, "list_agents")) {
         char *feedback = NULL;
         if (pd == PERM_ASK && !rule_asks(c, name, title, p, &feedback))
-            return user_refused(c, name, title, p, feedback, out, outlen, fail);
+            return user_refused(c, name, title, p, pd, feedback, out, outlen, fail);
         free(feedback);
         return eng_subagent_tool(c, name, p, q, r, out, outlen, fail);
     }
@@ -3046,9 +3176,9 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
                 sb_addf(&reason, "The agent wants to fetch %s over the network.",
                         p && *p ? p : "a URL");
             } else if (is_mcp_tool(name)) {
-                sb_addf(&reason, "The agent wants to call this MCP tool with the "
-                                 "arguments below. Approve once, remember it, or deny "
-                                 "with a note.");
+                sb_addf(&reason, "The agent wants to call this MCP tool with the arguments below. %s with a note.",
+                        person ? "Its server wants a person to decide each time: approve once or deny"
+                               : "Approve once, remember it, or deny");
             } else if (cls == PC_EXEC) {
                 if (destructive) {
                     const char *why = perm_destructive_reason(p);
@@ -3093,9 +3223,10 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
             char *feedback = NULL;
             /* the PermissionRequest hooks may answer for the user */
             int ok = permission_hook(c, destructive, name, target, pd, &feedback);
+            if (ok == 1 && person) ok = -1;
             int by_hook = ok >= 0;
             if (ok < 0) ok = request_approval(c, name, title, target, reason.s, preview,
-                                              destructive, pd == PERM_ASK ? 1 : leaves_box ? APPROVAL_LEAVES_BOX : 0,
+                                              destructive, person ? APPROVAL_PERSON : pd == PERM_ASK ? 1 : leaves_box ? APPROVAL_LEAVES_BOX : 0,
                                               remember_key, &feedback);
             c->ran_from = now_ms();
             free(preview);
@@ -3111,15 +3242,15 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
                 char *said = xstrdupf("Operation denied by a PermissionRequest hook.%s%s",
                                       feedback && *feedback ? " " : "", feedback ? feedback : "");
                 free(feedback);
-                return call_refused(c, name, title, p, "", said, out, outlen, fail);
+                return call_refused(c, name, title, p, "", "hook", said, out, outlen, fail);
             }
             if (!ok) {
                 if (feedback && !strcmp(feedback, UX_AUTO_REFUSED)) {
                     char *said = auto_refused(c, feedback);
                     free(feedback);
-                    return call_refused(c, name, title, p, "", said, out, outlen, fail);
+                    return call_refused(c, name, title, p, "", "mode", said, out, outlen, fail);
                 }
-                return user_refused(c, name, title, p, feedback, out, outlen, fail);
+                return user_refused(c, name, title, p, pd, feedback, out, outlen, fail);
             }
             free(feedback);
         }
@@ -3576,41 +3707,98 @@ static void tell_run(EngCtx *c, const char *event, JVal *pl) {
     else j_free(pl);
 }
 
-#define TELL_MAX (64 * 1024)
-static JVal *told_text(const char *s) {
-    size_t n = strlen(s), cut = TELL_MAX;
-    if (n <= cut) return j_str(s);
-    while (cut && ((unsigned char)s[cut] & 0xc0) == 0x80) cut--;
-    char *t = xstrdupf("%.*s\n(truncated: first %zu of %zu bytes shown)", (int)cut, s, cut, n);
-    JVal *v = j_str(t);
-    free(t);
-    return v;
-}
-
-static void tell_call(EngCtx *c, const char *out, int fail) {
-    if (!c->mgr->eng || !c->mgr->eng->print_mode || !is_lead(c)) return;
-    JVal *pl = j_obj(), *in = j_obj();
+static JVal *told_input(EngCtx *c) {
+    JVal *in = j_obj();
     for (size_t i = 0; c->call_in && c->call_in->t == J_OBJ && i < c->call_in->n; i++) {
         const JVal *v = c->call_in->items[i];
         char *copy = v->t == J_STR ? NULL : j_dump(v);
-        j_obj_set(in, c->call_in->keys[i], copy ? j_parse(copy, strlen(copy)) : told_text(j_as_str(v, "")));
+        j_obj_set(in, c->call_in->keys[i], copy ? j_parse(copy, strlen(copy)) : agent_told_text(j_as_str(v, "")));
         free(copy);
     }
+    return in;
+}
+
+/* A call that was not allowed, of the main agent or a subagent. As documented
+ * a hook of PreToolUse that spoke before keeps it out of the events. */
+static void tell_denied(EngCtx *c, const char *type, const char *why, const char *said) {
+    Engine *e = c->mgr->eng;
+    if (!e || !e->print_mode || !c->call_tool) return;
+    JVal *pl = j_obj();
     j_obj_set(pl, "id", j_str(c->call_id));
     j_obj_set(pl, "name", j_str(c->call_tool));
-    j_obj_set(pl, "input", in);
-    j_obj_set(pl, "output", told_text(out ? out : ""));
+    j_obj_set(pl, "input", told_input(c));
+    if (!is_lead(c)) j_obj_set(pl, "agent_id", j_str(c->a->name));
+    j_obj_set(pl, "type", j_str(type));
+    if (why) j_obj_set(pl, "reason", j_str(why));
+    j_obj_set(pl, "message", agent_told_text(said));
+    j_obj_set(pl, "by_hook", j_bool(c->hook_from != NULL && c->hook_says != HOOK_NO_DECISION));
+    engev_post(e, "agent.tool_denied", pl);
+}
+
+/* Is `fdx -p` told of what this agent does? As documented the calls of the
+ * agents that the main one started, and with --forward-subagent-text all that
+ * every agent does. */
+static int tells(EngCtx *c, int text) {
+    const Engine *e = c->mgr->eng;
+    if (!e || !e->print_mode || c->answer) return 0;
+    if (is_lead(c)) return 1;
+    return c->a->parent_call[0] && (run_options()->subagent_text || (!text && c->a->parent_id == c->mgr->a[0]->id));
+}
+
+static void tell(EngCtx *c, const char *kind, JVal *pl) {
+    j_obj_set(pl, "kind", j_str(kind));
+    if (!is_lead(c)) j_obj_set(pl, "parent", j_str(c->a->parent_call));
+    engev_post(c->mgr->eng, "agent.told", pl);
+}
+
+/* What it has said and thought since the last time. */
+static void tell_texts(EngCtx *c) {
+    if (!tells(c, 1)) return;
+    Agent *a = c->a;
+    JVal *all = j_arr();
+    eng_lock(a);
+    size_t i = a->conv.n;
+    while (i > 0 && a->conv.msgs[i - 1]->type != MSG_USER && a->conv.msgs[i - 1]->id > a->told_msg) i--;
+    for (; i < a->conv.n; i++) {
+        const Msg *m = a->conv.msgs[i];
+        if ((m->type != MSG_AGENT && m->type != MSG_THINKING) || !m->text || !*m->text) continue;
+        JVal *pl = j_obj();
+        j_obj_set(pl, "id", j_num(m->id));
+        j_obj_set(pl, "text", j_str(m->text));
+        j_obj_set(pl, "thinking", j_bool(m->type == MSG_THINKING));
+        j_arr_add(all, pl);
+        a->told_msg = m->id;
+    }
+    eng_unlock(a);
+    for (size_t k = 0; k < j_arr_len(all); k++) {
+        tell(c, "said", all->items[k]);
+        all->items[k] = j_null();
+    }
+    j_free(all);
+}
+
+/* A call begins: before its hooks, with the input of the model. */
+static void tell_use(EngCtx *c) {
+    if (!tells(c, 0)) return;
+    tell_texts(c);
+    JVal *pl = j_obj();
+    j_obj_set(pl, "id", j_str(c->call_id));
+    j_obj_set(pl, "name", j_str(c->call_tool));
+    j_obj_set(pl, "input", told_input(c));
+    tell(c, "use", pl);
+}
+
+static void tell_call(EngCtx *c, const char *out, int fail) {
+    if (!tells(c, 0)) return;
+    if (!c->in_call) tell_use(c);       /* its arguments were no good */
+    JVal *pl = j_obj();
+    j_obj_set(pl, "id", j_str(c->call_id));
+    j_obj_set(pl, "name", j_str(c->call_tool));
+    j_obj_set(pl, "input", told_input(c));
+    j_obj_set(pl, "output", agent_told_text(out ? out : ""));
     j_obj_set(pl, "is_error", j_bool(fail));
     j_obj_set(pl, "refused", j_bool(c->hook_denied));
-    int after = 0;                  /* what the model has said before it */
-    eng_lock(c->a);
-    for (size_t i = c->a->conv.n; i > 0 && !after; i--) {
-        const Msg *m = c->a->conv.msgs[i - 1];
-        if (m->type == MSG_AGENT || m->type == MSG_THINKING) after = m->id;
-    }
-    eng_unlock(c->a);
-    j_obj_set(pl, "after", j_num(after));
-    tell_run(c, "agent.tool_call", pl);
+    tell(c, "result", pl);
 }
 
 /* A hook ends the turn. The person reads line and why. */
@@ -3620,7 +3808,7 @@ static void turn_stopped(EngCtx *c, HookEvent ev, const char *line, const char *
     JVal *pl = j_obj();
     char *all = why && *why ? xstrdupf("%s: %s", line, why) : xstrdup(line);
     j_obj_set(pl, "event", j_str(hook_event_name(ev)));
-    j_obj_set(pl, "content", told_text(all));
+    j_obj_set(pl, "content", agent_told_text(all));
     if (c->in_call) j_obj_set(pl, "id", j_str(c->call_id));
     free(all);
     tell_run(c, "agent.hook_stopped", pl);
@@ -3669,7 +3857,8 @@ static int call_begin(EngCtx *c, AgentHook *h, HookEvent ev) {
 static void call_reset(EngCtx *c) {
     c->in_call = 0;
     c->hook_says = HOOK_NO_DECISION;
-    c->answered = c->denied = c->hook_denied = 0;
+    c->hook_from = NULL;
+    c->answered = c->denied = c->hook_denied = c->by_host = 0;
     free(c->hook_why); c->hook_why = NULL;
     free(c->hook_context); c->hook_context = NULL;
     j_free(c->call_in); c->call_in = NULL;
@@ -3694,6 +3883,7 @@ static int eng_before_tool(void *ud, const char *name, const char *id, JVal **in
     }
     set_call_input(c, name, *in);
     c->in_call = 1;
+    tell_use(c);
     if (c->hook_stop) {
         *out = xstrdup("Not executed: a hook ended the turn.");
         c->denied = 1;
@@ -4161,10 +4351,23 @@ static int ask_about_host(void *who, const char *host, int port, const char *not
         wait_a_little(a);
     }
     allow = ap->resolved && ap->allow;
+    char *tool = ap->to_host && !a->cancel ? xstrdup(ap->comment) : NULL;
     if (a->req == ap) a->req = NULL;
     if (mine && a->status == AG_WAITING) a->status = before;
     a->updated = time(NULL);
     eng_unlock(a);
+    if (tool) {
+        JVal *in = j_obj(), *other;
+        char *said;
+        j_obj_set(in, "host", j_str(host));
+        j_obj_set(in, "port", j_num(port));
+        allow = host_decides(a, tool, "SandboxNetworkAccess", in, "", &a->cancel, &other, &said);
+        if (other) allow = 0;           /* another host was not asked about */
+        j_free(in);
+        j_free(other);
+        free(said);
+        free(tool);
+    }
     if (mine) {
         ev_post(EV_STATUS, a->id);
         settle_record(a, allow);
@@ -5288,6 +5491,11 @@ next_prompt:
             eng_lock(c.a);
             c.a->first = xstrdup(prompt);
             eng_unlock(c.a);
+            if (tells(&c, 0)) {
+                JVal *pl = j_obj();
+                j_obj_set(pl, "text", agent_told_text(prompt));
+                tell(&c, "prompt", pl);
+            }
         }
         c.ops.ultrathink = ultra > 1 && c.cfg->print_mode ? 1 : ultra;
         int stop_active = 0;
@@ -5300,6 +5508,9 @@ next_prompt:
             prompt = NULL;
             if (c.text_open) show_lines(&c, 1, c.a->cancel);
             if (c.a->cancel) break;
+            eng_lock(c.a);
+            eng_unlock(c.a);
+            tell_texts(&c);
             eng_lock(c.a);
             c.a->turns = c.ops.turns;
             c.a->turn_limit = c.ops.turn_limit;

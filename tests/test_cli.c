@@ -117,8 +117,7 @@ static void test_refused(void) {
     }
     /* never a run with fewer limits than the person asked for */
     static char *const limits[] = {
-        "--restricted", "--safe-mode", "--permission-prompts", "--permission-prompt-tool",
-        "--no-chrome"
+        "--restricted", "--safe-mode", "--no-chrome"
     };
     for (size_t i = 0; i < sizeof limits / sizeof *limits; i++) {
         char with_value[80];
@@ -136,6 +135,14 @@ static void test_refused(void) {
     CHECK(parse("-p", "x", "--add-dir", "/usr", "-c") == 0 && A.want_continue);
     CHECK(parse("--add-dir") == 2 && strstr(said, "folder"));
     CHECK(parse("--add-dir", "/no/such", "/usr") == 2 && strstr(said, "'/no/such' is not a directory"));
+    CHECK(parse("-p", "x", "--permission-prompts", "host") == 0 && !A.no_prompts && !A.prompt_tool);
+    CHECK(parse("-p", "x", "--permission-prompts=none", "--permission-prompt-tool", "mcp__a__b") == 0 &&
+          A.no_prompts && same(A.prompt_tool, "mcp__a__b"));
+    CHECK(parse("-p", "x", "--permission-prompts", "all") == 2 && strstr(said, "expected host or none"));
+    CHECK(parse("--permission-prompts", "none") == 2 && strstr(said, "only together with -p"));
+    static char *const no_tool[] = { "ask", "mcp__a", "mcp____b", "mcp__a__" };
+    for (size_t i = 0; i < sizeof no_tool / sizeof *no_tool; i++)
+        CHECK(parse("-p", "x", "--permission-prompt-tool", no_tool[i]) == 2 && strstr(said, "full name of an MCP tool"));
     CHECK(parse("--append-subagent-system-prompt", "x") == 2 && strstr(said, "not supported yet"));
     CHECK(parse("--model") == 2 && strstr(said, "needs a value"));
     CHECK(parse("--model", "--name", "x") == 2);
