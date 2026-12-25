@@ -1,0 +1,32 @@
+[38;5;147m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [1m[38;5;147mResume session (1 of 8)[0m
+  [90m⌕ type to search[39m
+
+    [90mproj[39m
+
+  [38;5;147m❯[39m [38;5;147mColours of the diff[39m
+    [90m6 seconds ago · trunk · 2 messages[39m
+
+    hello
+    [90m8 seconds ago · trunk · 2 messages[39m
+
+    Why does the build need the network, and which of the steps could work without it?
+    [90m10 seconds ago · trunk · 2 messages[39m
+
+    Notes for the release
+    [90m11 seconds ago · trunk · 2 messages[39m
+
+    Faster start of the tests
+    [90m12 seconds ago · trunk · 2 messages[39m
+
+    history probe
+    [90m13 seconds ago · trunk · 2 messages[39m
+
+    Old attempt
+    [90m14 seconds ago · trunk · 2 messages[39m
+    [90m↓ 1 more[39m
+
+
+  [90mCtrl+A to show all projects · Ctrl+W to show all worktrees · Ctrl+B to only show current branch[39m
+  [90m· Space to preview · Ctrl+R to rename · Ctrl+E to archive · Ctrl+S to show archived · Tab for[39m
+  [90mthe agents view · Enter to resume · Esc to close[39m

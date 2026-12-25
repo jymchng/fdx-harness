@@ -1,0 +1,24 @@
+────────────────────────────────────────────────────────────────────────────────
+  Resume session (3 of 8)
+  Rename: Why does the build need the network, and which of the steps could wo…
+
+    proj
+
+    Colours of the diff
+    35 seconds ago · trunk · 2 messages
+
+    hello
+    37 seconds ago · trunk · 2 messages
+
+  ❯ Why does the build need the network, and which of the steps could work wit…
+    39 seconds ago · trunk · 2 messages
+
+    Notes for the release
+    40 seconds ago · trunk · 2 messages
+
+    Faster start of the tests
+    41 seconds ago · trunk · 2 messages
+    ↓ 3 more
+
+
+  Enter to save · Esc to cancel

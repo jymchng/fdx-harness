@@ -1,0 +1,20 @@
+────────────────────────────────────────────────────────────
+  Resume session (3 of 8)
+  ⌕ type to search
+
+    proj · only the branch trunk
+
+    hello
+    48 seconds ago · trunk · 2 messages
+
+  ❯ Why does the build need the network, and which of the …
+    50 seconds ago · trunk · 2 messages
+    ↓ 5 more
+
+
+
+  Ctrl+A to show all projects · Ctrl+W to show all
+  worktrees · Ctrl+B to show all branches · Space to
+  preview · Ctrl+R to rename · Ctrl+E to archive · Ctrl+S
+  to show archived · Tab for the agents view · Enter to
+  resume · Esc to close
