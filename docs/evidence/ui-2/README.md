@@ -16,6 +16,7 @@ was measured against (texts only, colours are in `observations/15`).
 | `approval`, `approval-note`, `approval-long` | `captures/47-plan-permission-after-notice.txt` |
 | `trust` | `captures/06-trust-dialog-yes-selected.txt` |
 | `config`, `transcript` | no capture |
+| `tasks`, `trust-list`, `skills`, `rewind` (whole window) | no capture; rule and title as in `model` |
 
 What still differs, and why, is in
 [the side-by-side document](../../ux/fdx-vs-claude-code-side-by-side.md).
