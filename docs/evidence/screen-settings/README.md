@@ -13,3 +13,6 @@ colours. The project is shown as `/tmp/demo`. The settings are
 | `question-over` | the time is over, the agent goes on without an answer |
 | `plan` | a plan with "Yes, clear context and accept edits" as its first choice |
 | `plan-cleared` | after that choice: a new conversation that has only the plan |
+
+The plan is called "revision 2 of 2" because the question before it is counted
+as a revision, too: a fault that is older than these settings and still open.
