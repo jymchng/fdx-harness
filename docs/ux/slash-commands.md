@@ -58,13 +58,13 @@ Visible commands (menu order):
 /files       List project files
 /diff        Review working-tree changes
 /memory      Memory files and notes: list, open, auto memory on or off
-/rename <name>           Rename this session
+/rename [name]           Rename this session; without a name fdx makes one
 /resume [id|name]        Open an earlier conversation, or the picker
 /rewind      Go back to a prompt: code, conversation, or a summary
 /plan [open|task]        Turn plan mode on, or open the plan in the editor
 /branch [name]           Go on in a copy of this conversation
 /fork [prompt]           Start a copy of this conversation in the background
-/export [file]           Export the conversation to a file
+/export [file]           Export the conversation to a file or the clipboard
 /doctor      Check runtime and configuration health
 /sandbox [mode]          Keep the commands of the agent inside the project
 /hooks       View configured hooks
@@ -111,7 +111,8 @@ filtering (`/res` finds `/clear (reset)`) `[OBSERVED]`; `/help` appends
 | `/branch [name]` | goes on in a copy of the conversation; the original stays in `/resume` ([details](claude-code-session-lifecycle.md#copies-of-a-conversation)) | Equivalent |
 | `/fork [prompt]` | a copy as a session in the background: with a prompt it begins, without one it waits | Equivalent (no worktree of its own) |
 | `:emoji:` shortcodes | curated set expanded in agent input (`ux_emoji_expand`); typing `:smi` opens a filtered glyph popup (Tab/Enter complete, Esc cancels), searchable by name/glyph/category with recent-first grouping; unknown codes stay literal | Equivalent |
-| `/usage` `/cost` `/login` `/logout` `/upgrade` `/teleport` `/remote-control` `/mobile` `/fast` | Anthropic-account / provider-specific — no fdx equivalent (provider-independent runtime) | N/A |
+| `/usage` (`/cost`, `/stats`) | tokens and cost of the session by model, then of all sessions on this computer by day | Partial: no limits of a plan |
+| `/login` `/logout` `/upgrade` `/teleport` `/remote-control` `/mobile` `/fast` | Anthropic-account / provider-specific — no fdx equivalent (provider-independent runtime) | N/A |
 | `/effort [level\|auto\|status]` | how much the model thinks: a choice of its levels, saved for the model or (`s`, and always `max`) for the session ([details](cli-reference.md#thinking-and-effort)) | Equivalent, no `ultracode` |
 | `/sandbox [auto-allow\|regular\|off\|strict\|retry\|status]` | the sandbox for commands: without a word a list to choose from; saved in `.fdx/settings.local.json`, running sessions follow (README, "Sandbox for commands") | Equivalent, one list instead of tabs |
 | `/loop [<interval>] [<prompt>]` | sends the prompt again and again, between turns, for at most 30 days; the session does it, while a window is attached or after `/background`; closing the window stops it, a resume brings it back. The interval can stand first (`5m`) or last (`every 2 hours`) and becomes the nearest one that cron can say. Without one the model says after each iteration when the next runs, 1 minute to 1 hour later, or stops; Esc on an empty prompt ends such a loop while it waits. Without a prompt: `.claude/loop.md` (of a trusted project), `~/.claude/loop.md`, or a built-in maintenance prompt. `/loop stop` ends all, `/tasks` then `b` shows them. `CLAUDE_CODE_LOOP_KEEPALIVE=1`: one more iteration after 20 minutes when nothing was scheduled; `CLAUDE_CODE_DISABLE_CRON=1`: none of this | Exact |
@@ -131,7 +132,7 @@ invoked with the same slash UX.
 - Commands execute real operations through the TUI→session IPC or the
   runtime manager (no simulated success): `/model` switches the
   provider-runtime model (persisted), `/theme` switches + persists the
-  palette, `/export` writes a file, `/doctor` probes the runtime dir,
+  palette, `/export` writes a new file, `/doctor` probes the runtime dir,
   sockets and config, `/context` reports the session's live context
   breakdown (system prompt, memory files, tool declarations, history,
   prompt-cache usage and window), `/compact` asks the model for a summary of

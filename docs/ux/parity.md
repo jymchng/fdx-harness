@@ -44,13 +44,13 @@ events `src/engine/hooks.c`. What is still open stands in
 | `/compact` | same | with focus text (`app_do_command()` in `src/app.c`) |
 | `/config` | partly | panel and `key=value`; only the settings fdx has (`SETTINGS` in `src/config.c`) |
 | `/context` | same | grid, hints and `all`; the counts are estimates (`pty_context`, `test_contextview`) |
-| `/copy` | partly | Nth reply; no choice between code blocks (`app_do_command()` in `src/app.c`) |
+| `/copy` | same | Nth reply; a reply with code blocks or quotes opens a list of them, `w` writes the choice into a new file of the project; `test_copy` |
 | `/debug` | partly | prints paths, versions and the log file; does not look for the problem (`cmd_debug()` in `src/app.c`) |
 | `/diff` | same | `app_do_command()` in `src/app.c` |
 | `/doctor` | partly | a few facts about runtime and config; no checks of settings, no repairs (`cmd_doctor()` in `src/app.c`) |
 | `/effort` | partly | levels, `auto`, `status`, saved for the model or for the session only; no `ultracode`, not in `-p` (`tests/test_effort.c`, `tests/test_thinking.py`) |
 | `/exit` | partly | leaves the session running, as fdx sessions are processes of their own (`app_do_command()` in `src/app.c`) |
-| `/export` | partly | writes a file, replaces an existing one, no dialog (`cmd_export()` in `src/app.c`) |
+| `/export` | same | refuses an existing file; without a name: clipboard, or a new file in the project; `test_export` |
 | `/fewer-permission-prompts` | missing | |
 | `/focus` | same | `app_do_command()` in `src/app.c` |
 | `/fork` | partly | a copy as a session in the background; it is not told to make a worktree of its own (`pty_branch_fork`, `docs/evidence/card-377`) |
@@ -78,7 +78,7 @@ events `src/engine/hooks.c`. What is still open stands in
 | `/powerup`, `/team-onboarding` | missing | |
 | `/recap` | partly | put together from the conversation, not written by the model (`app_do_command()` in `src/app.c`) |
 | `/reload-skills` | same | `app_do_command()` in `src/app.c` |
-| `/rename` | partly | needs a name, makes none up (`app_do_command()` in `src/app.c`) |
+| `/rename` | partly | without a name the small fast model makes one from the conversation; at most 200 characters, none invisible; not in `fdx -p`; `test_rename` |
 | `/restart` | missing | after an update; `fdx session restart` exists |
 | `/resume` | partly | picker, or an id or name (`pty_new_conversation`); the mode is the one of the conversation, not of the session you come from; a folder that is not trusted has to be opened from the shell |
 | `/rewind`, `/undo` | partly | the same menu; files can go back only while the session runs, and one changed outside of fdx is left alone (`pty_rewind`, `test_checkpoint`, `docs/evidence/card-425`) |
@@ -89,7 +89,7 @@ events `src/engine/hooks.c`. What is still open stands in
 | `/simplify`, `/batch` | missing | run: unknown command |
 | `/skill-doctor` | missing | |
 | `/skills` | partly | a list with the source, the restrictions and the fields without effect; no sorting, no switching off (`pty_daily_use skills`) |
-| `/status` | partly | session, task, state, mode; no version, model or account (`app_do_command()` in `src/app.c`) |
+| `/status` | partly | version, session kind, model, provider with its host and where the key comes from, also while the model works; no check of the connection; `test_status` |
 | `/statusline` | same | the model writes `~/.config/fdx/statusline.sh`; text with `{model}` `{mode}` `{cwd}` `{session}` `{project}` stays a template; `test_status_line` |
 | `/stop` | same | `app_do_command()` in `src/app.c` |
 | `/subtask` | partly | a subagent with the conversation as text, not a real copy of the context (`cmd_side_agent()` in `src/app.c`) |
@@ -98,7 +98,7 @@ events `src/engine/hooks.c`. What is still open stands in
 | `/theme` | partly | own names and palettes; which of the documented ones are missing was not compared |
 | `/tui` | missing | fdx has one renderer |
 | `/update-config` | missing | |
-| `/usage`, `/cost`, `/stats` | partly | only `/cost`: tokens and cost of the session by model (`cmd_cost` in `src/app.c`) |
+| `/usage`, `/cost`, `/stats` | partly | one text: tokens and cost of the session by model, and of all sessions on this computer by day, 30 days back; no limits of a plan and no recommendations; `test_usage` |
 | `/vim` | same | removed in Claude Code, where the setting `editorMode` took its place; kept in fdx |
 | `/workflows`, `/workflow-authoring`, `/deep-research` | missing | run: `/workflows` is unknown; there are no workflows |
 | `/dataviz`, `/claude-api` | missing | reference skills that come with Claude Code |
@@ -469,6 +469,7 @@ is likely to set.
 | `CLAUDE_CODE_DISABLE_WEB_FETCH`, `CLAUDE_CODE_WEBFETCH_CACHE_TTL_MS`, `CLAUDE_CODE_WEBFETCH_DEADLINE_MS`, `CLAUDE_CODE_WEBFETCH_SILENCE_MS`, `CLAUDE_CODE_WEB_SEARCH_MODEL`, `CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION`, `CLAUDE_CODE_WEB_SEARCH_REFILLS_PER_HOUR` | same | `test_webtools.py` for the first, the model and the limit |
 | `CLAUDE_CODE_DISABLE_AUTO_MEMORY` | same | `test_automem.c`, `tests/pty_automem.py` off |
 | `CLAUDE_CODE_EFFORT_LEVEL`, `CLAUDE_CODE_SUBAGENT_EFFORT`, `MAX_THINKING_TOKENS`, `CLAUDE_CODE_DISABLE_THINKING`, `CLAUDE_CODE_MAX_OUTPUT_TOKENS` | same | `test_thinking.py` |
+| `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` | same | `1`: no terminal title and no title of the session by the small fast model; `test_no_title` |
 | `MCP_TIMEOUT`, `MCP_TOOL_TIMEOUT` | partly | default 30 s for remote servers and with `-p`, 5 s for a command in a session |
 | `CLAUDE_CODE_SUBAGENT_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL_FORCE`, `CLAUDE_CODE_DISABLE_1M_CONTEXT` | same | `test_own_agents.py`, `test_agent_loop`, `test_effort` |
 | `DISABLE_AUTO_COMPACT`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | same | `test_config` |

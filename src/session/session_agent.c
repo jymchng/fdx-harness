@@ -10,6 +10,8 @@
 #define _GNU_SOURCE
 #endif
 #include "session.h"
+#include "sidecar.h"
+#include "titles.h"
 #include "../agent/sysprompt.h"
 #include "../agent/effort.h"
 #include "../agent/provider.h"
@@ -604,6 +606,7 @@ int sagent_run_skill(FdxSession *s, const char *name, const char *args, const ch
     j_obj_set(item, "args", j_str(args ? args : ""));
     j_obj_set(item, "frame", j_str(frame));
     accept_prompt(s, text, NULL, item, text, NULL, NULL, queued);
+    titles_prompt(s, text);
     j_free(item);
     free(frame);
     free(text);
@@ -656,6 +659,7 @@ int sagent_send_message(FdxSession *s, const char *text, const char *goal, JVal 
     }
 
     accept_prompt(s, display.s ? display.s : "", prompt.s, NULL, text, from, reply_to, queued);
+    if (!from || !*from) titles_prompt(s, text);
     sb_free(&prompt);
     sb_free(&display);
     return 0;
@@ -748,10 +752,22 @@ void sagent_scheduled(FdxSession *s) {
 }
 
 int sagent_rename(FdxSession *s, const char *name) {
+    s->names++;
+    return sagent_title(s, name, 1);
+}
+
+void sagent_keep_title(FdxSession *s) {
+    Sidecar sc;
+    sidecar_read(s->project, s->id, &sc);
+    snprintf(sc.title, sizeof sc.title, "%s", s->task);
+    if (sidecar_write(s->project, s->id, &sc) != 0) log_msg(LOG_WARN, "the title was not saved");
+}
+
+int sagent_title(FdxSession *s, const char *name, int chosen) {
     size_t n = strlen(name);
     if (!n || n >= sizeof s->task) return -1;
     snprintf(s->task, sizeof s->task, "%s", name);
-    if (s->eng) s->eng->named = 1;
+    if (s->eng && chosen) s->eng->named = 1;
     if (s->agent) {
         pthread_mutex_lock(&s->agent->mx);
         free(s->agent->task);
@@ -766,6 +782,7 @@ int sagent_rename(FdxSession *s, const char *name) {
     }
     JVal *pl = j_obj();
     j_obj_set(pl, "name", j_str(name));
+    if (s->title_asked) j_obj_set(pl, "asked", j_bool(1));
     sess_publish(s, "session.renamed", pl);
     return 0;
 }
@@ -1129,7 +1146,14 @@ static void pump_worker_status(FdxSession *s) {
 /* engine internal events -> protocol events (PRD 14.2 event streaming) */
 void sess_engine_bridge(void *ud, const char *event, JVal *payload) {
     if (!strcmp(event, "hook.title")) {         /* a hook names the session */
-        sagent_rename(ud, j_as_str(j_obj_get(payload, "name"), ""));
+        char *name = name_clean(j_as_str(j_obj_get(payload, "name"), ""));
+        sagent_rename(ud, name);
+        free(name);
+        j_free(payload);
+        return;
+    }
+    if (!strcmp(event, "title.made")) {
+        titles_made(ud, payload);
         j_free(payload);
         return;
     }

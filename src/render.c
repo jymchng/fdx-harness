@@ -558,6 +558,8 @@ static const char *popup_group(int kind) {
         case POPUP_SANDBOX:  return "sandbox";
         case POPUP_STYLE:    return "output style";
         case POPUP_MEMORY:   return "memory";
+        case POPUP_COPY:     return "copy";
+        case POPUP_EXPORT:   return "export";
         default:             return NULL;
     }
 }
@@ -610,6 +612,7 @@ static int draw_popup(App *ap, int y_bottom) {
     ap->popup_hit_n = 0;
     int note_y = y_bottom - 1;
     if (ap->popup.kind == POPUP_EFFORT || ap->popup.kind == POPUP_STYLE || ap->popup.kind == POPUP_MEMORY ||
+        ap->popup.kind == POPUP_COPY || ap->popup.kind == POPUP_EXPORT ||
         (ap->popup.kind == POPUP_SETTINGS && ap->popup.notice[0])) y_bottom--;     /* all its rows and the line below */
     int avail = y_bottom - 1;              /* never overwrite the top row */
     if (avail < 2) return 0;

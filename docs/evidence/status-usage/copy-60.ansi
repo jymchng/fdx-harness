@@ -1,0 +1,40 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.171[0m
+[1m[36m █  ✻   █  [0m[90msession-1eb5fb24 ✓ · stand-in[39m
+[1m[36m ▜██████▛  [0;2m[90m/tmp/demo/proj[0m
+
+[1m> [0mblocks please, the login form is broken
+
+[1m[36m● [0mLook:
+
+[1m[36m● [0mprint(1)
+  print(2)
+
+  ▎ a quote
+  ▎ of two lines
+
+  Done.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[36m  ❯ [1m[39mFull response[0m           copy · 67 characters
+[90m    [39mpy · 2 lines            [2m[90mcopy · print(1)[0m
+[90m    [39mQuote · 2 lines         [2m[90mcopy · a quote[0m
+    [2m[90menter copies · w writes a file · esc[0m
+[90m────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab...

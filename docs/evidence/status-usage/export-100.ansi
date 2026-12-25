@@ -1,0 +1,40 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.171[0m
+[1m[36m █  ✻   █  [0m[90msession-26fb13db ✓ · stand-in[39m
+[1m[36m ▜██████▛  [0;2m[90m/tmp/demo/proj[0m
+
+[1m> [0mblocks please, the login form is broken
+
+[1m[36m● [0mLook:
+
+[1m[36m● [0mprint(1)
+  print(2)
+
+  ▎ a quote
+  ▎ of two lines
+
+  Done.
+[2m[90m· Saved 17 characters in /tmp/demo/proj/fdx-reply.txt[0m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[36m  ❯ [1m[39mCopy to clipboard[0m                export · 196 characters
+[90m    [39mSave to a file                   [2m[90mexport · fdx-session-26fb13db.txt in the project[0m
+    [2m[90menter · /export <file> chooses the name · esc[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab/enter accept · esc close[0m

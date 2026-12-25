@@ -1,0 +1,40 @@
+ ▟██████▙  fdx 4.0.171
+ █  ✻   █  session-26fb13db ✓ · stand-in
+ ▜██████▛  /tmp/demo/proj
+
+> blocks please, the login form is broken
+
+● Look:
+
+● print(1)
+  print(2)
+
+  ▎ a quote
+  ▎ of two lines
+
+  Done.
+· Saved 17 characters in /tmp/demo/proj/fdx-reply.txt
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ❯ Copy to clipboard                export · 196 characters
+    Save to a file                   export · fdx-session-26fb13db.txt in the project
+    enter · /export <file> chooses the name · esc
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab/enter accept · esc close

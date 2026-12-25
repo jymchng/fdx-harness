@@ -34,7 +34,7 @@ SAN ?=
 override CFLAGS += $(SAN)
 
 # ---- shared core (conversation, agent engine, tools, persistence) ----
-CORE = src/util.c src/runopts.c src/text.c src/conversation.c src/contextview.c src/diffutil.c src/permissions.c src/shellwords.c \
+CORE = src/util.c src/usagelog.c src/runopts.c src/text.c src/conversation.c src/contextview.c src/diffutil.c src/permissions.c src/shellwords.c \
        src/input.c src/ux.c src/skills.c src/frontmatter.c src/agents.c src/plugins.c src/pluginset.c src/styles.c src/config.c src/shellstate.c src/events.c src/log.c \
        src/auth.c src/mention.c src/notebook.c \
        src/agent/manager.c src/agent/checkpoint.c src/agent/engine.c src/agent/agent_hooks.c src/agent/tools.c src/agent/grep.c src/agent/bash.c src/agent/sandbox.c src/agent/boxnet.c src/agent/media.c src/agent/weburl.c src/agent/mcp.c src/agent/mcp_http.c src/agent/mcp_oauth.c src/sha256.c src/agent/provider_mock.c \
@@ -56,10 +56,10 @@ IPC     = src/ipc/json.c src/ipc/framing.c src/ipc/socket.c src/ipc/server.c \
 
 # ---- session process (PRD 5) ----
 SESSION_SRC = src/session/session.c src/session/session_ipc.c \
-	      src/session/session_agent.c src/session/session_main.c src/session/sidecar.c
+	      src/session/session_agent.c src/session/session_main.c src/session/sidecar.c src/session/titles.c
 
 # ---- TUI + manager + CLI (PRD 6, 13, 14, 20) ----
-UI_SRC = src/main.c src/cli.c src/mcp_cli.c src/plugin_cli.c src/plugin_store.c src/plugin_panel.c src/mcp_login.c src/keymap.c src/app.c src/fileindex.c src/headless.c src/render.c src/statusbar.c src/statusline.c src/term.c src/tui_client.c src/update.c \
+UI_SRC = src/main.c src/cli.c src/mcp_cli.c src/plugin_cli.c src/plugin_store.c src/plugin_panel.c src/mcp_login.c src/copyblocks.c src/keymap.c src/app.c src/fileindex.c src/headless.c src/render.c src/statusbar.c src/statusline.c src/term.c src/tui_client.c src/update.c \
 	 src/session/manager.c src/session/persisted.c src/session/sidecar.c src/session/sweep.c src/session/respawn.c src/session/actions.c src/session/fdxsession.c
 
 SRC = $(UI_SRC) $(CORE) $(RUNTIME) $(IPC)
@@ -97,7 +97,7 @@ TESTS = tests/test_util tests/test_text tests/test_diff tests/test_config \
 	tests/test_prompt_cache tests/test_mcp tests/test_hooks tests/test_provider_retry \
 	tests/test_tools_exec tests/test_media tests/test_fileindex tests/test_sweep tests/test_headless tests/test_agent_loop \
 	tests/test_resume tests/test_rewind tests/test_checkpoint tests/test_contextview tests/test_tool_search tests/test_auth tests/test_model_discovery \
-	tests/test_notebook tests/test_trust tests/test_update tests/test_cli tests/test_agents tests/test_plugins tests/test_effort tests/test_statusline tests/test_keymap tests/test_memory tests/test_worktree tests/test_tasks tests/test_schedule tests/test_sandbox tests/test_boxnet tests/test_automem
+	tests/test_notebook tests/test_trust tests/test_update tests/test_cli tests/test_agents tests/test_plugins tests/test_effort tests/test_statusline tests/test_keymap tests/test_memory tests/test_worktree tests/test_tasks tests/test_schedule tests/test_sandbox tests/test_boxnet tests/test_automem tests/test_copyblocks
 
 tests: $(TESTS)
 
@@ -254,6 +254,8 @@ AUTOMEM_SRC = src/agent/automem.c src/config.c src/permissions.c src/shellwords.
 	src/trust.c src/ux.c src/text.c src/util.c src/runopts.c src/ipc/json.c
 tests/test_automem: tests/test_automem.c $(AUTOMEM_SRC)
 	$(CC) $(CFLAGS) -o $@ tests/test_automem.c $(AUTOMEM_SRC) $(LDLIBS)
+tests/test_copyblocks: tests/test_copyblocks.c src/copyblocks.c src/util.c
+	$(CC) $(CFLAGS) -o $@ tests/test_copyblocks.c src/copyblocks.c src/util.c $(LDLIBS)
 tests/test_schedule: tests/test_schedule.c src/engine/schedule.c src/util.c src/log.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_schedule.c src/engine/schedule.c src/util.c src/log.c src/ipc/json.c $(LDLIBS)
 tests/test_plugins: tests/test_plugins.c $(AGENTS_SRC)
@@ -302,6 +304,7 @@ SMOKE = tests/pty_smoke.py \
         tests/pty_tasks.py \
         tests/pty_schedule.py \
         tests/pty_automem.py \
+        tests/pty_status_usage.py \
         tests/test_print_run.py \
         tests/test_tool_search.py \
         tests/test_webtools.py \

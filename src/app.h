@@ -49,7 +49,7 @@ typedef enum {
     ST_EXIT
 } AppState;
 
-enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS, POPUP_PROFILES, POPUP_SHELL, POPUP_JOB_OUTPUT, POPUP_EMOJI, POPUP_AUTOCOMPACT, POPUP_EFFORT, POPUP_STYLE, POPUP_SANDBOX, POPUP_MEMORY };
+enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS, POPUP_PROFILES, POPUP_SHELL, POPUP_JOB_OUTPUT, POPUP_EMOJI, POPUP_AUTOCOMPACT, POPUP_EFFORT, POPUP_STYLE, POPUP_SANDBOX, POPUP_MEMORY, POPUP_COPY, POPUP_EXPORT };
 
 /* one rewind checkpoint (a user message); the label is a one-line excerpt */
 typedef struct {
@@ -113,6 +113,7 @@ typedef struct {
     char profile_input[FDX_PROFILE_NAME_MAX];
     char profile_pending[FDX_PROFILE_NAME_MAX];
     char profile_preview[512];
+    char **payload; size_t npayload;    /* POPUP_COPY, POPUP_EXPORT: the text of each row */
 } Popup;
 
 /* One row of the Agents Hub: either a lifecycle section header (selectable,

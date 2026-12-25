@@ -1,0 +1,40 @@
+✻ fdx / Resume a conversation                        2 saved
+  ❯ session-1eb5fb24
+      Repair the login form                just now · 2 msgs
+    session-a9252950
+      lead-1                               just now · 0 msgs
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ⎿ Look:  ```py print(1) print(2) ```  > a quote > of tw...
+Filter:
+enter resume · ctrl+r rename · ctrl+d archive · ctrl+a archi
+
+  type to filter · ↑↓ select · enter resume · ctrl+r rena...

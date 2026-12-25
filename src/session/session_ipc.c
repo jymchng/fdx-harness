@@ -24,6 +24,10 @@
 #include "../util.h"
 #include "../runopts.h"
 #include "../log.h"
+#include "../auth.h"
+#include "../agent/provider_registry.h"
+#include "../version.h"
+#include "titles.h"
 
 #include <stdlib.h>
 #include <unistd.h>
@@ -66,7 +70,7 @@ static int role_allows(ClientRole role, const char *method) {
         "schedule.loop", "schedule.stop_loops", "schedule.stop_wakeup", "session.background",
         "agent.send_message", "agent.interrupt", "agent.approve", "agent.reject",
         "agent.revert_change", "agent.rewind", "agent.rewind_points", "agent.clear_history", "agent.compact", "session.cancel",
-        "session.rename", "session.copy_terms", "session.adopt_terms", "session.leave",
+        "session.rename", "session.make_name", "session.about", "session.copy_terms", "session.adopt_terms", "session.leave",
         "session.set_model",
         "agent.run_skill", "agent.background", "agent.send_now",
         "session.set_mode",
@@ -181,6 +185,32 @@ static JVal *session_info_payload(FdxSession *s) {
     j_obj_set(o, "has_controller", j_bool(s->controller_cid >= 0));
     pthread_mutex_unlock(&s->mx);
     return o;
+}
+
+/* For /status: never the key, and of the address the host only, which has no
+ * password in it. */
+static void about(FdxSession *s, JVal *o) {
+    const Config *c = &s->cfg;
+    const ProviderModel *pm = provider_catalog_match(c->provider, c->default_model);
+    const char *base = c->provider_base_url;
+    if (!*base && provider_env_base(c->provider)) base = provider_env_base(c->provider);
+    if (!*base && pm && !strcmp(pm->provider, c->provider)) base = pm->base_url;
+    const char *host = strstr(base, "://");
+    host = host ? host + 3 : base;
+    size_t n = strcspn(host, "/?#");
+    for (size_t i = n; i-- > 0; ) if (host[i] == '@') { host += i + 1; n -= i + 1; break; }
+    char *at = xstrndup(host, n);
+    char *key = auth_key_source(c->provider, c->api_key_env, pm ? pm->key_env : NULL, c->api_key_helper);
+    j_obj_set(o, "version", j_str(FDX_VERSION));
+    j_obj_set(o, "provider", j_str(c->provider));
+    j_obj_set(o, "model", j_str(c->default_model));
+    j_obj_set(o, "address", j_str(at));
+    j_obj_set(o, "key_from", j_str(key));
+    pthread_mutex_lock(&s->mx);
+    j_obj_set(o, "background", j_bool(s->background));
+    pthread_mutex_unlock(&s->mx);
+    free(key);
+    free(at);
 }
 
 /* current permission mode: the primary agent owns the canonical copy */
@@ -534,6 +564,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         }
         pthread_mutex_unlock(&s->mx);
         j_obj_set(resp, "session_id", j_str(s->id));
+        j_obj_set(resp, "task", j_str(s->task));
         j_obj_set(resp, "protocol_version", j_num(FDX_PROTO_VERSION));
         j_obj_set(resp, "status", j_str(sess_state_str(s->state)));
         j_obj_set(resp, "mode", j_str(agent_mode_str(session_mode(s))));
@@ -1080,6 +1111,18 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             respond_error(cl, rid, "bad_request", "name must be 1..511 bytes");
         } else {
             j_obj_set(resp, "name", j_str(name));
+        }
+
+    } else if (!strcmp(method, "session.about")) {
+        about(s, resp);
+
+    } else if (!strcmp(method, "session.make_name")) {
+        char why[200];
+        if (titles_ask(s, why, sizeof why) != 0) {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid, "no_name", why);
         }
 
     } else if (!strcmp(method, "context.add_file")) {

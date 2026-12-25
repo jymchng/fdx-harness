@@ -9,6 +9,17 @@ Every merge is a release of its own; the number in brackets is the pull request.
 ## Unreleased
 
 ### Added
+- A conversation gets a title from its first prompt, by the small fast model, so
+  that `/resume` and the Agents Hub show what it is about. A name you gave stays;
+  `/rename` without a name makes one from the conversation.
+  `CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1` turns titles off.
+- `/usage`, with `/cost` and `/stats` as other names, also shows tokens and cost
+  by day for all sessions on this computer, up to 30 days back, from this version
+  on.
+- `/status` shows the version, the model, the provider, where the key comes from
+  and the kind of the session.
+- `/copy` offers the code blocks and quotes of a reply one by one; `w` writes the
+  choice into a file. `/export` without a name asks: clipboard or file.
 - `/loop` without an interval: the model says after each iteration when the next
   one runs, 1 minute to 1 hour later, or ends the loop; Esc on an empty prompt
   stops one that waits. Without a prompt it takes `loop.md` or a built-in
@@ -60,6 +71,7 @@ Every merge is a release of its own; the number in brackets is the pull request.
   no longer offered.
 
 ### Changed
+- `/export <file>` refuses a file that exists already instead of replacing it.
 - `WebFetch` answers the question it was called with: the small fast model reads
   the page and only its answer goes into the conversation. A long page is read in
   parts of 100,000 characters, a page is kept for 15 minutes, and Esc ends a

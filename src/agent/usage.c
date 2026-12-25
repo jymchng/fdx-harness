@@ -129,6 +129,9 @@ static void sum_add(UsageSum *s, const PromptCacheUsage *u, int missing) {
     s->cache_write += u->cache_write_tokens;
 }
 
+static void (*g_told)(const char *, const PromptCacheUsage *, double);
+void usage_on_request(void (*told)(const char *, const PromptCacheUsage *, double)) { g_told = told; }
+
 void usage_end(UsageSum *own, const Config *c, const char *url, const char *model,
                const PromptCacheUsage *u, int answered, long ms) {
     double usd;
@@ -141,6 +144,7 @@ void usage_end(UsageSum *own, const Config *c, const char *url, const char *mode
     sum_add(own, u, answered && !u->reported);
     g_ms += ms;
     pthread_mutex_unlock(&g_mx);
+    if (g_told && (answered || u->reported)) g_told(model, u, u->reported && strcmp(basis, "unknown") ? usd : -1);
 }
 
 int usage_spent(double cap) {

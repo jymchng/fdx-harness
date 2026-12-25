@@ -118,7 +118,7 @@ static void test_command_registry(void) {
     CHECK(ux_command_aliases("/help", abuf, sizeof abuf) == 0);
 
     /* argument hint after Tab accepts a command (aliases resolve) */
-    CHECK(strcmp(ux_command_arg_hint("/rename"), "<name>") == 0);
+    CHECK(strcmp(ux_command_arg_hint("/rename"), "[name]") == 0);
     CHECK(strcmp(ux_command_arg_hint("/model"), "[name]") == 0);
     CHECK(strcmp(ux_command_arg_hint("/help"), "") == 0);
     CHECK(strcmp(ux_command_arg_hint("/quit"), "") == 0);
