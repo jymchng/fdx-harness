@@ -113,6 +113,7 @@ typedef struct {
     int has_key, from_helper;
     int bad;                     /* ANTHROPIC_CUSTOM_HEADERS cannot be sent: problem says why */
     char problem[200];           /* of the helper as well */
+    char *token;                 /* the one of a ChatGPT session, which can be renewed; else NULL */
 } AuthHeaders;
 /* renew: run the helper again, its last answer was refused. */
 void auth_headers(AuthHeaders *out, const char *provider, const char *explicit_env, const char *catalog_env,

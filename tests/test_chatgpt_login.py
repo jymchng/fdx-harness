@@ -99,7 +99,6 @@ def main(tmp):
     # a code for another device; a key on the command line is not taken for the sign-in
     rc, out, err = run("login", "codex", "--device-auth", "--key", "not-an-api-key")
     assert rc == 0, (out, err)
-    assert "cannot answer over ChatGPT yet" in out.split("To sign in")[0], out
     assert "https://auth.openai.com/codex/device" in out and "ABCD-1234" in out, out
     assert "✓ Signed in as person@example.invalid (plus plan)." in out and LONG[:50] not in out + err, out
     kept = entry()

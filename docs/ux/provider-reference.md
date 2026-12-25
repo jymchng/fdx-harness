@@ -11,7 +11,7 @@ model ids; any id the endpoint serves is accepted.
 | OpenCode | `default` | OpenAI-compatible | **not set** - configure with `baseUrl`/`FDX_BASE_URL` | `OPENCODE_API_KEY` | automatic server-side prefix cache |
 | OpenAI | `gpt-5` | OpenAI-compatible | `https://api.openai.com/v1` | `OPENAI_API_KEY` | automatic server-side prefix cache |
 | Google | `gemini-2.5-pro` | OpenAI-compatible endpoint | `https://generativelanguage.googleapis.com/v1beta/openai` | `GOOGLE_API_KEY` | automatic server-side prefix cache |
-| Codex | `gpt-5-codex` | OpenAI-compatible (Responses-style endpoint) | `https://chatgpt.com/backend-api/codex` | `CODEX_API_KEY` | automatic server-side prefix cache |
+| ChatGPT (`codex` or `chatgpt`) | the first of your plan | Responses API | `https://chatgpt.com/backend-api/codex` | `fdx auth login codex`, or `CODEX_API_KEY` | automatic server-side prefix cache |
 | Built-in | `default` | mock (no HTTP) | - | none | simulated |
 
 A provider outside the catalog (a gateway or local server) works with a
@@ -68,7 +68,7 @@ spawned afterwards.
 ### Provider ids, dialects and custom providers
 
 The provider id is a free-form slug and is independent of the wire dialect.
-`dialect` (`"anthropic"` | `"openai"`, env `FDX_DIALECT`) wins over the catalog
+`dialect` (`"anthropic"` | `"openai"` | `"codex"`, env `FDX_DIALECT`) wins over the catalog
 match, which wins over the default `openai`. `apiKeyEnv` (env
 `FDX_API_KEY_ENV`) names an explicit key variable; the full key chain is
 `apiKeyEnv > catalog key env > <PROVIDER>_API_KEY > ~/.fdx/auth.json`.

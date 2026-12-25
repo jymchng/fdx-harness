@@ -853,6 +853,17 @@ void auth_headers(AuthHeaders *out, const char *provider, const char *explicit_e
     if (!bearer || both) sb_addf(&b, "x-api-key: %s\n", key ? key : "");
     if (bearer || both) sb_addf(&b, "authorization: Bearer %s\n", key ? key : "");
     if (own) add_custom_headers(out, &b);
+    if (provider && !strcmp(provider, "codex")) {       /* ChatGPT: what the service asks of a program, measured for OnlyBash */
+        AuthCredential c;
+        if (key && auth_load("chatgpt", &c) == 0 && !strcmp(c.kind, "oauth") && !strcmp(c.access_token, key)) {
+            out->token = xstrdup(key);
+            if (*c.account_id) sb_addf(&b, "chatgpt-account-id: %.*s\n", (int)strcspn(c.account_id, "\r\n"), c.account_id);
+        }
+        memset(&c, 0, sizeof c);
+        sb_add(&b, "openai-beta: responses=experimental\noriginator: fdx\nuser-agent: fdx/" FDX_VERSION "\n");
+        if (!key && !auth_problem(out->problem, sizeof out->problem))
+            snprintf(out->problem, sizeof out->problem, "ChatGPT is not signed in. Sign in: fdx auth login codex");
+    }
     out->has_key = key && *key;
     out->lines = b.s;
     free(key);
@@ -885,6 +896,9 @@ void auth_headers_free(AuthHeaders *h) {
     if (h->lines) memset(h->lines, 0, strlen(h->lines));
     free(h->lines);
     h->lines = NULL;
+    if (h->token) memset(h->token, 0, strlen(h->token));
+    free(h->token);
+    h->token = NULL;
 }
 
 /* ---- secret input ---- */
@@ -2166,8 +2180,6 @@ static int login_by_endpoints(const char *provider) {
 static int login_chatgpt(int device) {
     AuthCredential c;
     char msg[512];
-    printf("Note: this version of FDX cannot answer over ChatGPT yet. A later one can, and uses this sign-in.\n\n");
-    fflush(stdout);
     if (chatgpt_login(device, &c, msg, sizeof msg) != 0) return fail(msg);
     int rc = auth_store(&c) != 0 ? fail_store() : 0;
     if (!rc) {

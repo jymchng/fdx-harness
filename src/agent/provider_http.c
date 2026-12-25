@@ -27,6 +27,8 @@
 #include "http_retry.h"
 #include "bash.h"
 #include "provider_registry.h"
+#include "codex.h"
+#include "model_discovery.h"
 #include "prompt_cache.h"
 #include "usage.h"
 #include "compact.h"
@@ -100,6 +102,8 @@ typedef struct {
     unsigned long next_call; /* ids for calls the endpoint sent without one */
     char url[512];
     AuthHeaders auth;
+    char session[40];        /* names the conversation to ChatGPT */
+    int looked;              /* at the models of the plan */
     /* context accounting, guarded by hx (read by /context from the session
      * thread while the agent thread appends to the history) */
     pthread_mutex_t hx;
@@ -731,6 +735,91 @@ static void handle_openai_event(Stream *s, JVal *v) {
     if (fr[0]) snprintf(s->stop, sizeof s->stop, "%s", fr);
 }
 
+/* What the response object says at the end: usage, why it ended, and what the
+ * stream had not brought. */
+static void codex_final(Stream *s, JVal *r) {
+    const JVal *u = j_obj_get(r, "usage"), *out = j_obj_get(r, "output");
+    if (u && u->t == J_OBJ) {               /* the names of chat completions */
+        JVal *as = j_obj(), *det = j_obj();
+        j_obj_set(det, "cached_tokens", j_num(j_as_num(j_obj_get(j_obj_get(u, "input_tokens_details"), "cached_tokens"), 0)));
+        j_obj_set(as, "prompt_tokens", j_num(j_as_num(j_obj_get(u, "input_tokens"), 0)));
+        j_obj_set(as, "completion_tokens", j_num(j_as_num(j_obj_get(u, "output_tokens"), 0)));
+        j_obj_set(as, "prompt_tokens_details", det);
+        if (prompt_cache_usage_openai(&s->cache, as)) s->cache_seen = 1;
+        j_free(as);
+    }
+    int no_text = !s->text.len, no_calls = !s->ntool;
+    for (size_t i = 0; i < j_arr_len(out); i++) {
+        JVal *it = j_arr_get(out, i);
+        const char *type = jstr(it, "type", "");
+        if (no_calls && !strcmp(type, "function_call")) {
+            StreamTool *t = stream_tool_add(s, (long)i, jstr(it, "call_id", ""), jstr(it, "name", ""));
+            append_text(&t->args, has_text(jstr(it, "arguments", "")) ? jstr(it, "arguments", "") : "{}");
+        }
+        JVal *parts = no_text && !strcmp(type, "message") ? j_obj_get(it, "content") : NULL;
+        for (size_t k = 0; k < j_arr_len(parts); k++) {
+            const char *t = jstr(j_arr_get(parts, k), "text", "");
+            if (*t) { s->ops->text(s->ops->ud, t, strlen(t)); append_text(&s->text, t); }
+        }
+    }
+    const char *why = jstr(j_obj_get(r, "incomplete_details"), "reason", "");
+    int cut = !strcmp(jstr(r, "status", ""), "incomplete") && (!s->ntool || !*why || !strcmp(why, "max_output_tokens"));
+    snprintf(s->stop, sizeof s->stop, "%s", cut ? "length" : s->ntool ? "tool_calls" : "stop");
+    s->events = 1;
+}
+
+/* {"error": {...}}, {"message", "code"} or a failed response */
+static void codex_error(Stream *s, JVal *v) {
+    JVal *e = j_obj_get(v, "error"), *r = j_obj_get(v, "response");
+    if (!e || e->t == J_NULL) e = j_obj_get(r, "error");
+    if (!e || e->t != J_OBJ) e = v;
+    char *all = j_dump(v), ends[120];
+    const char *said = jstr(e, "message", "");
+    s->error = 1;
+    s->errmsg.len = 0;
+    if (*said) append_text(&s->errmsg, said);
+    else { char *some = xstrndup(all, 400); append_text(&s->errmsg, some); free(some); }
+    codex_limit_ends(e, ends, sizeof ends);
+    if (*ends && s->errmsg.len && !strchr(".!?", s->errmsg.s[s->errmsg.len - 1])) append_text(&s->errmsg, ".");
+    append_text(&s->errmsg, ends);
+    const char *code = jstr(e, "code", "");
+    snprintf(s->errtype, sizeof s->errtype, "%s", codex_passes(all) ? "server_error" : *code ? code : jstr(e, "type", ""));
+    free(all);
+}
+
+static void handle_codex_event(Stream *s, JVal *v) {
+    const char *type = jstr(v, "type", "");
+    if (!strcmp(type, "response.output_text.delta")) {
+        const char *t = jstr(v, "delta", "");
+        s->events = 1;
+        if (*t) { s->ops->text(s->ops->ud, t, strlen(t)); append_text(&s->text, t); }
+        if (*t) reasoning_done(s);
+    } else if (!strcmp(type, "response.reasoning_summary_text.delta")) {
+        s->events = 1;
+        append_text(&s->reasoning, jstr(v, "delta", ""));
+    } else if (!strcmp(type, "response.reasoning_summary_part.done")) {
+        if (s->reasoning.len) append_text(&s->reasoning, "\n\n");
+    } else if (!strcmp(type, "response.output_item.done")) {
+        JVal *it = j_obj_get(v, "item");
+        const char *is = jstr(it, "type", "");
+        s->events = 1;
+        reasoning_done(s);
+        if (!strcmp(is, "message") && has_text(s->text.s)) s->text_done = 1;
+        if (strcmp(is, "function_call")) return;
+        const char *id = jstr(it, "call_id", "");
+        StreamTool *t = NULL;
+        for (size_t i = 0; *id && i < s->ntool && !t; i++) if (!strcmp(s->tools[i].id, id)) t = &s->tools[i];
+        if (t) sb_clear(&t->args);
+        else t = stream_tool_add(s, (long)s->ntool, id, jstr(it, "name", ""));
+        append_text(&t->args, has_text(jstr(it, "arguments", "")) ? jstr(it, "arguments", "") : "{}");
+        t->done = 1;
+    } else if (!strcmp(type, "response.completed") || !strcmp(type, "response.incomplete")) {
+        codex_final(s, j_obj_get(v, "response"));
+    } else if (!strcmp(type, "response.failed") || !strcmp(type, "error")) {
+        codex_error(s, v);
+    }
+}
+
 static int sse_line(void *ud, const char *line) {
     Stream *s = ud;
     if (line[0] == '{' || line[0] == '[' || s->body.len) {
@@ -750,6 +839,8 @@ static int sse_line(void *ud, const char *line) {
     if (!v) return 0;
     if (s->h->dialect == PROV_DIALECT_ANTHROPIC)
         handle_anthropic_event(s, v);
+    else if (s->h->dialect == PROV_DIALECT_CODEX)
+        handle_codex_event(s, v);
     else
         handle_openai_event(s, v);
     j_free(v);
@@ -764,7 +855,18 @@ static void stream_finish_body(Stream *s) {
     JVal *body = j_parse(s->body.s, s->body.len);
     JVal *o = body && body->t == J_ARR ? j_arr_get(body, 0) : body;
     JVal *error = o && o->t == J_OBJ ? j_obj_get(o, "error") : NULL;
-    if (error && error->t != J_NULL) stream_error(s, error);
+    if (error && error->t != J_NULL && s->h->dialect == PROV_DIALECT_CODEX) codex_error(s, o);
+    else if (error && error->t != J_NULL) stream_error(s, error);
+    else if (o && s->h->dialect == PROV_DIALECT_CODEX) {
+        JVal *whole = j_obj_get(o, "response"), *detail = j_obj_get(o, "detail");
+        if (whole || j_obj_get(o, "output")) codex_final(s, whole ? whole : o);
+        else if (detail) {
+            char *text = detail->t == J_STR ? xstrdup(detail->str) : j_dump(detail);
+            s->error = 1;
+            append_text(&s->errmsg, text);
+            free(text);
+        }
+    }
     j_free(body);
 }
 
@@ -845,6 +947,7 @@ static char *filter_lines(const char *text, const char *needle) {
     return b.s;
 }
 
+static const char *model_now(const HttpCtx *h);
 static char *search_tools(AgentOps *ops, const JVal *in, int *fail);
 static char *wait_for_servers(AgentOps *ops, const JVal *in, int *fail);
 static int not_loaded(const HttpCtx *h, const char *name);
@@ -1706,7 +1809,7 @@ void provider_adopt_history(Provider *to, Provider *from) {
     b->marks = NULL;
     b->nmarks = b->markcap = 0;
     pthread_mutex_unlock(&b->hx);
-    if (a->dialect != b->dialect) {
+    if ((a->dialect == PROV_DIALECT_ANTHROPIC) != (b->dialect == PROV_DIALECT_ANTHROPIC)) {
         JVal *out = j_arr(), *results = NULL;
         size_t k = 0;
         for (size_t i = 0; i < j_arr_len(msgs); i++) {
@@ -1771,6 +1874,18 @@ static JVal *build_request(HttpCtx *h) {
     return req;
 }
 
+/* The request as it is sent. */
+static char *request_text(const HttpCtx *h, JVal *req) {
+    if (h->dialect == PROV_DIALECT_CODEX) {
+        JVal *own = codex_request(req, h->session);
+        j_free(req);
+        req = own;
+    }
+    char *text = j_dump(req);
+    j_free(req);
+    return text;
+}
+
 /* Drop a failed attempt's partial turn. History (h->msgs) is never touched
  * here: only a successful attempt is appended, so a retry cannot duplicate an
  * assistant message or feed truncated text back to the model. */
@@ -1822,6 +1937,42 @@ static int direct_url(const char *url) {
     return !strncmp(url, "https://api.anthropic.com/", 26);
 }
 
+/* The person's session is sent to ChatGPT, or where the person says; what came
+ * with a project never chooses that. NULL: it may go. */
+static const char *codex_elsewhere(const HttpCtx *h) {
+    return h->dialect == PROV_DIALECT_CODEX && h->auth.token && h->cfg.project_address[0] &&
+           strncmp(h->url, CODEX_BASE_URL "/", sizeof CODEX_BASE_URL)
+           ? "The settings of this project choose another address for ChatGPT, and your sign-in is not sent there. "
+             "Set the address in your own settings, or run fdx in another folder." : NULL;
+}
+
+/* What the plan offers: the first one is taken when no model was chosen, and
+ * the size of its context is known only from there. 0, or -1 with the reason. */
+static int codex_look(HttpCtx *h, char *why, size_t n) {
+    if (h->looked) return 0;
+    char **ids = NULL, *one = NULL;
+    size_t count = 0;
+    int first = !strcmp(h->cfg.default_model, "default");
+    if (!codex_known(h->url, &one)) {       /* side questions and subagents ask the same */
+        int rc = model_discovery_fetch(&h->cfg, &ids, &count, why, n);
+        model_discovery_free(ids, count);
+        if (rc && first) return -1;
+        if (!rc) codex_known(h->url, &one);
+    }
+    if (first && !one) {
+        snprintf(why, n, "it lists none");
+        return -1;
+    }
+    if (first) snprintf(h->cfg.default_model, sizeof h->cfg.default_model, "%s", one);
+    free(one);
+    h->looked = 1;
+    long window = codex_window(h->cfg.default_model);
+    pthread_mutex_lock(&h->hx);
+    if (window > 0 && !h->cfg.context_window_set) h->cfg.context_window = window;
+    pthread_mutex_unlock(&h->hx);
+    return 0;
+}
+
 /* One attempt, with what it used. */
 static int stream_request(HttpCtx *h, const char *model, const char *payload, Stream *s,
                           volatile int *cancel, const Attempts *before, CurlResult *cr) {
@@ -1831,13 +1982,19 @@ static int stream_request(HttpCtx *h, const char *model, const char *payload, St
     usage_begin(&h->used, &h->cfg, h->url, model);
     /* thinking between tool calls, on the models with a fixed budget */
     const char *no = getenv("DISABLE_INTERLEAVED_THINKING");
-    const char *beta = h->terms.think == THINK_BUDGET && !h->terms.stop && !(no && !strcmp(no, "1"))
+    char session[60];
+    snprintf(session, sizeof session, "session_id: %s", h->session);
+    const char *beta = h->dialect == PROV_DIALECT_CODEX ? session : h->terms.think == THINK_BUDGET && !h->terms.stop && !(no && !strcmp(no, "1"))
                        ? "anthropic-beta: interleaved-thinking-2025-05-14" : NULL;
     /* a key stored after this session started is picked up here; the answer of
      * apiKeyHelper has an age */
     if (!h->auth.has_key || h->auth.from_helper || h->auth.bad) load_key(h, 0);
     int rc = 0;
-    for (int again = 0; ; again++) {
+    const char *no_way = codex_elsewhere(h);
+    if (no_way || (h->dialect == PROV_DIALECT_CODEX && !h->auth.has_key)) {
+        s->error = 1;
+        append_text(&s->errmsg, no_way ? no_way : h->auth.problem);
+    } else for (int again = 0; ; again++) {
         if (h->auth.bad) {
             s->error = 1;
             append_text(&s->errmsg, h->auth.problem);
@@ -1845,8 +2002,10 @@ static int stream_request(HttpCtx *h, const char *model, const char *payload, St
         }
         rc = curl_stream(h->url, h->auth.lines, h->dialect == PROV_DIALECT_ANTHROPIC, beta,
                          payload, sse_line, s, cancel, &wait, cr);
-        if (rc || again || !h->auth.from_helper || (cr->status != 401 && cr->status != 403) || (cancel && *cancel)) break;
-        log_msg(LOG_INFO, "provider %s: HTTP %d, asking apiKeyHelper again", h->cfg.provider, cr->status);
+        if (rc || again || (cancel && *cancel) ||
+            !(h->auth.token ? cr->status == 401 : h->auth.from_helper && (cr->status == 401 || cr->status == 403))) break;
+        log_msg(LOG_INFO, "provider %s: HTTP %d, %s again", h->cfg.provider, cr->status,
+                h->auth.token ? "signing in" : "asking apiKeyHelper");
         load_key(h, 1);
         if (!h->auth.has_key) break;
         stream_clear_turn(s);
@@ -1994,7 +2153,15 @@ static void report_failure(AgentOps *ops, Stream *s, const CurlResult *cr) {
     }
     ops->text(ops->ud, msg, strlen(msg));
 
-    if (cr->status == 401 || cr->status == 403) {
+    if (s->h->dialect == PROV_DIALECT_CODEX) {
+        char more[400];
+        codex_refusal(cr->status, model_now(s->h), s->errtype, s->errmsg.s, more, sizeof more);
+        if (*more) { ops->text(ops->ud, "\n", 1); ops->text(ops->ud, more, strlen(more)); }
+        if (cr->status == 401 && s->h->auth.problem[0]) {
+            ops->text(ops->ud, "\n", 1);
+            ops->text(ops->ud, s->h->auth.problem, strlen(s->h->auth.problem));
+        }
+    } else if (cr->status == 401 || cr->status == 403) {
         const HttpCtx *h = s->h;
         char env[FDX_KEY_ENV_MAX + FDX_PROVIDER_ID_MAX];
         if (h->cfg.api_key_env[0] || h->catalog_env)
@@ -2024,9 +2191,17 @@ static void report_failure(AgentOps *ops, Stream *s, const CurlResult *cr) {
 /* Precedence (auth.c): explicit apiKeyEnv > catalog key env >
  * <PROVIDER>_API_KEY > ~/.fdx/auth.json. */
 static void load_key(HttpCtx *h, int renew) {
+    char why[1200] = "";
+    if (renew && h->auth.token) {           /* unless another process has renewed it already */
+        char *token = h->auth.token, *account = NULL;
+        if (auth_chatgpt_token(&token, &account, 1, why, sizeof why) == 0 && token) memset(token, 0, strlen(token));
+        free(token);
+        free(account);
+    }
     auth_headers_free(&h->auth);
     auth_headers(&h->auth, h->cfg.provider, h->cfg.api_key_env, h->catalog_env, h->cfg.api_key_helper,
                  h->dialect == PROV_DIALECT_ANTHROPIC, renew);
+    if (why[0] && !h->auth.problem[0]) snprintf(h->auth.problem, sizeof h->auth.problem, "%.199s", why);
     if (h->auth.problem[0]) log_msg(LOG_WARN, "provider %s: %s", h->cfg.provider, h->auth.problem);
 }
 
@@ -2059,6 +2234,8 @@ static Answer judge(HttpCtx *h, int rc, Stream *s, const CurlResult *cr, FailKin
     *why = FAIL_FINAL;
     if (cr->status && (cr->status < 200 || cr->status >= 300)) {
         int again = cr->should_retry >= 0 ? cr->should_retry : status_retryable(cr->status);
+        /* a subscription that is used up stays so for hours */
+        if (h->dialect == PROV_DIALECT_CODEX && !strcmp(s->errtype, "usage_limit_reached")) again = 0;
         if (again) *why = cr->status == 429 || cr->status == 529 ? FAIL_BUSY : FAIL_SERVER;
         return ANSWER_NONE;
     }
@@ -2217,6 +2394,8 @@ static long autocompact_window(const HttpCtx *h);
  * provider has no history to compact. */
 static int compact_with_summary(HttpCtx *h, const char *focus, int at, int later,
                                 JVal *out, AgentOps *ops) {
+    char none[300];
+    if (h->dialect == PROV_DIALECT_CODEX && h->url[0]) codex_look(h, none, sizeof none);
     pthread_mutex_lock(&h->hx);
     if (h->compacting) {
         pthread_mutex_unlock(&h->hx);
@@ -2267,8 +2446,7 @@ static int compact_with_summary(HttpCtx *h, const char *focus, int at, int later
         if (!ops) h->other_model = h->asked_effort = h->ultra = 0;
         set_terms(h);
         JVal *req = compact_request(h, old, focus);
-        char *payload = j_dump(req);
-        j_free(req);
+        char *payload = request_text(h, req);
         SumCap cap;
         memset(&cap, 0, sizeof cap);
         sb_init(&cap.text);
@@ -2301,8 +2479,7 @@ static int compact_with_summary(HttpCtx *h, const char *focus, int at, int later
                 stream_clear_turn(&st);
                 free(payload);
                 req = compact_request(h, old, focus);
-                payload = j_dump(req);
-                j_free(req);
+                payload = request_text(h, req);
                 continue;
             }
             if (got == ANSWER_CUT) why = FAIL_SERVER;        /* half a summary is none */
@@ -2905,6 +3082,16 @@ static int http_run(AgentOps *ops, const char *prompt) {
         free(msg);
         return -1;
     }
+    if (h->dialect == PROV_DIALECT_CODEX) {
+        char why[300], *msg;
+        if (codex_look(h, why, sizeof why) != 0) {
+            msg = xstrdupf("%s%s", strncmp(why, "ChatGPT", 7) ? "ChatGPT did not say which models your plan has: " : "", why);
+            if (ops->failed) ops->failed(ops->ud, h->auth.has_key ? "unknown" : "authentication_failed", "", msg);
+            ops->text(ops->ud, msg, strlen(msg));
+            free(msg);
+            return -1;
+        }
+    }
     if (!h->msgs) h->msgs = j_arr();
     const char *root = ops->root ? ops->root : ".";
     h->subagent = ops->subagent;
@@ -2953,8 +3140,7 @@ static int http_run(AgentOps *ops, const char *prompt) {
         }
         fit_media(h, ops);
         JVal *req = build_request(h);
-        char *payload = j_dump(req);
-        j_free(req);
+        char *payload = request_text(h, req);
 
         Stream s;
         memset(&s, 0, sizeof s);
@@ -2986,8 +3172,7 @@ static int http_run(AgentOps *ops, const char *prompt) {
                 stream_clear_turn(&s);
                 free(payload);
                 req = build_request(h);
-                payload = j_dump(req);
-                j_free(req);
+                payload = request_text(h, req);
                 continue;
             }
             if (!ask_again(h, ops, &s, &cr, why, fallback < h->cfg.nfallback, &sent)) break;
@@ -3480,6 +3665,14 @@ Provider *provider_http_new(const Config *cfg) {
             snprintf(h->cfg.default_model, sizeof h->cfg.default_model, "%s",
                      pm->model);
     }
+    if (h->dialect == PROV_DIALECT_CODEX) {
+        unsigned char id[16] = { 0 };
+        int rnd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
+        if (rnd < 0 || read(rnd, id, sizeof id) < 0) memcpy(id, &h, sizeof h);
+        if (rnd >= 0) close(rnd);
+        for (size_t i = 0, at = 0; i < sizeof id; i++)
+            at += (size_t)snprintf(h->session + at, sizeof h->session - at, "%s%02x", i == 4 || i == 6 || i == 8 || i == 10 ? "-" : "", id[i]);
+    }
     /* the catalog knows the model's window; an explicit
      * [agent] context_window always wins (unknown models keep it) */
     const ProviderModel *wm = provider_catalog_find(h->cfg.default_model);
@@ -3495,6 +3688,8 @@ Provider *provider_http_new(const Config *cfg) {
         h->url[0] = 0;          /* reported by http_run */
     else if (h->dialect == PROV_DIALECT_ANTHROPIC)
         snprintf(h->url, sizeof h->url, "%.*s/v1/messages", base_len, base);
+    else if (h->dialect == PROV_DIALECT_CODEX)
+        snprintf(h->url, sizeof h->url, "%.*s/responses", base_len, base);
     else
         snprintf(h->url, sizeof h->url, "%.*s/chat/completions", base_len, base);
 

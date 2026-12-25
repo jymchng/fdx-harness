@@ -3,6 +3,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "agent/provider_registry.h"
 #include "config.h"
 #include "managed.h"
 #include "agent/effort.h"
@@ -98,7 +99,7 @@ static int set_text(char *dst, size_t n, const char *what, const char *val) {
 }
 
 static void set_provider(Config *c, const char *val) {
-    if (set_text(c->provider, sizeof c->provider, "provider", val)) c->provider_set = 1;
+    if (set_text(c->provider, sizeof c->provider, "provider", provider_own_name(val))) c->provider_set = 1;
 }
 
 /* A comma-separated list keeps the whole entries that fit. */
@@ -127,6 +128,7 @@ static void config_set_dialect(Config *c, const char *val) {
     if (!val || !*val) return;
     if (!strcasecmp(val, "anthropic")) snprintf(c->dialect, sizeof c->dialect, "anthropic");
     else if (!strcasecmp(val, "openai")) snprintf(c->dialect, sizeof c->dialect, "openai");
+    else if (!strcasecmp(val, "codex")) snprintf(c->dialect, sizeof c->dialect, "codex");
     /* anything else keeps the current value; resolution falls back to the
      * catalog and then openai */
 }
@@ -460,7 +462,7 @@ static void settings_apply_providers(Config *c, JVal *provs) {
         }
         JVal *def = provs->items[i];
         if (!def || def->t != J_OBJ) continue;
-        CustomProvider *cp = custom_provider_get(c, id);
+        CustomProvider *cp = custom_provider_get(c, provider_own_name(id));
         if (!cp) {
             fprintf(stderr, "fdx: too many provider definitions; ignoring '%s'\n", id);
             continue;
@@ -3695,8 +3697,8 @@ int config_supports_images(const Config *c) {
         if (!strcmp(c->provider, "anthropic")) d = "anthropic";
         else if (!strcmp(c->provider, "openai")) d = "openai";
     }
-    if (!strcmp(d, "anthropic") || !strcmp(d, "openai")) return 1;
-    /* An HTTP provider with auto dialect still speaks one of the two. */
+    if (!strcmp(d, "anthropic") || !strcmp(d, "openai") || !strcmp(d, "codex")) return 1;
+    /* An HTTP provider with auto dialect still speaks one of them. */
     return c->provider_base_url[0] != 0 || d[0] == 0;
 }
 
