@@ -263,7 +263,7 @@ mode = "autonomous"           # autonomous | allowlist | always_ask | tiers
 network = false               # network-capable tools are off by default
 
 [web]
-# search_url = "http://localhost:8888"   # see searxng-user-guide.md
+# search_url = "http://127.0.0.1:8888/search?format=json"  # see searxng-user-guide.md
 # search_allow_domains = "example.com"
 # search_deny_domains = "example.org"
 

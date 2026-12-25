@@ -41,7 +41,7 @@ minor difference · **Adapted** = fdx-architecture variant ·
 | Alt+P / Option+P | switch model without clearing prompt | model picker overlay | Equivalent |
 | Alt+O / Option+O | toggle fast mode | unsupported (provider-specific) | Unsupported |
 | `?` on empty input | toggle shortcut help panel | same | Exact |
-| `!` / `/` / `@` / `#` | shell mode, commands, mentions, note | same ([input](input-interaction-specification.md)); no `:` for emoji | Equivalent |
+| `!` / `/` / `@` / `#` / `:` | shell mode, commands, mentions, note, emoji | same ([input](input-interaction-specification.md)) | Exact |
 
 ## Text editing `[DOCS]` → `[FDX]`
 
