@@ -249,6 +249,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | Feature | Status | Difference, and proof |
 | --- | --- | --- |
 | `default`/`manual`, `acceptEdits`, `plan`, `dontAsk` | same | `src/ux.c:2150`, `test_permissions`, `test_plan_mode` |
+| The mode while no terminal has the session open | same | the session answers by it; what only a person can answer waits for one; `test_engine_ipc` |
 | `auto` | partly | fixed rules decide, there is no classifier |
 | `bypassPermissions` | partly | destructive commands still ask; meant so |
 | Order: deny, ask, allow | same | `test_permissions` |
