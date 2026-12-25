@@ -27,7 +27,8 @@ void *xcalloc(size_t n, size_t sz);
 void *xrealloc(void *p, size_t n);
 char *xstrdup(const char *s);
 char *xstrdupf(const char *fmt, ...);   /* malloc'd formatted copy */
-char *xstrndup(const char *s, size_t n);
+char *xstrndup(const char *s, size_t n);     /* s has n bytes: it does not stop at the end of a text */
+char *xstrncut(const char *s, size_t max);   /* at most max bytes of a text, no half character; NULL: "" */
 
 /* ---- string helpers ---- */
 int  str_ieq(const char *a, const char *b);
@@ -92,6 +93,9 @@ int   workdirs_has(const char *real);
 /* The path below its folder ("." for the folder), and the folder; NULL when it
  * is in none. Both malloc'd. */
 char *workdirs_relative(const char *abs, char **dir);
+/* Media type of a picture by its first bytes (12 are enough): PNG, JPEG, GIF
+ * or WebP; NULL for anything else, whatever its name says. */
+const char *image_type_of(const char *head, size_t n);
 /* Standard base64 (no line breaks); malloc'd NUL-terminated result. */
 char *base64_encode(const unsigned char *data, size_t len);
 

@@ -44,7 +44,7 @@ Print mode in detail: `headless-sdk-reference.md`.
 | `--session-id <id>` | the id of the session: a UUID or 8 hex characters |
 | `-n`, `--name <name>` | the name, as `/rename` gives it; `-r <name>` finds it |
 | `--model <model>` | what `/model <model>` does, for this run |
-| `--permission-mode <mode>` | `manual` (`default`), `acceptEdits`, `plan`, `auto`, `dontAsk`, `bypassPermissions` |
+| `--permission-mode <mode>` | `manual` (`default`), `acceptEdits`, `plan`, `auto`, `dontAsk`, `bypassPermissions`. Each session that this `fdx` starts begins in it, else in `permissions.defaultMode` |
 | `--dangerously-skip-permissions` | `--permission-mode bypassPermissions` |
 | `--system-prompt <text>`, `--system-prompt-file <file>` | instead of fdx's own system prompt |
 | `--append-system-prompt <text>`, `--append-system-prompt-file <file>` | behind the system prompt |

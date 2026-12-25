@@ -28,6 +28,13 @@ void *xcalloc(size_t n, size_t sz) { void *p = calloc(n ? n : 1, sz ? sz : 1); i
 void *xrealloc(void *p, size_t n) { void *q = realloc(p, n ? n : 1); if (!q) { fprintf(stderr, "fdx: out of memory\n"); exit(1); } return q; }
 char *xstrdup(const char *s) { if (!s) s = ""; char *d = xmalloc(strlen(s) + 1); strcpy(d, s); return d; }
 char *xstrndup(const char *s, size_t n) { char *d = xmalloc(n + 1); memcpy(d, s, n); d[n] = 0; return d; }
+char *xstrncut(const char *s, size_t max) {
+    if (!s) s = "";
+    size_t n = strnlen(s, max);
+    if (n == max)                       /* no end among them, so s[n] is still in the text */
+        while (n && ((unsigned char)s[n] & 0xC0) == 0x80) n--;
+    return xstrndup(s, n);
+}
 
 /* ---- Sb ---- */
 void sb_init(Sb *b) { b->cap = 64; b->len = 0; b->s = xmalloc(b->cap); b->s[0] = 0; }
@@ -577,6 +584,14 @@ char *utf8_visible(const char *in) {
     }
     free(clean);
     return b.s ? b.s : xstrdup("");
+}
+
+const char *image_type_of(const char *head, size_t n) {
+    if (n >= 8 && !memcmp(head, "\x89PNG\r\n\x1a\n", 8)) return "image/png";
+    if (n >= 3 && !memcmp(head, "\xff\xd8\xff", 3)) return "image/jpeg";
+    if (n >= 6 && (!memcmp(head, "GIF87a", 6) || !memcmp(head, "GIF89a", 6))) return "image/gif";
+    if (n >= 12 && !memcmp(head, "RIFF", 4) && !memcmp(head + 8, "WEBP", 4)) return "image/webp";
+    return NULL;
 }
 
 char *base64_encode(const unsigned char *data, size_t len) {

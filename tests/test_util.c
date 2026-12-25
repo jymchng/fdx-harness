@@ -21,6 +21,30 @@ int main(void) {
         free(f);
         free(big);
     }
+    {   /* xstrncut stops at the end of the text (exact blocks: ASan sees a byte too many) */
+        char *shorter = xstrdup("ab"), *exact = xstrdup("abc"), *wide = xstrdup("ab\xe2\x82\xac!");
+        char *c = xstrncut(shorter, 200);
+        CHECK(!strcmp(c, "ab"));
+        free(c);
+        c = xstrncut(exact, 3);
+        CHECK(!strcmp(c, "abc"));
+        free(c);
+        for (size_t max = 2; max <= 6; max++) {
+            c = xstrncut(wide, max);
+            CHECK(!strcmp(c, max < 5 ? "ab" : max < 6 ? "ab\xe2\x82\xac" : wide));
+            free(c);
+        }
+        c = xstrncut("\x82\x82", 1);        /* never a loop past the start */
+        CHECK(!*c);
+        free(c);
+        c = xstrncut(NULL, 5);
+        CHECK(!*c);
+        free(c);
+        c = xstrncut(exact, 0);
+        CHECK(!*c);
+        free(c);
+        free(shorter); free(exact); free(wide);
+    }
     /* strbuf */
     Sb b; sb_init(&b);
     sb_add(&b, "hello");

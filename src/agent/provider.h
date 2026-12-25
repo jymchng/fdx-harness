@@ -114,6 +114,9 @@ typedef struct AgentOps {
     const char *system;
     const char *const *only_tools;
 
+    /* Optional: pictures and documents that belong to the result of tool() */
+    struct MediaSlot *media;
+
     /* --max-turns: how many answers of the model this prompt may take, 0 = no
        such limit. `turns` counts them, turn_limit (TurnLimit) says which limit
        ended the run. */

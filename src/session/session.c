@@ -373,6 +373,21 @@ static void sess_initial_prompt(FdxSession *s) {
     sagent_send_message(s, text, NULL, NULL, NULL, NULL, &queued);
 }
 
+/* The mode a session begins in: --permission-mode of the fdx that started it,
+ * else defaultMode of the settings; both are in the configuration. From the
+ * first prompt on, which may come before any terminal is there. */
+static AgentMode start_mode(const Config *c) {
+    const char *name = c->perm_default_mode;
+    AgentMode mode = AGM_MANUAL;
+    if (*name && agent_mode_from_str(name, &mode) != 0)
+        log_msg(LOG_WARN, "unknown permission mode '%s'; using manual", name);
+    if ((mode == AGM_BYPASS && c->perm_disable_bypass) || (mode == AGM_AUTO && c->perm_disable_auto)) {
+        log_msg(LOG_WARN, "permission mode %s is disabled by settings; using manual", name);
+        mode = AGM_MANUAL;
+    }
+    return mode;
+}
+
 static void sess_spawn_initial_task(FdxSession *s) {
     const char *text = s->first_prompt;
     if (!text || !s->agent) return;
@@ -475,6 +490,7 @@ int sess_run(FdxSession *s) {
         log_msg(LOG_INFO, "restored conversation (%zu messages) for %s",
                 s->agent->conv.n, s->id);
     }
+    mgr_set_mode(&s->mgr, start_mode(&s->cfg));     /* a saved conversation has its own, see below */
 
     /* ---- execution engine (Phase 3) ---- */
     s->eng = xcalloc(1, sizeof *s->eng);
@@ -497,6 +513,7 @@ int sess_run(FdxSession *s) {
             log_msg(LOG_INFO, "engine state restored: mission in progress, "
                               "unfinished tasks are re-assignable");
         if (sess_choose_agent(s, restored) != 0) return 5;
+        if (!restored) engine_terms_save(s->eng);    /* the mode, for the next start */
         /* replay support across restarts (PRD 7.5): seed the in-memory
          * event log from the persistent event stream */
         if (s->eng->ep) {
