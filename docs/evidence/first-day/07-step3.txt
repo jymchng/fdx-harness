@@ -1,0 +1,40 @@
+● Bash(python3 -m unittest)
+  ⎿  Error: Exit code 1
+     .FF
+     ======================================================================
+     … +21 lines (ctrl+o to expand)
+
+● Update(calc.py)
+  ⎿  Added 1 line, removed 1 line
+         3
+         4
+         5  def mean(values):
+         6 -    return sum(values) / (len(values) - 1)
+         6 +    return sum(values) / len(values)
+         7
+         8
+         9  def total(prices, discount=0):
+
+● Update(calc.py)
+  ⎿  Added 1 line, removed 1 line
+         8
+         9  def total(prices, discount=0):
+        10      """Sum of the prices, less a discount in percent."""
+        11 -    return sum(prices) * (1 - discount)
+        11 +    return sum(prices) * (1 - discount / 100)
+
+● Bash(python3 -m unittest)
+  ⎿  ...
+     ----------------------------------------------------------------------
+     Ran 3 tests in 0.000s
+     … +2 lines (ctrl+o to expand)
+
+● Fixed mean() to divide by the number of values and total() to interpret the discount as a
+  percentage. All 3 tests pass with python3 -m unittest.
+
+✻ Worked for 2s · done 12:26 PM
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

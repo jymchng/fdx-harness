@@ -530,6 +530,17 @@ def test_goes_on_in_the_background():
     w.close()
 
 
+def test_background_needs_one_yes():
+    """A command was allowed when it started: to look at it and to stop it asks nobody."""
+    w = World({"permissions": {"allow": ["Bash(echo *)", "Bash(sleep *)"]}})
+    w.run(calls=[("Bash", {"command": "echo one; sleep 30", "run_in_background": True}), ("Bash", {"command": "sleep 1"}),
+                 ("BashOutput", {"shell_id": "proc-1"}), ("KillShell", {"shell_id": "proc-1"})])
+    check("denied" not in w.results() and '"one' in w.results(), "looking and stopping: " + w.results())
+    w.run(calls=[("Bash", {"command": "touch made.txt", "run_in_background": True})])
+    check("denied" in w.results() and not w.written(), "starting: " + w.results())
+    w.close()
+
+
 def test_output_setting():
     """bashOutputMaxChars: more of a good result, before BASH_MAX_OUTPUT_LENGTH."""
     w = World({"permissions": {"allow": ["Bash"]}, "bashOutputMaxChars": 100000, "env": {"BASH_MAX_OUTPUT_LENGTH": "5000"}})
