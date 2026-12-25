@@ -43,6 +43,13 @@ int mcp_oauth_may_send(const char *url);
 /* The same for the page of a sign-in, which must also be harmless to print. */
 int mcp_oauth_may_open(const char *url);
 
+/* ---- pieces that another sign-in (account.c) needs too ---- */
+void oauth_base64url(const unsigned char *in, size_t n, char *out);
+/* 43 characters that nobody can guess, malloc'd; NULL when the system has none. */
+char *oauth_random_text(void);
+/* A field of "a=b&c=d", decoded and malloc'd, or NULL. */
+char *oauth_field(const char *query, const char *name);
+
 /* ---- one sign-in ---- */
 typedef struct McpSignIn {
     const McpServerCfg *c;

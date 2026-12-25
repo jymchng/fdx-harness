@@ -132,6 +132,37 @@ A secret is never printed:
 Piped stdin is not echoed by the terminal, and the placeholder `****` is
 printed for it too, so captured output is identical in shape.
 
+## Your OnlyBash account (`fdx login`)
+
+This is another thing than the key of a model provider: it says who you are at
+`https://onlybash.uvwx.ai`, with your Google or GitHub account. **It is optional.**
+fdx asks for it nowhere, works the same without it, and sends nothing to that
+website before you sign in. It is the account that OnlyBash uses.
+
+| | |
+| --- | --- |
+| `fdx login`, `/login` | opens the browser; choose Google or GitHub, then **Allow** on the page that names FDX |
+| `fdx login --no-browser` | shows an address for a browser on any computer; its page shows a code to paste |
+| `fdx logout`, `/logout` | forgets the login on this computer |
+| `fdx setup-token` | prints a token for scripts and CI, valid for a year, alone on standard output; set it as `FDX_LOGIN_TOKEN`. It is not stored |
+| `/status` | shows who is signed in |
+
+- The login is in the file of `fdx auth` (`0600`), as the entry
+  `account:onlybash`. `fdx auth status` does not list it, and no request to a
+  model provider ever has it.
+- It lasts 30 days. When fdx starts and the login is a week old, it is renewed in
+  the background; only the token is sent for that. One year after the sign-in it
+  ends, and `/status` says so.
+- The answer of the browser comes to `127.0.0.1` and counts only with the secret
+  state of this sign-in; the code is worth nothing without a verifier that never
+  leaves fdx before.
+- `FDX_LOGIN_TOKEN` comes before the stored login. fdx takes it out of its
+  environment at the start, so no command gets it. A command that the agent runs
+  cannot sign you in or out, or make a token.
+
+Source: `src/account.c`. Tests: `account` and `account_in_session` in
+`tests/pty_command_line.py`.
+
 ## Tests
 
 `tests/test_auth.c` (part of `make test`) covers the store roundtrip,

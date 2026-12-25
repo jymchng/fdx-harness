@@ -108,6 +108,7 @@ Effort and thinking (`effortLevel`, `maxEffortLevel`, `modelSettings`,
 | `FDX_SETTINGS`, `FDX_CONFIG` | another settings file on top; another `config.toml` |
 | `FDX_PERMISSION_MODE` | the mode sessions start in |
 | `FDX_RUNTIME_DIR` | where sockets and locks are |
+| `FDX_LOGIN_TOKEN` | a token of `fdx setup-token`, for the optional [OnlyBash account](ux/auth.md#your-onlybash-account-fdx-login) |
 | `FDX_AUTH_FILE`, `FDX_TRUST_FILE` | other places for credentials and trusted folders |
 | `FDX_IDLE_STOP_SECONDS`, `FDX_AUTO_RESPAWN` | as `idle_stop_minutes` (in seconds) and `auto_respawn` |
 | `FDX_PRINT_TIMEOUT_MS` | a time limit for `fdx -p` |

@@ -4,6 +4,9 @@ and of a resumed session, and that no option is ignored.
 
 The person, the terminal and the stand-in model come from pty_daily_use.py.
 """
+import base64
+import hashlib
+import http.server
 import io
 import json
 import os
@@ -11,8 +14,10 @@ import signal
 import socket
 import subprocess
 import sys
+import threading
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 import pty_daily_use as day
@@ -788,6 +793,201 @@ def test_mcp_login_in_session(w):
                 assert not [x for x in a.secrets if x in text], "a secret in %s/%s" % (folder, name)
     finally:
         a.close()
+
+
+class Website:
+    """The sign-in of onlybash.uvwx.ai: gives a code for a challenge, and a token for the code and its verifier."""
+    def __init__(self, base):
+        self.log, self.codes, self.down, self.day, site = [], {}, False, 0, self
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def reply(self, status, value, **headers):
+                body = (value if isinstance(value, str) else json.dumps(value)).encode()
+                self.send_response(status)
+                for k, v in headers.items():
+                    self.send_header(k, v)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_GET(self):
+                site.log.append("GET " + self.path)
+                if site.down:
+                    return self.reply(503, "<p>Sign-in is not set up yet.</p>")
+                self.reply(200, "<h1>page</h1>")
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                site.log.append("POST " + self.path)
+                if self.path == "/auth/cli/renew":
+                    old = self.headers.get("Authorization", "")[len("Bearer "):]
+                    return self.reply(200, {"token": site.token("person", iat=int(time.time()), old=old)})
+                got = json.loads(body)
+                challenge = base64.urlsafe_b64encode(hashlib.sha256(got["verifier"].encode()).digest()).decode().rstrip("=")
+                if site.codes.pop(got["code"], None) != (challenge, got["kind"]):
+                    return self.reply(400, {"error": "invalid_code", "message": "The code has expired\x1b[31m."})
+                self.reply(200, {"token": site.token(got["kind"])})
+
+        self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.origin = "http://127.0.0.1:%d" % self.srv.server_address[1]
+        # a browser in which the person says yes at once
+        self.browser = os.path.join(base, "yes-browser")
+        with open(self.browser, "w") as f:
+            f.write("#!%s\nimport sys, urllib.request as r\nr.urlopen('%s/yes?' + sys.argv[1].split('?')[1])\n"
+                    % (sys.executable, self.origin))
+        os.chmod(self.browser, 0o755)
+        do_get = H.do_GET
+
+        def get(h):
+            if h.path.startswith("/yes?"):
+                return h.reply(303, "", Location=site.answer(h.path))
+            do_get(h)
+        H.do_GET = get
+
+    @staticmethod
+    def asked(url):
+        return {k: v[0] for k, v in urllib.parse.parse_qs(url.split("?", 1)[1]).items()}
+
+    def code(self, url):
+        q, code = self.asked(url), "c0de.%d" % len(self.log)
+        self.log.append("yes")
+        self.codes[code] = (q["challenge"], q.get("kind", "person"))
+        return code
+
+    def answer(self, url):
+        q = self.asked(url)
+        return "http://127.0.0.1:%s/callback?code=%s&state=%s" % (q["port"], self.code(url), q["state"])
+
+    def token(self, kind, iat=None, old=None, sub="github:7"):
+        iat = iat or int(time.time()) - self.day * 86400
+        c = {"v": 1, "kid": "test", "sub": sub, "email": "ada@example.com", "name": "Ada \x1b[31mL", "kind": kind,
+             "iat": iat, "exp": iat + (30 if kind == "person" else 365) * 86400}
+        if kind == "person":
+            c["auth_time"] = json.loads(base64.urlsafe_b64decode(old.split(".")[0] + "=="))["auth_time"] if old else iat
+        return base64.urlsafe_b64encode(json.dumps(c).encode()).decode().rstrip("=") + ".c2ln" + "x" * 2100
+
+
+def account_of(w):
+    path = os.path.join(w.env["HOME"], ".fdx/auth.json")
+    if not os.path.exists(path):
+        return None
+    with open(path) as f:
+        return json.load(f).get("credentials", {}).get("account:onlybash")
+
+
+class Login(SignIn):
+    def __init__(self, w, *args):
+        self.p = subprocess.Popen([day.BIN] + list(args) + ["--no-browser"], env=w.env, cwd=w.proj, text=True,
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.url, stream = "", self.p.stderr if args[0] == "setup-token" else self.p.stdout
+        while not self.url:
+            line = stream.readline()
+            assert line, self.p.communicate()
+            if line.startswith("http"):
+                self.url = line.strip()
+
+
+def test_account(w):
+    """fdx login, logout and setup-token: the browser, a pasted code, and what must not count."""
+    s = Website(w.base)
+    no_browser(w)
+    w.env["FDX_ACCOUNT_URL"] = s.origin
+    try:
+        assert w.run("auth", "set", "other", "--key", "k-other")[0] == 0
+        rc, out, err = w.run("logout")
+        assert rc == 0 and "You were not signed in on this computer." in out and not s.log, (out, err, s.log)
+        assert w.run("login", "codex")[0] == 2 and "fdx auth login codex" in w.run("login", "codex")[2]
+        assert w.run("login", "--help")[0] == 0 and not s.log
+
+        w.env["BROWSER"] = s.browser
+        rc, out, err = w.run("login")
+        assert rc == 0 and "Login successful. Signed in as Ada" in out and "with your GitHub account." in out, (out, err)
+        assert "\x1b" not in out + err and "/auth/cli?client=fdx&" in out, out
+        time.sleep(0.3)
+        assert "GET /auth/cli/done?client=fdx" in s.log, s.log
+        kept = account_of(w)
+        assert kept["type"] == "account" and kept["email"] == "ada@example.com" and len(kept["access_token"]) > 2048, kept
+        assert set(kept) == {"type", "access_token", "email", "expires_at", "seen"}, kept
+        assert os.stat(os.path.join(w.env["HOME"], ".fdx/auth.json")).st_mode & 0o777 == 0o600
+        rc, listed, _ = w.run("auth", "status")
+        assert "other" in listed and "account" not in listed and kept["access_token"] not in listed, listed
+        rc, out, _ = w.run("logout")
+        assert rc == 0 and "Successfully logged out" in out and account_of(w) is None, out
+        assert "other" in w.run("auth", "status")[1]
+
+        # by hand: a wrong code and a foreign address are said, the right code still counts
+        del w.env["BROWSER"]
+        p = Login(w, "login")
+        good = s.code(p.url)
+        rc, out = p.end("nonsense\nhttp://127.0.0.1:1/callback?code=x&state=y\n" + good + "\n")
+        assert rc == 0 and "refused: The code has expired" in out and "\x1b" not in out, out
+        assert "This address is not of this sign-in" in out and account_of(w), out
+        before = account_of(w)
+        # what the browser could not open can be pasted, and a no ends it without a change
+        p = Login(w, "login")
+        q = s.asked(p.url)
+        rc, out = p.end("http://127.0.0.1:9/callback?error=access_denied&state=%s\n" % q["state"])
+        assert rc == 1 and "cancelled in the browser" in out and account_of(w) == before, out
+        # a token for scripts: alone on standard output, and not stored
+        p = Login(w, "setup-token")
+        assert "kind=automation" in p.url
+        out, err = p.p.communicate(s.code(p.url) + "\n", timeout=60)
+        assert p.p.returncode == 0 and out.count("\n") == 1 and out.strip().endswith("x") and "FDX_LOGIN_TOKEN" in err, (out, err)
+        assert out.strip() not in err and account_of(w) == before
+        w.env["FDX_LOGIN_TOKEN"] = out.strip()
+        assert "FDX_LOGIN_TOKEN is still set" in w.run("logout")[1]
+        del w.env["FDX_LOGIN_TOKEN"]
+
+        s.down = True
+        rc, out, err = w.run("login", "--no-browser")
+        assert rc == 1 and "has no sign-in yet" in err and "http" not in out, (out, err)
+        s.down = False
+        w.env["FDX_SESSION_ID"] = "x"
+        for how in ("login", "logout", "setup-token"):
+            rc, out, err = w.run(how)
+            assert rc == 1 and "for the person" in err, (out, err)
+        del w.env["FDX_SESSION_ID"]
+    finally:
+        s.srv.shutdown()
+
+
+def test_account_in_session(w):
+    """/login, /logout and /status; nothing is asked or sent before, and a login that is a week old is renewed."""
+    s = Website(w.base)
+    no_browser(w)
+    w.env.update(FDX_ACCOUNT_URL=s.origin, BROWSER=s.browser)
+    s.day = 8
+    try:
+        t = w.app("hi")
+        t.see("ANSWER to")
+        t.say("/status")
+        t.see("Account: not signed in (optional)")
+        assert not s.log and "/login" not in t.text(), s.log
+        t.say("/login")
+        t.see("Login successful. Signed in as Ada")
+        t.say("/status")
+        t.see("(ada@example.com), GitHub account, until")
+        old = account_of(w)
+        assert not [x for x in s.log if "renew" in x], s.log
+        t.say("/exit")
+        t.output_after_exit()
+
+        t = w.app("again")
+        t.see("ANSWER to again")
+        t.until("renewed", lambda: account_of(w) != old)
+        new = account_of(w)
+        assert s.log.count("POST /auth/cli/renew") == 1 and new["expires_at"] > old["expires_at"], (s.log, new)
+        t.say("/logout")
+        t.see("Successfully logged out from your OnlyBash account.")
+        assert account_of(w) is None
+        for request in day.Model.requests:
+            assert old["access_token"] not in str(request) and "ada@example.com" not in str(request)
+    finally:
+        s.srv.shutdown()
 
 
 def prompt_with(text):

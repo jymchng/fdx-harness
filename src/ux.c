@@ -32,6 +32,8 @@ const UxCmd UX_COMMANDS[] = {
     { "/config",      "[key=val]", "Show or change settings", 0 },
     { "/vim",         "[on|off]",  "Toggle vim editing mode", 0 },
     { "/status",      "",          "Show session and runtime status", 0 },
+    { "/login",       "",          "Sign in to your OnlyBash account with Google or GitHub (optional)", 0 },
+    { "/logout",      "",          "Sign out of your OnlyBash account on this computer", 0 },
     { "/theme",       "[name]",    "Change the color theme", 0 },
     { "/permissions", "",          "Show permission rules and mode", 0 },
     { "/mcp",         "[login|logout|reconnect|enable|disable <server>]", "Show MCP servers, sign in, turn them on or off", 0 },

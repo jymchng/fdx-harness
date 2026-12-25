@@ -93,7 +93,8 @@ Claude Code, `[FDX]` how fdx does it.
 | `/cd [dir]` | another project folder for the terminal program; the open session keeps its own |
 | `/exit` | leave fdx; the session keeps running |
 | `/stop` | end this session and leave |
-| `/status` | session, task, mode, settings files, sandbox |
+| `/login`, `/logout` | your OnlyBash account, optional ([details](auth.md#your-onlybash-account-fdx-login)) |
+| `/status` | account, session, task, mode, settings files, sandbox |
 | `/cost` | tokens and cost by model |
 | `/insights` | an HTML report of the sessions on this machine |
 | `/doctor` | runtime folder, model, settings, and what is wrong with them: files that are no JSON, rules, hooks, MCP servers and skills that cannot work |

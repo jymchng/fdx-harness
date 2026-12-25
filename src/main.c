@@ -5,6 +5,7 @@
 #include "managed.h"
 #include "agents.h"
 #include "app.h"
+#include "account.h"
 #include "auth.h"
 #include "cli.h"
 #include "doctor.h"
@@ -148,6 +149,9 @@ static void usage(void) {
         "  fdx auth set|login <provider> store a provider credential (hidden input)\n"
         "  fdx auth list|status         show stored credentials (masked)\n"
         "  fdx auth remove <provider>   delete a stored credential\n"
+        "  fdx login [--no-browser]  ·  fdx logout\n"
+        "                               your OnlyBash account, with Google or GitHub (optional)\n"
+        "  fdx setup-token              make a token of the account for scripts, valid for a year\n"
         "  fdx trust list|grant|revoke|status [dir]\n"
         "                               show or change per-directory workspace trust;\n"
         "                               after revoke, fdx -p uses nothing of the folder\n"
@@ -1869,6 +1873,7 @@ static int run_command(int argc, char **argv) {
     if (managed_start() != 0) return 1;         /* doctor says it, update may mend it */
     if (!strcmp(cmd, "plugin") || !strcmp(cmd, "plugins")) return plugin_cli(argc - 1, argv + 1);
     if (!strcmp(cmd, "mcp")) return mcp_cli(argc - 1, argv + 1);
+    if (!strcmp(cmd, "login") || !strcmp(cmd, "logout") || !strcmp(cmd, "setup-token")) return account_cli(argc, argv);
     if (!strcmp(cmd, "auth")) return auth_cli(argc, argv);     /* no session runtime needed */
     if (!strcmp(cmd, "trust")) return trust_cli(argc, argv);
 
@@ -1913,6 +1918,7 @@ int main(int argc, char **argv) {
     int step = boxnet_main(argc, argv);
     if (step >= 0) return step;
     signal(SIGPIPE, SIG_IGN);
+    account_take_env();
     log_level_from_env();
     if (getenv("FDX_LOG_LEVEL") == NULL)
         log_set_level(LOG_WARN);   /* PRD 22: never flood the terminal */

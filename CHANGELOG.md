@@ -8,6 +8,12 @@ Every merge is a release of its own; the number in brackets is the pull request.
 
 ## Unreleased
 
+### Added
+- `fdx login`, `fdx logout`, `/login` and `/logout`: your OnlyBash account, with
+  Google or GitHub. It is optional: fdx asks for it nowhere and works the same
+  without it. `fdx setup-token` makes a token for scripts, and `/status` shows
+  who is signed in ([auth.md](docs/ux/auth.md#your-onlybash-account-fdx-login)).
+
 ### Changed
 - **`fdx` opens a new conversation with its prompt**, no longer the agents view.
   `fdx agents`, `←` on an empty prompt and `/agents` show all sessions.
