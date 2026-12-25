@@ -220,6 +220,8 @@ name the files that were read and the keys in them that do nothing in fdx.
 | Variable | |
 | --- | --- |
 | `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL` (`SONNET`, `HAIKU`) | address and model for the provider `anthropic`. `FDX_BASE_URL` and `FDX_MODEL` go first |
+| `CLAUDE_CODE_SUBAGENT_MODEL` | the model of subagents whose definition names none; with `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` of all of them |
+| `CLAUDE_CODE_DISABLE_1M_CONTEXT` | `1`: the window of every Claude model is 200,000 tokens |
 | `ANTHROPIC_AUTH_TOKEN` | sent as `Authorization: Bearer`; goes before `ANTHROPIC_API_KEY`, and that before `apiKeyHelper` |
 | `ANTHROPIC_CUSTOM_HEADERS` | `Name: value`, one a line |
 | `ENABLE_TOOL_SEARCH` | `true`, `auto`, `auto:N` or `false`: whether the model loads MCP tools when it needs them |

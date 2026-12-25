@@ -40,6 +40,14 @@ Every merge is a release of its own; the number in brackets is the pull request.
 - `~/.claude/keybindings.json` changes keys, and `/keybindings` opens it.
 
 ### Changed
+- Claude's current models: `opus`, `sonnet`, `haiku`, `fable` and `best` mean
+  Opus 5.6, Sonnet 5.6, Haiku 5.5 and Fable 5.2, and `/model default` goes back.
+  At Anthropic's own address the models with 1M tokens have that window, and fdx
+  compacts at 85 % of 400,000 tokens; `/autocompact 1M` uses all of it. Behind
+  another address it stays at 200,000 until `context_window` says more.
+- `CLAUDE_CODE_SUBAGENT_MODEL` (and `_FORCE`) sets the model of subagents. Hooks
+  of type `prompt` and `agent` without a model use Haiku where it is known to be
+  there.
 - Keys as Claude Code documents them: Ctrl+B sends what runs to the background,
   Ctrl+Enter or Ctrl+X Ctrl+S sends queued messages now, Ctrl+X Ctrl+K twice
   stops the subagents, Ctrl+G opens the editor, and `←` on an empty prompt opens

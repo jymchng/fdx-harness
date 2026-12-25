@@ -30,6 +30,7 @@ typedef struct AgentDef {
     char *name, *desc;
     char *prompt;               /* may be "" */
     char *model;                /* NULL: that of the agent that starts it */
+    int inherit;                /* "model: inherit" was written */
     char *color;                /* one of the documented names, or NULL */
     char *initial;              /* initialPrompt, or NULL */
     char *path;                 /* the file, or NULL */

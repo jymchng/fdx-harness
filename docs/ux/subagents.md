@@ -46,7 +46,7 @@ matter that is not closed, a name twice in one folder.
 | `name`, `description` | required |
 | `tools` | what it may use; without the field everything. `mcp__server__*` works; `Bash(git *)` stands for all of Bash. Without `Agent` it starts no subagents |
 | `disallowedTools` | what it may not use; counts before `tools`. `mcp__server` is the whole server |
-| `model` | a model of the session's provider or an alias; `inherit` or nothing: that of the agent that starts it |
+| `model` | a model of the session's provider or an alias. `inherit`: that of the agent that starts it. Nothing: `CLAUDE_CODE_SUBAGENT_MODEL` if it is set, except for Explore and Plan, else also that of the agent that starts it. A short name such as `opus` keeps the version of an Opus that starts it |
 | `permissionMode` | see below |
 | `effort` | `low`, `medium`, `high`, `xhigh` or `max` instead of the session's |
 | `maxTurns` | answers of the model; at the limit it ends, and what it has said is returned as a part |

@@ -74,7 +74,8 @@ const char *usage_price(const Config *c, const char *url, const char *model,
     *usd = ((double)uncached(u) * p[RATE_INPUT] + (double)u->output_tokens * p[RATE_OUTPUT] +
             (double)u->cached_tokens * p[RATE_CACHE_READ] +
             (double)u->cache_write_tokens * p[RATE_CACHE_WRITE]) / 1e6 *
-           (c->rate_multiplier > 0 ? c->rate_multiplier : 1);
+           (c->rate_multiplier > 0 ? c->rate_multiplier : 1) +
+           (double)u->web_searches * 0.01;                  /* the list price: 10 USD for 1,000 */
     return basis;
 }
 

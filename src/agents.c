@@ -120,7 +120,9 @@ static void set_effort(AgentDef *d, const char *v) {
 }
 
 static void set_model(AgentDef *d, const char *v) {
-    if (v && *v && strcasecmp(v, "inherit")) d->model = xstrdup(v);
+    if (!v || !*v) return;
+    if (strcasecmp(v, "inherit")) d->model = xstrdup(v);
+    else d->inherit = 1;
 }
 
 static const char *name_problem(const char *name) {
@@ -301,7 +303,7 @@ JVal *agentdef_json(const AgentDef *d) {
     if (d->denied.n) j_obj_set(o, "disallowedTools", json_list(&d->denied));
     if (d->skills.n) j_obj_set(o, "skills", json_list(&d->skills));
     if (d->mcp.n) j_obj_set(o, "mcpServers", json_list(&d->mcp));
-    if (d->model) j_obj_set(o, "model", j_str(d->model));
+    if (d->model || d->inherit) j_obj_set(o, "model", j_str(d->model ? d->model : "inherit"));
     if (d->mode >= 0) j_obj_set(o, "permissionMode", j_str(ux_mode_ipc_name((UxMode)d->mode)));
     if (d->effort) j_obj_set(o, "effort", j_str(effort_name(d->effort)));
     if (d->max_turns) j_obj_set(o, "maxTurns", j_num(d->max_turns));

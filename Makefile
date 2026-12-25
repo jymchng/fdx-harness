@@ -41,7 +41,7 @@ CORE = src/util.c src/runopts.c src/text.c src/conversation.c src/contextview.c 
        src/agent/provider_registry.c \
        src/agent/provider_http.c \
        src/agent/model_discovery.c \
-       src/agent/prompt_cache.c src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/effort.c src/agent/sysprompt.c src/agent/memory.c src/agent/automem.c src/agent/tool_schema.c src/agent/tool_search.c \
+       src/agent/prompt_cache.c src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/effort.c src/agent/sysprompt.c src/agent/memory.c src/agent/automem.c src/agent/webtools.c src/agent/tool_schema.c src/agent/tool_search.c \
        src/engine/task_board.c src/engine/workspace.c src/engine/toolreg.c \
        src/engine/procmgr.c src/engine/schedule.c src/engine/codeintel.c src/engine/approvals.c \
        src/engine/hooks.c src/trust.c src/worktree.c \
@@ -153,10 +153,10 @@ tests/test_auth: tests/test_auth.c src/auth.c src/agent/provider_registry.c \
 		src/ipc/json.c src/util.c
 	$(CC) $(CFLAGS) -o $@ tests/test_auth.c src/auth.c \
 		src/agent/provider_registry.c src/ipc/json.c src/util.c $(LDLIBS)
-tests/test_model_discovery: tests/test_model_discovery.c src/agent/model_discovery.c \
+tests/test_model_discovery: tests/test_model_discovery.c src/agent/model_discovery.c src/agent/effort.c \
 		src/agent/provider_registry.c src/config.c src/engine/hooks.c src/trust.c src/ux.c src/text.c \
 		src/auth.c src/ipc/json.c src/util.c src/runopts.c src/log.c
-	$(CC) $(CFLAGS) -o $@ tests/test_model_discovery.c src/agent/model_discovery.c \
+	$(CC) $(CFLAGS) -o $@ tests/test_model_discovery.c src/agent/model_discovery.c src/agent/effort.c \
 		src/agent/provider_registry.c src/config.c src/engine/hooks.c src/trust.c src/ux.c src/text.c \
 		src/auth.c src/ipc/json.c src/util.c src/runopts.c src/log.c $(LDLIBS)
 tests/test_fileindex: tests/test_fileindex.c src/fileindex.c src/mention.c src/util.c
