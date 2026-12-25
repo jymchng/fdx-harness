@@ -1,3 +1,4 @@
+✻ Cogitated for 1s · done 10:23 AM
 
 ❯ TOOL
 
@@ -15,16 +16,15 @@
 
   Everything you see in the terminal comes from the real Claude Code UI.
 
-✻ Worked for 2s · done 9:43 AM
+✻ Baked for 2s · done 10:23 AM
 
 ❯ SLOW
 
 ● This is a deliberately slow stream used to capture animation frames and to test interruption. This
   is a
 
-✻ Thinking… (2s · ↓ 26 tokens)
-  ⎿  Tip: Use plan mode to prepare for a complex request before making changes. Press shift+tab to
-     get there.
+✻ Percolating… (2s · ↓ 26 tokens)
+  ⎿  Tip: Press ctrl+b to send what runs to the background
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 ❯
