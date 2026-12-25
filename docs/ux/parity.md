@@ -168,7 +168,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `--system-prompt`, `--system-prompt-file`, `--append-system-prompt`, `--append-system-prompt-file`, `--system-prompt-snapshot` | same | `test_run_options.py`, `pty_command_line.py` |
 | `--append-subagent-system-prompt`, `--append-subagent-system-prompt-file`, `--exclude-dynamic-system-prompt-sections` | missing | |
 | `--tools`, `--disable-slash-commands`, `--bare` | same | `test_run_options.py` |
-| `--safe-mode`, `CLAUDE_CODE_SAFE_MODE` | same | `test_run_options.py` safe_mode. The page leaves open what counts with `--mcp-config`, `--agents`, `--plugin-dir`: fdx leaves them out and says so. fdx has no managed settings |
+| `--safe-mode`, `CLAUDE_CODE_SAFE_MODE` | same | `test_run_options.py` safe_mode. The page leaves open what counts with `--mcp-config`, `--agents`, `--plugin-dir`: fdx leaves them out and says so. Of managed settings the rules, hooks (also of the plugins they turn on) and the status line stay: `test_managed_run.py` safe_mode |
 | `--restricted` | missing | |
 | `--json-schema`, `--max-budget-usd` | partly | `test_print_mode.py` schema, budget; no `pattern` and other keywords fdx cannot check; a budget needs a known price |
 | `--fallback-model`, `--no-session-persistence` | same | `test_print_mode.py` fallback, not_saved; the chain does not cover compaction |
