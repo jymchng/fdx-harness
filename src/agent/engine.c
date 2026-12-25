@@ -1221,6 +1221,7 @@ static PermDecision decide(EngCtx *c, const char *name, const char *p, const cha
     Config *t = xcalloc(1, sizeof *t);
     t->perm_deny = c->rules->deny;
     t->perm_allow = c->cfg->perm_allow;
+    t->managed_rules_only = c->cfg->managed_rules_only;
     rules_append(&t->perm_allow, &c->rules->allow);
     PermDecision own = perm_evaluate_call(t, a_root(c), name, p ? p : "", input);
     free(t);
@@ -3164,7 +3165,7 @@ static Memory *memory_now(EngCtx *c) {
 /* The entries from `from` on are new: tell the hooks, and the person of what
  * came during the work and of what their own settings hold back. */
 static void memory_tell(EngCtx *c, const Memory *m, size_t from, int compacted) {
-    static const char *const TYPES[] = { "User", "Project", "Local" };
+    static const char *const TYPES[] = { "User", "Project", "Local", "Managed" };
     int held = 0;
     for (size_t i = from; i < m->n; i++) {
         const MemoryFile *f = &m->v[i];

@@ -2689,7 +2689,7 @@ static void draw_approval(App *ap, int y0, int rows) {
 
     int is_exec = t && ux_perm_is_exec(t->appr_tool, t->appr_title), is_host = t && !strcmp(t->appr_kind, "network");
     UxPermOption opts[UX_PERM_OPTION_COUNT];
-    int nopts = ux_perm_options(is_host ? UX_PERM_FOR_HOST : is_exec && t->appr_no_auto ? 2 : is_exec, opts);
+    int nopts = ux_perm_options(ap->cfg.managed_rules_only ? UX_PERM_ONLY_ONCE : is_host ? UX_PERM_FOR_HOST : is_exec && t->appr_no_auto ? 2 : is_exec, opts);
     for (int i = 0; i < 8; i++) ap->appr_opt_y[i] = -1;
     for (int i = 0; i < nopts && y < ymax - 2; i++) {
         ap->appr_opt_y[i] = y;
