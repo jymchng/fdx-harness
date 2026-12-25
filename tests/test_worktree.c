@@ -275,6 +275,12 @@ static void test_trust(void) {
     CHECK(!wt_main_of(at("bad"), main_dir, sizeof main_dir) && !trust_is_trusted(at("bad")));
 
     CHECK(trust_set(at("tree"), 0) == 0 && !trust_is_trusted(at("tree")) && !trust_is_trusted(r));
+    CHECK(trust_refused(at("tree")) && trust_refused(at("trusted")));
+    /* the no of the main checkout holds, whatever an older fdx has written for the worktree */
+    char *old = xstrdupf("{\"trusted\":[\"%s\"],\"refused\":[\"%s\"]}", at("tree"), at("trusted"));
+    put(at("trust.json"), old);
+    free(old);
+    CHECK(!trust_is_trusted(at("tree")) && trust_refused(at("tree")));
 }
 
 static void test_leaving(void) {

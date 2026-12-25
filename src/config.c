@@ -591,13 +591,36 @@ static int settings_switch(Config *c, int source, JVal *v, int current) {
 
 /* Variables that decide whom fdx trusts or where it finds the user's own
  * files are not for a project file to set. */
-static int env_key_reserved(const char *k) {
+static int env_key_reserved(const char *k, const char *v) {
     static const char *const KEYS[] = {
         "HOME", "XDG_RUNTIME_DIR", "CLAUDE_CONFIG_DIR", "FDX_TRUST_FILE", "FDX_TRUST_PROJECT_HOOKS",
         "FDX_PERMISSION_MODE", "FDX_MODEL_ASKED", "FDX_SETTINGS", "FDX_CONFIG", "FDX_AUTH_FILE",
-        "FDX_RUNTIME_DIR", "FDX_SESSION_BIN", "FDX_SSH_BIN", "FDX_ADD_DIRS", NULL
+        "FDX_RUNTIME_DIR", "FDX_SESSION_BIN", "FDX_SSH_BIN", "FDX_ADD_DIRS",
+        /* and what Claude Code documents for a project's "env" */
+        "TMPDIR", "TMP", "TEMP", "CLAUDE_CODE_TMPDIR", "SystemRoot", "ComSpec", "ProgramData", "LOCALAPPDATA",
+        "PATHEXT", "PSModulePath", "OTEL_LOG_RAW_API_BODIES", "ENABLE_BETA_TRACING_DETAILED",
+        "BETA_TRACING_ENDPOINT", "CLAUDE_CODE_ENABLE_TELEMETRY", "CLAUDE_CODE_ENHANCED_TELEMETRY_BETA",
+        "ENABLE_ENHANCED_TELEMETRY_BETA", "OTEL_LOG_ASSISTANT_RESPONSES", "OTEL_EXPORTER_PROMETHEUS_HOST",
+        "OTEL_EXPORTER_PROMETHEUS_PORT", "OTEL_RESOURCE_INCLUDE_HOST", "CLAUDE_CODE_PROCESS_WRAPPER",
+        "CLAUDE_CODE_SYNC_SKILLS", "CLAUDE_CODE_SYNC_PLUGINS", "CLAUDE_CODE_PLUGIN_CACHE_DIR",
+        "CLAUDE_CODE_PLUGIN_SEED_DIR", "CLAUDE_CODE_USER_DIALOG_TIMEOUT_MS", "CLAUDE_CODE_DISABLE_ATTACHMENTS",
+        "CLAUDE_CODE_DISABLE_FILE_MENTIONS", NULL
     };
+    static const char *const BEGIN[] = { "XDG_", "ProgramFiles", "CLAUDE_CODE_OAUTH_", "CLAUDE_AX_", NULL };
+    static const char *const OTLP_END[] = { "_ENDPOINT", "_HEADERS", "_PROTOCOL", "_CERTIFICATE", "_CLIENT_KEY",
+                                            "_INSECURE", NULL };
+    /* these may be turned off */
+    static const char *const EXPORTER[] = { "OTEL_LOGS_EXPORTER", "OTEL_METRICS_EXPORTER", "OTEL_TRACES_EXPORTER", NULL };
+    static const char *const CONTENT[] = { "OTEL_LOG_USER_PROMPTS", "OTEL_LOG_TOOL_CONTENT", "OTEL_LOG_TOOL_DETAILS", NULL };
+    size_t n = strlen(k);
     for (int i = 0; KEYS[i]; i++) if (!strcmp(k, KEYS[i])) return 1;
+    for (int i = 0; BEGIN[i]; i++) if (!strncmp(k, BEGIN[i], strlen(BEGIN[i]))) return 1;
+    for (int i = 0; !strncmp(k, "OTEL_EXPORTER_OTLP_", 19) && OTLP_END[i]; i++) {
+        size_t m = strlen(OTLP_END[i]);
+        if (n > m && !strcmp(k + n - m, OTLP_END[i])) return 1;
+    }
+    for (int i = 0; EXPORTER[i]; i++) if (!strcmp(k, EXPORTER[i])) return strcmp(v, "none") != 0;
+    for (int i = 0; CONTENT[i]; i++) if (!strcmp(k, CONTENT[i])) return env_bool(v, 1);
     return 0;
 }
 
@@ -864,7 +887,7 @@ static void settings_apply_env(Config *c, const JVal *env, int from_project) {
         const char *k = env->keys[i];
         const char *v = j_as_str(env->items[i], "");
         if (!k || !k[0]) continue;
-        if (from_project && env_key_reserved(k)) { c->project_held++; continue; }
+        if (from_project && env_key_reserved(k, v)) { c->project_held++; continue; }
         setenv(k, v, 1);
         if (!strcmp(k, "FDX_PROVIDER")) set_provider(c, v);
         else if (!strcmp(k, "FDX_MODEL")) set_text(c->default_model, sizeof c->default_model, "model", v);
@@ -891,7 +914,7 @@ static const char *const CLAUDE_KEYS[] = {
     "skillListingBudgetFraction", "disableAutoMode", "allowedMcpServers", "deniedMcpServers",
     "enabledMcpjsonServers", "disabledMcpjsonServers", "enableAllProjectMcpServers",
     "effortLevel", "maxEffortLevel", "modelSettings", "alwaysThinkingEnabled", "showThinkingSummaries",
-    "statusLine", "worktree",
+    "claudeMdExcludes", "pluginConfigs", "statusLine", "worktree",
 };
 
 static int claude_key_known(const char *key) {
@@ -982,10 +1005,8 @@ static void settings_apply_worktree(Config *c, const JVal *o) {
 
 static void settings_apply_claude(Config *c, JVal *o, const SettingsFile *file) {
     int source = file->source, shared = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
-    /* waits for trust in `fdx -p` too, where that of .fdx does not: it can say
-     * what runs and where the key goes */
     JVal *env = j_obj_get(o, "env");
-    if (settings_may(c, source, PROJECT_TRUSTED, env)) settings_apply_env(c, env, shared);
+    if (settings_may(c, source, PROJECT_PRINT, env)) settings_apply_env(c, env, shared);
     const char *model = j_as_str(j_obj_get(o, "model"), ""), *theme = j_as_str(j_obj_get(o, "theme"), "");
     if (model[0]) snprintf(c->claude_model, sizeof c->claude_model, "%s", model);
     if (ux_theme_find(theme) >= 0) {        /* "auto" and "custom:..." are not fdx's */
@@ -1147,12 +1168,22 @@ static void settings_load_file(Config *c, const SettingsFile *file) {
     j_free(root);
 }
 
+int project_trust_level(const char *project, int print) {
+    if (!project || !*project) return PROJECT_UNTRUSTED;
+    if (trust_is_trusted(project)) return PROJECT_TRUSTED;
+    return print && !run_options()->bare && !trust_refused(project) ? PROJECT_PRINT : PROJECT_UNTRUSTED;
+}
+
 /* Trusting a project covers its hooks, when the question said so and
  * "trustProjectHooks" is not false. */
 static void hooks_begin(Config *c, const char *project_root, int project_level) {
     c->project_level = project_level;
     c->claude_covered = 0;
     hooks_clear(&c->hooks);
+    if (project_level == PROJECT_PRINT) {       /* nobody decided, and `fdx -p` does not ask */
+        c->hooks.trust_project = c->claude_covered = 1;
+        c->hooks.consent = HOOKS_NOT_ASKED;
+    }
     if (project_level != PROJECT_TRUSTED) return;
     int said = trust_hooks(project_root), claude = trust_claude(project_root);
     /* `fdx -p` cannot ask, and as documented uses what the project brings */
@@ -1187,7 +1218,7 @@ static int project_wants(ProjectHooks *ph, const JVal *o) {
     /* these two no file of a project can choose */
     ph->mode += mode > 0 && mode != UX_MODE_AUTO && mode != UX_MODE_BYPASS;
     for (size_t i = 0; env && env->t == J_OBJ && i < env->n; i++) {
-        if (env_key_reserved(env->keys[i])) continue;
+        if (env_key_reserved(env->keys[i], j_as_str(env->items[i], ""))) continue;
         size_t at = strlen(ph->env_names);
         snprintf(ph->env_names + at, sizeof ph->env_names - at, "%s%s", at ? ", " : "", env->keys[i]);
         for (char *p = ph->env_names + at; *p; p++) if ((unsigned char)*p < 32 || *p == 127) *p = '?';

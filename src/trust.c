@@ -141,13 +141,17 @@ int trust_parent_trusted(const char *project, char *ancestor, size_t n) {
     return found;
 }
 
+static int answered(const JVal *root, const char *dir) {
+    return listed(root, "trusted", dir) || listed(root, "refused", dir);
+}
+
 /* The entry that speaks for a folder. A worktree goes by its main checkout, as
  * documented, with the yes and the no given there; one that was trusted by
  * itself keeps that while its main checkout has no answer. */
 static int entry_of(const JVal *root, const char *project, char *out, size_t n) {
     char main[PATH_MAX];
     if (canonical(project, out, n) != 0) return -1;
-    if (wt_main_of(out, main, sizeof main) && (listed(root, "trusted", main) || !listed(root, "trusted", out)))
+    if (wt_main_of(out, main, sizeof main) && (answered(root, main) || !answered(root, out)))
         return snprintf(out, n, "%s", main) < (int)n ? 0 : -1;
     return 0;
 }
@@ -157,6 +161,15 @@ int trust_is_trusted(const char *project) {
     JVal *root = load();
     if (entry_of(root, project, want, sizeof want) != 0) { j_free(root); return 0; }
     int found = listed(root, "trusted", want);
+    j_free(root);
+    return found;
+}
+
+int trust_refused(const char *project) {
+    char want[PATH_MAX];
+    JVal *root = load();
+    if (entry_of(root, project, want, sizeof want) != 0) { j_free(root); return 0; }
+    int found = listed(root, "refused", want) && !listed(root, "trusted", want);
     j_free(root);
     return found;
 }
@@ -187,6 +200,7 @@ static int change(const char *project, int trusted, int what, int on) {
     if (!root || entry_of(root, project, want, sizeof want) != 0) { j_free(root); return -1; }
     char *before = j_dump(root);
     put(root, "trusted", want, trusted);
+    put(root, "refused", want, !trusted);
     char own[PATH_MAX];         /* no is no: also for what a worktree was given by itself */
     if (!trusted && canonical(project, own, sizeof own) == 0 && strcmp(own, want)) put(root, "trusted", own, 0);
     if (what & TRUST_HOOKS) {
@@ -196,6 +210,10 @@ static int change(const char *project, int trusted, int what, int on) {
     if (what & TRUST_CLAUDE) {
         put(root, "claude", want, trusted && on);
         put(root, "claudeOff", want, trusted && !on);
+    }
+    if (!trusted) {
+        put(root, "imports", want, 0);
+        put(root, "importsOff", want, 0);
     }
     char *after = j_dump(root);
     int rc = strcmp(before, after) ? save(root) : 0;    /* 0: already as wanted */
@@ -209,6 +227,22 @@ int trust_set(const char *project, int trusted) { return change(project, trusted
 
 int trust_answer(const char *project, int what, int on) {
     return trust_is_trusted(project) ? change(project, 1, what, on) : -1;
+}
+
+int trust_imports(const char *project) { return answer_to(project, "imports", "importsOff"); }
+
+int trust_set_imports(const char *project, int on) {
+    char want[PATH_MAX];
+    JVal *root = load();
+    if (!root || entry_of(root, project, want, sizeof want) != 0) { j_free(root); return -1; }
+    int rc = -1;
+    if (listed(root, "trusted", want)) {
+        put(root, "imports", want, on);
+        put(root, "importsOff", want, !on);
+        rc = save(root);
+    }
+    j_free(root);
+    return rc;
 }
 
 int trust_list(char ***out, size_t *n) {
@@ -254,6 +288,7 @@ int trust_cli(int argc, char **argv) {
         int trusted = trust_is_trusted(dir);
         printf("%s %s\n", trusted ? "trusted" : "untrusted", dir);
         const char *off = trust_kept_off(dir);
+        if (trust_refused(dir)) printf("you said no to it, so `fdx -p` uses nothing of it; `fdx trust grant` changes that\n");
         if (trusted && off) printf("you keep off: %s; `fdx trust grant` changes that\n", off);
         return trusted ? 0 : 1;
     }

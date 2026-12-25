@@ -1,0 +1,40 @@
+ ▟██████▙  fdx 4.0.146
+ █  ✻   █  session-d89b42ac ✓ · standin-1
+ ▜██████▛  /data/workspace/wt/tmp-fdx-377/cap/demo
+
+> fix the login
+
+● Hello from the stand-in. You said: fix the login
+✗ Unknown command '/branch' — try /help.
+✗ Unknown command '/fork' — try /help.
+✗ Unknown command '/plan' — try /help.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"                         ✗ Unknown command '/plan' — try /help.
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

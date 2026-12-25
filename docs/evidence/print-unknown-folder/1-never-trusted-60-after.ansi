@@ -1,0 +1,24 @@
+fdx: used from this project, though nobody has trusted it: 1
+ hook, 1 variable (API_URL), 1 agent in place of your own or
+ a built-in one; --bare leaves it out
+fdx: warning: this directory has not been trusted, so 1 sett
+ing in its own files (allow rules, added folders, permission
+ mode) is not used; see `fdx trust grant`
+fdx: warning: MCP servers of this project that you have not
+approved start without a question: tracker
+answer to <hi>
+code 0
+$
+
+
+
+
+
+
+
+
+
+
+
+
+

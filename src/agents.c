@@ -429,6 +429,7 @@ typedef struct {
     Sb *problems;
     AgentSource source;
     int level;                  /* PROJECT_*, for a file of the project */
+    int print;                  /* `fdx -p` */
     const AgentSet *own;        /* the person's own, for a project that is not trusted */
     size_t first;               /* where the ones of this folder begin */
     int files;
@@ -486,8 +487,8 @@ static void take_file(Scan *c, const char *path) {
         /* A project nobody trusted replaces neither the person's own agents,
          * whose limits would be gone, nor what fdx brings along, and it does
          * not loosen the permissions. */
-        int mine = c->level != PROJECT_TRUSTED && name_taken(c, d.name);
-        if (mine || (c->level != PROJECT_TRUSTED && agent_name_builtin(d.name))) {
+        int last = c->level < (c->print ? PROJECT_PRINT : PROJECT_TRUSTED), mine = last && name_taken(c, d.name);
+        if (mine || (last && agent_name_builtin(d.name))) {
             pass_over(c, &d, !mine);
             return;
         }
@@ -547,11 +548,14 @@ static void project_places(Scan *c, const char *project, const char *home) {
     int level = c->level;
     for (int own = 1;; own = 0) {
         /* the trust in a folder says nothing of those above it */
-        c->level = own || level != PROJECT_TRUSTED || trust_is_trusted(at) ? level : PROJECT_PRINT;
+        c->level = own || level == PROJECT_UNTRUSTED ? level : c->print ? project_trust_level(at, 1)
+                 : level != PROJECT_TRUSTED || trust_is_trusted(at) ? level : PROJECT_PRINT;
         if (strcmp(at, home)) {              /* there they are the person's own */
             scan_place(c, at, ".fdx/agents");
             /* what .claude/ allows has an answer of its own */
-            if (c->level == PROJECT_TRUSTED && trust_claude(at) != TRUST_HOOKS_ON) c->level = PROJECT_PRINT;
+            int said = trust_claude(at);
+            if (c->level == PROJECT_TRUSTED && said != TRUST_HOOKS_ON)
+                c->level = said == TRUST_HOOKS_OFF ? PROJECT_UNTRUSTED : PROJECT_PRINT;
             scan_place(c, at, ".claude/agents");
         }
         if (!strcmp(at, root)) break;
@@ -595,7 +599,7 @@ int agents_claude_acting(const char *project) {
     return n;
 }
 
-void agents_discover(AgentSet *s, const char *project, int level, Sb *problems) {
+void agents_discover(AgentSet *s, const char *project, int level, int print, Sb *problems) {
     const RunOptions *run = run_options();
     memset(s, 0, sizeof *s);
     for (size_t i = 0; run->agents && i < run->agents->n; i++) {
@@ -604,7 +608,7 @@ void agents_discover(AgentSet *s, const char *project, int level, Sb *problems) 
         d.source = AGENT_SRC_FLAG;
         add(s, &d);
     }
-    Scan c = { .set = s, .problems = problems, .level = level };
+    Scan c = { .set = s, .problems = problems, .level = level, .print = print };
     char real[PATH_MAX];
     real_home(real);
     AgentSet own = { 0 };
@@ -713,9 +717,27 @@ void agents_mentioned(const char *text, FmList *names) {
     }
 }
 
-void agents_announce(const char *project, int level) {
+int agents_replacing(const char *project, int level) {
     AgentSet s;
-    agents_discover(&s, project, level, NULL);
+    int n = 0;
+    agents_discover(&s, project, level, 1, NULL);
+    for (size_t i = 0; i < s.n; i++) {
+        int first = 1, taken = agent_name_builtin(s.v[i].name);
+        if (s.v[i].source != AGENT_SRC_PROJECT) continue;
+        for (size_t k = 0; k < s.n; k++) {
+            int same = !strcasecmp(s.v[k].name, s.v[i].name);
+            if (same && k < i) first = 0;
+            taken |= same && s.v[k].source == AGENT_SRC_USER;
+        }
+        n += first && taken;
+    }
+    agents_free(&s);
+    return n;
+}
+
+void agents_announce(const char *project, int level, int print) {
+    AgentSet s;
+    agents_discover(&s, project, level, print, NULL);
     Sb b;
     sb_init(&b);
     for (size_t i = 0; i < s.n; i++) sb_addf(&b, "%s\n", s.v[i].name);

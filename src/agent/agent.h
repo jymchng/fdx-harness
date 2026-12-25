@@ -135,6 +135,9 @@ typedef struct Agent {
     int64_t turn_ended_ms; /* since when it waits for the user, 0 = told already */
     int report_due;        /* its last text goes into the session's conversation: 1 for the
                             * person, 2 as a message to the model */
+    struct Memory *memory; /* its instruction files (memory.h); only its own thread uses it */
+    int memory_old;        /* what it knew of them is gone: begin again (guarded by mx) */
+    char *memory_report;   /* for /memory (guarded by mx) */
     char *cwd;             /* where the last Bash command ended, NULL: the root (main agent only) */
     char *skill_paths;     /* "\nname\n...": skills with paths: that a used file made available */
 } Agent;
@@ -169,6 +172,7 @@ Agent *mgr_pending_approval(AgentMgr *m);
 int    mgr_working_count(AgentMgr *m);
 int    mgr_always_allows(AgentMgr *m, const char *key);
 void   mgr_always_add(AgentMgr *m, const char *key);
+char **mgr_always_list(AgentMgr *m, size_t *n);        /* a copy: fs_free_list() */
 void   mgr_cancel(Agent *a);
 void   mgr_reap_finished(AgentMgr *m);
 /* role + capability assignment (Execution Engine PRD 3.2/6.3) */

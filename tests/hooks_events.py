@@ -135,6 +135,23 @@ def test_instructions_loaded(w):
     assert e["load_reason"] == "session_start"
 
 
+def test_instructions_loaded_later(w):
+    for name, text in (("CLAUDE.md", "Be brief. @more.md\n"), ("more.md", "More.\n"), ("sub/x.c", "x\n"),
+                       ("sub/CLAUDE.md", "Sub.\n"), (".claude/rules/c.md", "---\npaths: ['*.c']\n---\nRule.\n")):
+        os.makedirs(os.path.dirname(os.path.join(w.proj, name)), exist_ok=True)
+        with open(os.path.join(w.proj, name), "w") as f:
+            f.write(text)
+    h = Hooks(w).add("InstructionsLoaded")
+    ask(w, "run: cat sub/x.c", *BASH)
+    h.wait("InstructionsLoaded", 4)
+    seen = {os.path.basename(e["file_path"]) + " " + e["load_reason"]: e for e in h.seen("InstructionsLoaded")}
+    assert set(seen) == {"CLAUDE.md session_start", "more.md include", "CLAUDE.md nested_traversal",
+                         "c.md path_glob_match"}, seen
+    assert seen["more.md include"]["parent_file_path"].endswith("/proj/CLAUDE.md"), seen
+    assert seen["c.md path_glob_match"]["globs"] == ["*.c"], seen
+    assert seen["c.md path_glob_match"]["trigger_file_path"].endswith("/sub/x.c"), seen
+
+
 # ---- the prompt ----
 
 def test_user_prompt_submit(w):
@@ -829,13 +846,15 @@ def test_claude_settings_file(w):
 
 
 def test_untrusted_project(w):
+    """After a no; test_unknown_project.py has a folder that nobody decided about."""
     h = Hooks(w, os.path.join(w.proj, ".claude", "settings.json"))
     h.settings["trustProjectHooks"] = True
     for event in ("SessionStart", "UserPromptSubmit", "PreToolUse", "Stop", "SessionEnd"):
         h.add(event)
     w.env["FDX_TRUST_FILE"] = os.path.join(w.base, "trusted-nothing")
+    subprocess.run([day.BIN, "trust", "revoke", w.proj], env=w.env, check=True, capture_output=True)
     r = ask(w, "run: echo hi", *BASH)
-    assert "5 hooks of this project do not run" in r.stderr, r.stderr
+    assert "you said no to this folder" in r.stderr, r.stderr
     time.sleep(0.5)
     assert not os.path.exists(h.log), open(h.log).read()
 

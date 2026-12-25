@@ -114,7 +114,7 @@ over, or at once on Esc.
 | Event | When | Matcher | Exit code 2 |
 | :- | :- | :- | :- |
 | `SessionStart` | before the first prompt | `startup`, `resume`, `clear`, `compact` | shown to you |
-| `InstructionsLoaded` | with `SessionStart`, for each instruction file | `session_start`, `compact` | ignored |
+| `InstructionsLoaded` | with `SessionStart` for each instruction file, and when one is loaded later | `session_start`, `include`, `nested_traversal`, `path_glob_match`, `compact` | ignored |
 | `UserPromptSubmit` | a prompt is about to go to the model, also one from another session | - | refuses the prompt |
 | `UserPromptExpansion` | a skill command became a prompt | the command | refuses the prompt |
 | `PreSkillShellCommand` | a command in a skill (`` !`cmd` ``) is about to run while the skill loads | `Bash` | the skill loads without the output of the command |
@@ -160,7 +160,7 @@ where they are known `prompt_id`, `permission_mode`, `agent_id` and `agent_type`
 | Event | Fields |
 | :- | :- |
 | `SessionStart` | `source`, `model`, `session_title` |
-| `InstructionsLoaded` | `file_path`, `memory_type` (`User`, `Project`, `Local`), `load_reason` |
+| `InstructionsLoaded` | `file_path`, `memory_type` (`User`, `Project`, `Local`), `load_reason`, and where they apply `globs`, `trigger_file_path`, `parent_file_path` |
 | `UserPromptSubmit` | `prompt`, `session_title` (a name you gave the session), `attachments` (`type`, `media_type`). For a skill command the prompt is the line as you typed it |
 | `UserPromptExpansion` | `prompt`, `expansion_type`, `command_name`, `command_args`, `command_source` |
 | `PreSkillShellCommand` | `tool_name`, `tool_input`, `tool_use_id`, `command_name`, `command_source`, `invoked_by` (`user`, `claude`). It can only block: `ask`, `defer` and `updatedInput` count as a refusal, too |
@@ -256,7 +256,10 @@ and `setMode`, holds for the session and cannot switch to `bypassPermissions`.
 A settings file in a repository somebody sent you is a program. Hooks of a
 project run once you trust its directory (`/trust`, `fdx trust grant`). The question
 names how many it has, and the files. Until then they are listed in `/hooks`, do not
-run, and the session says so once. This holds for `fdx -p`, too.
+run, and the session says so once. `fdx -p` cannot ask: as documented for Claude Code
+it runs them also in a directory that you never trusted, and names their number on
+stderr. It does not after a no to the folder, with `--bare`, with `disableAllHooks` or
+with `"trustProjectHooks": false` in your own settings.
 
 Trust that was given before fdx said that it covers hooks does not cover them. In
 such a project the TUI asks once, about the hooks and about what `.claude/` loosens
@@ -267,7 +270,8 @@ documented for Claude Code it uses them, unless you said no, and names their num
 files on stderr. With
 `"trustProjectHooks"` in your own settings there is no question about hooks.
 
-In `~/.config/fdx/trust.json`, `trusted` lists the directories as before; `hooks` and
+In `~/.config/fdx/trust.json`, `trusted` lists the directories as before, `refused`
+those you said no to; `hooks` and
 `hooksOff` list those with an answer about hooks, `claude` and `claudeOff` those with one
 about what `.claude/` loosens. An answer covers only what its question named: after a yes
 to hooks alone, allow rules that come to `.claude/` later are asked about once. After a no
@@ -276,8 +280,6 @@ changes the file it drops the other lists, so the question comes again.
 
 ## Known differences from Claude Code
 
-- `fdx -p` in a directory that you never trusted does not run its hooks. Claude Code
-  runs them.
 - `prompt` and `agent` hooks use the model of the session when they name none: fdx has
   no smaller model for work in the background.
 - MCP tools are there for the first `SessionStart`, too.

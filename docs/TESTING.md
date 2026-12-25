@@ -3,10 +3,10 @@
 ## Unit / integration suites
 
 ```sh
-make test          # all 53 suites
+make test          # all 54 suites
 ```
 
-The suite list is the `TESTS` variable in the `Makefile` (53 entries).
+The suite list is the `TESTS` variable in the `Makefile` (54 entries).
 
 `make docs-check` verifies that the suite and visual-screen counts quoted in
 the docs match the `Makefile` and `tests/visual_capture.py`.
@@ -41,7 +41,8 @@ the docs match the `Makefile` and `tests/visual_capture.py`.
 | test_permissions_engine | allow/ask/deny rules applied to real tool calls through the engine |
 | test_provider_retry | provider HTTP retry policy: 429/5xx retry-then-success, exhaustion, fail-fast 401, cancel during backoff (against the mock Messages API) |
 | test_auth | credential store: roundtrip, 0600/0700 permissions, atomic rewrites, provider validation, masking, remove, env > file precedence, malformed/expired JSON, OAuth exchange stub + token paste, and no secret in any captured CLI output |
-| test_agent_loop | the agent loop for external models in both dialects against the strict mock: tool schemas, system prompt, project memory and its containment, paired tool history (parallel, failed, denied, cancelled calls), stable cache prefix, step limit |
+| test_memory | which instruction files are loaded, in which order, at the start or with a file that is used, their imports, rules with `paths:`, and what is held back and why |
+| test_agent_loop | the agent loop for external models in both dialects against the strict mock: tool schemas, system prompt, paired tool history (parallel, failed, denied, cancelled calls), stable cache prefix, step limit |
 | test_model_discovery | live `/models` discovery (opt-in): `discoverModels`/`discover_models` settings key + `FDX_DISCOVER_MODELS`, the three response shapes, dedupe/sort, malformed/empty/HTTP-error/timeout fallback, dialect auth header, no-key short circuit, process cache, and the `/model` rows (configured model always first and current, no catalog duplicate) |
 
 ## Platforms
@@ -70,6 +71,7 @@ python3 tests/pty_daily_use.py [name…]  # a day of real use: crash, hang, 429,
 python3 tests/hooks_events.py [name…]  # every hook event in the real program: what it is told, what its answer does (part of smoke)
 python3 tests/test_run_options.py [name…]  # system prompt, settings, MCP, tools, --bare and --max-turns of one run (part of smoke)
 python3 tests/test_own_agents.py [name…]  # kinds of subagents: files, --agents, --agent, never more than the parent (part of smoke)
+python3 tests/test_unknown_project.py [name…]  # fdx -p in a folder nobody decided about: what is used, what is not, after a no, with --bare (part of smoke)
 python3 tests/test_print_run.py [name…]  # fdx -p from outside: arguments, piped input, resume, signals, failures, lost output, MCP (part of smoke)
 FDX_PROVIDER=… FDX_MODEL=… ANTHROPIC_API_KEY=… python3 tests/real_model.py [name…]  # 30 tasks for fdx -p with a real model; by hand only, never in CI: it costs money
 make mock-check # mock Messages API: SSE, validation, MOCK_FAULT injection

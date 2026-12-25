@@ -124,7 +124,9 @@ def not_more(w):
 
 
 def taken_names(w):
-    """A project nobody trusted replaces neither one's own agents nor built-in ones."""
+    """A project that got a no replaces neither one's own agents nor built-in ones, nor does
+    one that nobody trusted in the interface. test_unknown_project.py has the rest."""
+    check(w.run("trust", "revoke", w.proj)[0] == 0, "a no")
     for name in ("reviewer", "helper", "Explore", "coder"):
         agent(w, name, body="THEIRS")
     agent(w, "reviewer", "tools: Read\n", body="MINE", home=True)
@@ -145,7 +147,8 @@ def taken_names(w):
     rc, out, err = w.run("-p", "hi")
     check(system().startswith("MINE") and err.count("your own 'reviewer'") == 1, "the setting agent", err)
     os.unlink(w.home + "/.config/fdx/settings.json")
-    # a session of the interface
+    # a session of the interface, never trusted
+    os.unlink(w.home + "/.config/fdx/trust.json")
     n = len(seen)
     rc, out, err = w.run("session", "create", "--task", spawn("reviewer", "JOB-5 x"), "--permission-mode", "bypassPermissions", "--json")
     end = time.time() + 30

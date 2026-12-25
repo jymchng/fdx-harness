@@ -72,6 +72,8 @@ size_t skills_discover(SkillSet *s, const char *project_root);
 /* How many skills in .claude of this project run commands or bring rules that
  * allow something: they wait for the user's trust as its settings do. */
 int skills_claude_acting(const char *project_root);
+/* The same for all of the project's own, for `fdx -p`. */
+int skills_project_acting(const char *project_root);
 
 /* Exact lookup by command name (no leading slash). */
 const Skill *skills_find(const SkillSet *s, const char *name);

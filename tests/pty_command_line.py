@@ -369,6 +369,73 @@ def test_doctor(w):
             assert line.strip()[2:40] in a.text(), (line, a.text())
 
 
+def write(folder, name, text):
+    path = os.path.join(folder, name)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(text)
+
+
+def test_instruction_files(w):
+    """CLAUDE.md, its imports, rules and those of a folder below; /memory."""
+    write(w.base, "far.md", "FAR-TEXT\n")
+    write(os.path.join(w.base, "home"), ".claude/CLAUDE.md", "MINE-TEXT\n")
+    write(w.proj, "CLAUDE.md", "MAIN-TEXT, see @../far.md\n")
+    write(w.proj, ".claude/rules/c.md", "---\npaths: '*.c'\n---\nRULE-TEXT\n")
+    write(w.proj, "sub/CLAUDE.md", "SUB-TEXT\n")
+    write(w.proj, "sub/x.c", "int x;\n")
+    w.answer("hello")                    # nobody to ask: without it
+    first = day.Model.requests[-1][0]["content"]
+    assert "MINE-TEXT" in first and "MAIN-TEXT" in first and "FAR-TEXT" not in first, first
+    assert "RULE-TEXT" not in first and "SUB-TEXT" not in first, first
+
+    a = w.app("one")
+    a.see("Imports from outside this folder")
+    a.see("far.md")
+    a.keys("\x1b[B")
+    a.keys("\r")
+    a.see("ANSWER to one")
+    first = day.Model.requests[-1][0]["content"]
+    assert first.index("MINE-TEXT") < first.index("MAIN-TEXT") < first.index("FAR-TEXT"), first
+    a.say("run: cat sub/x.c")
+    a.see("Loaded ")
+    a.gone("esc to interrupt")
+    told = [m["content"] for m in day.Model.requests[-1] if m["role"] == "tool"][-1]
+    assert "int x;" in told and "SUB-TEXT" in told and "RULE-TEXT" in told, told
+    assert day.Model.requests[-1][0]["content"] == first, "the system prompt has changed"
+    a.say("/memory")
+    a.see("Loaded later, with a file that was used:")
+    a.see("rules/c.md")
+    a.close()
+    b = w.app("two")                     # the answer is kept
+    b.see("ANSWER to two")
+    b.close()
+
+    w.cli("trust", "revoke", w.proj)
+    w.cli("trust", "grant", w.proj)
+    c = w.app("three")
+    c.see("Imports from outside this folder")
+    c.keys("\r")                         # no, which is what is selected
+    c.see("ANSWER to three")
+    assert "FAR-TEXT" not in day.Model.requests[-1][0]["content"]
+    c.say("/memory")
+    c.see("asks again)")
+
+
+def test_instruction_files_after_cd(w):
+    """Bash keeps the folder of a cd: a relative name after it is one from there."""
+    write(w.proj, "sub/CLAUDE.md", "SUB-TEXT\n")
+    write(w.proj, "sub/x.c", "int x;\n")
+    a = w.app("run: cd sub")
+    a.until("the first turn", lambda: len(day.Model.requests) == 2)
+    a.gone("esc to interrupt")
+    assert "SUB-TEXT" not in json.dumps(day.Model.requests), "told before a file was used"
+    a.say("run: cat x.c")
+    a.until("the second turn", lambda: len(day.Model.requests) == 4)
+    told = [m["content"] for m in day.Model.requests[-1] if m["role"] == "tool"][-1]
+    assert "int x;" in told and "SUB-TEXT" in told, told
+
+
 def test_project_mcp_server(w):
     """A remote MCP server of the project is not contacted before the person says so."""
     port, log = os.path.join(w.base, "port"), os.path.join(w.base, "http.log")

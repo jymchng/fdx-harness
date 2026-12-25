@@ -1,0 +1,24 @@
+fdx: 1 hook of this project does not run (.claude/settings.json, .claude/): it is not trusted; see `
+fdx trust grant`
+fdx: warning: this directory has not been trusted, so 2 settings in its own files (allow rules, perm
+ission mode, hook trust) are not used; see `fdx trust grant`
+fdx: warning: not started from .mcp.json: tracker (this directory has not been trusted; see `fdx tru
+st grant`)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

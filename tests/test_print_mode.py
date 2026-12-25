@@ -772,6 +772,8 @@ def test_worktree_tools():
     r = w.run("--continue", *ALLOW, calls=[("Bash", {"command": "pwd"}), ("ExitWorktree", {"action": "remove"})])
     check("worktrees/one" in w.results() and w.written() == [w.trees + "one"], w.results())
     check("denied" in w.results(), w.results())
+    r = w.run("--continue", "--fork-session", *ALLOW, calls=[("Bash", {"command": "pwd"})])
+    check("worktrees/one" in w.results(), "a fork is elsewhere: " + w.results())
     r = w.run("--continue", calls=[("ExitWorktree", {"action": "keep"}), ("ExitWorktree", {"action": "keep"})])
     check("works in %s again" % w.proj in w.results() and "in no worktree" in w.results(), w.results())
     check(w.written() == [w.trees + "one"], w.written())

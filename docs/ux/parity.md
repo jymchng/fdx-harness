@@ -32,7 +32,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/agents` | partly | opens the Agents Hub; own subagents are files, `/doctor` lists them |
 | `/autocompact` | partly | on, off or a percentage; no token count (`src/app.c:4229`, golden 44) |
 | `/background` | partly | goes to the hub, the session keeps running; takes no prompt (`src/app.c:4200`) |
-| `/branch` | missing | run: unknown command; card 377 |
+| `/branch` | partly | a copy of the conversation, you are in it; work in the background stays with the original, as its turn does (`pty_branch_fork`, `docs/evidence/card-377`) |
 | `/btw` | partly | a subagent that only reads answers from a copy of the conversation text (`src/app.c:3551`) |
 | `/bug`, `/feedback` | partly | writes a report to a local file, sends nothing (`src/app.c:2765`); meant so |
 | `/cd` | partly | moves the terminal program; the open session keeps its project (`src/app.c:4177`) |
@@ -52,7 +52,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/export` | partly | writes a file, replaces an existing one, no dialog (`src/app.c:3179`) |
 | `/fewer-permission-prompts` | missing | |
 | `/focus` | same | `src/app.c:4049` |
-| `/fork` | missing | run: unknown command; card 377 |
+| `/fork` | partly | a copy as a session in the background; it is not told to make a worktree of its own (`pty_branch_fork`, `docs/evidence/card-377`) |
 | `/goal` | partly | the text goes along with every message; the model does not go on by itself until it is met (`src/app.c:4248`) |
 | `/heapdump` | not for fdx | no JavaScript heap; the command says so |
 | `/help` | same | golden 14 |
@@ -65,12 +65,12 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/list-agents` | partly | alias of `/agents` |
 | `/loop` | partly | interval and prompt; not self-paced, no built-in prompt, no `loop.md` (`src/app.c:4265`); card 381 |
 | `/mcp` | partly | list, reconnect, enable, disable; no login (`src/app.c:2953`, goldens 41 and 42); card 386 |
-| `/memory` | partly | lists the files and notes; no editing, no auto memory (`src/app.c:3490`); card 369 |
+| `/memory` | partly | lists what is loaded, what waits, what is not loaded and why, and the notes; no editing, no auto memory |
 | `/model` | partly | picker, also for this session only; no effort slider (goldens 13 and 37) |
 | `/notifications` | same | `src/app.c:4053` |
 | `/output-style` | missing | run: unknown command; card 383 |
 | `/permissions` | partly | shows and adds rules by scope; no dialog (`src/app.c:3355`); also card 373 |
-| `/plan` | missing | run: unknown command; the mode is on Shift+Tab; card 377 |
+| `/plan` | partly | a task, or `open`; the plan is a part of the conversation, not a file, so a change made in the editor is sent as a message (`pty_branch_fork`) |
 | `/plugin`, `/reload-plugins`, `/plugin-authoring` | missing | no plugins in fdx |
 | `/powerup`, `/team-onboarding` | missing | |
 | `/recap` | partly | put together from the conversation, not written by the model (`src/app.c:4355`) |
@@ -170,7 +170,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `--permission-prompt-tool`, `--permission-prompts` | missing | |
 | `--effort` | partly | `ultracode` works as `xhigh`, with a warning (`test_thinking.py` order_of_levels) |
 | `--agent`, `--agents` | same | `test_own_agents.py`, `test_agents` |
-| `--fork-session` | same | `tests/pty_command_line.py`; `/fork` and `/branch`: card 377 |
+| `--fork-session` | same | `tests/pty_command_line.py`, `pty_branch_fork` |
 | `--worktree` | partly | no pull request as the name (`#12`, a URL), no `WorktreeCreate` hook; `test_print_mode.py` worktree_option, `test_worktree`, [captures](../evidence/card-380/README.md) |
 | `--tmux` | missing | |
 | `--bg`, `--background`, `--exec` | missing | `fdx session spawn` starts a session in the background |
@@ -264,6 +264,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | Working folders outside the project | same | `test_added_folder`, `test_added_folders` |
 | Sandbox for commands | missing | card 385 |
 | Trust of a folder | same | goldens 42 and 43, `test_trust` |
+| `-p` in a folder never trusted | same | documented (permissions page, "What runs before you trust a folder"): hooks, `env`, `.mcp.json`, `allowed-tools` of skills are used, `allow` rules and added folders are not. Stricter in fdx: a no to the folder is kept and closes it, `--bare` leaves out `env` too, and `acceptEdits` from a project's settings or agent does not count; `test_unknown_project.py` |
 
 ## MCP
 
@@ -273,7 +274,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | HTTP (`http`, `streamable-http`), SSE | partly | `test_http_transports`, `test_http_failures`, `docs/evidence/card-371`; one call at a time for each server |
 | WebSocket | missing | named as not supported by `/mcp` and `fdx mcp list` |
 | Approval of a project's servers | partly | each server of `.mcp.json`, and each remote one of `.fdx`, is asked about: `tests/pty_mcp_json.py`, `test_http_approval`, `docs/evidence/card-371`; the question names a private address, which the documentation does not mention; commands in `.fdx`, a place that only fdx has, run once the folder is trusted |
-| `-p` loads a project's servers without asking | same | documented (mcp page, "Project scope"): "In `claude -p` runs … Claude Code can't show that prompt: it loads project-scoped servers without asking"; each one without a yes is named on stderr. In a folder that is not trusted fdx starts none of `.mcp.json`, where Claude Code does, and no variable that looks like a secret is filled in for a remote one; `test_remote_server`, `test_mcpjson_print` |
+| `-p` loads a project's servers without asking | same | documented (mcp page, "Project scope"): "In `claude -p` runs … Claude Code can't show that prompt: it loads project-scoped servers without asking"; each one without a yes is named on stderr. In a folder never trusted no variable that looks like a secret is filled in for a remote one, which the documentation says of credential variables only; after a no to the folder none starts; `test_remote_server`, `test_mcpjson_print` |
 | OAuth, `headersHelper` | missing | card 386 |
 | Scopes: local, project (`.mcp.json`), person | same | `local` is `projects["<path>"].mcpServers` in the person's file, `test_own_local_scope`; the settings files of fdx have servers too; `tests/pty_mcp_json.py` |
 | `${VAR}` in the configuration | same | `test_variables`, `test_mcpjson_variables`; the names withheld from remote servers: `mcp-reference.md`, 1.3; fdx also says which |
@@ -307,7 +308,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | `SKILL.md` and command files | partly | `.claude`, `~/.claude`, `.fdx` and `~/.config/fdx`, commands in subfolders too (`test_skills`); not from the folders above or below the project |
 | The model knows names and descriptions | partly | 1% of the context window, as documented; beyond it the last descriptions go first, not the least used (`test_agent_loop`) |
 | `name`, `description`, `argument-hint`, `arguments`, `user-invocable` | same | `test_skills` |
-| `disable-model-invocation`, `allowed-tools`, `disallowed-tools` | partly | `allowed-tools` of a project's skill needs a trusted directory in `fdx -p` too; a `/name` in the middle of a message does not let the model run a skill that is only for the user |
+| `disable-model-invocation`, `allowed-tools`, `disallowed-tools` | partly | a `/name` in the middle of a message does not let the model run a skill that is only for the user |
 | `when_to_use`, `model`, `context`, `agent`, `background`, `paths` | same | `test_skills`, `test_agent_loop`, `test_own_agents.py` |
 | `effort` | same | `test_thinking.py` commands_hooks_and_skills |
 | `hooks`, `shell: powershell` | missing | named as without effect where the skill is used and in `/skills` |
@@ -323,14 +324,18 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 
 | Feature | Status | Difference, and proof |
 | --- | --- | --- |
-| `CLAUDE.md` and `AGENTS.md` from the root down to the project | same | `src/agent/sysprompt.c:298` |
-| `CLAUDE.local.md` | partly | only in the project folder (`src/agent/sysprompt.c:303`) |
-| `~/.claude/CLAUDE.md` | missing | `~/.config/fdx/AGENTS.md` or `CLAUDE.md` instead |
-| `CLAUDE.md` in folders below, when files there are read | missing | card 369 |
-| `@path` imports | partly | only at the start of a line, five hops instead of four, also inside code blocks (`src/agent/sysprompt.c:180`); card 369 |
-| `.claude/rules/` with `paths` | missing | card 369 |
-| Auto memory | missing | card 369 |
-| Memory for the whole organization, `claudeMdExcludes` | missing | |
+| `CLAUDE.md`, `.claude/CLAUDE.md`, `CLAUDE.local.md` from the top down to the project | same | `load_dir()` in `src/agent/memory.c`, `tests/test_memory.c` |
+| `~/.claude/CLAUDE.md`, `~/.claude/rules/`, `CLAUDE_CONFIG_DIR` | same | `~/.config/fdx/AGENTS.md` or `CLAUDE.md` comes behind them |
+| `AGENTS.md` and `.claude/AGENTS.md` when there is no `CLAUDE.md` | same | also the setting `instructionFiles`, in a settings file only, not in `/config` |
+| `CLAUDE.md` in folders below, when files there are used | same | `memory_used()`; the 40,000 characters of a file do not grow with the context window |
+| `@path` imports, four deep, not in code | same | |
+| The question about imports from outside the project | same | asked for a trusted folder; `fdx trust revoke` forgets the answer |
+| `.claude/rules/` with `paths` | same | `memory_glob()` |
+| `claudeMdExcludes` | same | those of a project count when it is trusted |
+| `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`, `CLAUDE_CODE_DISABLE_CLAUDE_MDS` | missing | |
+| Warning in `/status` about large files | partly | in `/memory`, for each file |
+| Auto memory | missing | no card yet |
+| Memory for the whole organization | missing | |
 
 A `#` at the start of a message is fdx's own: a note for the session.
 
@@ -389,7 +394,8 @@ managed settings, and `/doctor` names the keys without effect.
 | `fallbackModel` | same | `test_print_mode.py` fallback |
 | `modelPricing` | partly | read from the settings of the person, fdx has no managed ones (`test_config`, `test_prompt_cache`) |
 | `outputStyle` | missing | card 383 |
-| `autoMemoryEnabled`, `autoMemoryDirectory`, `claudeMd`, `claudeMdExcludes` | missing | card 369 |
+| `autoMemoryEnabled`, `autoMemoryDirectory`, `claudeMd` | missing | |
+| `claudeMdExcludes` | same | `take_settings()` in `src/agent/memory.c` |
 | `agent` | same | in a project only when it is trusted; `test_own_agents.py` |
 | `subagentPromptCacheTtl` | missing | |
 | `worktree.baseRef`, `worktree.symlinkDirectories`, and the file `.worktreeinclude` | same | `test_worktree` |
@@ -481,12 +487,12 @@ Each line is one pull request.
 | 364 | System prompt, settings and tools from the command line |
 | 365 | Usage, cost, JSON schema, budget and fallback model for `-p` |
 | 368 | Own subagents |
-| 369 | Memory: nested files, rules, auto memory |
+| 369 | Memory: nested files, rules, imports (done; auto memory has no card yet) |
 | 370 | More working folders |
 | 371 | MCP over HTTP, `fdx mcp add` |
 | 372 | Thinking and effort |
 | 376 | `Bash` and `Grep` with the documented parameters and limits |
-| 377 | `/plan`, `/branch`, `/fork` |
+| 377 | `/plan`, `/branch`, `/fork` (done) |
 | 378 | Status line from a command (done) |
 | 379 | Settings and variables under their documented names |
 | 380 | Worktrees |
