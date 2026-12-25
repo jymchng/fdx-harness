@@ -511,7 +511,6 @@ Each line is one pull request.
 | What | Rows |
 | --- | --- |
 | Commands, skills and prompts of MCP servers in `fdx -p` | Output of -p |
-| Pictures from MCP servers and `@` files | MCP, Everything else |
 | Rest of the options and messages of `-p`: hook events, replayed messages, the permission tool | Command line, Output of -p |
 | `/goal` goes on by itself until the goal is met | Slash commands |
 | A command at its time limit goes on in the background | Tools |
