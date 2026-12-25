@@ -63,12 +63,16 @@ int  smgr_options_differ(const SessionManager *m, const char *id);
 /* start (or adopt, when live) a session under an explicit id */
 int  smgr_start_id(SessionManager *m, const char *project, const char *task,
                    const char *id, char *id_out);
-/* persisted conversations of a project, most recent first. Archived entries
+/* persisted conversations of a project, or of all with NULL, most recent first. Archived entries
  * are skipped by the plain variant and kept (flagged) by the _ex one. */
 int  smgr_list_persisted(SessionManager *m, const char *project,
                          StoredSession **out, size_t *n);
 int  smgr_list_persisted_ex(SessionManager *m, const char *project,
                            int include_archived, StoredSession **out, size_t *n);
+/* those of project and of every worktree of its repository */
+int  smgr_list_worktrees(const char *project, int include_archived, StoredSession **out, size_t *n);
+/* 1 when both folders are in worktrees of one repository. Runs no git. */
+int  smgr_same_repository(const char *a, const char *b);
 /* picker metadata overlays, kept beside the conversations, never in them:
  * rename a saved conversation's title, or hide/show it in the picker */
 int  smgr_rename_persisted(const char *project, const char *id, const char *title);
@@ -78,6 +82,9 @@ int  smgr_archive_persisted(const char *project, const char *id, int archived);
  * `keep` (or NULL), stay. `gone` is called for each. Returns how many. */
 int  smgr_cleanup(const FdxRuntimeDir *rt, const char *project, int days, const char *keep,
                   void (*gone)(const char *id));
+/* Delete one, with all that is kept beside it. SMGR_ERR_RUNTIME: it runs, and stays. */
+int  smgr_delete_persisted(const FdxRuntimeDir *rt, const char *project, const char *id,
+                           void (*gone)(const char *id));
 /* 1 when the project has a saved conversation with this id */
 int  smgr_has_persisted(const char *project, const char *id);
 /* 8 hex characters or a UUID -> session id. NOTFOUND when text is neither,
@@ -85,13 +92,15 @@ int  smgr_has_persisted(const char *project, const char *id);
 int  smgr_id_from_text(const char *project, const char *text, char *id_out);
 /* remember the UUID a session was started under (no-op for an fdx id) */
 int  smgr_note_uuid(const char *project, const char *id, const char *text);
-/* what --resume takes: an id, a UUID or the exact name of a session */
+/* what --resume takes: an id, a UUID, the exact name of a session, or the
+ * absolute path of its file */
 int  smgr_find_ref(SessionManager *m, const char *project, const char *ref, char *id_out);
 /* The folder that --resume <ref> belongs to, for a start in project: an id or
  * a UUID is looked for there, in the other worktrees of its repository and
  * then in every project of this machine, where it has to be the only one. home
- * then names a folder that may be gone. A name stays with project.
- * NOTFOUND when no folder, or more than one, has the id. */
+ * then names a folder that may be gone. A name is looked for in the worktrees
+ * of the repository; AMBIGUOUS when several conversations have it, and OK with
+ * project when none has. NOTFOUND when no folder, or more than one, has the id. */
 int  smgr_locate(SessionManager *m, const char *project, const char *ref, char *home, size_t n);
 /* copy a conversation, under its id, from a folder that is gone to project */
 int  smgr_bring(const char *from_project, const char *ref, const char *project);

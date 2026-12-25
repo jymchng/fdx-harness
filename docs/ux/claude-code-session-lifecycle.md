@@ -46,10 +46,16 @@ detach/stop distinctions explicit; the Agents Hub is the natural place.
 
 - **Resume/continue:** `--continue` reopens the most recent saved
   conversation of the directory; `--resume [<id>]` and `/resume` open the
-  picker. Live ids attach instead of spawning a duplicate.
-- **Picker quality:** each entry shows age and message count, the selected
-  entry's last-message preview, and supports `Ctrl+R` rename and `Ctrl+D`
-  archive (`Ctrl+A` shows archived entries again). The title/archive overlay
+  picker. Live ids attach instead of spawning a duplicate. A name is looked for
+  in all worktrees of the repository; when several conversations have it,
+  `--resume` opens the picker with it as the search.
+- **Picker:** each entry shows its git branch, age and message count, and the
+  selected one its last message. `Space` shows the conversation, `Ctrl+R`
+  renames, `Ctrl+E` archives, `Ctrl+S` shows archived ones, `Ctrl+W` all
+  worktrees, `Ctrl+A` all projects, `Ctrl+B` the current branch. One from another
+  worktree opens there if that is trusted; for one of another project the picker
+  gives the command for the shell. The branch is noted with each prompt from this
+  version on. The title/archive overlay
   is a sidecar file, so it works for both storage backends and never rewrites
   a conversation. `--continue` skips archived entries.
 - **Checkpoints / rewind:** every prompt that starts a turn is a checkpoint;
@@ -103,8 +109,29 @@ hooks get the reason `clear` when it stops, the `SessionStart` hooks of the new
 conversation the source `clear`.
 
 `/resume` takes what `fdx --resume` takes: an id from any folder, or an exact name
-from this one. A name that several conversations have is an error. A conversation
+from the worktrees of this repository. A name that several conversations have is an error. A conversation
 of a folder you have not trusted is not opened from here.
+
+## The list of past conversations
+
+`/resume` or `fdx --resume` without a value. Enter opens the chosen one. Each has
+its title and a line with its age, branch and number of messages, and its folder
+when the list is wider than this folder.
+
+| Key | |
+| --- | --- |
+| `↑` `↓`, `k` `j` | move |
+| `Space`, `Ctrl+V` | show the conversation; `Esc` goes back to the list |
+| `/`, or any other letter | search in names, ids and branches; `Esc` ends the search |
+| `Ctrl+R` | rename |
+| `Ctrl+E`, `Ctrl+S` | archive or bring back; show or hide the archived ones. A prompt to an archived conversation brings it back, too |
+| `Ctrl+W` | all worktrees of the repository, where it has any |
+| `Ctrl+A` | all projects on this computer |
+| `Ctrl+B` | only conversations whose last prompt was on the git branch of now |
+
+One of another worktree opens there, if you trust that folder. For one of another
+project the list shows the command for a shell and sends it to the clipboard. When
+the folder is gone, the conversation goes on here.
 
 ## Copies of a conversation
 

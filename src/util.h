@@ -49,6 +49,9 @@ char *utf8_sanitize(const char *s, size_t n);
 /* text that somebody else wrote, for a terminal: control and invisible
  * characters become <XXXX> */
 char *utf8_visible(const char *s);
+/* the name of a session: control and invisible characters are spaces, at most
+ * 200 characters, "" when nothing is left */
+char *name_clean(const char *s);
 /* A control character, or one that takes no room or changes the direction. */
 int utf8_invisible(unsigned cp);
 
@@ -59,6 +62,9 @@ long fs_size(const char *path);
 int  fs_read_file(const char *path, char **out, size_t *len);   /* 0 = ok, NUL terminated */
 int  fs_write_file(const char *path, const char *data, size_t len);
 int  fs_mkdir_p(const char *path);
+/* Delete dir/name, a folder with all that is in it. name is one name, no path;
+ * no link is followed. 0 also when it is not there. errno says why not. */
+int  fs_remove_below(const char *dir, const char *name);
 /* Conversations, prompts and logs live below ~/.local/state/fdx and
  * ~/.local/share/fdx: make both folders the user's alone (0700), also those
  * an earlier version left open. */

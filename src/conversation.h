@@ -172,4 +172,9 @@ const char *conv_line_link(Conv *c, size_t line);
 /* spinner glyph helper (declared here so app/render share one animation) */
 const char *spin_frame(int idx, int animated);
 
+/* A conversation as text to read (storage_read_text): one message is added,
+ * and at the end what is longer than max bytes loses its beginning. */
+void conv_text_add(Sb *out, int type, const char *content);
+char *conv_text_end(Sb *b, size_t max);          /* takes b over; NULL when it is empty */
+
 #endif

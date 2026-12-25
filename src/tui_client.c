@@ -301,6 +301,8 @@ int tui_attach(TuiSession *t, const char *socket_path, char *err, size_t errn) {
         return -1;
     }
     t->is_controller = strcmp(j_as_str(j_obj_get(hello, "role"), ""), "controller") == 0;
+    const char *task = j_as_str(j_obj_get(hello, "task"), "");
+    if (*task) snprintf(t->task, sizeof t->task, "%s", task);      /* it may have got a title since it was listed */
     snprintf(t->state, sizeof t->state, "%s",
              j_as_str(j_obj_get(hello, "status"), "READY"));
     snprintf(t->mode, sizeof t->mode, "%s",
@@ -541,6 +543,19 @@ int tui_pump(TuiSession *t, int timeout_ms) {
         } else if (!strcmp(ev, "session.status")) {
             snprintf(t->state, sizeof t->state, "%s",
                      j_as_str(j_obj_get(pl, "state"), t->state));
+            changed = 1;
+        } else if (!strcmp(ev, "session.renamed")) {
+            snprintf(t->task, sizeof t->task, "%.511s", j_as_str(j_obj_get(pl, "name"), t->task));
+            if (j_as_bool(j_obj_get(pl, "asked"), 0)) {     /* by /rename without a name */
+                char *said = xstrdupf("Session renamed to: %s", t->task);
+                conv_add_system(&t->conv, said)->mirrored = 1;
+                free(said);
+            }
+            changed = 1;
+        } else if (!strcmp(ev, "session.rename_failed")) {
+            char *said = xstrdupf("No name was made: %s. /rename <name> gives one.", j_as_str(j_obj_get(pl, "error"), ""));
+            conv_add_error(&t->conv, said);
+            free(said);
             changed = 1;
         } else if (!strcmp(ev, "agent.report")) {       /* of /btw or /subtask */
             conv_add_system(&t->conv, j_as_str(j_obj_get(pl, "text"), ""))->mirrored = 1;
@@ -1151,6 +1166,25 @@ JVal *tui_memory(TuiSession *t, int on) {
         return resp;
     j_free(resp);
     return NULL;
+}
+
+JVal *tui_about(TuiSession *t) {
+    JVal *resp = NULL;
+    int ok = 0;
+    if (!t || !t->cl || !t->attached) return NULL;
+    if (ipc_client_request(t->cl, "session.about", j_obj(), 1500, &ok, &resp) == 0 && ok) return resp;
+    j_free(resp);
+    return NULL;
+}
+
+int tui_make_name(TuiSession *t, char *err, size_t errn) {
+    snprintf(err, errn, "the session did not answer");
+    if (!t || !t->cl || !t->attached) return -1;
+    JVal *resp = NULL;
+    int ok = 0, rc = ipc_client_request(t->cl, "session.make_name", j_obj(), 3000, &ok, &resp);
+    if (rc == 0 && !ok) snprintf(err, errn, "%s", j_as_str(j_obj_get(resp, "message"), "the session cannot do it"));
+    j_free(resp);
+    return rc == 0 && ok ? 0 : -1;
 }
 
 int tui_style(TuiSession *t, const char *style, char *now, size_t n) {

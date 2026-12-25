@@ -71,6 +71,16 @@ static int own_dir(const char *said, const char *repo, int write, char *out, siz
     return ok;
 }
 
+int automem_dir_of(const char *repo, char *out, size_t n) {
+    char *home = fs_home_dir(), *name = folder_name(repo);
+    size_t len = strlen(name);
+    int w = snprintf(out, n, "%s/.local/state/fdx/memory/%s-%08x", home,
+                     len > 120 ? name + len - 120 : name, (unsigned)hash_str(repo));
+    free(name);
+    free(home);
+    return w < 0 || (size_t)w >= n ? -1 : 0;
+}
+
 int automem_place(const Config *cfg, const char *root, AutoMem *m, char *why, size_t n) {
     memset(m, 0, sizeof *m);
     if (n) why[0] = 0;
@@ -100,13 +110,7 @@ int automem_place(const Config *cfg, const char *root, AutoMem *m, char *why, si
             return 0;
         }
     } else {
-        char *home = fs_home_dir(), *name = folder_name(repo);
-        size_t len = strlen(name);
-        int w = snprintf(m->dir, sizeof m->dir, "%s/.local/state/fdx/memory/%s-%08x", home,
-                         len > 120 ? name + len - 120 : name, (unsigned)hash_str(repo));
-        free(name);
-        free(home);
-        if (w < 0 || w >= (int)sizeof m->dir) { snprintf(why, n, "the path is too long"); m->dir[0] = 0; return 0; }
+        if (automem_dir_of(repo, m->dir, sizeof m->dir) != 0) { snprintf(why, n, "the path is too long"); m->dir[0] = 0; return 0; }
     }
     /* Claude Code's: one that its settings name, or the documented place. The
      * end of a longer name is a hash that is not documented. */

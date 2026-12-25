@@ -1,0 +1,40 @@
+[2m[90m  earlier one[0m
+[2m[90m· Usage[0m
+[2m[90m  last request 0 input tokens (estimated)[0m
+[2m[90m  context 0 of 200000 tokens (0%)[0m
+[2m[90m  total cost $0.0000 (estimated)[0m
+[2m[90m  [0m
+[2m[90m  By day (all sessions on this computer)[0m
+[2m[90m  today: 2.4k input · 68 output · 0 cache · cost not known[0m
+[2m[90m  2026-12-24: 81.0k input · 5.2k output · 649.0k cache ·[0m
+[2m[90m  $0.84[0m
+[2m[90m  2026-12-22: 12.0k input · 800 output · 0 cache · cost not[0m
+[2m[90m  known[0m
+[2m[90m  last 30 days: 95.4k input · 6.1k output · 649.0k cache ·[0m
+[2m[90m  $0.84 and what has no known price[0m
+[1m> [0mslowly now
+
+● part 0 part 1 part 2 part 3 part 4 part 5 part 6 part 7
+  part 8 part 9 part 10 part 11 part 12 part 13 part 14 part
+  15 part 16 part 17 part 18 part 19 part 20 part 21 part 22
+  part 23 part 24 part 25 part 26
+[2m[90m· Version: 4.0.171[0m
+[2m[90m  Session kind: interactive[0m
+[2m[90m  Model: stand-in[0m
+[2m[90m  Provider: openai · 127.0.0.1:45897[0m
+[2m[90m  Key: OPENAI_API_KEY[0m
+[2m[90m  session-a9252950 · ● Working[0m
+[2m[90m  Task: Repair the login form[0m
+[2m[90m  Current: -[0m
+[2m[90m  Session state: RUNNING[0m
+[2m[90m  Project: /tmp/demo/proj[0m
+[2m[90m  Mode: manual[0m
+[2m[90m  Settings files: none[0m
+[2m[90m  Sandbox: off[0m
+[2m[90m· Interrupted — completed work is kept.[0m
+[2m[90m· Making a name from the conversation…[0m
+[2m[90m· Session renamed to: Repair the login form[0m
+[90m────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

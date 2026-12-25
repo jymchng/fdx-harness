@@ -1740,6 +1740,7 @@ static void test_every_tool(int anthropic) {
     Run r;
     run_init(&r, anthropic);
     /* nothing leaves this machine */
+    snprintf(r.cfg.web_search_url, sizeof r.cfg.web_search_url, "http://127.0.0.1:%d/?q=", port);
     CHECK(config_perm_add(&r.cfg.perm_deny, "WebFetch", PERM_SRC_RUNTIME) == 0);
     CHECK(config_perm_add(&r.cfg.perm_deny, "WebSearch", PERM_SRC_RUNTIME) == 0);
     run_open(&r);
@@ -1923,6 +1924,7 @@ static void check_rule(Run *r, const char *rule, int ask, const char *steps) {
     /* nothing else asks */
     r->cfg.auto_approve_reads = r->cfg.auto_approve_writes = r->cfg.auto_approve_commands = 1;
     r->cfg.perm_network = 1;
+    snprintf(r->cfg.web_search_url, sizeof r->cfg.web_search_url, "http://127.0.0.1:%d/?q=", port);     /* so that WebSearch is offered */
     snprintf(r->cfg.provider, sizeof r->cfg.provider, "anthropic");
     snprintf(r->cfg.default_model, sizeof r->cfg.default_model, "mock-model");
     snprintf(r->cfg.provider_base_url, sizeof r->cfg.provider_base_url, "http://127.0.0.1:%d", port);
@@ -2004,6 +2006,22 @@ static void test_every_tool_heeds_rules(void) {
         j_free(in);
     }
     j_free(tools);
+}
+
+/* A model may call a tool that it was not offered, also in a conversation
+ * without an agent of its own: it gets an answer. */
+static void test_not_offered(void) {
+    Run r;
+    run_init(&r, 1);
+    run_open(&r);
+    drain_requests();
+    CHECK(run_prompt(&r, "MOCK_STEPS=[[[\"WebSearch\",{\"query\":\"words\"}]]]", 1, NULL) == 0);
+    JVal *req = check_requests(&r, 2);
+    char *res = results_of(&r, req);
+    CHECK(res && strstr(res, "WebSearch is not available in this session."));
+    free(res);
+    j_free(req);
+    mgr_free(&r.mgr);
 }
 
 /* The documented forms in a whole session: the rule sees the call's input. */
@@ -2206,6 +2224,7 @@ int main(int argc, char **argv) {
         test_edit_rules(1);
         test_edit_rules(0);
         test_every_tool_heeds_rules();
+        test_not_offered();
         test_rule_forms();
         test_message_between_steps(1);
         test_message_between_steps(0);

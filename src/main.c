@@ -26,6 +26,7 @@
 #include "util.h"
 #include "worktree.h"
 #include "session/sidecar.h"
+#include "purge.h"
 #include "log.h"
 #include "version.h"
 #include "update.h"
@@ -137,6 +138,9 @@ static void usage(void) {
         "  fdx trust list|grant|revoke|status [dir]\n"
         "                               show or change per-directory workspace trust;\n"
         "                               after revoke, fdx -p uses nothing of the folder\n"
+        "  fdx purge [path | --all] [--dry-run] [-y | -i]\n"
+        "                               delete what fdx keeps about a project: conversations,\n"
+        "                               prompts, memory, trust; shows the plan and asks\n"
         "  fdx update [--check] [--yes] [--version TAG] [--force]\n"
         "                               update fdx/fdx-session from the latest release\n"
         "\n"
@@ -1399,6 +1403,7 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
     char launch[PATH_MAX], home[PATH_MAX];
     snprintf(launch, sizeof launch, "%s", ap.root);
     snprintf(home, sizeof home, "%s", ap.root);
+    int several = 0;                 /* conversations of this name, in the worktrees */
     if (args->resume_ref) {
         /* an id works from any folder: what follows, the trust question first,
          * is about the session's own */
@@ -1408,6 +1413,7 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
             lrc = smgr_locate(&look, launch, args->resume_ref, home, sizeof home);
             smgr_free(&look);
         }
+        several = lrc == SMGR_ERR_AMBIGUOUS;
         if (lrc == SMGR_ERR_NOTFOUND) {
             term_restore();
             fprintf(stderr, "No conversation found with session ID: %s\n", args->resume_ref);
@@ -1419,7 +1425,8 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
         }
     }
     ap.root_label = path_tilde(ap.root);
-    {
+    const char *no_title = getenv("CLAUDE_CODE_DISABLE_TERMINAL_TITLE");
+    if (!no_title || strcmp(no_title, "1")) {
         char title[300];
         snprintf(title, sizeof title, "✳ fdx · %s", path_base(ap.root));
         term_set_title(title);
@@ -1500,7 +1507,7 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
                 free(note);
                 snprintf(home, sizeof home, "%s", ap.root);
             }
-            int frc = smgr_find_ref(&ap.smgr, home, args->resume_ref, found_id);
+            int frc = several ? SMGR_ERR_AMBIGUOUS : smgr_find_ref(&ap.smgr, home, args->resume_ref, found_id);
             ambiguous = frc == SMGR_ERR_AMBIGUOUS;      /* the picker decides */
             if (frc != SMGR_OK && !ambiguous)
                 return start_failed(smgr_strerror(frc), args->resume_ref);
@@ -1618,6 +1625,7 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
     j_free(ap.rewind_files);
     free(ap.rewind_text);
     free(ap.resume_v);
+    free(ap.resume_text);
     free(ap.resume_idx);
     free(ap.rewind_v);
     for (size_t i = 0; i < ap.trust_n; i++) free(ap.trust_v[i]);
@@ -1722,6 +1730,7 @@ static int run_command(int argc, char **argv) {
     if (!strcmp(cmd, "mcp")) return mcp_cli(argc - 1, argv + 1);
     if (!strcmp(cmd, "auth")) return auth_cli(argc, argv);     /* no session runtime needed */
     if (!strcmp(cmd, "trust")) return trust_cli(argc, argv);
+    if (!strcmp(cmd, "purge")) return purge_cli(argc, argv);
 
     rc = cli_main(argc, argv);
     if (rc == 3) {   /* attach: relaunch as TUI for an existing session */

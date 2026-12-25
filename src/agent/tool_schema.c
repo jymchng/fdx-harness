@@ -296,13 +296,16 @@ static const ToolDecl TOOLS[] = {
       "\"timeout_ms\":{\"type\":\"integer\"}},"
       "\"required\":[\"action\"]}" },
     { "WebFetch",
-      "Fetch a URL over http(s) and return its text. Read-only, but it uses "
+      "Fetch a web page and answer a question about it: a small model reads the "
+      "page and returns only its answer. Read-only, but it uses "
       "the network, so it follows the network permission policy. A redirect to "
-      "another host is reported, not followed: call again with that URL.",
+      "another host is reported, not followed: call again with that URL. One call "
+      "reads 100,000 characters; the result says how to fetch the next part.",
       "{\"type\":\"object\",\"properties\":{"
       "\"url\":{\"type\":\"string\",\"description\":\"Absolute http(s) URL\"},"
-      "\"prompt\":{\"type\":\"string\",\"description\":\"What to look for (the page text is returned as-is)\"}},"
-      "\"required\":[\"url\"]}" },
+      "\"prompt\":{\"type\":\"string\",\"description\":\"The question about the page, with all that is wanted from it\"},"
+      "\"offset\":{\"type\":\"integer\",\"description\":\"Character to begin at, for the next part of a long page\"}},"
+      "\"required\":[\"url\",\"prompt\"]}" },
     { "LocalFDXSession",
       "Spawn and drive a private fdx session, on this machine or over SSH. "
       "Actions: spawn (project, task?) returns a handle; spawn_ssh (host, "
@@ -335,7 +338,9 @@ static const ToolDecl TOOLS[] = {
       "Search the web and return the results. Read-only, but it uses the "
       "network, so it follows the network permission policy.",
       "{\"type\":\"object\",\"properties\":{"
-      "\"query\":{\"type\":\"string\",\"description\":\"Search query\"}},"
+      "\"query\":{\"type\":\"string\",\"description\":\"Search query\"},"
+      "\"allowed_domains\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Only results from these hosts\"},"
+      "\"blocked_domains\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"No results from these hosts; not together with allowed_domains\"}},"
       "\"required\":[\"query\"]}" },
 };
 #define NTOOLS (sizeof TOOLS / sizeof TOOLS[0])

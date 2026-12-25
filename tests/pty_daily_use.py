@@ -164,6 +164,8 @@ class World:
             FDX_PROVIDER="openai", FDX_MODEL="stand-in", OPENAI_API_KEY="none",
             FDX_BASE_URL="http://127.0.0.1:%d/v1" % self.server.server_port,
             **extra)
+        # one more request beside the first prompt; tests/pty_status_usage.py is about it
+        self.env.setdefault("CLAUDE_CODE_DISABLE_TERMINAL_TITLE", "1")
         self.apps = []
 
     def app(self, *args):

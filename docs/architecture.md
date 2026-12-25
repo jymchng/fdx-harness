@@ -30,8 +30,9 @@ For people who work on fdx. Phase records with more detail:
   folder, with the settings and the trust of that folder. If the folder is
   gone, the conversation is copied here and fdx says so; `--fork-session`
   always works here. When no folder, or more than one, has the id, fdx says
-  `No conversation found with session ID: <id>`. Names, `--continue` and the
-  picker stay with the current folder. A build without SQLite finds the
+  `No conversation found with session ID: <id>`. A name is
+  looked for in the current folder and in the other worktrees of its
+  repository; `--continue` stays with the current folder. A build without SQLite finds the
   conversations that were saved since this came in.
 - **Roles.** Each session serves one controller (send/interrupt/approve),
   any number of observers (read + subscribe), and administrators (lifecycle

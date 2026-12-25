@@ -96,6 +96,11 @@ void auth_headers(AuthHeaders *out, const char *provider, const char *explicit_e
                   const char *helper, int anthropic, int renew);
 void auth_headers_free(AuthHeaders *h);
 
+/* Where auth_headers() takes the key from, in words and never with a part of
+ * the key: "ANTHROPIC_API_KEY", "apiKeyHelper", "fdx auth login", or "" when
+ * there is none. It runs no helper and renews nothing. malloc'd. */
+char *auth_key_source(const char *provider, const char *explicit_env, const char *catalog_env, const char *helper);
+
 char *auth_resolve_key_chain(const char *provider, const char *explicit_env,
                              const char *catalog_env);
 

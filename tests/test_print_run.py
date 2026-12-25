@@ -384,8 +384,8 @@ def commands(w):
                      res["num_turns"] == 0 and res["subtype"] == "success" and not res["is_error"], prompt, rc, res, err, req)
 
     local("/context", "Context", "context")
-    local("/cost", "total cost", "cost")
-    local("/usage", "total cost", "cost")
+    local("/cost", "total cost", "usage")
+    local("/usage", "total cost", "usage")
     local("/mcp", "no servers configured", "mcp")
     local("/output-style", "✓ default", "output_style")
     local("/output-style explanatory", "Output style: Explanatory", "output_style")

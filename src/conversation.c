@@ -2018,3 +2018,30 @@ size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
     *out = arr;
     return k;
 }
+
+/* ---- as text to read ---- */
+
+void conv_text_add(Sb *out, int type, const char *content) {
+    if (!content[0] || type == MSG_SYSTEM || type == MSG_THINKING) return;
+    const char *first = type == MSG_USER ? "> " : type == MSG_ACTIVITY ? "\xc2\xb7 " : type == MSG_ERROR ? "! " : "";
+    if (out->len && type != MSG_ACTIVITY) sb_addch(out, '\n');
+    for (const char *p = content; p; first = *first ? "  " : "") {
+        size_t w = strcspn(p, "\n");
+        char *line = xstrndup(p, w);
+        for (char *c = line; *c; c++) if (*c == '\t' || *c == '\r') *c = ' ';
+        char *shown = utf8_visible(line);
+        sb_addf(out, "%s%s\n", first, shown);
+        free(shown);
+        free(line);
+        p = p[w] && type != MSG_ACTIVITY ? p + w + 1 : NULL;
+    }
+}
+
+char *conv_text_end(Sb *b, size_t max) {
+    if (!b->len) { sb_free(b); return NULL; }
+    if (b->len <= max) return b->s;
+    const char *from = strchr(b->s + b->len - max, '\n');
+    char *out = xstrdupf("(the beginning is not shown)\n%s", from ? from + 1 : "");
+    sb_free(b);
+    return out;
+}

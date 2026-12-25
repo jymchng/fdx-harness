@@ -677,6 +677,7 @@ static const struct {
     { "session", "spawn", "--project= --task= --model= --permission-mode= --dangerously-skip-permissions --json", 0 },
     { "session", "logs", "-f --follow -n= --lines=", 0 },
     { "agents", NULL, "--json", 0 },
+    { "purge", NULL, "--dry-run -y --yes -i --interactive --all", 0 },
     { "mcp", "add", "-s= --scope= -t= --transport= -e= --env= -H= --header= --client-id= --client-secret --callback-port= --", 0 },
     { "mcp", "add-json", "-s= --scope= --client-secret", 0 },
     { "mcp", "login", "--no-browser", 0 },
@@ -696,12 +697,12 @@ static const struct {
 static const char *const COMMAND_WORDS[] = {
     "session", "runtime", "execution", "agent", "task", "approval", "review",
     "integration", "workspace", "tool", "agents", "mcp", "auth", "trust", "plugin", "plugins",
-    "doctor", "update", NULL
+    "doctor", "update", "purge", NULL
 };
 
 static const char *const COMMANDS_NOT_YET[] = {
     "attach", "auto-mode", "daemon", "gateway", "import", "install", "kill", "logs",
-    "purge", "rc", "remote-control", "respawn", "rm",
+    "rc", "remote-control", "respawn", "rm",
     "self-hosted-agent-proxy", "self-hosted-runner", "setup-token", "stop",
     "ultrareview", NULL
 };

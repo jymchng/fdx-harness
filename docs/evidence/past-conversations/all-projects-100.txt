@@ -1,0 +1,28 @@
+✻ fdx / Resume a conversation                                                4 saved in all projects
+    session-601e1c55  /tmp/demo/it's other
+      Release notes                                                                just now · 2 msgs
+    session-168bae64  /tmp/demo/tree · side
+      Tests for the login form                                                     just now · 2 msgs
+    session-de380856  /tmp/demo/proj · trunk
+      Old attempt                                                       archived · just now · 2 msgs
+  ❯ session-0b81e970  /tmp/demo/proj · trunk
+      Repair the login form                                                        just now · 2 msgs
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ⎿ ANSWER to e login form forgets the e-mail address.
+
+enter resume · space show · ctrl+r rename · ctrl+e archive · ctrl+s hide archived
+ctrl+a this folder · ctrl+w worktrees · ctrl+b this branch
+
+  type to search · tab agents hub · esc cancel

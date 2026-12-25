@@ -592,17 +592,48 @@ int utf8_invisible(unsigned cp) {
            (cp >= 0x202A && cp <= 0x202E) || (cp >= 0x2060 && cp <= 0x206F) || cp == 0xFEFF || cp == 0xAD;
 }
 
+static size_t visible_char(const char *p, unsigned *cp, int *hidden) {
+    unsigned char c = (unsigned char)*p;
+    size_t len = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
+    *cp = len == 1 ? c : c & (0x7Fu >> len);
+    for (size_t k = 1; k < len; k++) *cp = *cp << 6 | ((unsigned char)p[k] & 0x3F);
+    *hidden = utf8_invisible(*cp);
+    return len;
+}
+
+char *name_clean(const char *in) {
+    char *clean = utf8_sanitize(in, strlen(in));
+    Sb b; sb_init(&b);
+    int chars = 0, space = 0;
+    for (const char *p = clean; p && *p; ) {
+        unsigned cp;
+        int hidden;
+        size_t len = visible_char(p, &cp, &hidden);
+        if (hidden || cp == ' ' || cp == 0xA0 || cp == 0x2028 || cp == 0x2029 || (cp >= 0xE0000 && cp <= 0xE0FFF))
+            space = b.len > 0;
+        else {
+            if (chars + space >= 200) break;
+            if (space) sb_addch(&b, ' ');
+            sb_addn(&b, p, len);
+            chars += 1 + space;
+            space = 0;
+        }
+        p += len;
+    }
+    free(clean);
+    return b.s ? b.s : xstrdup("");
+}
+
 /* A repository can put anything into this text: nothing of it may act on the
  * terminal or be left out without a word. */
 char *utf8_visible(const char *in) {
     char *clean = utf8_sanitize(in, strlen(in));
     Sb b; sb_init(&b);
     for (const char *p = clean; p && *p; ) {
-        unsigned char c = (unsigned char)*p;
-        size_t len = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
-        unsigned cp = len == 1 ? c : c & (0x7Fu >> len);
-        for (size_t k = 1; k < len; k++) cp = cp << 6 | ((unsigned char)p[k] & 0x3F);
-        if (utf8_invisible(cp)) sb_addf(&b, "<%04X>", cp);
+        unsigned cp;
+        int hidden;
+        size_t len = visible_char(p, &cp, &hidden);
+        if (hidden) sb_addf(&b, "<%04X>", cp);
         else sb_addn(&b, p, len);
         p += len;
     }
@@ -758,6 +789,33 @@ int wt_main_of(const char *path, char *main, size_t n) {
     char real[PATH_MAX];
     if (!path || !realpath(path, real) || wt_place(real, &p) != 0 || !p.linked || strcmp(p.top, real)) return 0;
     return snprintf(main, n, "%s", p.main) < (int)n;
+}
+
+static int remove_at(int dir, const char *name, int depth) {
+    if (unlinkat(dir, name, 0) == 0 || errno == ENOENT) return 0;
+    if (errno != EISDIR && errno != EPERM) return -1;            /* a folder says one of these */
+    if (depth > 64) { errno = ELOOP; return -1; }
+    int fd = openat(dir, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return -1;
+    DIR *d = fdopendir(fd);
+    if (!d) { close(fd); return -1; }
+    int failed = 0;
+    for (struct dirent *e; (e = readdir(d)) != NULL; )
+        if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..") && remove_at(dirfd(d), e->d_name, depth + 1) != 0) failed = errno;
+    closedir(d);
+    if (!failed && unlinkat(dir, name, AT_REMOVEDIR) != 0) failed = errno;
+    errno = failed;
+    return failed ? -1 : 0;
+}
+
+int fs_remove_below(const char *dir, const char *name) {
+    if (!name[0] || strchr(name, '/') || !strcmp(name, ".") || !strcmp(name, "..")) { errno = EINVAL; return -1; }
+    int fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) return errno == ENOENT ? 0 : -1;
+    int rc = remove_at(fd, name, 0), why = errno;
+    close(fd);
+    errno = why;
+    return rc;
 }
 
 static char *hook_note(const char *path) {

@@ -269,7 +269,7 @@ public documentation and changelog **[D]**. So the wording and the colours are f
 | `/exit` | Immediate exit **[O]** (04/05) | Immediate (`ST_EXIT`) **[F]** | Match |
 | Alternate screen | Restored on normal exit; terminal state identical **[O]** (29/30) | `?1049h` / `?1049l` restore **[F]** (`src/term.c`) | Match |
 | Mid-generation exit | Prints `Resume this session with: claude --bare --resume <id>`; no process survives **[O]** (26/27) | Prints `Resume this session with: fdx --resume <id>` on exit; the session process keeps running by design (the TUI is an IPC client) **[F]** (`src/main.c`) | Close |
-| Resume | `--continue` latest; `--resume` picker with search, preview, rename, archive **[O]** (15/16/17) | `--continue` latest; `--resume [<id>]` and `/resume` open a persisted-session picker (filter, title, age, message count, last-message preview; Ctrl+R rename, Ctrl+D archive, Ctrl+A archived view; Tab reaches the live hub) **[F]** (`src/app.c`, `src/main.c`, `src/session/persisted.c`) | Close |
+| Resume | `--continue` latest; `--resume` picker with search, preview, rename, archive **[O]** (15/16/17) | The same picker, on a screen of its own: `Resume session (1 of 9)`, `⌕ type to search`, the folder, then the title and a line with age, branch and size; `↓ 3 more`; the keys below. It differs in: the number of messages instead of kilobytes; Ctrl+W (other worktrees), Ctrl+S (archived ones) and Tab (agents view) stand among the keys; the folder's line says when the list is wider or narrower **[F]** (`src/render.c`, `draw_resume`; `docs/evidence/ui-2-resume`) | Close |
 | Session survival | The foreground session ends with the TUI (resumable by id) **[O]** (lifecycle notes) | Sessions survive TUI exit; the TUI is disposable **[F]** (architecture) | Different |
 
 ---
@@ -429,9 +429,8 @@ fdx still clears silently.
 - **Startup notices** — the `▎` notice has no fdx equivalent.
 - **Model dialog depth** — no prices, no short names for models
   (`src/agent/model_discovery.c`).
-- **Resume picker** — preview, rename and archive now match the reference
-  (`src/app.c`, `draw_resume`, `src/session/persisted.c`); the picker's
-  visual is still not covered by a golden.
+- **Resume picker** — its look and keys are read by
+  `tests/pty_past_conversations.py`; no golden covers it.
 - **Placeholder clipping** — the cursor cell hides the first character of
   the New Session placeholder (`src/render.c`, `draw_new_agent`).
 

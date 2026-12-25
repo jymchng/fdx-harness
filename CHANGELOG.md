@@ -13,6 +13,28 @@ Every merge is a release of its own; the number in brackets is the pull request.
   and a search. Rules can be deleted there, folders added and removed, and each MCP
   server has a page of its own. `/permissions allow ...` refuses a rule that would do
   nothing, and no rule is written over a settings file that cannot be read.
+- The list of past conversations (`/resume`, `fdx --resume`): Space shows a
+  conversation, Ctrl+A widens the list to all projects, Ctrl+W to the other
+  worktrees of the repository, Ctrl+B narrows it to the current git branch. A
+  conversation of another project puts the command that opens it into the
+  clipboard.
+- `--resume` and `/resume` find a name in the other worktrees of the repository,
+  too. `--resume` takes the path of a conversation's file (without SQLite).
+- `fdx purge [path]` deletes what fdx keeps about a project on this computer:
+  conversations with their notes, tool results and logs, typed prompts, auto
+  memory, trust. It shows a plan and asks. `--dry-run`, `--yes`,
+  `--interactive`, `--all`. A session that runs keeps its files.
+- A conversation gets a title from its first prompt, by the small fast model, so
+  that `/resume` and the Agents Hub show what it is about. A name you gave stays;
+  `/rename` without a name makes one from the conversation.
+  `CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1` turns titles off.
+- `/usage`, with `/cost` and `/stats` as other names, also shows tokens and cost
+  by day for all sessions on this computer, up to 30 days back, from this version
+  on.
+- `/status` shows the version, the model, the provider, where the key comes from
+  and the kind of the session.
+- `/copy` offers the code blocks and quotes of a reply one by one; `w` writes the
+  choice into a file. `/export` without a name asks: clipboard or file.
 - `--worktree "#12"`, or the address of a pull or merge request, starts at that
   change. Hooks for `WorktreeCreate` and `WorktreeRemove` make worktrees without
   git. fdx removes old worktrees of subagents and background sessions that hold
@@ -62,6 +84,11 @@ Every merge is a release of its own; the number in brackets is the pull request.
   `sandbox.network.allowedDomains` and `deniedDomains`, and a question for every
   other host, which `strictAllowlist` refuses instead. It filters by name and does
   not look into TLS.
+- `WebSearch` works without a search address when the provider is `anthropic` at
+  Anthropic's own address: it uses the search tool of the API (10 USD for 1,000
+  searches, counted in `/cost`), at most 200 calls a session, and takes
+  `allowed_domains` or `blocked_domains`. Where nothing can search, the tool is
+  no longer offered.
 - Skills come from every folder up to the root of the repository, and from a
   folder below once a file there is used; `/folder:name` when the name is taken.
 - `hooks` in the front matter of skills and agents. Those of a skill run from its
@@ -122,6 +149,17 @@ Every merge is a release of its own; the number in brackets is the pull request.
   between messages, what was read or searched in one line, `● Bash(make)` with its
   output, edits as a numbered diff, `✻ Worked for 2s · done 8:27 AM`, tips while
   working (`spinnerTipsEnabled`), the effort above the input.
+- `/resume` looks like Claude Code's: a screen of its own with the title, age,
+  branch and number of messages of each conversation, and the keys below.
+- Other keys in the list of past conversations, as in Claude Code: Ctrl+E archives
+  (was Ctrl+D), Ctrl+S shows the archived ones (was Ctrl+A). `j` and `k` move;
+  any other letter, or `/`, begins a search, and Esc ends it first.
+- A prompt to an archived conversation brings it back into the list.
+- `/export <file>` refuses a file that exists already instead of replacing it.
+- `WebFetch` answers the question it was called with: the small fast model reads
+  the page and only its answer goes into the conversation. A long page is read in
+  parts of 100,000 characters, a page is kept for 15 minutes, and Esc ends a
+  download.
 - `Agent` without a type starts `general-purpose`, which works in the project itself,
   not `coder` in a copy. 64 subagents may work at once (32 with 4 GB of memory or
   less), three levels deep; `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` and
@@ -170,6 +208,8 @@ Every merge is a release of its own; the number in brackets is the pull request.
   the last change at once. (#357)
 
 ### Fixed
+- Conversations in a folder with an apostrophe in its name, or with a very long
+  path, are saved.
 - The model learns that it can start a session on another machine over SSH
   (`spawn_ssh`), which its tool could do without saying so. (#368)
 - `/rewind` could go back to a later prompt than the chosen one, or fail, when

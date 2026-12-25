@@ -1,0 +1,40 @@
+ ▟██████▙  fdx 4.0.171
+ █  ✻   █  session-5b1ca869 ■ · stand-in
+ ▜██████▛  /tmp/demo/proj
+
+· New conversation · /resume 26fb13db goes back to the earlier one
+· Usage
+  last request 0 input tokens (estimated)
+  context 0 of 200000 tokens (0%)
+  total cost $0.0000 (estimated)
+
+  By day (all sessions on this computer)
+  today: 2.4k input · 68 output · 0 cache · cost not known
+  2026-12-24: 81.0k input · 5.2k output · 649.0k cache · $0.84
+  2026-12-22: 12.0k input · 800 output · 0 cache · cost not known
+  last 30 days: 95.4k input · 6.1k output · 649.0k cache · $0.84 and what has no known price
+> slowly now
+
+● part 0 part 1 part 2 part 3 part 4 part 5 part 6 part 7 part 8 part 9 part 10 part 11 part 12 part
+  13 part 14 part 15 part 16 part 17 part 18 part 19 part 20 part 21 part 22 part 23 part 24 part 25
+  part 26
+· Version: 4.0.171
+  Session kind: interactive
+  Model: stand-in
+  Provider: openai · 127.0.0.1:46551
+  Key: OPENAI_API_KEY
+  session-5b1ca869 · ● Working
+  Task: Repair the login form
+  Current: -
+  Session state: RUNNING
+  Project: /tmp/demo/proj
+  Mode: manual
+  Settings files: none
+  Sandbox: off
+· Interrupted — completed work is kept.
+· Making a name from the conversation…
+· Session renamed to: Repair the login form
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

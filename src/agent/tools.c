@@ -908,6 +908,11 @@ char *web_html_to_text(const char *html) {
     int in_tag = 0;
     for (const char *p = html; *p; p++) {
         if (*p == '<') {
+            /* what is in these is for the browser */
+            const char *end = !strncasecmp(p, "<script", 7) ? "</script" : !strncasecmp(p, "<style", 6) ? "</style"
+                            : !strncmp(p, "<!--", 4) ? "-->" : NULL;
+            const char *skip = end ? strcasestr(p + 4, end) : NULL;
+            if (skip) p = *end == '-' ? skip + 1 : skip;
             in_tag = 1;
             if (!strncasecmp(p, "<br", 3) || !strncasecmp(p, "<p", 2) ||
                 !strncasecmp(p, "</p", 3) || !strncasecmp(p, "<div", 4) ||
@@ -954,7 +959,7 @@ char *web_html_to_text(const char *html) {
 /* Per-process cache: a session that re-reads the same URL does not hit the
  * network again. Small, FIFO, cleared by tests on demand. */
 #define WEB_CACHE_MAX 16
-typedef struct { char *url; char *text; time_t at; } WebCacheEntry;
+typedef struct { char *url; char *text; int64_t at; } WebCacheEntry;
 static WebCacheEntry g_web_cache[WEB_CACHE_MAX];
 static size_t g_web_cache_n;
 static pthread_mutex_t g_web_cache_mx = PTHREAD_MUTEX_INITIALIZER;
@@ -973,17 +978,19 @@ size_t web_fetch_cache_count(void) {
     return n;
 }
 
-/* ttl_s <= 0 means "for the session"; searches use a short TTL. */
-static char *web_cache_get(const char *url, int ttl_s) {
+/* An entry that is too old is dropped, not kept until its place is needed. */
+static char *web_cache_get(const char *url, int64_t ttl_ms) {
     char *hit = NULL;
-    time_t now = time(NULL);
+    int64_t now = now_ms();
     pthread_mutex_lock(&g_web_cache_mx);
-    for (size_t i = 0; i < g_web_cache_n; i++)
-        if (!strcmp(g_web_cache[i].url, url) &&
-            (ttl_s <= 0 || now - g_web_cache[i].at < ttl_s)) {
-            hit = xstrdup(g_web_cache[i].text);
-            break;
-        }
+    for (size_t i = 0; i < g_web_cache_n; i++) {
+        if (strcmp(g_web_cache[i].url, url)) continue;
+        if (now - g_web_cache[i].at < ttl_ms) { hit = xstrdup(g_web_cache[i].text); break; }
+        free(g_web_cache[i].url);
+        free(g_web_cache[i].text);
+        memmove(g_web_cache + i, g_web_cache + i + 1, (--g_web_cache_n - i) * sizeof *g_web_cache);
+        break;
+    }
     pthread_mutex_unlock(&g_web_cache_mx);
     return hit;
 }
@@ -995,7 +1002,7 @@ static void web_cache_put(const char *url, const char *text) {
         if (!strcmp(g_web_cache[i].url, url)) {
             free(g_web_cache[i].text);
             g_web_cache[i].text = xstrdup(text);
-            g_web_cache[i].at = time(NULL);
+            g_web_cache[i].at = now_ms();
             pthread_mutex_unlock(&g_web_cache_mx);
             return;
         }
@@ -1007,19 +1014,31 @@ static void web_cache_put(const char *url, const char *text) {
     }
     g_web_cache[g_web_cache_n].url = xstrdup(url);
     g_web_cache[g_web_cache_n].text = xstrdup(text);
-    g_web_cache[g_web_cache_n].at = time(NULL);
+    g_web_cache[g_web_cache_n].at = now_ms();
     g_web_cache_n++;
     pthread_mutex_unlock(&g_web_cache_mx);
 }
 
 #define WEB_MAX_BYTES     2000000      /* one answer */
-#define WEB_TIMEOUT_MS    25000        /* the whole fetch, with its redirects */
+#define WEB_TIMEOUT_MS    300000       /* the whole fetch, with its redirects */
+#define WEB_SILENCE_MS    30000        /* nothing at all arrives */
+#define WEB_KEEP_MS       (15 * 60 * 1000)
+#define WEB_MAX_URL       2000
 #define WEB_MAX_REDIRECTS 5
 #define WEB_MARK          "\n__FDX_HTTP__"
 
+/* Milliseconds from the environment: plain digits; 0 is `zero`. */
+static int64_t web_env_ms(const char *name, int64_t usual, int64_t zero) {
+    const char *v = getenv(name);
+    if (!v || !*v || strspn(v, "0123456789") != strlen(v) || strlen(v) > 15) return usual;
+    int64_t ms = strtoll(v, NULL, 10);
+    return ms ? ms : zero;
+}
+
 /* Run curl without a shell and collect at most WEB_MAX_BYTES of its output.
- * Returns curl's exit code, 28 after the deadline, 63 when it is too much. */
-static int web_curl(char *const argv[], int64_t deadline, Sb *out) {
+ * Returns curl's exit code, 28 after the deadline, 63 when it is too much,
+ * and of its own -2 after a cancel, -3 when nothing came for too long. */
+static int web_curl(char *const argv[], int64_t deadline, volatile int *cancel, Sb *out) {
     int fds[2];
     if (pipe(fds) != 0) return -1;
     fcntl(fds[0], F_SETFD, FD_CLOEXEC);
@@ -1037,15 +1056,20 @@ static int web_curl(char *const argv[], int64_t deadline, Sb *out) {
     close(fds[1]);
     int stop = 0;
     char buf[16384];
+    int64_t quiet = web_env_ms("CLAUDE_CODE_WEBFETCH_SILENCE_MS", WEB_SILENCE_MS, 0), heard = now_ms();
     while (!stop) {
         int64_t left = deadline - now_ms();
         if (left <= 0) { stop = 28; break; }
+        if (cancel && *cancel) { stop = -2; break; }
+        if (quiet && now_ms() - heard >= quiet) { stop = -3; break; }
+        if (left > 100) left = 100;
         struct pollfd p = { .fd = fds[0], .events = POLLIN, .revents = 0 };
         int pr = poll(&p, 1, (int)left);
         if (pr == 0 || (pr < 0 && errno == EINTR)) continue;
         ssize_t n = read(fds[0], buf, sizeof buf);
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) break;
+        heard = now_ms();
         if (out->len + (size_t)n > WEB_MAX_BYTES + 16384) stop = 63;   /* the mark comes on top */
         else sb_addn(out, buf, (size_t)n);
     }
@@ -1076,7 +1100,7 @@ static const char *web_curl_error(int rc) {
 /* One request, no redirect followed. On success `body` holds the page, or
  * `next` (owned) the address that the server sends the reader to. The error
  * text, if any, is returned. */
-static char *web_get(const WebUrl *u, int64_t deadline, Sb *body, char **next) {
+static char *web_get(const WebUrl *u, int64_t deadline, volatile int *cancel, Sb *body, char **next) {
     const char *proxy = NULL;
     Sb pin; sb_init(&pin);
     int bad = web_url_pin(u, deadline, &pin, &proxy);
@@ -1086,6 +1110,7 @@ static char *web_get(const WebUrl *u, int64_t deadline, Sb *body, char **next) {
                                 : "WebFetch: the host could not be resolved");
     }
     int64_t left = deadline - now_ms();
+    if (left > 24 * 60 * 60 * 1000) left = 24 * 60 * 60 * 1000;
     char secs[16];
     snprintf(secs, sizeof secs, "%d", left > 1000 ? (int)(left / 1000) : 1);
     const char *argv[32];
@@ -1105,8 +1130,12 @@ static char *web_get(const WebUrl *u, int64_t deadline, Sb *body, char **next) {
     argv[n++] = "-w";                argv[n++] = WEB_MARK "%{http_code} %{redirect_url}";
     argv[n++] = "--url";             argv[n++] = u->url;
     argv[n] = NULL;
-    int rc = web_curl((char *const *)argv, deadline, body);
+    int rc = web_curl((char *const *)argv, deadline, cancel, body);
     sb_free(&pin);
+    if (rc == -2) return xstrdup("WebFetch: cancelled");
+    if (rc == -3)
+        return xstrdupf("WebFetch: No data for %llds",
+                        (long long)web_env_ms("CLAUDE_CODE_WEBFETCH_SILENCE_MS", WEB_SILENCE_MS, 0) / 1000);
     if (rc != 0) {
         const char *why = web_curl_error(rc);
         return why ? xstrdupf("WebFetch: %s", why) : xstrdupf("WebFetch: curl exit %d", rc);
@@ -1139,16 +1168,33 @@ static int web_same_site(const WebUrl *a, const WebUrl *b) {
     return b->https && a->port == 80 && b->port == 443;
 }
 
+char *web_page_part(const char *page, size_t from, size_t max, size_t *end, size_t *all) {
+    const char *begin = NULL, *stop = NULL, *p = page;
+    size_t n = 0;
+    for (; ; p++) {
+        if ((*p & 0xC0) == 0x80) continue;          /* inside of a character */
+        if (n == from) begin = p;
+        if (n == from + max) stop = p;
+        if (!*p) break;
+        n++;
+    }
+    *all = n;
+    *end = stop ? from + max : n;
+    if (!begin) return NULL;
+    return xstrndup(begin, (size_t)((stop ? stop : p) - begin));
+}
+
 /* Read-only http(s) fetch. Each address, also that of a redirect, is checked
  * before a request goes out. A redirect to another host is not followed but
  * reported, as in Claude Code: a new call passes the permission rules. */
-ToolResult tool_web_fetch(const char *url) {
+ToolResult tool_web_fetch(const char *url, volatile int *cancel) {
     if (!url || !*url) return tr_err("WebFetch needs a url");
+    if (strlen(url) > WEB_MAX_URL) return tr_err("WebFetch: the url is longer than %d characters", WEB_MAX_URL);
     if (!web_fetch_url_allowed(url))
         return tr_err("WebFetch refuses this url (only public http(s) hosts)");
-    char *cached = web_cache_get(url, 0);
+    char *cached = web_cache_get(url, web_env_ms("CLAUDE_CODE_WEBFETCH_CACHE_TTL_MS", WEB_KEEP_MS, WEB_KEEP_MS));
     if (cached) return tr_ok(cached);
-    int64_t deadline = now_ms() + WEB_TIMEOUT_MS;
+    int64_t deadline = now_ms() + web_env_ms("CLAUDE_CODE_WEBFETCH_DEADLINE_MS", WEB_TIMEOUT_MS, INT64_MAX / 4);
     WebUrl u;
     if (web_url_parse(url, &u) != 0) return tr_err("invalid url");
     char *err = NULL, *page = NULL;
@@ -1156,7 +1202,7 @@ ToolResult tool_web_fetch(const char *url) {
     for (int hop = 0; !err && !page; hop++) {
         Sb body; sb_init(&body);
         char *next = NULL;
-        err = web_get(&u, deadline, &body, &next);
+        err = web_get(&u, deadline, cancel, &body, &next);
         if (!err && !next && !(page = web_html_to_text(body.s ? body.s : ""))) page = xstrdup("");
         sb_free(&body);
         if (!next) continue;
@@ -1185,9 +1231,10 @@ ToolResult tool_web_fetch(const char *url) {
         free(err);
         return e;
     }
-    if (strlen(page) > 100000) page[100000] = 0;
     if (!elsewhere) web_cache_put(url, page);
-    return tr_ok(page);
+    ToolResult t = tr_ok(page);
+    t.code = elsewhere;
+    return t;
 }
 
 /* Read-only web search against an endpoint from the environment/config (not
@@ -1334,8 +1381,9 @@ ToolResult tool_web_search(const char *endpoint, const char *query,
                       "so WebSearch is off; shorten it", deny_domains + 1);
     for (const char *c = endpoint; *c; c++)
         if ((unsigned char)*c < 0x20 || *c == 0x7f) return tr_err("invalid WebSearch endpoint");
-    char *key = xstrdupf("search:%s", query);
-    char *cached = web_cache_get(key, WEB_SEARCH_CACHE_TTL_S);
+    /* what was left out depends on the lists */
+    char *key = xstrdupf("search:%s\n%s\n%s", query, allow_domains ? allow_domains : "", deny_domains ? deny_domains : "");
+    char *cached = web_cache_get(key, WEB_SEARCH_CACHE_TTL_S * 1000);
     if (cached) { free(key); return tr_ok(cached); }
     char *pair = xstrdupf("q=%s", query);
     Sb cmd; sb_init(&cmd);

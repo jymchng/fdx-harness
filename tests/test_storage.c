@@ -115,6 +115,72 @@ int main(void) {
     mgr_free(&m5);
     free(prompt);
 
+    /* the list of all projects, and a conversation as text */
+    storage_set_namespace("0a1b2c3d");
+    storage_open("/tmp/fdx_test_project");
+    AgentMgr m6;
+    mgr_init(&m6, "/tmp/fdx_test_project", &cfg);
+    CHECK(storage_load(&m6) == 0);
+    Agent *said = mgr_create_idle(&m6, "list me");
+    Msg *q = conv_add_user(&said->conv, "one\n\ttwo \x1b[31m", NULL, 0), *an = conv_add_agent(&said->conv);
+    msg_append(an, "an answer", 9);
+    storage_save_agent(said);
+    storage_save_message(said, q);
+    storage_save_message(said, an);
+    storage_flush();
+    storage_close();
+    storage_set_namespace("");
+    StoredSession *all = NULL;
+    size_t nall = 0, there = 0;
+    CHECK(storage_list_sessions(NULL, &all, &nall) >= 1);
+    for (size_t i = 0; i < nall; i++) there += !strcmp(all[i].project, "/tmp/fdx_test_project") && !strcmp(all[i].id, "0a1b2c3d");
+    CHECK(there == 1);
+    free(all);
+    char *text = storage_read_text("/tmp/fdx_test_project", "0a1b2c3d", 1000);
+    CHECK(text && !strncmp(text, "> one\n   two <", 13) && strstr(text, "\n\nan answer\n") && !strchr(text, '\x1b'));
+    free(text);
+    text = storage_read_text("/tmp/fdx_test_project", "0a1b2c3d", 11);
+    CHECK(text && !strcmp(text, "(the beginning is not shown)\nan answer\n"));
+    free(text);
+    CHECK(storage_read_text("/tmp/fdx_test_project", "ffffffff", 100) == NULL);
+    CHECK(storage_delete_session("/tmp/fdx_test_project", "0a1b2c3d") == 0);
+    mgr_free(&m6);
+
+    /* a folder's name is only a name: with an apostrophe, and a long one */
+    static char odd[2000] = "/tmp/fdx_test_it's", evil[] = "/tmp/x'; DELETE FROM messages; --";
+    for (int i = 0; i < 9; i++) strcat(odd, "/a-long-name-of-a-folder-a-long-name-of-a-folder-a-long-name-of-a-folder-a-long-name-of-a-folder's");
+    const char *names[] = { "/tmp/fdx_test_other", "/tmp/fdx_test_it's", odd, evil };
+    for (int i = 0; i < 4; i++) {
+        char id[9];
+        snprintf(id, sizeof id, "0000000%d", i + 1);
+        storage_set_namespace(id);
+        storage_delete_session(names[i], id);          /* of a run that was cut off */
+        AgentMgr one, two;
+        mgr_init(&one, names[i], &cfg);
+        mgr_init(&two, names[i], &cfg);
+        CHECK(storage_open(names[i]) == 0 && storage_load(&one) == 0);
+        Agent *w = mgr_create_idle(&one, "it's here");
+        Msg *line = conv_add_user(&w->conv, "it's said", NULL, 0);
+        storage_save_agent(w);
+        storage_save_message(w, line);
+        storage_flush();
+        storage_close();
+        CHECK(storage_open(names[i]) == 0);
+        CHECK(storage_load(&two) == 1 && two.a[0]->conv.n == 1 && !strcmp(two.a[0]->conv.msgs[0]->text, "it's said"));
+        storage_close();
+        StoredSession *v = NULL;
+        size_t nv = 0;
+        CHECK(storage_list_sessions(names[i], &v, &nv) == 1 && !strcmp(v[0].id, id) && v[0].msg_count == 1);
+        free(v);
+        if (i) CHECK(storage_delete_session(names[i], id) == 0);
+        CHECK(storage_list_sessions(names[0], &v, &nv) == 1 && v[0].msg_count == 1);   /* that of another project */
+        free(v);
+        mgr_free(&one);
+        mgr_free(&two);
+    }
+    CHECK(storage_delete_session(names[0], "00000001") == 0);
+    storage_set_namespace("");
+
     /* --- a damaged file: a length that no file holds, impossible numbers.
      * Only the flat backend has such a file (*.fdx). --- */
     char dir[] = "/tmp/fdx_test_home/.local/share/fdx/sessions";

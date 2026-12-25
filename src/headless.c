@@ -1312,8 +1312,9 @@ int headless_main(const char *project, const char *prompt_arg,
             rc = smgr_locate(&look, launch, opts->resume_id, home, sizeof home);
             smgr_free(&look);
         }
-        if (rc == SMGR_ERR_NOTFOUND) {
-            fprintf(stderr, "No conversation found with session ID: %s\n", opts->resume_id);
+        if (rc == SMGR_ERR_NOTFOUND || rc == SMGR_ERR_AMBIGUOUS) {
+            if (rc == SMGR_ERR_NOTFOUND) fprintf(stderr, "No conversation found with session ID: %s\n", opts->resume_id);
+            else fprintf(stderr, "fdx: cannot resume '%s': %s\n", opts->resume_id, smgr_strerror(rc));
             free(prompt);
             rules_free(r.allow, r.nallow);
             rules_free(r.deny, r.ndeny);
@@ -1523,11 +1524,12 @@ int headless_main(const char *project, const char *prompt_arg,
     }
 
     if (opts->name) {
-        char sock[700] = "";
+        char sock[700] = "", *name = name_clean(opts->name);
         smgr_socket_path(&mgr, r.session_id, sock, sizeof sock);
-        if (tui_rename(r.t, sock, opts->name) != 0 ||
-            (!run_options()->no_save && smgr_rename_persisted(r.project, r.session_id, opts->name) != 0))
+        if (tui_rename(r.t, sock, name) != 0 ||
+            (!run_options()->no_save && smgr_rename_persisted(r.project, r.session_id, name) != 0))
             fprintf(stderr, "fdx: warning: the session could not be named\n");
+        free(name);
     }
 
     r.t->max_turns = opts->max_turns;

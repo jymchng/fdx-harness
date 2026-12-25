@@ -193,6 +193,10 @@ JVal *tui_compact(TuiSession *t, const char *focus, char *err, size_t errn);
 /* What is before the message at becomes a summary, or (later) it and all after it. */
 JVal *tui_summarize(TuiSession *t, const char *focus, int at, int later, char *err, size_t errn);
 int  tui_rename(TuiSession *t, const char *socket_path, const char *name);
+/* The session makes a name from the conversation; it arrives as an event. */
+int  tui_make_name(TuiSession *t, char *err, size_t errn);
+/* {version, provider, model, address, key_from, background}, or NULL */
+JVal *tui_about(TuiSession *t);
 /* `err`: why a hook of the session refused, else "". */
 int  tui_set_model(TuiSession *t, const Config *c, const char *source, const char *requested,
                    char *err, size_t errn);
