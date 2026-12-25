@@ -784,6 +784,8 @@ int sha256_file(const char *path, char *out) {
     }
     out[64] = 0;
     return 0;
+}
+
 /* ---- git checkouts ---- */
 
 static char *first_line(const char *dir, const char *file) {
