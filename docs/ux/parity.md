@@ -503,7 +503,7 @@ is likely to set.
 | `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL` | same | for the provider `anthropic`; `FDX_BASE_URL` and `FDX_MODEL` go first |
 | `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_CUSTOM_HEADERS`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL` | same | for the provider `anthropic`; `test_documented_settings.py` |
 | `BASH_DEFAULT_TIMEOUT_MS`, `BASH_MAX_TIMEOUT_MS`, `BASH_MAX_OUTPUT_LENGTH`, `CLAUDE_ENV_FILE`, `CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS`, `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` | same | `src/agent/bash.c` |
-| `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` | partly | for Monitors; `fdx -p` does not wait for subagents (`src/headless.c`) |
+| `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` | same | subagents and Monitors; commands of the main agent have their own limit; `test_print_mode.py` waits_for_subagents |
 | `CLAUDE_CONFIG_DIR` | partly | settings, skills and commands; fdx writes nothing there |
 | `CLAUDE_CODE_DISABLE_WEB_FETCH`, `CLAUDE_CODE_WEBFETCH_CACHE_TTL_MS`, `CLAUDE_CODE_WEBFETCH_DEADLINE_MS`, `CLAUDE_CODE_WEBFETCH_SILENCE_MS`, `CLAUDE_CODE_WEB_SEARCH_MODEL`, `CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION`, `CLAUDE_CODE_WEB_SEARCH_REFILLS_PER_HOUR` | same | `test_webtools.py` for the first, the model and the limit |
 | `CLAUDE_CODE_DISABLE_AUTO_MEMORY` | same | `test_automem.c`, `tests/pty_automem.py` off |

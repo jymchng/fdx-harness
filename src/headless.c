@@ -1230,8 +1230,9 @@ static char *next_line(Run *r, Sb *in) {
 }
 
 /* As documented, the run stays while commands of the main agent are in the
- * background, each until its time limit, and up to 10 minutes for a Monitor.
- * The model answers once more when one ends. */
+ * background, each until its time limit, and up to 10 minutes after the last
+ * turn for subagents and Monitors. The model answers once more when one ends;
+ * what still runs at the limit is stopped, which is no failure. */
 static int wait_background(Run *r, int rc) {
     TuiSession *t = r->t;
     const char *given = getenv("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS");
@@ -1247,10 +1248,13 @@ static int wait_background(Run *r, int rc) {
             break;
         }
         long commands = j_as_long(j_obj_get(owed, "commands"), 0), watches = j_as_long(j_obj_get(owed, "watches"), 0);
+        long agents = j_as_long(j_obj_get(owed, "agents"), 0);
         int working = j_as_bool(j_obj_get(owed, "working"), 0);
+        char *names = xstrdup(j_as_str(j_obj_get(owed, "names"), ""));
         j_free(owed);
         for (int i = 0; i < 5 && t->turns_begun == r->begun && !g_interrupted; i++)
-            if (look_after(r, HEADLESS_PUMP_MS) < 0) return 1;
+            if (look_after(r, HEADLESS_PUMP_MS) < 0) { free(names); return 1; }
+        if (t->turns_begun != r->begun || working) free(names);
         if (t->turns_begun != r->begun) {
             r->by_itself = 1;
             rc = run_turn(r, NULL, ++r->turns);
@@ -1260,12 +1264,15 @@ static int wait_background(Run *r, int rc) {
             continue;
         }
         if (working) continue;                  /* it is about to say so */
-        if (!commands && (!watches || (ceiling && now_ms() - since > ceiling))) break;
+        int over = !commands && ceiling && now_ms() - since > ceiling;
+        if (over && watches + agents)
+            fprintf(stderr, "Background tasks still running after %g s, stopped: %s\n", (double)ceiling / 1000, names);
+        if (over || !(commands + watches + agents)) { free(names); break; }
         if (!told && now_ms() - since > 5000 && isatty(STDERR_FILENO) && (!strcmp(r->o->format, "text") || !isatty(STDOUT_FILENO))) {
             told = 1;
-            fprintf(stderr, "Waiting for background work to finish: %ld command%s, %ld Monitor%s\n", commands,
-                    commands == 1 ? "" : "s", watches, watches == 1 ? "" : "s");
+            fprintf(stderr, "Waiting for background work to finish: %s\n", names);
         }
+        free(names);
         struct pollfd out = { .fd = STDOUT_FILENO, .events = POLLOUT };
         if (poll(&out, 1, 0) > 0 && (out.revents & (POLLERR | POLLHUP))) {
             fprintf(stderr, "fdx: nothing reads the output any more\n");

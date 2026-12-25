@@ -81,6 +81,10 @@ struct Provider;
 
 enum { MOVE_NO = 0, MOVE_ONCE, MOVE_QUEUED };
 
+/* Agent.report_due in `fdx -p`: the main agent gets the result once its own turn
+ * is over, unless it has collected it before (engine_agents_report) */
+#define REPORT_AT_END 3
+
 /* A prompt that waits. Those that came in while the agent worked are `queued`;
  * what the person typed can be taken back until the agent reads it. */
 typedef struct {
@@ -168,7 +172,7 @@ typedef struct Agent {
                             * background (guarded by mx, like move) */
     volatile int move;     /* do that: MOVE_ONCE, or MOVE_QUEUED: until it has read what is queued */
     int report_due;        /* its last text goes into the session's conversation: 1 for the
-                            * person, 2 as a message to the model */
+                            * person, 2 as a message to the model, REPORT_AT_END */
     struct Memory *memory; /* its instruction files (memory.h); only its own thread uses it */
     int memory_old;        /* what it knew of them is gone: begin again (guarded by mx) */
     char *memory_report;   /* for /memory (guarded by mx) */
@@ -260,5 +264,7 @@ void engine_start(AgentMgr *m, Agent *a);
 /* Output and end of commands in the background (pm_watch_take): a row on the screen, and a
  * reminder for the model at the end of *context. Takes text and shown. */
 void engine_monitor_note(Agent *a, char *text, char *shown, char **context);
+/* The same for engine_agents_report(). */
+void engine_report_note(Agent *a, char *text, char *shown, char **context);
 
 #endif

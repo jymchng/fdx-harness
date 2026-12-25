@@ -278,6 +278,9 @@ Every merge is a release of its own; the number in brackets is the pull request.
 - A stored key or token with more than 2047 characters is no longer cut off.
 - Commands in the sandbox cannot read a key that is stored while they run, and a
   project's settings cannot set an `FDX_AUTH_...` variable.
+- `fdx -p` waits for subagents in the background, up to 10 minutes after the last
+  answer (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`), and the main agent answers with
+  their results. What they said after its turn was lost.
 - The question for an edit shows the change as the file will have it: with line
   numbers and the lines around it. A line that stays is no longer shown as removed
   and added.
