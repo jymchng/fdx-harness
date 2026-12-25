@@ -34,6 +34,7 @@ the docs match the `Makefile` and `tests/visual_capture.py`.
 | test_recovery / test_recovery2 | crash recovery, disconnect-during-mission |
 | test_persist | engine state in the database and in the files of releases without it: the newer one counts, damaged ones, old states that must not act |
 | test_security | permission enforcement, path boundaries |
+| pty_queue.py | messages that wait, and Up, which takes them back: never sent twice, never lost |
 | test_stress | bounded queues under load |
 | test_tools_exec | command tool: 4 MB throughput, 256 KB cap + truncation line, background children, timeout/cancel, exit codes, fd leaks; search outside the cwd |
 | test_media | what `Read` makes of pictures, PDF files (stand-ins for `pdftoppm` and `pdfinfo`), notebooks and other binary files; which answers of a provider mean that a model takes no pictures |

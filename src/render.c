@@ -918,9 +918,11 @@ static void draw_input(App *ap, int y0, int rows) {
         }
         /* Empty prompt: show a dim placeholder with the caret on its first
          * glyph, like the reference's rotating "Try ..." hint. */
+        int waits = ap->cur && e == &ap->cur->ed && ap->cur->attached && ap->cur->queue_editable > 0;
         if (r == 0 && idx == ir.cur_row && e->buf.len == 0 && !ap->search_active &&
-            (is_hub(ap) || !(ap->cur && ap->cur->conv.n))) {
-            const char *ph = is_hub(ap) ? "describe a task for a new session" : try_hint(ap);
+            (is_hub(ap) || waits || !(ap->cur && ap->cur->conv.n))) {
+            const char *ph = is_hub(ap) ? "describe a task for a new session"
+                           : waits ? "Press up to edit queued messages" : try_hint(ap);
             char *cut = ellipsize(ph, W - 2);
             put_text(2, y0, cut, FG_GRAY, AT_DIM, W - 2);
             size_t ci = 0; int cw = 0;

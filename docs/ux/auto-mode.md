@@ -61,7 +61,7 @@ sends that runs inside a session. Text that you pipe into `fdx -p` counts as you
 - Name an action with what makes it dangerous ("force-push this branch") and it
   may run, once. "Clean up" is not enough.
 - Instruction files can forbid. To permit something for good, use `autoMode.allow`.
-- After `/rewind` your earlier words still forbid, but approve nothing: say it again.
+- After `/rewind` your earlier words still forbid, but approve nothing: say it again. A queued message that you take back counts for nothing.
   `/clear` begins with nothing.
 - What is too long is cut, and the classifier is told so: your first message and the
   newest 60,000 bytes of your words, the newest 60,000 bytes of the calls (6,000 of

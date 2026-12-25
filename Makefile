@@ -330,6 +330,7 @@ SMOKE = tests/pty_smoke.py \
         tests/pty_hub_typing.py \
         tests/pty_start.py \
         tests/pty_keys.py \
+        tests/pty_queue.py \
         tests/pty_command_line.py \
         tests/pty_resume_anywhere.py \
         tests/pty_branch_fork.py \

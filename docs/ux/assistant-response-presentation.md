@@ -12,7 +12,7 @@ fdx code `src/conversation.c` (message model + render caches),
 | User message | `❯ ` + text on a grey ground that reaches the edge; 2-space wrapped continuation; paste chips under `  ⎿  `; dim timestamp in transcript view |
 | Agent message | one `● ` before the first line; 2-space wrapped continuation; paragraph buckets → one message per brk; markdown-lite styling (code spans, bold) |
 | End of a turn | `✻ Worked for 2s · done 8:27 AM`, from one second on; the verb varies |
-| System notice | `  ⎿  ` + grey text: `Queued · ctrl+x ctrl+s to send now`, `Interrupted · What should fdx do instead?`, what a command says |
+| System notice | `  ⎿  ` + grey text: `Queued · ctrl+x ctrl+s to send now` (its message stands last until the agent reads it; Up takes it back), `Interrupted · What should fdx do instead?`, what a command says |
 | Error | `  ⎿  ` + text in the error color |
 | Space | one empty row between message, answer, tool and next message; none before a notice that belongs to what is above it |
 | Tool activity | see `tool-execution-presentation.md` |

@@ -831,6 +831,7 @@ void sess_free(FdxSession *s) {
     mgr_free(&s->mgr);
     free(s->clients);
     free(s->first_prompt);
+    j_free(s->taken);
     if (s->lock_fd >= 0) session_lock_release(s->lock_fd);
     runtime_dir_destroy(&s->rt);
     pthread_mutex_destroy(&s->mx);

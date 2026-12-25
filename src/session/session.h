@@ -74,6 +74,10 @@ typedef struct FdxSession {
     time_t created_at;
     int max_clients;
     int interrupted;                   /* the person stopped this turn */
+    int accepted;                      /* message id of the prompt taken last */
+    size_t queue_told, edit_told;      /* agent.queue: what the clients know */
+    char take_id[64];                  /* agent.take_queued: the last one, */
+    JVal *taken;                       /* and its answer, for whoever asks again */
     int run_queue;                     /* after an interrupt: start queued messages */
     int64_t last_attached;             /* now_ms() when somebody was last attached */
     int background;            /* the person sent it there (/background): it goes on without a window */
@@ -144,6 +148,14 @@ void sagent_status_facts(FdxSession *s, JVal *out);
 void sagent_interrupt(FdxSession *s);
 int  sagent_background(FdxSession *s);
 int  sagent_send_now(FdxSession *s, int *moved);
+/* The prompt accepted last is what the person typed in client `cid`: it can be
+ * taken back while it waits. files (may be NULL) is taken over; said: what
+ * autolog_said() got. */
+void sagent_typed(FdxSession *s, const char *typed, JVal *files, int cid, int command, const char *said);
+/* Takes back what the person queued: out of the queue, the conversation and
+ * the storage, so that it is either edited or sent. The same id again gives
+ * the same answer: the first one may have been lost on the way. */
+JVal *sagent_take_queued(FdxSession *s, const char *id, int cid, int commands);
 #define FDX_SUMMARIZED_BEFORE "Summarized conversation up to the prompt you chose (ctrl+o to see the summary)."
 #define FDX_COMPACTED_NOTE   "Compacted (ctrl+o to see full summary)."
 void sagent_notice(FdxSession *s, const char *text, const char *detail);

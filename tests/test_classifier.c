@@ -106,6 +106,18 @@ static void test_history(void) {
     j_free(a); j_free(b);
     autolog_free(again);
 
+    /* a message that waited and was taken back: the latest one with these words */
+    autolog_said(l, SAID_PERSON, "the task", NULL);
+    autolog_said(l, SAID_PERSON, "you may push", NULL);
+    autolog_unsaid(l, "you may push");
+    autolog_unsaid(l, "the task");
+    autolog_unsaid(l, "make");
+    a = autolog_json(l);
+    s = j_dump(a);
+    CHECK(count(l, "user") == 1 && count(l, "call") == 2 && !strstr(s, "you may push") && strstr(s, "[{\"user\":\"the task\"}"));
+    free(s);
+    j_free(a);
+
     /* many calls do not push out what the person said, and the first of that stays */
     char *big = xmalloc(20001);
     memset(big, 'x', 20000);

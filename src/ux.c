@@ -149,7 +149,7 @@ const char *ux_keybinding_help(void) {
              "  Ctrl+O transcript · Ctrl+G editor · ← on an empty prompt agents view · Ctrl+S stash · Ctrl+_ undo · Ctrl+V image\n"
              "  Shift+Tab permission mode · Ctrl+B run in the background · ? help\n"
              "  Ctrl+Enter or Ctrl+X Ctrl+S send queued messages now · Ctrl+X Ctrl+K stop subagents\n"
-             "  ↑/↓ history · Tab complete · @ mention · / commands · ! shell · # note\n"
+             "  ↑ takes queued messages back, ↑/↓ history · Tab complete · @ mention · / commands · ! shell · # note\n"
              "  PgUp/PgDn scroll · Home/End jump · Ctrl+L redraw\n"
              "  Change them in keybindings.json; settings.json \"keybindings\" still moves %s",
              ux_key_action_list());

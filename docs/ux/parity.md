@@ -536,6 +536,7 @@ is likely to set.
 | Many sessions at once | same | the agents view, goldens 25, 26 and 35 to 40 |
 | Images in a prompt | partly | Ctrl+V, the pasted path of the file, or `@picture.png` for one in the project; a PDF file is not attached by `@`, the model reads it; `test_agent_loop`, `docs/evidence/card-375` |
 | Messages typed while the model works | same | read after the current step, or at once with Ctrl+Enter or Ctrl+X Ctrl+S; `tests/pty_keys.py` send_now |
+| Up takes back what is queued | same | into the input, one message per line, ahead of the draft, with pasted texts and pictures; a message is either edited or sent, also over a connection that loses the answer. A `/command` comes back alone, so that no message becomes its argument. `!` commands do not wait in fdx: they run at once; `tests/pty_queue.py` |
 | Plugins | partly | installed from marketplaces or from folders: skills, commands, agents, hooks, MCP servers, `bin/`; [Plugins](plugins.md) names what is left out |
 | Marketplaces | missing | |
 | Connection to an editor (IDE) | missing | |

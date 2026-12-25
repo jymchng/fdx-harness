@@ -330,6 +330,20 @@ void autolog_said(AutoLog *l, SaidBy by, const char *text, const char *question)
     add(l, e);
 }
 
+void autolog_unsaid(AutoLog *l, const char *text) {
+    if (!l || !text || !*text) return;
+    char *s = shortened(text, SAID_MAX);
+    pthread_mutex_lock(&l->mx);
+    for (size_t i = l->all->n; i-- > 0; ) {
+        const JVal *e = l->all->items[i];
+        if (strcmp(j_as_str(j_obj_get(e, "user"), ""), s) && strcmp(j_as_str(j_obj_get(e, "from_elsewhere"), ""), s)) continue;
+        drop(l->all, i);
+        break;
+    }
+    pthread_mutex_unlock(&l->mx);
+    free(s);
+}
+
 void autolog_call(AutoLog *l, const char *agent, const char *tool, const char *target, const char *end) {
     if (!l) return;
     JVal *e = j_obj();

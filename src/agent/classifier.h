@@ -40,6 +40,8 @@ JVal    *autolog_json(AutoLog *l);
 void     autolog_restore(AutoLog *l, const JVal *saved);
 /* /rewind: what the person said so far forbids, and allows nothing any more. */
 void     autolog_taken_back(AutoLog *l);
+/* A message that waited and was taken back: the agent never read it, and it counts for nothing. */
+void     autolog_unsaid(AutoLog *l, const char *text);
 /* /clear: nothing is left. */
 void     autolog_forget(AutoLog *l);
 /* The remotes as they were when it was first asked. malloc'd */

@@ -157,7 +157,7 @@ void agent_free(Agent *a) {
     free(a->changes);
     steps_free(&a->steps);
     if (a->req) approval_free(a->req);
-    for (size_t i = 0; i < a->nq; i++) free(a->queue[i]);
+    while (a->nq) agent_queue_drop(a, a->nq - 1);
     free(a->queue);
     free(a->last_error);
     free(a->hook_context);
@@ -345,23 +345,41 @@ void agent_set_summary(Agent *a, const char *summary, int from) {
     storage_save_summary(a);
 }
 
-void agent_push_queue(Agent *a, const char *msg) {
+static QItem *queue_slot(Agent *a, char *prompt) {
     if (a->nq == a->qcap) { a->qcap = a->qcap ? a->qcap * 2 : 4; a->queue = xrealloc(a->queue, a->qcap * sizeof *a->queue); }
-    a->queue[a->nq++] = xstrdup(msg ? msg : "");
-    if (a->queue[a->nq - 1][0] == AGENT_ITEM) a->queue[a->nq - 1][0] = ' ';
+    QItem *q = &a->queue[a->nq++];
+    memset(q, 0, sizeof *q);
+    q->prompt = prompt;
+    return q;
+}
+void agent_push_queue(Agent *a, const char *msg) {
+    QItem *q = queue_slot(a, xstrdup(msg ? msg : ""));
+    if (q->prompt[0] == AGENT_ITEM) q->prompt[0] = ' ';
 }
 void agent_push_item(Agent *a, const JVal *item) {
-    agent_push_queue(a, " ");
     char *json = j_dump(item);
-    free(a->queue[a->nq - 1]);
-    a->queue[a->nq - 1] = xstrdupf("%c%s", AGENT_ITEM, json);
+    queue_slot(a, xstrdupf("%c%s", AGENT_ITEM, json));
     free(json);
+}
+void agent_push_front(Agent *a, char *prompt) {
+    QItem q = *queue_slot(a, prompt);
+    memmove(a->queue + 1, a->queue, (a->nq - 1) * sizeof *a->queue);
+    a->queue[0] = q;
+}
+void agent_queue_drop(Agent *a, size_t i) {
+    if (i >= a->nq) return;
+    free(a->queue[i].prompt);
+    free(a->queue[i].typed);
+    free(a->queue[i].said);
+    j_free(a->queue[i].files);
+    memmove(a->queue + i, a->queue + i + 1, (a->nq - i - 1) * sizeof *a->queue);
+    a->nq--;
 }
 char *agent_pop_queue(Agent *a) {
     if (a->nq == 0) return NULL;
-    char *m = a->queue[0];
-    memmove(a->queue, a->queue + 1, (a->nq - 1) * sizeof *a->queue);
-    a->nq--;
+    char *m = a->queue[0].prompt;
+    a->queue[0].prompt = NULL;
+    agent_queue_drop(a, 0);
     return m;
 }
 
