@@ -275,16 +275,18 @@ def behaviour():
         check("/recap summarizes the conversation",
               app.wait(lambda t: "Recap ·" in t, 3), app)
 
-        # /init asks the model: about a new file, then about the one that is there
+        # /init asks the model (what it asks for: test_tool_search.py init). The
+        # simulated one wants to run something then, which gets a no.
         app.send("/init\r")
-        check("/init asks for a new file",
-              app.wait(lambda t: "write a CLAUDE.md in its top folder" in t, 5) and
-              not os.path.exists(os.path.join(proj, "CLAUDE.md")), app)
-        with open(os.path.join(proj, "AGENTS.md"), "w") as f:
-            f.write("mine\n")
-        app.send("/init\r")
-        check("/init asks to improve the file",
-              app.wait(lambda t: "improve its AGENTS.md" in t, 5), app)
+        check("/init asks the model",
+              app.wait(lambda t: "write a CLAUDE.md in its top folder" in t or "proceed?" in t, 5), app)
+        for _ in range(20):
+            if "proceed?" in app.scr.text():
+                app.send("\x1b")
+            elif "esc to interrupt" not in app.scr.text():
+                break
+            app.send("", 0.5)
+        check("/init writes no file by itself", not os.path.exists(os.path.join(proj, "CLAUDE.md")), app)
 
         # /cd moves the TUI's project directory (last: it changes the index)
         app.send("\x15")
