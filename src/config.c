@@ -927,7 +927,7 @@ static void settings_apply_documented(Config *c, const JVal *o, int source) {
     if ((v = j_obj_get(o, "autoCompactEnabled"))) c->autocompact_off = !j_as_bool(v, 1);
     if ((v = j_obj_get(o, "autoCompactWindow"))) {
         long n = j_as_long(v, 0);
-        if (n >= 100000) c->autocompact_window = n;
+        if (n >= COMPACT_WINDOW_MIN) c->autocompact_window = n;
         else if (!c->ui_only) fprintf(stderr, "fdx: ignoring autoCompactWindow: not a number of tokens from 100000 on\n");
     }
     /* it deletes conversations of the person: no project decides that */
@@ -1089,10 +1089,10 @@ static void note_unused(Config *c, const JVal *o, const SettingsFile *file) {
     free(name);
 }
 
-static int level_setting(const JVal *v, const char *key, int max) {
+static int level_setting(const Config *c, const JVal *v, const char *key, int max) {
     int level = effort_parse(j_as_str(v, ""));
     if (level && (max || level != EFFORT_MAX)) return level;
-    if (v) fprintf(stderr, "fdx: ignoring %s: it is low, medium, high%s xhigh%s\n", key,
+    if (v && !c->ui_only) fprintf(stderr, "fdx: ignoring %s: it is low, medium, high%s xhigh%s\n", key,
                    max ? "," : " or", max ? " or max" : "");
     return EFFORT_NOT;
 }
@@ -1108,11 +1108,13 @@ static void settings_apply_effort(Config *c, const JVal *o, int source) {
         const char *name = i ? models->keys[i - 1] : "";
         EffortSetting s = { .source = (unsigned char)source, .file = file };
         if (!c->restrict_only)
-            s.level = (unsigned char)level_setting(j_obj_get(from, "effortLevel"), "effortLevel", 0);
-        s.cap = (unsigned char)level_setting(j_obj_get(from, "maxEffortLevel"), "maxEffortLevel", 1);
-        if ((!s.level && !s.cap) || strlen(name) >= sizeof s.model) continue;
+            s.level = (unsigned char)level_setting(c, j_obj_get(from, "effortLevel"), "effortLevel", 0);
+        s.cap = (unsigned char)level_setting(c, j_obj_get(from, "maxEffortLevel"), "maxEffortLevel", 1);
+        if (!c->restrict_only) s.window = j_as_long(j_obj_get(from, "autoCompactWindow"), 0);
+        if (s.window < COMPACT_WINDOW_MIN) s.window = 0;
+        if ((!s.level && !s.cap && !s.window) || strlen(name) >= sizeof s.model) continue;
         if (c->nefforts == FDX_MAX_EFFORTS) {
-            fprintf(stderr, "fdx: more than %d effort settings, the rest is left out\n", FDX_MAX_EFFORTS);
+            if (!c->ui_only) fprintf(stderr, "fdx: more than %d effort settings, the rest is left out\n", FDX_MAX_EFFORTS);
             break;
         }
         snprintf(s.model, sizeof s.model, "%s", name);
@@ -1173,7 +1175,10 @@ static void settings_apply_claude(Config *c, JVal *o, const SettingsFile *file) 
 static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_src) {
     if (!o || o->t != J_OBJ) return;
     if (c->ui_only) {
-        if (!c->restrict_only) settings_apply_documented(c, o, source);
+        if (!c->restrict_only) {
+            settings_apply_documented(c, o, source);
+            settings_apply_effort(c, o, source);
+        }
         return;
     }
     if (c->permissions_only || c->restrict_only) {
@@ -1592,7 +1597,8 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     c->nefforts = c->thinking_off = c->thinking_summaries = 0;
     c->rate_multiplier = 0;
     c->autocompact_off = c->cleanup_days = c->attribution_given = c->attribution_old_off = 0;
-    c->autocompact_window = 0;
+    c->autocompact_window = c->autocompact_fixed = 0;
+    c->autocompact_env = 0;
     c->language[0] = c->api_key_helper[0] = c->attribution_commit[0] = c->attribution_pr[0] = 0;
     c->vim = c->reduced_motion = c->hide_turn_time = c->hide_progress = c->verbose = 0;
     c->nverbs = c->verbs_only = 0;
@@ -1625,8 +1631,20 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     const char *chosen = getenv("ANTHROPIC_MODEL");     /* before the settings, behind fdx's own name */
     if (chosen && *chosen) snprintf(c->claude_model, sizeof c->claude_model, "%s", chosen);
     if (c->autocompact_off || env_bool(getenv("DISABLE_AUTO_COMPACT"), 0)) c->autocompact_pct = 0;
-    long full = env_number("CLAUDE_CODE_AUTO_COMPACT_WINDOW", 0);
-    if (full >= 100000) c->autocompact_window = full;
+    c->autocompact_fixed = run->compact_window;
+    const char *full = getenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW");
+    if (full && *full) {
+        long n = config_window_parse(full, 0);
+        if (!n) {
+            fprintf(stderr, "fdx: CLAUDE_CODE_AUTO_COMPACT_WINDOW='%.40s' isn't a usable size, so fdx ignores it\n", full);
+        } else {
+            if (n < COMPACT_WINDOW_MIN)
+                fprintf(stderr, "fdx: CLAUDE_CODE_AUTO_COMPACT_WINDOW='%.40s' reads as %ld tokens, so fdx treats it as "
+                        "the 100k minimum\n", full, n);
+            c->autocompact_fixed = n < COMPACT_WINDOW_MIN ? COMPACT_WINDOW_MIN : n;
+            c->autocompact_env = 1;
+        }
+    }
     if (c->reduced_motion) c->animation = 0;
     chosen = getenv("FDX_MODEL");
     if (chosen && *chosen) c->claude_model[0] = 0;
@@ -2587,29 +2605,48 @@ static int settings_root_store(const char *path, JVal *root) {
     return rc;
 }
 
-int config_effort_save(const char *path, const char *model, const char *level) {
-    if (!path || !*path || !model || !*model) return -1;
+/* One key of a model under modelSettings; v (taken) NULL removes it. */
+static int model_setting_save(const char *path, const char *model, const char *key, JVal *v) {
+    if (!path || !*path || !model || !*model) { j_free(v); return -1; }
     JVal *root = settings_root_load(path), *all = j_obj_get(root, "modelSettings");
     if (!all || all->t != J_OBJ) {
-        if (!level) { j_free(root); return 0; }
+        if (!v) { j_free(root); return 0; }
         all = j_obj();
         j_obj_set(root, "modelSettings", all);
     }
     for (size_t i = 0; i < all->n; i++) {
         JVal *own = all->items[i];
         if (strcmp(all->keys[i], model) || own->t != J_OBJ) continue;
-        if (level) j_obj_set(own, "effortLevel", j_str(level));
-        else j_free(j_obj_take(own, "effortLevel"));
+        if (v) j_obj_set(own, key, v);
+        else j_free(j_obj_take(own, key));
         if (!own->n) j_free(j_obj_take(all, model));
         if (!all->n) j_free(j_obj_take(root, "modelSettings"));
         return settings_root_store(path, root);
     }
-    if (level) {
+    if (v) {
         JVal *own = j_obj();
-        j_obj_set(own, "effortLevel", j_str(level));
+        j_obj_set(own, key, v);
         j_obj_set(all, model, own);
     }
     return settings_root_store(path, root);
+}
+
+int config_effort_save(const char *path, const char *model, const char *level) {
+    return model_setting_save(path, model, "effortLevel", level ? j_str(level) : NULL);
+}
+
+int config_window_save(const char *path, const char *model, long tokens) {
+    return model_setting_save(path, model, "autoCompactWindow", tokens ? j_num((double)tokens) : NULL);
+}
+
+long config_window_parse(const char *text, int thousands) {
+    char *end = NULL;
+    if (!text || !isdigit((unsigned char)*text)) return 0;
+    double n = strtod(text, &end);
+    if (*end == 'k' || *end == 'K') { n *= 1000; end++; }
+    else if (*end == 'm' || *end == 'M') { n *= 1000000; end++; }
+    else if (thousands && n >= 100 && n <= 1000) n *= 1000;
+    return *end || !(n >= 1 && n <= 1e9) ? 0 : (long)n;
 }
 
 int config_theme_save(const char *path, const char *theme) {

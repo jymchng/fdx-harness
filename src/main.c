@@ -75,6 +75,7 @@ static void usage(void) {
         "      --tools <list>           built-in tools the model has; \"\" for none\n"
         "      --disable-slash-commands no skills and no commands\n"
         "      --effort <level>         how much the model thinks: low, medium, high, xhigh, max\n"
+        "      --autocompact <tokens>   compact when the context has this size: 200000, 500k, 1M\n"
         "      --fallback-model <list>  models to go on with when the model is overloaded or\n"
         "                               not available\n"
         "      --agent <name>           run as this agent: its prompt, tools and model\n"
@@ -1298,6 +1299,7 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
     ed_init(&ap.team_note_ed);
     ed_init(&ap.resume_ed);
     ed_init(&ap.resume_rename_ed);
+    ed_init(&ap.rewind_ed);
     sb_init(&ap.stash);
     sb_init(&ap.appr_comment);
     sb_init(&ap.search_query);
@@ -1536,6 +1538,9 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
     ed_free(&ap.team_note_ed);
     ed_free(&ap.resume_ed);
     ed_free(&ap.resume_rename_ed);
+    ed_free(&ap.rewind_ed);
+    j_free(ap.rewind_files);
+    free(ap.rewind_text);
     free(ap.resume_v);
     free(ap.resume_idx);
     free(ap.rewind_v);

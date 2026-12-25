@@ -15,6 +15,15 @@ Every merge is a release of its own; the number in brackets is the pull request.
 - Output styles: `/output-style` lists and switches them. Five are built in, and
   your own Markdown files in `.claude/output-styles/` or `.fdx/output-styles/`
   work. A project's own styles wait for your trust. (#351)
+- `/rewind` restores code and conversation, only one of them, or summarizes from
+  or up to the prompt you choose. It names the files that would go back first.
+  (#357)
+- `/context` draws the context window as a grid, and `/context all` lists every
+  tool, file and result. `/autocompact <tokens>` and `--autocompact` set the size
+  at which fdx compacts by itself. (#357)
+- Tool search: the model gets the names of the MCP tools and loads the
+  definitions it needs, with every provider. `ENABLE_TOOL_SEARCH` and
+  `alwaysLoad` count as documented. (#357)
 - `~/.claude/keybindings.json` changes keys, and `/keybindings` opens it.
 
 ### Changed
@@ -23,6 +32,15 @@ Every merge is a release of its own; the number in brackets is the pull request.
   stops the subagents, Ctrl+G opens the editor, and `←` on an empty prompt opens
   the Agents Hub (before: Ctrl+G and Ctrl+B). `"keybindings": {"hub": "ctrl+g"}`
   in fdx's own settings brings Ctrl+G back.
+- `/undo` and Esc Esc open the menu of `/rewind`; `/undo` no longer takes back
+  the last change at once. (#357)
+
+### Fixed
+- `/rewind` could go back to a later prompt than the chosen one, or fail, when
+  fdx had shown notices of its own. A file edited in several turns stayed as it
+  was when going back to a later one of them. (#357)
+- A server's MCP tools after the 64th were dropped without a word. The limit is
+  1024 now. (#357)
 
 ## 4.0.170 - 2026-12-25
 

@@ -16,6 +16,7 @@
 #define _GNU_SOURCE
 #endif
 #include "agents.h"
+#include "contextview.h"
 #include "styles.h"
 #include "app.h"
 #include "runopts.h"
@@ -280,72 +281,206 @@ void app_open_resume_picker_for(App *ap, const char *name) {
     resume_filter(ap);
 }
 
-/* ---- rewind menu (/rewind, fast double Esc on empty input) ---- */
+static void cmd_resume(App *ap, const char *ref);
+static void sys_msg_owned(App *ap, char *text);
+
+/* ---- rewind menu (/rewind, /undo, fast double Esc on empty input) ----
+ * First the prompts, then what can be done at the chosen one. */
+
+const char *app_rewind_action(int act) {
+    static const char *const NAMES[RW_N] = {
+        "Restore code and conversation", "Restore conversation", "Restore code",
+        "Summarize from here", "Summarize up to here", "Never mind",
+    };
+    return NAMES[act];
+}
+
+static void rewind_add(App *ap, int msg_id, const char *text) {
+    ap->rewind_v = xrealloc(ap->rewind_v, (ap->rewind_n + 1) * sizeof *ap->rewind_v);
+    RewindItem *it = &ap->rewind_v[ap->rewind_n++];
+    memset(it, 0, sizeof *it);
+    it->msg_id = msg_id;
+    size_t w = strcspn(text, "\n");
+    char *line = xstrncut(text, w < sizeof it->label ? w : sizeof it->label - 1);
+    snprintf(it->label, sizeof it->label, "%s", line[0] ? line : "(empty message)");
+    free(line);
+}
 
 void app_open_rewind(App *ap) {
     free(ap->rewind_v);
     ap->rewind_v = NULL;
     ap->rewind_n = 0;
     ap->rewind_sel = 0;
-    ap->rewind_code = 1;
+    ap->rewind_open = 0;
     ap->rewind_note[0] = 0;
     TuiSession *t = ap->cur;
     if (!t) { sys_msg(ap, "No session attached."); return; }
+    if (ap->cleared_from[0] && !strcmp(ap->cleared_in, t->id))
+        rewind_add(ap, 0, "/resume  (previous session)");
+    size_t top = ap->rewind_n;
     /* newest checkpoint first: rewinding usually targets the last turn */
-    for (size_t i = t->conv.n; i > 0; i--) {
-        Msg *m = t->conv.msgs[i - 1];
-        if (m->type != MSG_USER) continue;
-        ap->rewind_v = xrealloc(ap->rewind_v, (ap->rewind_n + 1) * sizeof *ap->rewind_v);
-        RewindItem *it = &ap->rewind_v[ap->rewind_n++];
-        it->msg_id = m->id;
-        const char *txt = m->text ? m->text : "";
-        size_t w = 0;
-        while (txt[w] && txt[w] != '\n' && w < sizeof it->label - 1) {
-            it->label[w] = txt[w]; w++;
-        }
-        it->label[w] = 0;
-        if (!it->label[0]) snprintf(it->label, sizeof it->label, "(empty message)");
+    JVal *got = tui_rewind_points(t, 0), *points = j_obj_get(got, "points");
+    if (!got) { sys_msg_error(ap, "The session did not say what it can go back to."); return; }
+    for (size_t i = j_arr_len(points); i > 0; i--) {
+        const JVal *p = j_arr_get(points, i - 1);
+        rewind_add(ap, (int)j_as_long(j_obj_get(p, "msg_id"), 0), j_as_str(j_obj_get(p, "label"), ""));
+        RewindItem *it = &ap->rewind_v[ap->rewind_n - 1];
+        it->turn = j_as_bool(j_obj_get(p, "turn"), 0);
+        it->files = (int)j_as_long(j_obj_get(p, "files"), 0);
     }
+    j_free(got);
     if (ap->rewind_n == 0) {
         sys_msg(ap, "Nothing to rewind to yet.");
         return;
     }
+    if (ap->rewind_n > top) ap->rewind_sel = (int)top;
     ap->state = ST_REWIND;
     ap->dirty = 1;
 }
 
-static void rewind_apply(App *ap) {
-    if (!ap->cur || ap->rewind_n == 0) return;
+/* The chosen prompt: which files would change is said before anything is done. */
+static void rewind_choose(App *ap) {
     RewindItem *it = &ap->rewind_v[ap->rewind_sel];
-    /* keep the full prompt: the mirror drops it when the rewind lands */
-    char *draft = NULL;
-    for (size_t i = 0; i < ap->cur->conv.n; i++) {
-        Msg *m = ap->cur->conv.msgs[i];
-        if (m->type == MSG_USER && m->id == it->msg_id) {
-            draft = xstrdup(m->text ? m->text : "");
-            break;
-        }
-    }
-    int nrev = 0;
-    if (tui_rewind(ap->cur, it->msg_id, ap->rewind_code, &nrev) != 0) {
-        free(draft);
-        snprintf(ap->rewind_note, sizeof ap->rewind_note,
-                 "Rewind failed (the agent may be working).");
-        ap->dirty = 1;
+    ap->rewind_note[0] = 0;
+    if (!it->msg_id) {
+        char id[sizeof ap->cleared_from];
+        snprintf(id, sizeof id, "%s", ap->cleared_from);
+        ap->state = ST_CONVERSATION;
+        cmd_resume(ap, id);
         return;
     }
-    /* put the rewound prompt back in the editor, like Claude Code */
-    ed_set_text(&ap->cur->ed, draft ? draft : it->label);
-    free(draft);
-    if (nrev > 0)
-        sys_msg(ap, xstrdupf("Rewound to checkpoint; restored conversation and %d file change%s.",
-                             nrev, nrev == 1 ? "" : "s"));
-    else
-        sys_msg(ap, ap->rewind_code
-                    ? "Rewound to checkpoint; restored conversation (no file changes to undo)."
-                    : "Rewound to checkpoint; restored conversation only.");
-    ap->state = ST_CONVERSATION;
+    j_free(ap->rewind_files);
+    JVal *got = tui_rewind_points(ap->cur, it->msg_id);
+    ap->rewind_files = j_obj_take(got, "files");
+    free(ap->rewind_text);
+    ap->rewind_text = xstrdup(j_as_str(j_obj_get(got, "text"), it->label));
+    j_free(got);
+    int restorable = 0;
+    for (size_t i = 0; i < j_arr_len(ap->rewind_files); i++)
+        restorable |= !strcmp(j_as_str(j_obj_get(j_arr_get(ap->rewind_files, i), "state"), ""), "restore");
+    ap->rewind_nact = 0;
+    for (int a = 0; a < RW_N; a++)
+        if (restorable || (a != RW_BOTH && a != RW_CODE)) ap->rewind_act[ap->rewind_nact++] = a;
+    ap->rewind_at = 0;
+    ap->rewind_open = 1;
+    ed_clear(&ap->rewind_ed);
+}
+
+/* The path of one file of a rewind, short where it is in the project. */
+static const char *rewind_path(const App *ap, const JVal *f) {
+    const char *path = j_as_str(j_obj_get(f, "path"), ""), *project = ap->cur ? ap->cur->project : "";
+    size_t n = strlen(project);
+    return n && !strncmp(path, project, n) && path[n] == '/' ? path + n + 1 : path;
+}
+
+char *app_rewind_file(const App *ap, const JVal *f) {
+    const char *state = j_as_str(j_obj_get(f, "state"), ""), *path = rewind_path(ap, f);
+    if (!strcmp(state, "outside")) return xstrdupf("%s (changed outside of fdx)", path);
+    if (!strcmp(state, "link")) return xstrdupf("%s (a link)", path);
+    if (!strcmp(state, "failed")) return xstrdupf("%s (could not be written)", path);
+    if (j_as_bool(j_obj_get(f, "deletes"), 0)) return xstrdupf("%s  is deleted: it was new", path);
+    return xstrdupf("%s  +%ld -%ld", path, j_as_long(j_obj_get(f, "add"), 0), j_as_long(j_obj_get(f, "del"), 0));
+}
+
+/* "Restored the code (2 files), but left 1 file alone: src/a.c (changed outside of fdx)" */
+static char *restored_text(App *ap, const JVal *got, int conversation) {
+    const JVal *skipped = j_obj_get(got, "skipped");
+    int n = (int)j_as_long(j_obj_get(got, "code_reverted"), 0);
+    size_t left = j_arr_len(skipped);
+    Sb b;
+    sb_init(&b);
+    sb_addf(&b, "Restored the code%s (%d file%s)", conversation ? " and the conversation" : "", n, n == 1 ? "" : "s");
+    if (left) sb_addf(&b, ", but left %zu file%s alone:", left, left == 1 ? "" : "s");
+    for (size_t i = 0; i < left && i < 5; i++) {
+        char *file = app_rewind_file(ap, j_arr_get(skipped, i));
+        sb_addf(&b, "%s %s", i ? "," : "", file);
+        free(file);
+    }
+    if (left > 5) sb_addf(&b, " and %zu more", left - 5);
+    return b.s;
+}
+
+static void rewind_do(App *ap, int act, const char *focus) {
+    TuiSession *t = ap->cur;
+    RewindItem *it = &ap->rewind_v[ap->rewind_sel];
+    char err[256] = "";
+    if (act == RW_NEVER || !t) { ap->rewind_open = 0; return; }
+    int summary = act == RW_SUM_LATER || act == RW_SUM_EARLIER;
+    int code = act == RW_BOTH || act == RW_CODE, conversation = act != RW_CODE && act != RW_SUM_EARLIER;
+    JVal *got = summary ? tui_summarize(t, focus, it->msg_id, act == RW_SUM_LATER, err, sizeof err)
+                        : tui_rewind(t, it->msg_id, code, conversation, err, sizeof err);
+    if (got && summary && !j_as_bool(j_obj_get(got, "compacted"), 0)) {
+        snprintf(err, sizeof err, "%s", j_as_str(j_obj_get(got, "error"), "no summary was made"));
+        j_free(got);
+        got = NULL;
+    }
+    if (!got) {
+        snprintf(ap->rewind_note, sizeof ap->rewind_note, "Nothing was changed: %.200s.", err);
+    } else {
+        ap->state = ST_CONVERSATION;
+        ap->rewind_open = 0;
+        /* put the prompt back in the editor, like Claude Code */
+        if (conversation) ed_set_text(&t->ed, ap->rewind_text);
+        if (code) sys_msg_owned(ap, restored_text(ap, got, conversation));
+        else if (!summary) sys_msg(ap, "Restored the conversation; the files stay as they are.");
+    }
+    j_free(got);
+}
+
+/* One key for a field of one line. */
+static void line_key(Editor *e, const Key *k) {
+    switch (k->code) {
+        case K_CHAR: ed_insert_cp(e, k->cp); break;
+        case K_BSP: ed_backspace(e); break;
+        case K_DEL: ed_delete(e); break;
+        case K_LEFT: ed_left(e); break;
+        case K_RIGHT: ed_right(e); break;
+        case K_HOME: case CTRL_KEY('a'): ed_home(e); break;
+        case K_END: case CTRL_KEY('e'): ed_end(e); break;
+        case CTRL_KEY('u'): ed_kill_home(e); break;
+        case CTRL_KEY('k'): ed_kill_end(e); break;
+        case CTRL_KEY('w'): ed_kill_word(e); break;
+        case CTRL_KEY('y'): ed_yank(e); break;
+        case K_PASTE: {
+            size_t len = 0;
+            const char *paste = term_paste(&len);
+            for (size_t i = 0; i < len; i++) ed_insert(e, paste[i] == '\n' || paste[i] == '\r' ? " " : paste + i, 1);
+            break;
+        }
+        default: break;
+    }
+}
+
+static void rewind_key(App *ap, const Key *k) {
+    int back = k->code == K_ESC || k->code == CTRL_KEY('c') || k->code == CTRL_KEY('g');
+    int *sel = ap->rewind_open ? &ap->rewind_at : &ap->rewind_sel;
+    int n = ap->rewind_open ? ap->rewind_nact : (int)ap->rewind_n;
+    int move = k->code == K_UP ? -1 : k->code == K_DOWN ? 1 : k->code == K_PGUP ? -10 : k->code == K_PGDN ? 10 : 0;
     ap->dirty = 1;
+    if (move) {
+        *sel += move;
+        if (*sel >= n) *sel = n - 1;
+        if (*sel < 0) *sel = 0;
+        return;
+    }
+    if (!ap->rewind_open) {
+        if (back) ap->state = ST_CONVERSATION;
+        else if (k->code == K_ENTER) rewind_choose(ap);
+        return;
+    }
+    int act = ap->rewind_act[ap->rewind_at];
+    int field = act == RW_SUM_LATER || act == RW_SUM_EARLIER;
+    if (back) {
+        ap->rewind_open = 0;
+        ap->rewind_note[0] = 0;
+    } else if (k->code == K_ENTER) {
+        rewind_do(ap, act, field ? ap->rewind_ed.buf.s : NULL);
+    } else if (k->code == K_CHAR && k->cp >= '1' && k->cp < (uint32_t)('1' + n) &&
+               !(field && ap->rewind_ed.buf.len)) {
+        rewind_do(ap, ap->rewind_act[k->cp - '1'], NULL);
+    } else if (field) {
+        line_key(&ap->rewind_ed, k);
+    }
 }
 
 /* ---- Agents Hub details pane ---- */
@@ -2436,6 +2571,51 @@ static size_t items_common_prefix(char **items, size_t n) {
     return l;
 }
 
+static void sys_msg_owned(App *ap, char *text);
+
+/* /autocompact auto|<tokens>: the size of the context at which fdx compacts by
+ * itself, saved for the model. */
+static void app_set_compact_window(App *ap, long tokens) {
+    TuiSession *t = ap->cur;
+    char path[1024], model[128], size[32], real[32];
+    model_plain_name(t && t->model[0] ? t->model : ap->cfg.default_model, model, sizeof model);
+    ux_tokens_short(tokens, size, sizeof size);
+    if (ap->cfg.autocompact_env) {
+        ux_tokens_short(ap->cfg.autocompact_fixed, real, sizeof real);
+        sys_msg_owned(ap, xstrdupf("CLAUDE_CODE_AUTO_COMPACT_WINDOW is set: the auto-compact window is %s tokens. "
+                                   "Nothing was saved.", real));
+        return;
+    }
+    perm_scope_path(ap, "user", path, sizeof path);
+    if (config_window_save(path, model, tokens) != 0) {
+        sys_msg_error(ap, xstrdupf("Could not save the auto-compact window in %s.", path));
+        return;
+    }
+    Config *c = xcalloc(1, sizeof *c);          /* does another file say something else? */
+    config_defaults(c);
+    c->ui_only = 1;
+    config_load_settings(c, t ? t->project : ap->root, app_project_level(ap));
+    long now = compact_window_saved(c, model), window = t ? t->context_window : 0;
+    free(c);
+    if (t) (void)tui_set_compact_window(t, model, now);
+    Sb b;
+    sb_init(&b);
+    if (tokens) sb_addf(&b, "Auto-compact window: %s tokens · saved for %s", size, model);
+    else sb_addf(&b, "Auto-compact window: auto, the whole window of %s", model);
+    if (ap->cfg.autocompact_fixed) {
+        ux_tokens_short(ap->cfg.autocompact_fixed, real, sizeof real);
+        sb_addf(&b, " · in this run --autocompact counts: %s", real);
+    } else if (now != tokens) {
+        ux_tokens_short(now, real, sizeof real);
+        sb_addf(&b, " · another settings file sets %s, which counts here", real);
+    } else if (tokens && window && window < tokens) {
+        ux_tokens_short(window, real, sizeof real);
+        sb_addf(&b, " · the model has only %s", real);
+    }
+    if (ap->cfg.autocompact_pct == 0) sb_add(&b, " · compacting by itself is off (/autocompact on)");
+    sys_msg_owned(ap, b.s);
+}
+
 /* /autocompact overlay: threshold slider matching the reference dialog,
  * plus an explicit off entry. */
 static void app_open_autocompact(App *ap) {
@@ -3647,87 +3827,21 @@ static void cmd_cost(App *ap) {
     sb_free(&b);
 }
 
-static void cmd_context(App *ap) {
+static void cmd_context(App *ap, const char *arg) {
     TuiSession *t = ap->cur;
     if (!t) { sys_msg(ap, "No session attached."); return; }
-    Sb b; sb_init(&b);
-    JVal *st = tui_context_stats(t);
-    if (st) {
-        /* the session's provider accounts for the request it actually sends:
-         * system prompt, memory files, tool declarations and full history */
-        long window = j_as_long(j_obj_get(st, "context_window"), 0);
-        long sys = j_as_long(j_obj_get(st, "system_tokens"), 0);
-        long mem = j_as_long(j_obj_get(st, "memory_tokens"), 0);
-        long tools = j_as_long(j_obj_get(st, "tools_tokens"), 0);
-        long msgs = j_as_long(j_obj_get(st, "message_tokens"), 0);
-        long hist = j_as_long(j_obj_get(st, "history_messages"), 0);
-        long total = j_as_long(j_obj_get(st, "total_tokens"), sys + tools + msgs);
-        long pct = j_as_long(j_obj_get(st, "autocompact_pct"), 0);
-        long threshold = j_as_long(j_obj_get(st, "autocompact_threshold"), 0);
-        sb_addf(&b, "Context  %s · %s\n",
-                j_as_str(j_obj_get(st, "provider"), "?"),
-                j_as_str(j_obj_get(st, "model"), "?"));
-        long real = j_as_long(j_obj_get(st, "input_tokens"), 0);
-        long used = real > 0 ? real : total;
-        sb_addf(&b, "  system prompt   %8ld tok (est.)\n", sys);
-        sb_addf(&b, "    memory files  %8ld tok (est.)\n", mem);
-        sb_addf(&b, "  tools           %8ld tok (est.)\n", tools);
-        sb_addf(&b, "  messages        %8ld tok (est.)  (%ld in history)\n", msgs, hist);
-        sb_add(&b, "  -----------------------------\n");
-        if (real > 0)
-            sb_addf(&b, "  last request    %8ld input tok (provider-reported)\n", real);
-        if (window > 0) {
-            sb_addf(&b, "  used            %8ld tok of %ld (%ld%%)%s\n",
-                    used, window, used * 100 / window,
-                    real > 0 ? " · measured" : " · estimated");
-            sb_addf(&b, "  free            %8ld tok\n",
-                    window > used ? window - used : 0);
-            if (pct > 0)
-                sb_addf(&b, "  autocompact at  %8ld tok (%ld%%)\n", threshold, pct);
-            else
-                sb_add(&b, "  autocompact     off\n");
-        } else {
-            sb_addf(&b, "  used            %8ld tok (no window limit configured)\n",
-                    total);
-        }
-        long cp = j_as_long(j_obj_get(st, "cache_prompt_tokens"), 0);
-        long cr = j_as_long(j_obj_get(st, "cache_read_tokens"), 0);
-        long cw = j_as_long(j_obj_get(st, "cache_write_tokens"), 0);
-        if (cp || cr || cw)
-            sb_addf(&b, "  prompt cache    last request: %ld prompt, %ld read, "
-                    "%ld written\n", cp, cr, cw);
-        long comp = j_as_long(j_obj_get(st, "compactions"), 0);
-        if (comp)
-            sb_addf(&b, "  compactions     %ld (last: %ld messages, %ld tool "
-                    "results)\n", comp,
-                    j_as_long(j_obj_get(st, "last_dropped"), 0),
-                    j_as_long(j_obj_get(st, "last_shortened"), 0));
+    if (arg[0] && strcmp(arg, "all")) { sys_msg_error(ap, "Usage: /context [all]"); return; }
+    JVal *st = tui_context_detail(t);
+    if (!st || !j_obj_get(st, "total_tokens")) {
+        sys_msg(ap, "The model of this session does not say what is in its context.");
         j_free(st);
-    } else {
-        /* fallback: the TUI mirror only (mock provider or detached session) */
-        size_t user = 0, agent = 0, tool = 0, sys = 0;
-        for (size_t i = 0; i < t->conv.n; i++) {
-            Msg *m = t->conv.msgs[i];
-            size_t l = m->text ? strlen(m->text) : 0;
-            if (m->type == MSG_ACTIVITY) l += m->act.summary ? strlen(m->act.summary) : 0;
-            switch (m->type) {
-                case MSG_USER: case MSG_PASTED: user += l; break;
-                case MSG_AGENT: agent += l; break;
-                case MSG_ACTIVITY: tool += l; break;
-                default: sys += l; break;
-            }
-        }
-        size_t total = user + agent + tool + sys;
-        sb_addf(&b, "Context (TUI mirror estimate, ~4 chars/token):\n");
-        sb_addf(&b, "  user     %6zu tok\n", user / 4);
-        sb_addf(&b, "  assistant%6zu tok\n", agent / 4);
-        sb_addf(&b, "  tool use %6zu tok\n", tool / 4);
-        sb_addf(&b, "  system   %6zu tok\n", sys / 4);
-        sb_addf(&b, "  total    %6zu tok across %zu messages\n", total / 4, t->conv.n);
+        return;
     }
-    sb_add(&b, "  /compact frees space; /clear starts fresh.");
-    sys_msg(ap, b.s);
-    sb_free(&b);
+    char *text = context_view(st, term_w() - 2, arg[0] != 0);
+    j_free(st);
+    conv_add_system(&t->conv, text)->act.detail_kind = ACT_DETAIL_GRID;
+    free(text);
+    ap->dirty = 1;
 }
 
 static void cmd_mcp(App *ap, const char *arg) {
@@ -4563,6 +4677,8 @@ static void clear_started(App *ap, TuiSession *t, int opened) {
     int rc = tui_copy_begin(t, sock, ap->copy.terms, NULL, NULL, err, sizeof err);
     ap->copy.terms = NULL;                  /* consumed */
     if (ap->copy.name[0]) rename_session(ap, t, ap->copy.name);
+    snprintf(ap->cleared_from, sizeof ap->cleared_from, "%s", ap->copy.from);
+    snprintf(ap->cleared_in, sizeof ap->cleared_in, "%s", t->id);
     TuiSession *old = app_session_by_id(ap, ap->copy.from);
     if (old) {
         session_socket(ap, old, sock, sizeof sock);
@@ -4725,7 +4841,7 @@ void app_do_command(App *ap, const char *line) {
             }
             j_free(st);
         }
-    } else if (!strcmp(cmd, "/context")) cmd_context(ap);
+    } else if (!strcmp(cmd, "/context")) cmd_context(ap, arg);
     else if (!strcmp(cmd, "/mcp")) cmd_mcp(ap, arg);
     else if (!strcmp(cmd, "/model")) {
         if (arg[0]) {
@@ -5150,17 +5266,6 @@ void app_do_command(App *ap, const char *line) {
         if (tui_refresh_changes(ap->cur, -1) != 0 || ap->cur->nch == 0)
             sys_msg(ap, "No file changes recorded for this session yet.");
         else { ap->state = ST_CHANGE_REVIEW; ap->diff_sel = 0; ap->diff_open = 0; ap->diff_off = 0; ap->diff_ask = 0; }
-    } else if (!strcmp(cmd, "/undo")) {
-        TuiSession *t = ap->cur;
-        if (!t) { sys_msg(ap, "No session attached."); return; }
-        if (tui_refresh_changes(t, -1) != 0) { sys_msg_error(ap, "Could not fetch changes."); return; }
-        int target = -1;
-        for (size_t i = t->nch; i > 0; i--)
-            if (!t->changes[i - 1].reverted) { target = (int)(i - 1); break; }
-        if (target >= 0 && tui_revert_change(t, target) == 0)
-            sys_msg(ap, "Reverted last file change.");
-        else
-            sys_msg(ap, "Nothing to undo.");
     } else if (!strcmp(cmd, "/focus")) {
         ap->focus = !ap->focus;
         sys_msg(ap, ap->focus ? "Focus view on (/focus to exit)." : "Focus view off.");
@@ -5309,10 +5414,15 @@ void app_do_command(App *ap, const char *line) {
 
     } else if (!strcmp(cmd, "/autocompact")) {
         if (!arg[0]) { app_open_autocompact(ap); return; }
+        long tokens = config_window_parse(arg, 1);
+        if (!strcmp(arg, "auto") || tokens >= COMPACT_WINDOW_MIN) {
+            app_set_compact_window(ap, tokens);
+            return;
+        }
         int pct = ap->cfg.autocompact_pct;
         int change = ux_autocompact_parse(arg, pct, &pct);
         if (change < 0) {
-            sys_msg_error(ap, "Usage: /autocompact [on|off|N|status] (N = percent)");
+            sys_msg_error(ap, "Usage: /autocompact [auto|<tokens>|on|off|<percent>|status], with 100k tokens or more");
             return;
         }
         char label[64];
@@ -8864,54 +8974,13 @@ static void dispatch_key(App *ap, Key *k) {
             }
             break;
         }
-        case ST_REWIND: {
-            switch (k->code) {
-                case K_UP:
-                    if (ap->rewind_sel > 0) ap->rewind_sel--;
-                    break;
-                case K_DOWN:
-                    if (ap->rewind_sel < (int)ap->rewind_n - 1) ap->rewind_sel++;
-                    break;
-                case K_PGUP:
-                    ap->rewind_sel -= 10;
-                    if (ap->rewind_sel < 0) ap->rewind_sel = 0;
-                    break;
-                case K_PGDN:
-                    ap->rewind_sel += 10;
-                    if (ap->rewind_sel >= (int)ap->rewind_n)
-                        ap->rewind_sel = ap->rewind_n ? (int)ap->rewind_n - 1 : 0;
-                    break;
-                case K_TAB:
-                    ap->rewind_code = !ap->rewind_code;
-                    break;
-                case K_ENTER:
-                    rewind_apply(ap);
-                    break;
-                case K_ESC: case CTRL_KEY('c'): case CTRL_KEY('g'):
-                    ap->state = ST_CONVERSATION;
-                    break;
-                default: break;
-            }
-            ap->dirty = 1;
+        case ST_REWIND:
+            rewind_key(ap, k);
             break;
-        }
         case ST_RESUME: {
             if (ap->resume_rename_active) {      /* Ctrl+R prompt owns the keys */
                 Editor *re = &ap->resume_rename_ed;
                 switch (k->code) {
-                    case K_CHAR: ed_insert_cp(re, k->cp); break;
-                    case K_BSP: ed_backspace(re); break;
-                    case K_DEL: ed_delete(re); break;
-                    case K_LEFT: ed_left(re); break;
-                    case K_RIGHT: ed_right(re); break;
-                    case K_HOME: ed_home(re); break;
-                    case K_END: ed_end(re); break;
-                    case CTRL_KEY('a'): ed_home(re); break;
-                    case CTRL_KEY('e'): ed_end(re); break;
-                    case CTRL_KEY('u'): ed_kill_home(re); break;
-                    case CTRL_KEY('k'): ed_kill_end(re); break;
-                    case CTRL_KEY('w'): ed_kill_word(re); break;
-                    case CTRL_KEY('y'): ed_yank(re); break;
                     case K_ENTER:
                         if (ap->resume_m > 0 && re->buf.len) {
                             StoredSession *s = &ap->resume_v[ap->resume_idx[ap->resume_sel]];
@@ -8923,7 +8992,7 @@ static void dispatch_key(App *ap, Key *k) {
                     case K_ESC:
                         ap->resume_rename_active = 0;
                         break;
-                    default: break;
+                    default: line_key(re, k); break;
                 }
                 ap->dirty = 1;
                 break;

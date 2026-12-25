@@ -46,6 +46,7 @@
 #include "prompt_cache.h"
 #include "provider_registry.h"
 #include "tool_schema.h"
+#include "tool_search.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -1219,6 +1220,10 @@ static void skill_row(EngCtx *c, const char *summary, const char *detail, ActSta
     eng_unlock(c->a);
     storage_note_activity(c->a, m);
     ev_post(EV_ACT, c->a->id);
+}
+
+static void eng_say(void *ud, const char *line, const char *detail, int bad) {
+    skill_row(ud, line, detail, bad ? ACT_FAIL : ACT_DONE);
 }
 
 static SkillVars skill_vars(EngCtx *c) {
@@ -2607,6 +2612,11 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         }
         eng_lock(a);
         agent_changes_add(a, p, before, before_len, after, after_len);
+        if (!a->parent_id && p) {
+            char *abs = p[0] == '/' ? xstrdup(p) : path_join(root, p);
+            steps_add(&a->steps, abs, before, before_len, after, after_len);
+            free(abs);
+        }
         eng_unlock(a);
         /* Show what changed inline: numbered content for a whole-file write,
          * a red/green diff for edits and deletes. */
@@ -3883,6 +3893,19 @@ static JVal *eng_mcp_tools(void *ud) {
     return arr;
 }
 
+static JVal *eng_mcp_notes(void *ud, int wait_ms) {
+    EngCtx *c = ud;
+    Engine *e = c->mgr ? c->mgr->eng : NULL;
+    return e && e->mcp_notes ? e->mcp_notes(e->mcp_ud, wait_ms, &c->a->cancel) : NULL;
+}
+
+/* A subagent begins anew each time: only the main conversation is kept. */
+static char *eng_mcp_loaded(void *ud, const char *names) {
+    EngCtx *c = ud;
+    Engine *e = c->mgr ? c->mgr->eng : NULL;
+    return e && e->mcp_loaded && is_lead(c) ? e->mcp_loaded(e->mcp_ud, names) : NULL;
+}
+
 /* ---- a model that answers a hook ---- */
 
 static void side_text(void *ud, const char *s, size_t n) { sb_addn(((EngCtx *)ud)->answer, s, n); }
@@ -4080,6 +4103,9 @@ static void *engine_main(void *arg) {
     c.ops.tool_json = eng_tool_json;
     c.ops.media = &c.media;
     c.ops.mcp_tools = eng_mcp_tools;
+    c.ops.mcp_notes = eng_mcp_notes;
+    c.ops.mcp_loaded = eng_mcp_loaded;
+    c.ops.say = eng_say;
     c.ops.before_tool = eng_before_tool;
     c.ops.changed_input = eng_changed_input;
     c.ops.after_tool = eng_after_tool;
@@ -4134,6 +4160,13 @@ next_prompt:
         if (c.a->cancel) { free(prompt); break; }
         engine_agent_tree_again(c.mgr->eng, c.a);
         c.ops.root = a_root(&c);
+        if (!c.a->parent_id) {      /* a checkpoint for /rewind */
+            int id = eng_prompt_msg(&c);
+            eng_lock(c.a);
+            steps_sync(&c.a->steps, 0);     /* what the prompt before did, in this thread */
+            steps_turn(&c.a->steps, id);
+            eng_unlock(c.a);
+        }
         c.tool_calls = 0;   /* the call budget is per prompt */
         c.ops.turns = c.ops.turn_limit = 0;
         eng_lock(c.a);
@@ -4167,6 +4200,7 @@ next_prompt:
             continue;
         }
         c.ops.model = c.model ? c.model : c.a->model;
+        c.ops.no_tool_search = perm_evaluate(c.cfg, TOOL_SEARCH, "") == PERM_DENY;
         c.ops.effort = c.effort ? c.effort : c.a->def ? c.a->def->effort : 0;
         c.ops.ultrathink = ultra > 1 && c.cfg->print_mode ? 1 : ultra;
         int stop_active = 0;
@@ -4210,6 +4244,7 @@ next_prompt:
         eng_unlock(c.a);
         goto next_prompt;
     }
+    steps_sync(&c.a->steps, 0);
     free(c.a->op); c.a->op = NULL;
     AgentStatus st;
     if (c.a->cancel) st = AG_STOPPED;
@@ -4243,6 +4278,7 @@ next_prompt:
 void engine_start(AgentMgr *m, Agent *a) {
     eng_lock(a);
     if (a->thread_state == 1) { eng_unlock(a); return; }
+    steps_sync(&a->steps, 1);
     a->thread_state = 1;        /* before the thread is there: a short turn is over at once, and says 2 */
     a->cancel = 0;
     free(a->last_error); a->last_error = NULL;

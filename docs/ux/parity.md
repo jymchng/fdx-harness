@@ -30,7 +30,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | --- | --- | --- |
 | `/add-dir` | partly | adds a folder to the session, also `remove <path>`; no panel, no trust question, does not write the settings; `test_added_folder`, `docs/evidence/card-370` |
 | `/agents` | partly | opens the Agents Hub; own subagents are files, `/doctor` lists them |
-| `/autocompact` | partly | on, off or a percentage; no token count (`src/app.c:4229`, golden 44) |
+| `/autocompact` | same | besides on, off and a percentage; fdx compacts at 85 % of the window that is set; not saved to an account (`pty_context`, `test_config`) |
 | `/background` | partly | goes to the hub, the session keeps running; takes no prompt (`src/app.c:4200`) |
 | `/branch` | partly | a copy of the conversation, you are in it; work in the background stays with the original, as its turn does (`pty_branch_fork`, `docs/evidence/card-377`) |
 | `/btw` | partly | a subagent that only reads answers from a copy of the conversation text (`src/app.c:3551`) |
@@ -42,7 +42,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/color` | partly | alias of `/theme`; documented is the colour of the prompt bar (`src/ux.c`, alias table) |
 | `/compact` | same | with focus text (`src/app.c:3590`) |
 | `/config` | partly | panel and `key=value`; only the settings fdx has (`src/config.c:800`) |
-| `/context` | partly | text with the parts; no grid, no hints, no `all` (`src/app.c:2870`) |
+| `/context` | same | grid, hints and `all`; the counts are estimates (`pty_context`, `test_contextview`) |
 | `/copy` | partly | Nth reply; no choice between code blocks (`src/app.c:4390`) |
 | `/debug` | partly | prints paths, versions and the log file; does not look for the problem (`src/app.c:2819`) |
 | `/diff` | same | `src/app.c:4033` |
@@ -78,7 +78,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/rename` | partly | needs a name, makes none up (`src/app.c:4373`) |
 | `/restart` | missing | after an update; `fdx session restart` exists |
 | `/resume` | partly | picker, or an id or name (`pty_new_conversation`); the mode is the one of the conversation, not of the session you come from; a folder that is not trusted has to be opened from the shell |
-| `/rewind` | partly | conversation and files; no "summarize from here"; `/undo` takes back the last file change instead of being its alias (`test_rewind`) |
+| `/rewind`, `/undo` | partly | the same menu; files can go back only while the session runs, and one changed outside of fdx is left alone (`pty_rewind`, `test_checkpoint`, `docs/evidence/card-425`) |
 | `/run`, `/verify`, `/run-skill-generator` | missing | |
 | `/sandbox` | missing | run: unknown command; card 385 |
 | `/scroll-speed` | missing | |
@@ -101,7 +101,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/dataviz`, `/claude-api` | missing | reference skills that come with Claude Code |
 | `/ship`, `/steward` | missing | |
 
-Commands of fdx alone: `/files`, `/findings`, `/todos`, `/trust`, `/undo`.
+Commands of fdx alone: `/files`, `/findings`, `/todos`, `/trust`.
 
 Not for fdx: `/access`, `/advisor`, `/artifact-capabilities`,
 `/artifact-diagramming`, `/artifacts`, `/auto-mode-setup`, `/autofix-pr`,
@@ -175,7 +175,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `--tmux` | missing | |
 | `--bg`, `--background`, `--exec` | missing | `fdx session spawn` starts a session in the background |
 | `--allow-dangerously-skip-permissions` | missing | |
-| `--autocompact` | missing | only as `/autocompact` and in the settings |
+| `--autocompact` | same | `pty_context` |
 | `--ax-screen-reader` | missing | |
 | `--init`, `--init-only`, `--maintenance` | missing | they belong to the Setup hook |
 | `--from-pr`, `--ide`, `--teammate-mode` | missing | |
@@ -222,7 +222,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `EnterWorktree`, `ExitWorktree` | partly | the settings stay those of the folder the session was started in; the conversation stays listed there; only the main conversation has them; `test_print_mode.py` worktree_tools, worktree_rules |
 | `CronCreate`, `CronList`, `CronDelete` | same | `test_schedule`, `pty_schedule`; no `.claude/scheduled_tasks.json` |
 | `ScheduleWakeup`, `Monitor` | missing | card 381 |
-| `ToolSearch`, `WaitForMcpServers` | missing | card 384 |
+| `ToolSearch`, `WaitForMcpServers` | partly | `ToolSearch` also waits for a server that still connects; no `WaitForMcpServers` for when it is off (`test_tool_search.py`) |
 | `ListMcpResourcesTool`, `ReadMcpResourceTool` | partly | text only: an image or other data is named, not shown; `test_mcp_resources` |
 | `LSP`, `Workflow`, `REPL`, `PushNotification` | missing | |
 | `ReportFindings` | missing | fdx keeps findings of its own reviews: `/findings` |
@@ -287,7 +287,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | Changed lists of tools, prompts and resources (`list_changed`) | same | fetched before the next request to the model, with `-p` only the tools; `test_changed_lists` |
 | Elicitation | missing | |
 | Limits: `MCP_TIMEOUT`, `MCP_TOOL_TIMEOUT`, `MAX_MCP_OUTPUT_TOKENS` | partly | a longer result is cut, not saved to a file: at 50,000 characters, or at `MAX_MCP_OUTPUT_TOKENS` times four |
-| Tool search | missing | tools over 128 are left out for OpenAI-compatible providers; card 384 |
+| Tool search | same | done by fdx, for every provider; loading a tool costs the prompt cache once, as the request changes (`test_tool_search.py`) |
 | MCP tasks, channels, skills from servers, the program itself as a server | missing | |
 | Connectors of claude.ai | not for fdx | |
 
@@ -403,7 +403,7 @@ managed settings, and `/doctor` names the keys without effect.
 | `subagentPromptCacheTtl` | missing | |
 | `worktree.baseRef`, `worktree.symlinkDirectories`, and the file `.worktreeinclude` | same | `test_worktree` |
 | `worktree.sparsePaths`, `worktree.bgIsolation`, `worktree.location` | missing | |
-| `autoCompactEnabled`, `autoCompactWindow` | partly | fdx compacts at 85 % of the window (`/autocompact` changes that); no window in `modelSettings`, no row in `/config` |
+| `autoCompactEnabled`, `autoCompactWindow` | partly | also for one model in `modelSettings`; fdx compacts at 85 % of the window (`/autocompact` changes that); no row in `/config` |
 | `autoScrollEnabled` | partly | `autoScroll` |
 | `editorMode` | same | `test_documented_settings.py` screen |
 | `prefersReducedMotion` | same | `test_config` |
@@ -461,14 +461,14 @@ is likely to set.
 | `DISABLE_AUTO_COMPACT`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | same | `test_config` |
 | `HTTPS_PROXY`, `NO_PROXY` | same | `curl` reads them; `test_documented_settings.py` proxy |
 | `API_TIMEOUT_MS` | missing | no card; a silent connection ends after a fixed time |
-| `ENABLE_TOOL_SEARCH` | missing | card 384 |
+| `ENABLE_TOOL_SEARCH` | same | |
 | `NO_COLOR`, `EDITOR`, `VISUAL` | same | `src/app.c:2617` |
 
 ## Everything else
 
 | Feature | Status | Difference, and proof |
 | --- | --- | --- |
-| Checkpoints: conversation and files | same | `test_rewind` |
+| Checkpoints: conversation and files | same | `test_rewind`, `test_checkpoint` |
 | Compaction by itself, and by hand | same | golden 44; a resume keeps it: `test_resume_compacted.py` |
 | Extended thinking, effort | partly | asked for, sent back unchanged, dropped when refused (`test_thinking.py`), folded on the screen (`pty_thinking.py`); a thought is shown when it is complete, not while it streams |
 | Prompt cache | same | `test_prompt_cache` |
@@ -508,7 +508,7 @@ Each line is one pull request.
 | 381 | Scheduled prompts and `Monitor` |
 | 382 | Task tools and `EnterPlanMode` |
 | 383 | Output styles (done) |
-| 384 | Tool search |
+| 384 | Tool search (done) |
 | 385 | Sandbox for commands |
 | 386 | MCP login |
 | 387 | Keys as documented, `keybindings.json` |

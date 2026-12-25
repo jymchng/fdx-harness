@@ -60,6 +60,8 @@ int smgr_cleanup(const FdxRuntimeDir *rt, const char *project, int days, const c
             unlink(path);
             run_prompt_path(project, v[i].id, path, sizeof path);
             unlink(path);
+            run_tools_path(project, v[i].id, path, sizeof path);
+            unlink(path);
             if (gone) gone(v[i].id);
             count++;
         }
@@ -326,6 +328,12 @@ int smgr_fork(const char *from_project, const char *from, const char *project,
         free(text);
         return SMGR_ERR_GENERIC;
     }
+    free(text);
+    text = NULL;
+    run_tools_path(project, from, pfrom, sizeof pfrom);     /* and its loaded tools */
+    run_tools_path(project, id, pto, sizeof pto);
+    unlink(pto);
+    if (fs_read_file(pfrom, &text, &len) == 0) (void)fs_write_file(pto, text, len);
     free(text);
     if (new_id) smgr_note_uuid(project, id, new_id);
     memcpy(id_out, id, sizeof id);

@@ -540,7 +540,7 @@ def render_main():
         # 11 command autocomplete
         send(app, "\x15", 0.3)                          # Ctrl+U clears input
         send(app, "/", 0.1)
-        shot(app, goldens, "11-command-autocomplete", "/autocompact [on|off|N]")
+        shot(app, goldens, "11-command-autocomplete", "/autocompact [auto|500k]")
         send(app, "\x1b", 0.1)                          # close popup
         gone(app, "/autocompact")
         send(app, "\x15", 0.3)

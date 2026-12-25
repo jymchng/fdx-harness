@@ -46,6 +46,7 @@ int run_options_set(const char *json) {
         n.agents = j_obj_get(n.doc, "agents");
         n.agent = text_of(n.doc, "agent");
         n.effort = effort_parse(j_as_str(j_obj_get(n.doc, "effort"), ""));
+        n.compact_window = j_as_long(j_obj_get(n.doc, "compactWindow"), 0);
         n.no_save = j_as_bool(j_obj_get(n.doc, "noSave"), 0);
     }
     free(G.text);
@@ -116,12 +117,16 @@ static struct {
     unsigned version;
 } P;
 
-void run_prompt_path(const char *project, const char *id, char *out, size_t n) {
+static void beside(const char *project, const char *id, const char *what, char *out, size_t n) {
     char *home = fs_home_dir();
-    snprintf(out, n, "%s/.local/share/fdx/sessions/%016llx-%s.prompt", home,
-             (unsigned long long)hash_str(project), id);
+    snprintf(out, n, "%s/.local/share/fdx/sessions/%016llx-%s.%s", home,
+             (unsigned long long)hash_str(project), id, what);
     free(home);
 }
+
+void run_prompt_path(const char *project, const char *id, char *out, size_t n) { beside(project, id, "prompt", out, n); }
+
+void run_tools_path(const char *project, const char *id, char *out, size_t n) { beside(project, id, "tools", out, n); }
 
 static JVal *record_read(const char *path) {
     char why[200];

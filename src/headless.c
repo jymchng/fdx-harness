@@ -31,6 +31,7 @@
 #include "ux.h"
 #include "util.h"
 #include "agent/effort.h"
+#include "agent/tool_search.h"
 #include "agent/mcp.h"
 #include "agent/provider.h"
 #include "engine/engine.h"
@@ -663,7 +664,11 @@ static char *collect_answer(Run *r, size_t base) {
         for (size_t i = start; i < n; i++) {
             JVal *m = j_arr_get(hist, i);
             const char *type = j_as_str(j_obj_get(m, "type"), "");
-            if (!strcmp(type, "activity")) after_tool = 1;
+            if (!strcmp(type, "activity")) {
+                const char *row = j_as_str(j_obj_get(m, "summary"), "");
+                if (strstr(row, TOOLS_LEFT_OUT)) fprintf(stderr, "fdx: warning: %s\n", row);
+                else after_tool = 1;
+            }
             int thought = !strcmp(type, "thinking");
             if (!thought && strcmp(type, "agent")) continue;
             emit_calls(r, (int)j_as_long(j_obj_get(m, "id"), 0));   /* those before it */
