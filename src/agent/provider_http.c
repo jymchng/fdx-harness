@@ -2263,7 +2263,7 @@ static int drop_refused(HttpCtx *h, AgentOps *ops, const Stream *s, const CurlRe
     const char *error = s->errmsg.s ? s->errmsg.s : "";
     MediaAnswer why = cr->status == 413 ? MEDIA_REFUSED : media_refusal(cr->status, error);
     if (why == MEDIA_FINE) return 0;
-    char *said = xstrndup(error, 200);
+    char *said = xstrncut(error, 200);
     char *note = why != MEDIA_REFUSED ? xstrdup(NO_PICTURES)
         : cr->status == 413 ? xstrdup("[An older picture or PDF file was here; it was left out because the "
                                       "conversation had become too large.]")

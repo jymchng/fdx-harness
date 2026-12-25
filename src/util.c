@@ -28,6 +28,13 @@ void *xcalloc(size_t n, size_t sz) { void *p = calloc(n ? n : 1, sz ? sz : 1); i
 void *xrealloc(void *p, size_t n) { void *q = realloc(p, n ? n : 1); if (!q) { fprintf(stderr, "fdx: out of memory\n"); exit(1); } return q; }
 char *xstrdup(const char *s) { if (!s) s = ""; char *d = xmalloc(strlen(s) + 1); strcpy(d, s); return d; }
 char *xstrndup(const char *s, size_t n) { char *d = xmalloc(n + 1); memcpy(d, s, n); d[n] = 0; return d; }
+char *xstrncut(const char *s, size_t max) {
+    if (!s) s = "";
+    size_t n = strnlen(s, max);
+    if (n == max)                       /* no end among them, so s[n] is still in the text */
+        while (n && ((unsigned char)s[n] & 0xC0) == 0x80) n--;
+    return xstrndup(s, n);
+}
 
 /* ---- Sb ---- */
 void sb_init(Sb *b) { b->cap = 64; b->len = 0; b->s = xmalloc(b->cap); b->s[0] = 0; }

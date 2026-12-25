@@ -3013,7 +3013,7 @@ static JVal *background_tasks(EngCtx *c) {
             j_obj_set(o, "id", j_str(a->name));
             j_obj_set(o, "type", j_str("subagent"));
             j_obj_set(o, "status", j_str("running"));
-            char *d = xstrndup(a->task ? a->task : "", 1000);
+            char *d = xstrncut(a->task, 1000);
             j_obj_set(o, "description", j_str(d));
             free(d);
             j_obj_set(o, "agent_type", j_str(agent_hook_type(a)));
@@ -3029,7 +3029,7 @@ static JVal *background_tasks(EngCtx *c) {
         j_obj_set(o, "id", j_str(j_as_str(j_obj_get(p, "proc_id"), "")));
         j_obj_set(o, "type", j_str("shell"));
         j_obj_set(o, "status", j_str("running"));
-        char *cmd = xstrndup(j_as_str(j_obj_get(p, "command"), ""), 1000);
+        char *cmd = xstrncut(j_as_str(j_obj_get(p, "command"), ""), 1000);
         j_obj_set(o, "description", j_str(cmd));
         j_obj_set(o, "command", j_str(cmd));
         free(cmd);

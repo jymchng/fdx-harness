@@ -26,7 +26,8 @@ void *xcalloc(size_t n, size_t sz);
 void *xrealloc(void *p, size_t n);
 char *xstrdup(const char *s);
 char *xstrdupf(const char *fmt, ...);   /* malloc'd formatted copy */
-char *xstrndup(const char *s, size_t n);
+char *xstrndup(const char *s, size_t n);     /* s has n bytes: it does not stop at the end of a text */
+char *xstrncut(const char *s, size_t max);   /* at most max bytes of a text, no half character; NULL: "" */
 
 /* ---- string helpers ---- */
 int  str_ieq(const char *a, const char *b);
