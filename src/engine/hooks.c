@@ -754,13 +754,21 @@ static int env_is(const char *entry, const char *name) {
     return !strncmp(entry, name, n) && entry[n] == '=';
 }
 
+/* does one of the variables in `by` have the name of this one? */
+static int env_replaced(const char *entry, char *const *by) {
+    size_t n = strcspn(entry, "=") + 1;
+    for (; by && *by; by++) if (!strncmp(entry, *by, n)) return 1;
+    return 0;
+}
+
 static char **hook_env(const HookCall *call) {
     extern char **environ;
-    size_t cap = 0, n = 0;
+    size_t cap = 0, n = 0, more = 0;
     for (char **e = environ; e && *e; e++) cap++;
-    char **env = xcalloc(cap + 4, sizeof *env);
+    while (call->env && call->env[more]) more++;
+    char **env = xcalloc(cap + more + 4, sizeof *env);
     for (char **e = environ; e && *e && n < cap; e++)
-        if (!env_sensitive(*e) && !env_is(*e, "CLAUDE_PROJECT_DIR") && !env_is(*e, "CLAUDE_ENV_FILE") &&
+        if (!env_sensitive(*e) && !env_replaced(*e, call->env) && !env_is(*e, "CLAUDE_PROJECT_DIR") && !env_is(*e, "CLAUDE_ENV_FILE") &&
             !env_is(*e, "CLAUDE_EFFORT"))
             env[n++] = xstrdup(*e);
     const char *project = call->project ? call->project : call->cwd;
@@ -768,6 +776,7 @@ static char **hook_env(const HookCall *call) {
     const char *effort = j_as_str(j_obj_get(j_obj_get(call->input, "effort"), "level"), "");
     if (*effort) env[n++] = xstrdupf("CLAUDE_EFFORT=%s", effort);
     if (call->env_file) env[n++] = xstrdupf("CLAUDE_ENV_FILE=%s", call->env_file);
+    for (size_t i = 0; i < more; i++) env[n++] = xstrdup(call->env[i]);
     return env;
 }
 
@@ -965,6 +974,19 @@ static void run_command(const HookHandler *h, const HookCall *call, const char *
                  : WIFSIGNALED(status) ? 128 + WTERMSIG(status) : -1;
     r->out = ob.s ? ob.s : xstrdup("");
     r->err = eb.s ? eb.s : xstrdup("");
+}
+
+int hooks_run_command(const char *command, const char *cwd, const char *project, const char *payload,
+                      char *const *env, volatile int *cancel, char **out) {
+    HookHandler h = { .command = command };
+    HookCall call = { .cwd = cwd, .project = project, .env = env, .cancel = cancel };
+    Ran r = { 0 };
+    run_command(&h, &call, payload, 0, &r);
+    int rc = r.start_error || r.cancelled ? -1 : r.exit_code;
+    *out = r.out;
+    r.out = NULL;
+    ran_free(&r);
+    return rc;
 }
 
 /* ---- HTTP ---- */

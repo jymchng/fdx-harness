@@ -12,6 +12,7 @@
 #include "input.h"
 #include "mention.h"
 #include "skills.h"
+#include "statusline.h"
 #include "ux.h"
 #include "agent/agent.h"
 #include "agent/mcp.h"
@@ -140,8 +141,20 @@ typedef struct {
     char output[4096];
 } ShellJob;
 
+/* the status line command of the person (statusbar.c) */
+typedef struct {
+    StatusRun *run;                  /* NULL = none runs */
+    StatusText text;                 /* what the last one printed */
+    uint64_t seen, files;            /* what it showed; the settings files */
+    char session[16];
+    int64_t due_ms, started_ms;      /* 0 = no run is waiting */
+    int64_t files_ms, stats_ms;      /* look, or ask the session, again then */
+    JVal *stats;                     /* its last answer */
+} StatusBar;
+
 typedef struct {
     Config cfg;
+    StatusBar status;
     ShellJob shell_jobs[FDX_MAX_SHELL_JOBS];
     int shell_job_next;
     /* persistent `!` shell state */
@@ -517,5 +530,12 @@ TuiSession *app_pending_approval_session(App *ap);
 int  app_session_count(App *ap);          /* discovered sessions (PRD 13.3) */
 void app_sync_sessions(App *ap);          /* adopt discovered sessions; never
                                            * waits for a session */
+
+/* The status line command (statusbar.c): called in every round of the loop,
+ * it starts runs, stops them and takes their output. Never waits for one. */
+void statusbar_tick(App *ap);
+void statusbar_end(App *ap);
+int  statusbar_rows(const App *ap);          /* rows it takes on this screen */
+void statusbar_draw(const App *ap, int y0, int rows);
 
 #endif

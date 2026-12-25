@@ -546,6 +546,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
                 j_obj_set(resp, "usage", used);
                 j_obj_set(resp, "total_usage", usage_total_json());
             }
+            sagent_status_facts(s, resp);
             j_obj_set(resp, "available", j_bool(1));
         } else {
             j_obj_set(resp, "available", j_bool(0));

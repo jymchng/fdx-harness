@@ -991,6 +991,11 @@ static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
                          r && *r ? " · " : "", r && *r ? r : "");
                 if (d->problems) unused = xstrdupf("not supported, without effect: %s", d->problems);
             }
+            if (child && child->passed) {
+                char *all = xstrdupf("%s%s%s", child->passed, unused ? "\n" : "", unused ? unused : "");
+                free(unused);
+                unused = all;
+            }
             result = xstrdupf("spawned %s (workspace %s) - running in the background; "
                               "use wait_agent to collect its result", nm, ws);
             ok = 1;

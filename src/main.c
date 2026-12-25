@@ -922,7 +922,7 @@ static int trust_reply(App *ap, int yes) {
     if (ap->trust_ask == TRUST_ASK_FOLDER) return yes && trust_set(ap->root, 1) == 0;
     /* the question named these and no more */
     const ProjectHooks *ph = &ap->trust_ph;
-    int claude = ph->allow || ph->dirs || ph->mode || ph->env || ph->other || ph->skills;
+    int claude = ph->allow || ph->dirs || ph->mode || ph->env || ph->other || ph->status || ph->skills;
     trust_answer(ap->root, (ph->n ? TRUST_HOOKS : 0) | (claude ? TRUST_CLAUDE : 0), yes);
     return 1;
 }
@@ -1623,6 +1623,9 @@ static int agent_option(const CliArgs *a) {
     } else {
         if (d->problems)
             fprintf(stderr, "fdx: warning: agent %s: not supported, without effect: %s\n", d->name, d->problems);
+        char *passed = agents_passed_over(&set, d->name);
+        if (passed) fprintf(stderr, "fdx: warning: %s\n", passed);
+        free(passed);
         if (d->mode >= 0)
             fprintf(stderr, "fdx: warning: agent %s: permissionMode counts for subagents, not with --agent; "
                             "use --permission-mode\n", d->name);

@@ -570,6 +570,91 @@ def test_worktree(w):
     assert rc == 1 and "not trusted yet" in err and not os.path.exists(trees + "/three"), err
 
 
+def test_status_line(w):
+    """"statusLine": the command's rows are below the input, and it is told about the session."""
+    seen = os.path.join(w.base, "seen")
+    script = os.path.join(w.base, "status.sh")
+    with open(script, "w") as f:
+        f.write("cat > %s.new && mv %s.new %s\necho run >> %s.runs\n" % (seen, seen, seen, seen) +
+                "printf '\\033[38;5;208mORANGE\\033[0m of %s\\nsecond \\033[2Jrow\\n' \"$COLUMNS\"\n")
+    settings = os.path.join(w.base, "home", ".config", "fdx", "settings.json")
+    os.makedirs(os.path.dirname(settings), exist_ok=True)
+
+    def put(command, **more):
+        with open(settings, "w") as f:
+            json.dump({"theme": "dark", "statusLine": dict(more, type="command", command=command)}, f)
+
+    def told():
+        with open(seen) as f:
+            return json.load(f)
+
+    def runs():
+        with open(seen + ".runs") as f:
+            return len(f.readlines())
+
+    put("sh " + script)
+    a = w.app("one")
+    a.see("ANSWER to one")
+    a.see("ORANGE of %d" % day.COLS)
+    a.see("second row")
+    lines = a.text().split("\n")
+    row = [i for i, l in enumerate(lines) if "ORANGE" in l][0]
+    assert lines[row].startswith("  ORANGE") and "second row" in lines[row + 1], a.text()
+    assert "manual mode on" in lines[row + 2] and "? for shortcuts" not in a.text(), a.text()
+    assert b"38;5;208" in bytes(a.raw), "the colour is lost"
+    a.until("the end of the turn in the input", lambda: told().get("prompt_id"))
+    t = told()
+    assert t["session_id"] in w.pids() and t["model"]["id"] == "stand-in", t
+    assert t["workspace"]["project_dir"] == os.path.realpath(w.proj) == t["cwd"], t
+    assert "session_name" not in t and "vim" not in t and "worktree" not in t, t
+
+    a.pump(1)
+    n = runs()
+    a.pump(2)
+    assert runs() == n, "it runs though nothing happens"
+    a.keys("\x1b[Z")                      # the mode
+    a.until("a run after the mode changed", lambda: runs() > n)
+    a.say("/rename my work")
+    a.until("the name", lambda: told().get("session_name") == "my work")
+
+    put("sleep 60")                      # a slow one: typing goes on, nothing is shown
+    a.pump(1.5)
+    a.say("two")
+    a.see("ANSWER to two", 5)
+    put("echo half; exit 1")
+    a.gone("ORANGE")
+    assert "half" not in a.text()
+    put("date +%s%N | tail -c 9 | sed 's/^/tick /'", refreshInterval=1)
+    a.see("tick ")
+    first = [l for l in a.text().split("\n") if "tick " in l][0]
+    a.until("the next tick", lambda: first not in a.text() and "tick " in a.text())
+
+    a.say("/statusline clear")
+    a.see("Status line removed.")
+    a.gone("tick ")
+    with open(settings) as f:
+        assert json.load(f) == {"theme": "dark"}
+    a.say("/statusline the git branch")
+    a.until("the request", lambda: "the git branch" in last_prompts()[-1])
+    assert "~/.config/fdx/statusline.sh" in last_prompts()[-1]
+
+
+def test_status_line_of_a_project(w):
+    """A project's command does not run before the folder is trusted."""
+    ran = os.path.join(w.base, "ran")
+    os.makedirs(os.path.join(w.proj, ".claude"))
+    with open(os.path.join(w.proj, ".claude", "settings.json"), "w") as f:
+        json.dump({"statusLine": {"type": "command", "command": "touch %s; echo PROJECT-LINE" % ran}}, f)
+    with open(w.env["FDX_TRUST_FILE"], "w") as f:
+        json.dump({"trusted": []}, f)
+    a = w.app("one")
+    a.see("1 status line command")
+    a.pump(1)
+    assert not os.path.exists(ran)
+    a.keys("y")
+    a.see("PROJECT-LINE")
+
+
 if __name__ == "__main__":
     wanted = sys.argv[1:]
     failed = 0

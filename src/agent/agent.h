@@ -127,6 +127,7 @@ typedef struct Agent {
     AgentDef *def;         /* its kind from a file, --agents or built in; NULL = the role alone.
                             * Set before its thread starts, then only read. */
     char *model;           /* its own model, or NULL: the session's (like def) */
+    char *passed;          /* the file of an untrusted project that was not used for it (text), or NULL */
     int skills_due;        /* the skills of its kind still have to go into its first prompt */
     /* lifecycle hooks (agent_hooks.h) */
     char prompt_id[48];    /* of the prompt being worked on */

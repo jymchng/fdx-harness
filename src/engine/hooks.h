@@ -201,6 +201,7 @@ typedef struct HookCall {
     /* does a handler's "if" rule cover this call? NULL: no tool event */
     int (*condition)(void *ud, const char *rule);
     void *ud;
+    char *const *env;       /* more variables, "NAME=value", or NULL */
 } HookCall;
 
 /* Run every handler that matches, side by side, and wait for them. Returns 1
@@ -217,6 +218,11 @@ char *hooks_take_async(void);
 /* 1 when an "asyncRewake" hook ended with exit code 2 and nobody has taken
  * its text yet: the session starts a turn for it. */
 int hooks_async_wake(void);
+/* A command of the settings that is no hook but runs like one, without a time
+ * limit: env is added to its variables, payload is its stdin. Its exit code, or
+ * -1 when it did not start or *cancel became non-zero; *out is its stdout. */
+int hooks_run_command(const char *command, const char *cwd, const char *project, const char *payload,
+                      char *const *env, volatile int *cancel, char **out);
 /* End every hook that still runs: the process is about to go. */
 void hooks_kill_all(void);
 

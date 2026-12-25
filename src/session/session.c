@@ -229,6 +229,7 @@ int sess_prepare(FdxSession *s, const char *id, const char *project,
     s->first_prompt = task && *task ? xstrdup(task) : NULL;
     s->cfg = *cfg;
     s->state = SS_CREATE;
+    s->began_ms = now_ms();
     s->lock_fd = -1;
     s->controller_cid = -1;
     s->max_clients = cfg->max_clients_per_session > 0 ? cfg->max_clients_per_session : 4;
@@ -323,6 +324,9 @@ static int sess_choose_agent(FdxSession *s, int restored) {
         char *kept = xstrdup(own->name);
         free(before);
         s->eng->agent = kept;
+        char *passed = agents_passed_over(&set, own->name);
+        if (passed) agent_hook_note(s->agent, "Choosing the agent", passed, 0);
+        free(passed);
         if (own->problems) {
             char *row = xstrdupf("Running as agent %.60s", own->name);
             char *said = xstrdupf("not supported, without effect: %s", own->problems);

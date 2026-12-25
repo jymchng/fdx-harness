@@ -2597,6 +2597,7 @@ void provider_context_stats(Provider *p, JVal *out) {
         j_obj_set(out, "used_pct", j_num((double)(est * 100 / window)));
     j_obj_set(out, "history_messages", j_num(h->msgs ? (double)h->msgs->n : 0));
     j_obj_set(out, "cache_prompt_tokens", j_num((double)h->last_cache.prompt_tokens));
+    j_obj_set(out, "output_tokens", j_num((double)h->last_cache.output_tokens));
     j_obj_set(out, "cache_read_tokens", j_num((double)h->last_cache.cached_tokens));
     j_obj_set(out, "cache_write_tokens", j_num((double)h->last_cache.cache_write_tokens));
     j_obj_set(out, "compactions", j_num(h->compactions));

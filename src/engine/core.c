@@ -11,6 +11,7 @@
 #include "../worktree.h"
 #include "../log.h"
 #include "../agent/tool_schema.h"
+#include "../agent/agent_hooks.h"
 #include <ctype.h>
 
 #include <stdlib.h>
@@ -801,6 +802,7 @@ static int agent_spawn(Engine *e, Agent *parent, const char *prompt, const JVal 
          * mode above leaves that open, and plan mode goes down the tree */
         child->own_mode = def && def->mode >= 0 && pown != AGM_PLAN && pown != AGM_DONT_ASK ? def->mode : pown;
         child->mode = agent_mode_under(pmode, child->own_mode);
+        child->passed = agents_passed_over(&set, def ? def->name : role);
         child->model = model ? model : pmodel;
         if (child->model == model) model = NULL; else pmodel = NULL;
         if (def) {
@@ -821,6 +823,9 @@ static int agent_spawn(Engine *e, Agent *parent, const char *prompt, const JVal 
         j_obj_set(pl, "parent", j_str(parent ? parent->name : ""));
         j_obj_set(pl, "depth", j_num(child->delegation_depth));
         j_obj_set(pl, "workspace", j_str(child->ws_id));
+        /* the row of the Agent tool says it, too; a skill has none */
+        if (child->passed) j_obj_set(pl, "passed_over", j_str(child->passed));
+        if (child->passed && item && parent) agent_hook_note(parent, "Starting an agent", child->passed, 0);
         engev_post(e, "agent.spawned", pl);
         if (name_out && n) snprintf(name_out, n, "%s", child->name);
     }

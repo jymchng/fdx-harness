@@ -520,6 +520,9 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             snprintf(t->mode, sizeof t->mode, "%s",
                      j_as_str(j_obj_get(pl, "mode"), "default"));
             changed = 1;
+        } else if (t->run_calls && !strcmp(ev, "agent.spawned")) {
+            const char *said = j_as_str(j_obj_get(pl, "passed_over"), "");
+            if (*said) fprintf(stderr, "fdx: warning: %s\n", said);        /* nobody sees the row */
         } else if (t->run_calls && (!strcmp(ev, "agent.tool_call") || !strcmp(ev, "agent.hook_stopped"))) {
             j_arr_add(t->run_calls, pl);
             pl = NULL;
@@ -890,11 +893,13 @@ JVal *tui_todos(TuiSession *t) {
     return resp;
 }
 
-JVal *tui_context_stats(TuiSession *t) {
+JVal *tui_context_stats(TuiSession *t) { return tui_context_stats_within(t, 1500); }
+
+JVal *tui_context_stats_within(TuiSession *t, int timeout_ms) {
     if (!t || !t->cl || !t->attached) return NULL;
     int ok = 0;
     JVal *resp = NULL;
-    if (ipc_client_request(t->cl, "agent.context_stats", j_obj(), 1500, &ok,
+    if (ipc_client_request(t->cl, "agent.context_stats", j_obj(), timeout_ms, &ok,
                            &resp) != 0 || !ok) {
         j_free(resp);
         return NULL;
