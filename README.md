@@ -403,11 +403,14 @@ Only here do these keys count:
 | Key | |
 |---|---|
 | `allowManagedPermissionRulesOnly` | allow rules of others, `--allowed-tools`, "don't ask again" and fdx's own `autoApprove...` allow nothing. `ask` and `deny` rules in other files do not count either, so put those you need here; `--disallowed-tools` still does |
-| `allowManagedHooksOnly` | no hook and no status line but those written here |
+| `allowManagedHooksOnly` | no hook and no status line but those written here, and the hooks of plugins that the managed `enabledPlugins` turns on |
 | `allowManagedMcpServersOnly` | `allowedMcpServers` of others does not count |
 | `managedMcpServers` | remote servers (`https`) for everybody, beside their own |
-| `disableSideloadFlags` | `--agents` and `--mcp-config` are refused |
-| `strictPluginOnlyCustomization` | `true`, or a list of `"skills"`, `"agents"`, `"hooks"`, `"mcp"`: those of persons and projects do not load |
+| `disableSideloadFlags` | `--agents`, `--mcp-config`, `--plugin-dir` and `CLAUDE_CODE_PLUGIN_DIRS` are refused |
+| `strictPluginOnlyCustomization` | `true`, or a list of `"skills"`, `"agents"`, `"hooks"`, `"mcp"`: those of persons and projects do not load, those of installed plugins do; a folder of skills is then no plugin |
+| `enabledPlugins` | `true` or `false` for a `plugin@marketplace` holds for everybody |
+| `strictKnownMarketplaces`, `blockedMarketplaces` | where plugins may come from, in the forms of Claude Code. Checked before anything is fetched and again when plugins load |
+| `disableCommandPluginSources` | plugins of Claude Code that a command makes do not load |
 | `sandbox.network.allowManagedDomainsOnly`, `sandbox.filesystem.allowManagedReadPathsOnly`, `sandbox.bwrapPath` | only hosts and `allowRead` folders from here; where bubblewrap is |
 
 - **Who may write.** The files, their folders and every link on the way must belong to root and be writable for nobody else. A file where that is not so is left out, and fdx says so at the start.

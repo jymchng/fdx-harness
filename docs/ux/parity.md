@@ -425,10 +425,11 @@ last (`src/managed.c`). `/doctor` names the keys without effect.
 | Workflows: `disableWorkflows`, `enableWorkflows`, `workflowKeywordTriggerEnabled`, `workflowSizeGuideline`, `ultracode` | missing | |
 | `enabledPlugins` | same | [Plugins](plugins.md) |
 | `extraKnownMarketplaces` | partly | written by `fdx plugin marketplace add`; one that a project declares is not offered |
-| Plugins: `pluginConfigs`, `prependPlugins`, `appendPlugins`, `allowedChannelPlugins`, `blockedMarketplaces`, `disableCommandPluginSources`, `pluginSuggestionMarketplaces`, `pluginTrustMessage`, `strictKnownMarketplaces`, `strictPluginOnlyCustomization`, `disableSideloadFlags` | missing | the two that limit marketplaces are reported as without effect |
+| Plugins: `pluginConfigs`, `prependPlugins`, `appendPlugins`, `allowedChannelPlugins`, `pluginSuggestionMarketplaces`, `pluginTrustMessage` | missing | |
 | Managed files: `managed-settings.json`, `managed-settings.d/`, `managed-mcp.json`, `CLAUDE.md` | same | in the documented folders of Linux and macOS, only when root alone can change them (stricter); a file for which that is not so is left out and named. Read again when a session loads its settings, not at every change. `test_managed`, `tests/test_managed_run.py` |
 | `allowManagedPermissionRulesOnly`, `allowManagedMcpServersOnly`, `managedMcpServers` | same | also over `autoApprove...` of fdx; `test_managed` |
-| `allowManagedHooksOnly`, `disableSideloadFlags`, `strictPluginOnlyCustomization` | partly | hooks, `--agents` and `--mcp-config`, and the four surfaces; plugins aside. With `mcp` locked `--mcp-config` brings nothing either (stricter); `test_managed`, `tests/test_managed_run.py` |
+| `allowManagedHooksOnly`, `disableSideloadFlags`, `strictPluginOnlyCustomization` | same | with `mcp` locked `--mcp-config` brings nothing either (stricter); `test_managed`, `tests/test_managed_run.py` |
+| `strictKnownMarketplaces` (`allowedMarketplaces`), `blockedMarketplaces`, `enabledPlugins`, `disableCommandPluginSources` in managed settings | partly | on adding, updating, installing and loading; the marketplaces of a managed `extraKnownMarketplaces` are not added by themselves; `test_managed` |
 | `sandbox.network.allowManagedDomainsOnly`, `sandbox.filesystem.allowManagedReadPathsOnly`, `sandbox.bwrapPath` | same | `test_managed` |
 | Skills and agents in the folder of the managed settings | missing | |
 | `sandbox.socatPath` | not for fdx | its proxy needs no socat |

@@ -232,6 +232,18 @@ static int regex_match(const char *pattern, const char *value) {
     return hit;
 }
 
+int hooks_js_regex(const char *pattern, const char *value) {
+    char *px = js_to_posix(pattern);
+    regex_t re;
+    int hit = -1;
+    if (px && regcomp(&re, px, REG_EXTENDED | REG_NOSUB) == 0) {
+        hit = regexec(&re, value, 0, NULL, 0) == 0;
+        regfree(&re);
+    }
+    free(px);
+    return hit;
+}
+
 static int matcher_supported(HookEvent ev, const char *m) {
     return is_name_list(ev, m) || !strcmp(m, "*") || regex_match(m, "") >= 0;
 }
@@ -584,7 +596,7 @@ int hooks_trusted(const HookSet *hs, HookSource src) {
 }
 
 int hooks_off(const HookSet *hs, HookSource src) {
-    return hs->managed_off || (src != HOOK_SRC_MANAGED && (hs->disabled || hs->managed_only));
+    return hs->managed_off || (src != HOOK_SRC_MANAGED && (hs->disabled || (hs->managed_only && src != HOOK_SRC_PLUGIN)));
 }
 
 void hooks_keep_managed(HookSet *hs) {
@@ -1839,7 +1851,7 @@ void hooks_describe(const HookSet *hs, Sb *out) {
         return;
     }
     if (hs->managed_off) sb_add(out, "Hooks are switched off (\"disableAllHooks\" in the managed settings).\n");
-    else if (hs->managed_only) sb_add(out, "Only the hooks of the managed settings run on this machine.\n");
+    else if (hs->managed_only) sb_add(out, "Only the hooks of the managed settings, and of plugins as far as these allow it, run on this machine.\n");
     else if (hs->disabled) sb_add(out, "Hooks are switched off (\"disableAllHooks\": true).\n");
     else sb_add(out, "Hooks (settings.json):\n");
     int any_untrusted = 0;

@@ -1,7 +1,9 @@
 /* fdx - managed.c */
 #include "managed.h"
+#include "engine/hooks.h"
 #include "util.h"
 
+#include <ctype.h>
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
@@ -245,6 +247,7 @@ static const struct { const char *block, *key; int strict; } SWITCH[] = {
     { "", "allowManagedMcpServersOnly", 1 }, { "", "disableSideloadFlags", 1 },
     { "", "disableSkillShellExecution", 1 }, { "", "enforceAvailableModels", 1 },
     { "", "enforceAnthropicSignIn", 1 }, { "", "isolatePeerMachines", 1 }, { "", "disableAgentView", 1 },
+    { "", "disableCommandPluginSources", 1 },
     { "", "disableAllHooks", LEFT_OUT },    /* true would end the managed hooks, too */
     { "permissions", "blockReadsOutsideWorkingDirectories", 1 },
     { "permissions", "blockWritesOutsideWorkingDirectories", 1 },
@@ -345,8 +348,11 @@ static void repair_servers(Load *l, JVal *root) {
     }
 }
 
+static void repair_markets(Load *l, JVal *root);
+
 static void repair(Load *l, JVal *root) {
     repair_servers(l, root);
+    repair_markets(l, root);
     static const char *const BLOCK[] = { "permissions", "sandbox", "sandbox.network", "sandbox.filesystem" };
     for (size_t i = 0; i < sizeof BLOCK / sizeof *BLOCK; i++) {
         JVal *b = block_of(root, BLOCK[i]);
@@ -542,12 +548,214 @@ int managed_start(void) {
     return -1;
 }
 
-int managed_options(int agents, int mcp, int strict_mcp) {
+/* ---- marketplaces ---- */
+
+static const char *str(const JVal *o, const char *key) { return j_as_str(j_obj_get(o, key), ""); }
+
+static int is(const JVal *o, const char *kind) { return !strcmp(str(o, "source"), kind); }
+
+/* An entry of one of the two lists: NULL, or what is wrong with it. */
+static const char *market_wrong(const JVal *e) {
+    static const struct { const char *kind, *need; } KIND[] = {
+        { "github", "repo" }, { "git", "url" }, { "url", "url" }, { "npm", "package" }, { "file", "path" },
+        { "directory", "path" }, { "hostPattern", "hostPattern" }, { "pathPattern", "pathPattern" }, { "skills-dir", NULL },
+    };
+    for (size_t i = 0; i < sizeof KIND / sizeof *KIND; i++) {
+        if (!is(e, KIND[i].kind)) continue;
+        if (KIND[i].need && !*str(e, KIND[i].need)) return "a field is missing";
+        const char *repo = is(e, "github") ? str(e, "repo") : "", *star = strchr(repo, '*'), *slash = strchr(repo, '/');
+        if (star && (!slash || slash == repo || strcmp(slash, "/*"))) return "the only pattern is owner/*";
+        return NULL;
+    }
+    return "no such source";
+}
+
+static const char *pattern_of(const JVal *e) {
+    return is(e, "hostPattern") ? str(e, "hostPattern") : is(e, "pathPattern") ? str(e, "pathPattern") : NULL;
+}
+
+static void repair_markets(Load *l, JVal *root) {
+    static const char *const NAME[] = { "strictKnownMarketplaces", "blockedMarketplaces" };
+    JVal *alias = j_obj_take(root, "allowedMarketplaces");
+    if (alias && !j_obj_get(root, NAME[0])) j_obj_set(root, NAME[0], alias);
+    else j_free(alias);
+    for (int allows = 1, i = 0; i < 2; i++, allows = 0) {
+        JVal *v = j_obj_get(root, NAME[i]);
+        if (!v) continue;
+        if (v->t != J_ARR) {
+            invalid(l, "", NAME[i], allows ? "it counts as an empty list" : "it is left out");
+            if (allows) j_obj_set(root, NAME[i], j_arr());
+            else j_free(j_obj_take(root, NAME[i]));
+            continue;
+        }
+        JVal *good = j_arr();
+        for (size_t k = 0; k < v->n; k++) {
+            const char *wrong = market_wrong(v->items[k]), *pattern = pattern_of(v->items[k]);
+            int broken = !wrong && pattern && hooks_js_regex(pattern, "") < 0;
+            char *why = !wrong && !broken ? NULL
+                      : xstrdupf("entry %zu %s: %s", k + 1, broken && !allows ? "blocks nothing" : "is left out",
+                                 wrong ? wrong : "fdx cannot evaluate its pattern");
+            if (why) invalid(l, "", NAME[i], why);
+            free(why);
+            if (!wrong && (!broken || !allows)) j_arr_add(good, copy(v->items[k]));
+        }
+        j_obj_set(root, NAME[i], good);
+    }
+    JVal *on = j_obj_get(root, "enabledPlugins");
+    for (size_t i = 0; on && on->t == J_OBJ && i < on->n;) {
+        if (on->items[i]->t == J_BOOL) { i++; continue; }
+        invalid(l, "enabledPlugins", on->keys[i], "it is left out");
+        j_free(j_obj_take(on, on->keys[i]));
+    }
+    if (on && on->t != J_OBJ) {
+        invalid(l, "", "enabledPlugins", "it is left out");
+        j_free(j_obj_take(root, "enabledPlugins"));
+    }
+}
+
+/* The host of an address that git or fdx fetches from, in small letters. With
+ * `wide` also of host:path, which git may read in another way. */
+static void host_of(const char *url, int wide, char out[256], const char **rest) {
+    const char *scheme = strstr(url, "://"), *from = scheme ? scheme + 3 : url;
+    size_t n = strcspn(from, scheme ? "/?#\\" : ":");
+    *out = 0;
+    if (rest) *rest = url;
+    if (!scheme && (!from[n] || memchr(from, '/', n))) return;
+    const char *at = NULL;
+    for (size_t i = 0; i < n; i++) if (from[i] == '@') at = from + i;
+    if (!scheme && !at && !wide) return;
+    if (rest) *rest = from + n + !scheme;
+    if (at) { n -= (size_t)(at + 1 - from); from = at + 1; }
+    const char *port = scheme && *from != '[' ? memchr(from, ':', n) : NULL;
+    if (port) n = (size_t)(port - from);
+    if (n >= 256) return;
+    for (size_t i = 0; i < n; i++) out[i] = (char)tolower((unsigned char)from[i]);
+    out[n] = 0;
+}
+
+/* One spelling for all addresses of a repository (malloc'd): host/path. */
+static char *plain_repo(const JVal *s) {
+    if (is(s, "github")) {
+        char *r = xstrdupf("github.com/%s", str(s, "repo"));
+        for (char *c = r; *c; c++) *c = (char)tolower((unsigned char)*c);
+        return r;
+    }
+    char host[256];
+    const char *rest, *url = str(s, "url");
+    host_of(url, 1, host, &rest);
+    rest += strspn(rest, "/");
+    if (!strcmp(host, "www.github.com") || !strcmp(host, "ssh.github.com")) snprintf(host, sizeof host, "github.com");
+    Sb b;
+    sb_init(&b);
+    sb_addf(&b, "%s/", host);
+    int hub = !strcmp(host, "github.com");
+    for (const char *c = rest; *c && *c != '#' && *c != '?'; c++) {
+        if (*c == '/' && b.s[b.len - 1] == '/') continue;
+        sb_addch(&b, hub ? (char)tolower((unsigned char)*c) : *c);
+    }
+    while (b.len > 1 && b.s[b.len - 1] == '/') b.s[--b.len] = 0;
+    if (b.len > 4 && !strcmp(b.s + b.len - 4, ".git")) b.s[b.len -= 4] = 0;
+    return b.s;
+}
+
+static int same_text(const JVal *a, const JVal *b, const char *key) {
+    const JVal *x = j_obj_get(a, key), *y = j_obj_get(b, key);
+    return !x || !y ? x == y : x->t == J_STR && y->t == J_STR && !strcmp(x->str, y->str);
+}
+
+static int fetched(const JVal *s) { return is(s, "github") || is(s, "git") || is(s, "url"); }
+
+static int by_pattern(const JVal *e, const JVal *s, int wide) {
+    char host[256] = "";
+    if (is(e, "pathPattern")) return (is(s, "file") || is(s, "directory")) && hooks_js_regex(str(e, "pathPattern"), str(s, "path")) > 0;
+    if (!fetched(s)) return 0;
+    if (is(s, "github")) snprintf(host, sizeof host, "github.com");
+    else host_of(str(s, "url"), wide, host, NULL);
+    return *host && hooks_js_regex(str(e, "hostPattern"), host) > 0;
+}
+
+/* exactly this source, as one wrote it */
+static int allows(const JVal *e, const JVal *s) {
+    if (pattern_of(e)) return by_pattern(e, s, 0);
+    if (strcmp(str(e, "source"), str(s, "source"))) return 0;
+    if (is(e, "file") || is(e, "directory")) return same_text(e, s, "path");
+    if (is(e, "url")) return same_text(e, s, "url");
+    if (is(e, "npm")) return same_text(e, s, "package");
+    if (is(e, "git")) return same_text(e, s, "url") && same_text(e, s, "ref") && same_text(e, s, "path");
+    if (!is(e, "github") || !same_text(e, s, "ref")) return 0;
+    const char *repo = str(e, "repo"), *star = strchr(repo, '*');
+    if (!star) return same_text(e, s, "repo") && same_text(e, s, "path");
+    return !strncmp(repo, str(s, "repo"), (size_t)(star - repo)) && (!j_obj_get(e, "path") || same_text(e, s, "path"));
+}
+
+/* the same repository, however it is written */
+static int blocks(const JVal *e, const JVal *s) {
+    if (pattern_of(e)) return by_pattern(e, s, 1);
+    if (!fetched(e)) return !is(e, "skills-dir") && allows(e, s);
+    if (!fetched(s)) return 0;
+    if ((j_obj_get(e, "ref") && !same_text(e, s, "ref")) || (j_obj_get(e, "path") && !same_text(e, s, "path"))) return 0;
+    char *mine = plain_repo(e), *theirs = plain_repo(s);
+    size_t n = strlen(mine);
+    int hit = str_ends_with(mine, "/*") ? !strncmp(mine, theirs, n - 1) : !strcmp(mine, theirs);
+    free(mine);
+    free(theirs);
+    return hit;
+}
+
+static int names_skills_dir(const JVal *list) {
+    for (size_t i = 0; i < j_arr_len(list); i++) if (is(j_arr_get(list, i), "skills-dir")) return 1;
+    return 0;
+}
+
+char *managed_market_refused(const ManagedSettings *m, const char *market, const JVal *source) {
+    const JVal *strict = j_obj_get(m->root, "strictKnownMarketplaces"), *no = j_obj_get(m->root, "blockedMarketplaces");
+    int blocked = 0, others = 0, allowed = !strict;
+    for (size_t i = 0; i < j_arr_len(no); i++) {
+        others |= !is(j_arr_get(no, i), "skills-dir");
+        blocked |= source && blocks(j_arr_get(no, i), source);
+    }
+    blocked |= others && !source && !strict;
+    for (size_t i = 0; !blocked && !allowed && source && i < j_arr_len(strict); i++) allowed = allows(j_arr_get(strict, i), source);
+    if (blocked) return xstrdupf("Marketplace \"%s\" is blocked by enterprise policy", market);
+    return allowed ? NULL : xstrdupf("Marketplace \"%s\" is not in the allowed marketplace list", market);
+}
+
+int managed_plugin(const ManagedSettings *m, const char *id) {
+    const JVal *v = j_obj_get(j_obj_get(m->root, "enabledPlugins"), id);
+    return v ? j_as_bool(v, 0) : -1;
+}
+
+int managed_skills_plugins(const ManagedSettings *m) {
+    static const char *const SURFACE[] = { "skills", "agents", "hooks", "mcp" };
+    const JVal *strict = j_obj_get(m->root, "strictKnownMarketplaces");
+    for (int i = 0; i < 4; i++) if (managed_locks(m, SURFACE[i])) return 0;
+    return !names_skills_dir(j_obj_get(m->root, "blockedMarketplaces")) && (!strict || names_skills_dir(strict));
+}
+
+int managed_plugin_hooks(const ManagedSettings *m, const char *id) {
+    return !managed_flag(m, "allowManagedHooksOnly") || managed_plugin(m, id) == 1;
+}
+
+int managed_no_command_plugins(const ManagedSettings *m) {
+    return j_as_bool(j_obj_get(m->root, "disableCommandPluginSources"), managed_flag(m, "allowManagedHooksOnly"));
+}
+
+int managed_options(int agents, int mcp, int strict_mcp, int plugins) {
     const ManagedSettings *m = managed_settings(0);
-    if (managed_flag(m, "disableSideloadFlags") && (agents || mcp)) {
-        fprintf(stderr, "fdx: %s%s%s cannot be used on this machine: the managed settings turn it off "
-                        "(disableSideloadFlags)\n",
-                agents ? "--agents" : "", agents && mcp ? " and " : "", mcp ? "--mcp-config" : "");
+    const char *env = getenv("CLAUDE_CODE_PLUGIN_DIRS");
+    int folders = env && env[strspn(env, ":")];
+    if (managed_flag(m, "disableSideloadFlags") && (agents || mcp || plugins || folders)) {
+        const struct { int given; const char *name; } BY[] = {
+            { agents, "--agents" }, { mcp, "--mcp-config" }, { plugins, "--plugin-dir" }, { folders, "CLAUDE_CODE_PLUGIN_DIRS" },
+        };
+        Sb names;
+        sb_init(&names);
+        for (size_t i = 0; i < sizeof BY / sizeof *BY; i++)
+            if (BY[i].given) sb_addf(&names, "%s%s", names.len ? ", " : "", BY[i].name);
+        fprintf(stderr, "fdx: %s cannot be used on this machine: the managed settings turn it off "
+                        "(disableSideloadFlags)%s\n",
+                names.s, folders ? ". Unset the variable CLAUDE_CODE_PLUGIN_DIRS" : "");
+        sb_free(&names);
         return -1;
     }
     if (m->mcp && (mcp || strict_mcp)) {

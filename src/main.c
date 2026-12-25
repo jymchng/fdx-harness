@@ -1766,7 +1766,8 @@ int main(int argc, char **argv) {
     if (managed_start() != 0) { cli_args_free(&a); return 1; }
     rc = cli_run_options(&a);
     if (rc) { cli_args_free(&a); return rc; }
-    if (managed_options(run_options()->agents != NULL, run_options()->mcp != NULL, run_options()->strict_mcp && !run_options()->bare) != 0) {
+    if (managed_options(run_options()->agents != NULL, run_options()->mcp != NULL, run_options()->strict_mcp && !run_options()->bare,
+                        j_arr_len(run_options()->plugin_dirs) != 0) != 0) {
         cli_args_free(&a);
         return 1;
     }

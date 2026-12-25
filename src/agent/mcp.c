@@ -762,7 +762,7 @@ int mcp_config_load(McpSet *m, const char *project_root) {
             load_servers(m, files, nfiles, i, j_obj_get(i == mine_at ? mine : files[i].root, "mcpServers"));
     if (!run->strict_mcp || org->mcp) load_servers(m, files, nfiles, at_org, j_obj_get(org->root, "managedMcpServers"));
     load_servers(m, files, nfiles, at_org, j_obj_get(org->mcp, "mcpServers"));
-    for (int i = plugin; i < nfiles; i++) load_servers(m, files, nfiles, i, files[i].root);
+    for (int i = plugin; i < nfiles && !org->mcp; i++) load_servers(m, files, nfiles, i, files[i].root);
     /* The lists come after every mcpServers entry is known, in the same order. */
     ServerLists l = { 0, 0, 0 };
     for (int i = 0; i < named; i++) {

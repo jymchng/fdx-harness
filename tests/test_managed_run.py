@@ -126,6 +126,8 @@ def test_options():
     assert r.returncode == 1 and "--mcp-config" in r.stderr and "disableSideloadFlags" in r.stderr, r.stderr
     r = w.run("--agents", '{"a": {"description": "d", "prompt": "p"}}')
     assert r.returncode == 1 and "--agents" in r.stderr and not w.requests, r.stderr
+    r = w.run("--plugin-dir", w.home)
+    assert r.returncode == 1 and "--plugin-dir" in r.stderr and not w.requests, r.stderr
     assert w.run().returncode == 0
     w.put("managed-settings.json", {})
     w.put("managed-mcp.json", {"mcpServers": {}})

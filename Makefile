@@ -218,8 +218,8 @@ ENGINE_CORE = $(filter-out src/agent/model_discovery.c src/mention.c src/shellst
 
 # The folder of the managed settings is fixed in fdx. The suite has the reader in
 # it, and these two programs are fdx with one that looks where the test says.
-tests/test_managed: tests/test_managed.c src/managed.h $(ENGINE_CORE)
-	$(CC) $(CFLAGS) -o $@ tests/test_managed.c $(filter-out src/managed.c,$(ENGINE_CORE)) $(LDLIBS)
+tests/test_managed: tests/test_managed.c src/managed.h src/plugin_store.c $(ENGINE_CORE)
+	$(CC) $(CFLAGS) -o $@ tests/test_managed.c src/plugin_store.c $(filter-out src/managed.c,$(ENGINE_CORE)) $(LDLIBS)
 src/managed_test.o: src/managed.c
 	$(CC) $(CFLAGS) -DFDX_MANAGED_TEST -c -o $@ $<
 tests/managed/fdx: $(OBJ) src/managed_test.o

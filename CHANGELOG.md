@@ -44,6 +44,14 @@ Every merge is a release of its own; the number in brackets is the pull request.
   `sandbox.network.allowedDomains` and `deniedDomains`, and a question for every
   other host, which `strictAllowlist` refuses instead. It filters by name and does
   not look into TLS.
+- Managed settings: rules for everybody on a machine from
+  `/etc/claude-code/` (macOS: `/Library/Application Support/ClaudeCode/`), as
+  Claude Code documents them: `managed-settings.json`, `managed-settings.d/`,
+  `managed-mcp.json` and `CLAUDE.md`. They win over every file and option, and the
+  keys that count only there work, such as `allowManagedHooksOnly` and
+  `strictKnownMarketplaces`. Only files that nobody but root can change count, and
+  one that cannot be read ends the start with its name. `/status` shows that they
+  are in force.
 
 ### Changed
 - Ctrl+T shows the task list. The board of agents is `/tasks`. (#356)

@@ -157,7 +157,8 @@ int main(int argc, char **argv) {
     }
 
     const RunOptions *run = run_options();
-    if (managed_start() != 0 || managed_options(run->agents != NULL, run->mcp != NULL, run->strict_mcp && !run->bare) != 0) {
+    if (managed_start() != 0 || managed_options(run->agents != NULL, run->mcp != NULL, run->strict_mcp && !run->bare,
+                                                 j_arr_len(run->plugin_dirs) != 0) != 0) {
         const char *why = managed_settings(0)->fatal;
         log_msg(LOG_ERROR, "the managed settings keep this session from starting: %s", why ? why : "an option");
         return 2;

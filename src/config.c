@@ -862,6 +862,7 @@ static const struct { const char *name, *off, *instead; int in_managed; /* 1: th
     { "strictKnownMarketplaces", NULL, ONLY_MANAGED, 1 },
     { "allowedMarketplaces", NULL, ONLY_MANAGED, 1 },
     { "blockedMarketplaces", NULL, ONLY_MANAGED, 1 },
+    { "disableCommandPluginSources", NULL, ONLY_MANAGED, 1 },
     { "managedMcpServers", NULL, ONLY_MANAGED, 1 },
     { "skillOverrides", "on", "write disable-model-invocation or user-invocable in the SKILL.md, or a deny rule Skill(name)", 0 },
     { "crossSessionInbound", "accept", "messages of other sessions are delivered", 0 },
@@ -1821,6 +1822,8 @@ JVal *config_enabled_plugins(const char *project_root, int project_counts) {
         j_free(read);
     }
     free(c);
+    const JVal *org = j_obj_get(managed_settings(0)->root, "enabledPlugins");       /* nobody changes these */
+    for (size_t k = 0; org && k < org->n; k++) j_obj_set(out, org->keys[k], j_bool(j_as_bool(org->items[k], 0)));
     return out;
 }
 

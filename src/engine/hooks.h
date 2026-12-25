@@ -136,6 +136,8 @@ void hooks_parse_http_limits(HookSet *hs, const JVal *urls, const JVal *env);
 int hooks_trusted(const HookSet *hs, HookSource src);
 /* Do the settings switch off the hooks of this source? */
 int hooks_off(const HookSet *hs, HookSource src);
+/* Does a JavaScript pattern match anywhere in `value`? -1: it cannot be evaluated. */
+int hooks_js_regex(const char *pattern, const char *value);
 /* Drop the handlers of everybody but the organization (--bare). */
 void hooks_keep_managed(HookSet *hs);
 /* Can this handler ever run in fdx? */

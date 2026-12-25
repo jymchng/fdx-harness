@@ -39,10 +39,26 @@ int managed_flag(const ManagedSettings *m, const char *key);
 /* does "strictPluginOnlyCustomization" lock "skills", "agents", "hooks" or "mcp"? */
 int managed_locks(const ManagedSettings *m, const char *surface);
 
+/* ---- plugins ----
+ *
+ * Why no plugin may come from this source of a marketplace (malloc'd), or NULL:
+ * "blockedMarketplaces", then "strictKnownMarketplaces". source NULL: nobody
+ * knows where the marketplace is from. */
+char *managed_market_refused(const ManagedSettings *m, const char *market, const JVal *source);
+/* What the managed "enabledPlugins" says about an id: 1, 0 or -1 for nothing. */
+int managed_plugin(const ManagedSettings *m, const char *id);
+/* Do folders in .claude/skills that have a manifest load as plugins? */
+int managed_skills_plugins(const ManagedSettings *m);
+/* May the hooks of this plugin run? */
+int managed_plugin_hooks(const ManagedSettings *m, const char *id);
+/* No plugin whose folder a command makes? */
+int managed_no_command_plugins(const ManagedSettings *m);
+
 /* 0, or -1 after a line on stderr that says why fdx does not start. */
 int managed_start(void);
 /* The same for the options of this start that bring agents (--agents), MCP
- * servers (--mcp-config) or only those servers (--strict-mcp-config). */
-int managed_options(int agents, int mcp, int strict_mcp);
+ * servers (--mcp-config), only those servers (--strict-mcp-config) or plugins
+ * (--plugin-dir). It looks at $CLAUDE_CODE_PLUGIN_DIRS, too. */
+int managed_options(int agents, int mcp, int strict_mcp, int plugins);
 
 #endif

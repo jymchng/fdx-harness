@@ -9,6 +9,8 @@
 #include "../src/agent/memory.h"
 #include "../src/agents.h"
 #include "../src/config.h"
+#include "../src/plugin_store.h"
+#include "../src/pluginset.h"
 #include "../src/permissions.h"
 #include "../src/runopts.h"
 #include "../src/skills.h"
@@ -427,7 +429,7 @@ static void test_mcp(void) {
     m = servers();
     CHECK(m->n == 1 && !strcmp(server(m, "shared")->command, "org-server") && !strcmp(server(m, "shared")->scope, "managed"));
     mcp_set_free(m);
-    CHECK(managed_options(0, 1, 0) != 0 && managed_options(0, 0, 1) != 0 && managed_options(1, 0, 0) == 0);
+    CHECK(managed_options(0, 1, 0, 0) != 0 && managed_options(0, 0, 1, 0) != 0 && managed_options(1, 0, 0, 0) == 0);
     put(ORG, "managed-mcp.json", "{\"mcpServers\":{}}");
     m = servers();
     CHECK(m->n == 0);
@@ -446,10 +448,13 @@ static void test_options(void) {
     clean_slate();
     person("{\"disableSideloadFlags\":true}");
     managed_settings(1);
-    CHECK(managed_options(1, 1, 1) == 0);
+    CHECK(managed_options(1, 1, 1, 1) == 0);
     org("{\"disableSideloadFlags\":true}");
     managed_settings(1);
-    CHECK(managed_options(1, 0, 0) != 0 && managed_options(0, 1, 0) != 0 && managed_options(0, 0, 0) == 0);
+    CHECK(managed_options(1, 0, 0, 0) != 0 && managed_options(0, 1, 0, 0) != 0 && managed_options(0, 0, 0, 1) != 0 && managed_options(0, 0, 0, 0) == 0);
+    setenv("CLAUDE_CODE_PLUGIN_DIRS", "/a", 1);
+    CHECK(managed_options(0, 0, 0, 0) != 0);
+    unsetenv("CLAUDE_CODE_PLUGIN_DIRS");
 }
 
 static int knows_agent(const char *name) {
@@ -481,6 +486,212 @@ static void test_surfaces(void) {
     org("{\"strictPluginOnlyCustomization\":[\"agents\"]}");
     managed_settings(1);
     CHECK(skill_count() == 2 && !knows_agent("helper") && knows_agent("Explore"));
+}
+
+/* ---- plugins ---- */
+
+static int allowed(const char *source) {
+    JVal *s = j_parse(source, strlen(source));
+    CHECK(s != NULL);
+    char *no = managed_market_refused(managed_settings(0), "m", s);
+    j_free(s);
+    free(no);
+    return no == NULL;
+}
+
+#define GITHUB(repo) "{\"source\":\"github\",\"repo\":\"" repo "\"}"
+#define GIT_AT(url) "{\"source\":\"git\",\"url\":\"" url "\"}"
+
+static void test_markets(void) {
+    clean_slate();
+    managed_settings(1);
+    CHECK(allowed(GITHUB("a/b")) && managed_skills_plugins(managed_settings(0)));
+    char *no = managed_market_refused(managed_settings(0), "m", NULL);
+    CHECK(!no);
+    free(no);
+    org("{\"strictKnownMarketplaces\":[" GITHUB("acme/one") ",{\"source\":\"github\",\"repo\":\"acme/two\",\"ref\":\"v2\"},"
+        GITHUB("Tools/*") "," GIT_AT("https://git.acme.example/p.git") ",{\"source\":\"directory\",\"path\":\"/opt/market\"},"
+        "{\"source\":\"hostPattern\",\"hostPattern\":\"^inside\\\\.example$\"},{\"source\":\"pathPattern\",\"pathPattern\":\"^/srv/ok/\"}]}");
+    managed_settings(1);
+    static const char *const YES[] = {
+        GITHUB("acme/one"), "{\"source\":\"github\",\"repo\":\"acme/two\",\"ref\":\"v2\"}", GITHUB("Tools/any"),
+        "{\"source\":\"github\",\"repo\":\"Tools/any\",\"path\":\"x/marketplace.json\"}",
+        GIT_AT("https://git.acme.example/p.git"), "{\"source\":\"directory\",\"path\":\"/opt/market\"}",
+        GIT_AT("https://inside.example/x.git"), GIT_AT("https://user@INSIDE.example:8443/x.git"), GIT_AT("git@inside.example:x/y.git"),
+        "{\"source\":\"url\",\"url\":\"https://inside.example/marketplace.json\"}", "{\"source\":\"file\",\"path\":\"/srv/ok/m.json\"}" };
+    static const char *const NO[] = {
+        GITHUB("acme/other"), GITHUB("acme/one2"), GITHUB("Acme/one"), "{\"source\":\"github\",\"repo\":\"acme/one\",\"ref\":\"main\"}",
+        GITHUB("acme/two"), GITHUB("tools/any"), "{\"source\":\"github\",\"repo\":\"Tools/any\",\"ref\":\"v1\"}", GITHUB("ToolsX/any"),
+        GIT_AT("https://github.com/acme/one.git"), GIT_AT("https://git.acme.example/p"), GIT_AT("ssh://git.acme.example/p.git"),
+        "{\"source\":\"directory\",\"path\":\"/opt/market/sub\"}", "{\"source\":\"file\",\"path\":\"/x/srv/ok/m.json\"}",
+        GIT_AT("https://inside.example@evil.example/x.git"), GIT_AT("https://evil.example/inside.example"),
+        GIT_AT("https://evil.example\\\\@inside.example/x.git"), GIT_AT("https://evil.example?@inside.example/x.git"),
+        GIT_AT("https://inside.example.evil.example/x.git"), GIT_AT("inside.example:x/y.git"), GIT_AT("file:///srv/ok/x"),
+        "{\"source\":\"npm\",\"package\":\"p\"}", "{}", "\"acme/one\"" };
+    for (size_t i = 0; i < sizeof YES / sizeof *YES; i++) if (!allowed(YES[i])) { fails++; fprintf(stderr, "refused: %s\n", YES[i]); }
+    for (size_t i = 0; i < sizeof NO / sizeof *NO; i++) if (allowed(NO[i])) { fails++; fprintf(stderr, "allowed: %s\n", NO[i]); }
+    CHECK(!managed_skills_plugins(managed_settings(0)));
+    /* nobody knows where it is from */
+    no = managed_market_refused(managed_settings(0), "m", NULL);
+    CHECK(no && strstr(no, "\"m\" is not in the allowed"));
+    free(no);
+
+    org("{\"blockedMarketplaces\":[" GITHUB("bad/*") "," GIT_AT("https://git.acme.example/p.git") ",{\"source\":\"github\",\"repo\":\"x/y\",\"ref\":\"v1\"},"
+        GITHUB("one/two") ",{\"source\":\"hostPattern\",\"hostPattern\":\"evil\"}],\"strictKnownMarketplaces\":[" GITHUB("one/two") ","
+        GITHUB("BAD/z") "," GITHUB("x/y") ",{\"source\":\"github\",\"repo\":\"x/y\",\"ref\":\"v1\"},{\"source\":\"hostPattern\",\"hostPattern\":\".\"},"
+        "{\"source\":\"skills-dir\"}]}");
+    managed_settings(1);
+    static const char *const BLOCKED[] = {
+        GITHUB("BAD/z"), GIT_AT("https://github.com/bad/z"), GIT_AT("git@github.com:Bad/z.git"), GIT_AT("ssh://git@github.com/bad/z.git/"),
+        GIT_AT("ssh://git@ssh.github.com:443/bad/z.git"), GIT_AT("git@git.acme.example:p"), GIT_AT("https://GIT.acme.example//p/"),
+        "{\"source\":\"git\",\"url\":\"https://git.acme.example/p.git\",\"ref\":\"v3\"}", "{\"source\":\"github\",\"repo\":\"x/y\",\"ref\":\"v1\"}",
+        GITHUB("one/two"), GIT_AT("evil.example:x") };
+    for (size_t i = 0; i < sizeof BLOCKED / sizeof *BLOCKED; i++) if (allowed(BLOCKED[i])) { fails++; fprintf(stderr, "not blocked: %s\n", BLOCKED[i]); }
+    CHECK(allowed(GITHUB("x/y")) && allowed(GIT_AT("https://git.acme.example/P.git")) && managed_skills_plugins(managed_settings(0)));
+
+    /* values that cannot be read */
+    static const char *const NONE[] = { "{\"strictKnownMarketplaces\":\"a/b\"}", "{\"strictKnownMarketplaces\":[]}", "{\"allowedMarketplaces\":[]}",
+        "{\"strictKnownMarketplaces\":[{\"source\":\"github\",\"repo\":\"*/b\"},{\"source\":\"hostPattern\",\"hostPattern\":\"(\"},{\"source\":\"later\"},7]}",
+        "{\"strictKnownMarketplaces\":[],\"allowedMarketplaces\":[" GITHUB("a/b") "]}" };
+    for (size_t i = 0; i < sizeof NONE / sizeof *NONE; i++) {
+        org(NONE[i]);
+        managed_settings(1);
+        CHECK(!allowed(GITHUB("a/b")) && !allowed(GIT_AT("https://github.com/a/b.git")));
+        CHECK(noted("strictKnownMarketplaces") == (i == 0 || i == 3));
+    }
+    org("{\"blockedMarketplaces\":\"a/b\"}");
+    managed_settings(1);
+    CHECK(allowed(GITHUB("a/b")) && noted("blockedMarketplaces"));
+    org("{\"blockedMarketplaces\":[{\"source\":\"skills-dir\"}]}");
+    managed_settings(1);
+    no = managed_market_refused(managed_settings(0), "m", NULL);
+    CHECK(!no && !managed_skills_plugins(managed_settings(0)));
+    free(no);
+}
+
+static const PluginEntry *plugin(const PluginSet *s, const char *id) {
+    for (size_t i = 0; i < s->n; i++) if (!strcmp(s->v[i].id, id)) return &s->v[i];
+    return NULL;
+}
+
+static int loads(const char *id) {
+    PluginSet s;
+    managed_settings(1);
+    plugins_discover(&s, PROJ);
+    const PluginEntry *e = plugin(&s, id);
+    int on = e && e->on;
+    plugins_free(&s);
+    return on;
+}
+
+static int plugin_hook(void) {
+    managed_settings(1);
+    load_all();
+    plugins_hooks(&c.hooks, PROJ);
+    return runs(HOOK_STOP);
+}
+
+static void test_plugins(void) {
+#define STORE ".config/fdx/plugins/"
+    clean_slate();
+    char *at = path_join(HOME_DIR, STORE "cache/shop/tool/1"), *json;
+    put(at, ".claude-plugin/plugin.json", "{\"name\":\"tool\"}");
+    put(at, "hooks/hooks.json", "{\"hooks\":{" HOOK("Stop", "of-plugin") "}}");
+    put(at, ".mcp.json", "{\"mcpServers\":{\"db\":{\"command\":\"plugin-server\"}}}");
+    json = xstrdupf("{\"version\":2,\"plugins\":{\"tool@shop\":[{\"scope\":\"user\",\"installPath\":\"%s\"}]}}", at);
+    put(HOME_DIR, STORE "installed_plugins.json", json);
+    free(json);
+    free(at);
+    put(HOME_DIR, STORE "known_marketplaces.json", "{\"shop\":{\"source\":" GITHUB("acme/shop") "}}");
+    put(HOME_DIR, ".claude/skills/local/.claude-plugin/plugin.json", "{\"name\":\"local\"}");
+    all_say("{\"enabledPlugins\":{\"tool@shop\":true}}");
+    CHECK(loads("tool@shop") && loads("local@skills-dir") && plugin_hook());
+    McpSet *m = servers();
+    CHECK(server(m, "plugin:tool:db"));
+    mcp_set_free(m);
+
+    static const char *const OFF[] = { "{\"enabledPlugins\":{\"tool@shop\":false}}", "{\"strictKnownMarketplaces\":[]}",
+        "{\"strictKnownMarketplaces\":[" GITHUB("acme/else") "]}", "{\"blockedMarketplaces\":[" GITHUB("acme/*") "]}" };
+    for (size_t i = 0; i < sizeof OFF / sizeof *OFF; i++) {
+        org(OFF[i]);
+        CHECK(!loads("tool@shop") && !plugin_hook());
+    }
+    org("{\"strictKnownMarketplaces\":[" GITHUB("acme/*") "]}");
+    CHECK(loads("tool@shop") && !loads("local@skills-dir"));
+    put(HOME_DIR, STORE "known_marketplaces.json", "{}");              /* where it was from is not known any more */
+    CHECK(!loads("tool@shop"));
+    put(HOME_DIR, STORE "known_marketplaces.json", "{\"shop\":{\"source\":" GITHUB("acme/shop") "}}");
+
+    org("{\"allowManagedHooksOnly\":true}");
+    CHECK(loads("tool@shop") && !plugin_hook());
+    org("{\"allowManagedHooksOnly\":true,\"enabledPlugins\":{\"tool@other\":true}}");
+    CHECK(!plugin_hook());
+    all_say("{\"enabledPlugins\":{\"tool@shop\":false}}");
+    org("{\"allowManagedHooksOnly\":true,\"enabledPlugins\":{\"tool@shop\":true}}");
+    CHECK(loads("tool@shop") && plugin_hook());                         /* nobody turns it off */
+    org("{\"strictPluginOnlyCustomization\":true,\"enabledPlugins\":{\"tool@shop\":true}}");
+    CHECK(loads("tool@shop") && !loads("local@skills-dir") && plugin_hook());
+    m = servers();
+    CHECK(server(m, "plugin:tool:db"));
+    mcp_set_free(m);
+    put(ORG, "managed-mcp.json", "{\"mcpServers\":{}}");
+    m = servers();
+    CHECK(m->n == 0);
+    mcp_set_free(m);
+    gone(ORG, "managed-mcp.json");
+
+    /* nothing is read from a marketplace that is not allowed, nor installed */
+    char *shop = path_join(PROJ, "market");
+    put(shop, ".claude-plugin/marketplace.json", "{\"name\":\"mine\",\"owner\":{\"name\":\"o\"},\"plugins\":[{\"name\":\"p\",\"source\":\"./p\"}]}");
+    put(shop, "p/.claude-plugin/plugin.json", "{\"name\":\"p\"}");
+    Sb out;
+    sb_init(&out);
+    org("{\"strictKnownMarketplaces\":[]}");
+    managed_settings(1);
+    CHECK(store_market_add(shop, NULL, PROJ, &out) != 0 && strstr(out.s, "allowed marketplace list"));
+    org("{}");
+    managed_settings(1);
+    CHECK(store_market_add(shop, NULL, PROJ, &out) == 0);
+    org("{\"blockedMarketplaces\":[{\"source\":\"pathPattern\",\"pathPattern\":\"market$\"}]}");
+    managed_settings(1);
+    CHECK(store_install("p@mine", NULL, PROJ, &out) != 0 && store_install("p", NULL, PROJ, &out) != 0 && store_market_update("mine", &out) != 0);
+    org("{\"enabledPlugins\":{\"p@mine\":false}}");
+    managed_settings(1);
+    CHECK(store_install("p@mine", NULL, PROJ, &out) != 0);
+    org("{\"enabledPlugins\":{\"p@mine\":true}}");
+    managed_settings(1);
+    CHECK(store_install("p@mine", NULL, PROJ, &out) == 0 && store_enable("p@mine", NULL, PROJ, 0, &out) != 0 && loads("p@mine"));
+    sb_free(&out);
+    free(shop);
+}
+
+/* What Claude Code has installed from a "command" source does not load. */
+static void test_command_source(void) {
+    clean_slate();
+    char *dir = path_join(HOME_DIR, ".claude/plugins"), *at = path_join(dir, "cache/shop/made/1");
+    put(at, ".claude-plugin/plugin.json", "{\"name\":\"made\"}");
+    char *json = xstrdupf("{\"version\":2,\"plugins\":{\"made@shop\":[{\"scope\":\"user\",\"installPath\":\"%s\"}]}}", at);
+    put(dir, "installed_plugins.json", json);
+    free(json);
+    json = xstrdupf("{\"shop\":{\"source\":" GITHUB("a/b") ",\"installLocation\":\"%s/shop\"}}", dir);
+    put(dir, "known_marketplaces.json", json);
+    free(json);
+    put(dir, "shop/.claude-plugin/marketplace.json", "{\"name\":\"shop\",\"plugins\":[{\"name\":\"made\",\"source\":{\"source\":\"command\"}}]}");
+    person("{\"enabledPlugins\":{\"made@shop\":true}}");
+    static const struct { const char *json; int no; } ON[] = {
+        { "{}", 0 }, { "{\"disableCommandPluginSources\":true}", 1 }, { "{\"allowManagedHooksOnly\":true}", 1 },
+        { "{\"allowManagedHooksOnly\":true,\"disableCommandPluginSources\":false}", 0 } };
+    for (size_t i = 0; i < sizeof ON / sizeof *ON; i++) {
+        PluginSet s;
+        org(ON[i].json);
+        managed_settings(1);
+        plugins_discover(&s, PROJ);
+        const PluginEntry *e = plugin(&s, "made@shop");
+        CHECK(e && !e->on && e->ask == !ON[i].no && (strstr(e->why, "command") != NULL) == ON[i].no);
+        plugins_free(&s);
+    }
+    free(at);
+    free(dir);
 }
 
 static void test_memory(void) {
@@ -542,6 +753,9 @@ int main(void) {
     test_mcp();
     test_options();
     test_surfaces();
+    test_markets();
+    test_plugins();
+    test_command_source();
     test_memory();
 
     clean_slate();
