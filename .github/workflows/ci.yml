@@ -44,6 +44,8 @@ jobs:
         run: ./fdx --version
       - name: installer
         run: make install-check
+      - name: ripgrep, so that one job tests Grep with it (the others have none)
+        run: sudo apt-get update -q && sudo apt-get install -yq ripgrep
       - name: unit and integration suites
         # -j only to build: the suites start make themselves. The alarm stops a
         # suite that hangs.

@@ -128,6 +128,7 @@ void agent_free(Agent *a) {
     free(a->op);
     free(a->root);
     free(a->skill_paths);
+    free(a->cwd);
     conv_free(&a->conv);
     ed_free(&a->ed);
     for (size_t i = 0; i < a->nch; i++) {
