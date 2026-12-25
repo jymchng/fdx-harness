@@ -550,8 +550,10 @@ static void test_dialect(int anthropic) {
     free(all); free(res); j_free(req);
 
     /* several calls in one turn: success, failures, bad arguments, unknown
-     * tool, paths outside the project; one result each, in call order */
+     * tool, paths outside the project (which nobody allows); one result each,
+     * in call order */
     char *lnk = path_join(proj, "out.txt");
+    put(proj, "../secret.txt", "OUTSIDE-SECRET\n");
     CHECK(symlink("../secret.txt", lnk) == 0);
     run_prompt(&r, "MOCK_STEPS=[[[\"Read\",{\"file_path\":\"notes.txt\",\"offset\":2,\"limit\":1}],"
                "[\"Read\",{\"file_path\":\"missing.txt\"}],[\"Read\",{\"file_path\":\"/etc/passwd\"}],"
@@ -559,12 +561,12 @@ static void test_dialect(int anthropic) {
                "[\"Edit\",{\"file_path\":\"notes.txt\"}],[\"Glob\",{\"pattern\":\"*\"}],"
                "[\"Write\",{\"file_path\":\"notes.txt\",\"content\":\"new\\n\"}],"
                "[\"Grep\",{\"pattern\":\"PROJECT-\"}],[\"Grep\",{\"pattern\":\"OUTSIDE\"}],"
-               "[\"LS\",{}]]]", 1, NULL);
+               "[\"LS\",{}]]]", 0, NULL);
     CHECK(r.a->status == AG_DONE);
     req = check_requests(&r, 2);
     res = results_of(&r, req);
     const char *want[] = { "_0|0|     2\tdelta\n\n(more lines follow: continue with offset 3)",
-        "_1|1|", "_2|1|invalid path", "_3|1|invalid path", "_4|1|the tool arguments",
+        "_1|1|", "_2|1|Operation denied", "_3|1|Operation denied", "_4|1|the tool arguments",
         "_5|1|Edit: missing required argument 'old_string'", "_6|0|",
         "_7|0|", "_8|0|CLAUDE.md", "_9|0|no matches", "_10|0|CLAUDE.md" };
     const char *at = res;
@@ -579,7 +581,16 @@ static void test_dialect(int anthropic) {
     f = get("notes.txt");
     CHECK(!strcmp(f, "new\n"));      /* Write replaces an existing file */
     free(f); free(res); j_free(req);
+    /* with a yes for the session: asked once for a file, by whatever name */
+    CHECK(run_prompt_allow_always(&r, "MOCK_STEPS=[[[\"Read\",{\"file_path\":\"out.txt\"}],[\"Read\",{\"file_path\":\"../secret.txt\"}]],"
+                                      "[[\"Grep\",{\"pattern\":\"OUTSIDE\",\"path\":\"out.txt\"}]]]") == 1);
+    req = check_requests(&r, 3);
+    res = results_of(&r, req);
+    CHECK(count(res, "     1\tOUTSIDE-SECRET") == 2);
+    free(res);
+    j_free(req);
     unlink(lnk);
+    del(proj, "../secret.txt");
     free(lnk);
     mgr_free(&r.mgr);
 

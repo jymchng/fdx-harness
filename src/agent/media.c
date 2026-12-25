@@ -30,7 +30,7 @@
 
 /* First bytes and size of a regular file; -1 with errno. Never waits. */
 static int peek(const char *path, char *head, size_t n, size_t *got, off_t *size) {
-    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    int fd = fs_open(path, O_RDONLY | O_NONBLOCK, 0);
     if (fd < 0) return -1;
     struct stat st;
     int rc = fstat(fd, &st);

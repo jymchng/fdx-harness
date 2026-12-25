@@ -77,6 +77,10 @@ int perm_path_protected(const char *root, const char *path);
 int perm_writes_protected(const char *tool, const char *target, const char *root);
 /* 1 when a deny rule keeps this file from being read. */
 int perm_read_denied(const Config *cfg, const char *root, const char *path);
+/* 1 for what the file tools do not touch outside the project, whatever anybody
+ * answers: the keys, credentials and settings of fdx, also under another name,
+ * and with device set, /proc and /dev. */
+int perm_path_closed(const char *root, const char *path, int *device);
 const char *perm_decision_name(PermDecision d);
 
 /* destructive-command detection */
