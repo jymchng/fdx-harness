@@ -1,0 +1,24 @@
+
+● Hello from the stand-in. You said: hello
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Help   General   Commands   Custom commands
+
+  Browse the commands of fdx:
+  ⌕ Search…
+
+  ❯ /help            Show help and available commands
+    /keybindings     Open keybindings.json in the editor
+    /clear           Start a new conversation; /resume opens this one again
+                     (also /reset, /new)
+    /compact         Compact the model history and keep a summary
+    /context         Show what fills the context window
+    /model           Show or switch the AI model
+    /config          Show or change settings (also /settings)
+    /vim             Toggle vim editing mode
+    /status          Show session and runtime status
+    /theme           Change the color theme (also /color)
+    /permissions     Manage allow, ask and deny rules for tools (also
+                     /allowed-tools)
+    ↓ 53 more
+
+  ←/→ to switch tabs · Type to search · Esc to close

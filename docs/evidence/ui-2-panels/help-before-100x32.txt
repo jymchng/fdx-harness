@@ -1,0 +1,32 @@
+  /skills List available skills and their sources
+  /rename <name> Rename this session
+  /resume [id|name] Open an earlier conversation, or the picker (also /continue)
+  /rewind Go back to a prompt: code, conversation, or a summary (also /undo)
+  /changelog [N] Show the project changelog
+  /autocompact [auto|500k] When to compact the context by itself
+  /effort [level|auto|status] Set how much the model thinks
+  /copy [N] Copy the Nth latest reply to the clipboard
+  /goal [condition|clear] Work on, turn after turn, until a condition is met
+  /plan [open|task] Turn plan mode on, or open the plan in the editor
+  /branch [name] Go on in a copy of this conversation
+  /fork [prompt] Start a copy of this conversation in the background
+  /subtask <task> Send a subagent off with the current context
+  /btw <question> Ask a side question in a subagent
+  /export [file] Export the conversation to a file
+  /doctor Check runtime and configuration health (also /checkup)
+  /sandbox [auto-allow|regular|off|strict|retry|status] Keep the commands of the agent inside the
+  project
+  /hooks View configured hooks
+  /exit Detach from fdx (sessions keep running) (also /quit, /detach)
+  /stop End this session and exit
+  /release-notes Writes the notes of a release (project)
+
+  Input: ! shell mode @ file mention # note [paste chip]
+  Keys: Ctrl+C interrupt/clear/exit · Esc interrupt · Esc Esc clear draft
+  Ctrl+R history search · Ctrl+O transcript · ? shortcuts
+  Shift+Tab mode · ← hub · PgUp/PgDn scroll
+  Sessions are independent processes: they keep running when you exit.
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

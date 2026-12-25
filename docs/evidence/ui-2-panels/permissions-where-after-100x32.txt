@@ -1,0 +1,32 @@
+ ▟██████▙  fdx 4.0.179
+ █  ✻   █  session-86b66cef ✓ · standin-1
+ ▜██████▛  /work/demo
+
+❯ hello
+
+● Hello from the stand-in. You said: hello
+
+
+
+
+
+
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Add allow permission rule
+
+  Bash(make *)
+
+  Where should this rule be saved?
+
+  ❯ Project settings (local)  Saved in .fdx/settings.local.json
+    Project settings          Checked in at .fdx/settings.json
+    User settings             Saved in ~/.config/fdx/settings.json
+
+  ↑/↓ to navigate · Enter to select · Esc to go back

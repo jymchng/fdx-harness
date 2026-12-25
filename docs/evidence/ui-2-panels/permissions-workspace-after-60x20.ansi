@@ -1,0 +1,20 @@
+[1m[38;5;173m ▟██████▙  [39mfdx 4.0.179[0m
+[1m[38;5;173m █  ✻   █  [0m[90msession-004c930b ✓ · standin-1[39m
+[1m[38;5;173m ▜██████▛  [0m[90m/work/de
+[39m
+[90m[48;5;237m❯ [39mhello
+[49m
+● Hello from the stand-in. You said: hello
+
+[38;5;147m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+[39m  [1m[38;5;147mPermissions:[0m   Allow   Ask   Deny  [7m Workspace [0m
+
+  [90mfdx can read files in the workspace, and make edits when [39m
+  [90maccept edits is on.[39m
+
+  [38;5;147m❯ Add directory…[39m
+    [90m/work/demo · [39m
+    [90mthe project[39m
+
+  [90m↑/↓ to navigate · Enter to select · ←/→ to switch tabs · [39m
+  [90mEsc to close[39m
