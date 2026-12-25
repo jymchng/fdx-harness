@@ -65,7 +65,7 @@ Verdict legend for the tables:
 | Identity lines | `Claude Code v2.1.336` / `Opus 5.5 · API Usage Billing` / `~/fdx`; agents view: `New sessions: Opus 5.5 · medium effort · ~/fdx` + `nothing running` **[O]** (24, 07) | `fdx v4.0.x` / `Opus 5.6 · API Usage Billing` / folder; agents view: `New sessions: Opus 5.6 · medium effort · folder` + the count. The effort is named when a session of this window knows it **[F]** (`header_lines`) | Match |
 | Conversation header | Content, not chrome: it scrolls away with the transcript **[O]** (first-screen doc) | Same: once there are messages the header lines are part of the transcript **[F]** (`build_header_lines`) | Match |
 | Narrow widths | Art dropped at 68 columns in the agents view; 3 text rows remain; text wraps at 40x16 **[O]** (17/18 series; first-screen doc) | The same three rows of text without the art; below 50 columns one item to a row **[F]** (`header_lines`) | Match |
-| Secondary screens | No separate chrome header: menus and dialogs overlay the transcript, whose header may still be visible above **[O]** (menus/04, 05) | Every state gets a header: `✻ fdx / Transcript`, `/Keyboard shortcuts` **[F]** (`draw_header`) | Different |
+| Secondary screens | No separate chrome header: menus and dialogs overlay the transcript, whose header may still be visible above **[O]** (menus/04, 05) | No brand header: dialogs stand below the conversation; screens that need the height (`/tasks`, `/agents`, `/rewind`, `/skills`, `/trust`, diff) open with the `▔` rule and a title, but cover the conversation **[F]** (`draw_header`) | Close |
 
 ## 3. Conversation message markers
 
