@@ -2229,6 +2229,31 @@ static void app_open_effort(App *ap) {
     ap->dirty = 1;
 }
 
+/* The next level up or down, for this session only. */
+static void app_step_effort(App *ap, int by) {
+    TuiEffort e;
+    if (!ap->cur || tui_effort(ap->cur, NULL, &e) != 0) { toast(ap, UX_TOAST_ERROR, "No session attached."); return; }
+    char note[160];
+    if (!e.levels) {
+        snprintf(note, sizeof note, "%.100s has no effort levels", e.model);
+        toast(ap, UX_TOAST_TURN_DONE, note);
+        return;
+    }
+    int now = e.level ? e.level : EFFORT_MEDIUM, to = now + by;
+    while (to > EFFORT_NOT && to <= EFFORT_MAX && !(e.levels & (1u << to))) to += by;
+    if (to > EFFORT_NOT && to <= EFFORT_MAX && tui_effort(ap->cur, effort_name(to), &e) != 0) return;
+    if (e.level == now) snprintf(note, sizeof note, "Effort stays %s", effort_name(now));
+    else snprintf(note, sizeof note, "Effort %s · this session only", effort_name(e.level));
+    toast(ap, UX_TOAST_TURN_DONE, note);
+}
+
+static void app_toggle_thinking(App *ap) {
+    TuiEffort e;
+    if (!ap->cur || tui_toggle_thinking(ap->cur, &e) != 0) { toast(ap, UX_TOAST_ERROR, "No session attached."); return; }
+    toast(ap, UX_TOAST_TURN_DONE, !e.can_stop ? "Thinking can't be turned off or on for this model"
+                             : e.stop ? "Thinking off · this session only" : "Thinking on · this session only");
+}
+
 static void app_accept_effort(App *ap, int session_only) {
     int level = effort_parse(ap->popup.items[ap->popup.sel]);
     app_popup_close(ap);
@@ -5135,8 +5160,15 @@ static void paste_insert(App *ap, Editor *e, const char *paste, size_t len) {
 }
 
 /* ---- key dispatch ---- */
+/* Shift with an arrow means something of its own only in the prompt. */
+static void arrow_only(Key *k) {
+    if (k->code == K_SHIFTUP) k->code = K_UP;
+    else if (k->code == K_SHIFTDOWN) k->code = K_DOWN;
+}
+
 static void dispatch_conversation(App *ap, Key *k) {
     if (!ap->cur) { ap->state = ST_AGENTS_HUB; return; }
+    if (ap->popup.kind != POPUP_NONE || ap->search_active) arrow_only(k);
     Editor *e = &ap->cur->ed;
     int W = term_w();
     int rows = ui_input_rows(ap);
@@ -5606,6 +5638,7 @@ static void dispatch_conversation(App *ap, Key *k) {
     if (ap->ctrl_x_armed) {
         ap->ctrl_x_armed = 0;
         if (k->code == CTRL_KEY('e')) open_external_editor(ap, e);
+        else if (k->code == K_CHAR && (k->cp == '=' || k->cp == '-')) app_step_effort(ap, k->cp == '=' ? 1 : -1);
         return;
     }
 
@@ -5695,7 +5728,10 @@ static void dispatch_conversation(App *ap, Key *k) {
             else if (k->cp == 'd') ed_kill_word_end(e);
             else if (k->cp == 'y') ed_yank_pop(e);
             else if (k->cp == 'p') app_build_model_popup(ap);
+            else if (k->cp == 't') app_toggle_thinking(ap);
             return;
+        case K_SHIFTUP: app_step_effort(ap, 1); return;
+        case K_SHIFTDOWN: app_step_effort(ap, -1); return;
         case CTRL_KEY('a'): ed_home(e); return;
         case CTRL_KEY('e'): ed_end(e); return;
         case K_CTRLJ: ed_insert(e, "\n", 1); return;
@@ -7215,7 +7251,7 @@ static void dispatch(App *ap, Key *k) {
                 }
                 if (mi >= 0) {
                     Msg *m = ap->cur->conv.msgs[mi];
-                    if (m->type == MSG_ACTIVITY) {
+                    if (m->type == MSG_ACTIVITY || m->type == MSG_THINKING) {
                         m->force_expand = !m->force_expand;
                         m->dirty = 1;
                         ap->dirty = 1;
@@ -7652,6 +7688,7 @@ static void dispatch(App *ap, Key *k) {
         ap->dirty = 1;
         return;
     }
+    if (ap->state != ST_CONVERSATION) arrow_only(k);
     switch (ap->state) {
         case ST_CONVERSATION: dispatch_conversation(ap, k); break;
         case ST_TRUST_MANAGER: dispatch_trust_manager(ap, k); break;

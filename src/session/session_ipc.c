@@ -693,6 +693,12 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             if (*name) effort_pick(level ? level : EFFORT_AUTO);
             EffortTerms t;
             provider_effort(s->agent ? s->agent->prov : NULL, &t);
+            if (j_as_bool(j_obj_get(pl, "toggle_thinking"), 0) && t.can_stop) {
+                thinking_pick(t.stop);
+                provider_effort(s->agent ? s->agent->prov : NULL, &t);
+            }
+            j_obj_set(resp, "can_stop", j_bool(t.can_stop));
+            j_obj_set(resp, "stop", j_bool(t.stop));
             j_obj_set(resp, "effort", j_str(effort_name(t.level)));
             j_obj_set(resp, "wanted", j_str(effort_name(t.wanted)));
             j_obj_set(resp, "from", j_num(t.from));
