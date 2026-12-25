@@ -28,7 +28,9 @@
 #include "diffutil.h"
 #include "shellstate.h"
 #include "agent/provider_registry.h"
+#include "mcp_login.h"
 #include "auth.h"
+#include "log.h"
 #include "trust.h"
 #include "agent/model_discovery.h"
 #include "agent/effort.h"
@@ -80,6 +82,78 @@ static void toast(App *ap, UxToastKind kind, const char *text) {
 
 /* Session lifecycle -> notices. Called after every status source; the
  * seen_status field makes it idempotent across re-renders. */
+static int app_project_level(const App *ap);
+
+/* How the settings of the project want the screen: the start read only those of
+ * the person, before the question whether the project is trusted. */
+static void app_screen_settings(App *ap) {
+    Config *c = xcalloc(1, sizeof *c), *to = &ap->cfg;
+    c->ui_only = 1;
+    config_load_settings(c, ap->root, app_project_level(ap));
+    to->vim = c->vim;
+    to->hide_turn_time = c->hide_turn_time;
+    to->hide_progress = c->hide_progress;
+    to->verbose = c->verbose;
+    to->nverbs = c->nverbs;
+    to->verbs_only = c->verbs_only;
+    memcpy(to->verbs, c->verbs, sizeof to->verbs);
+    if (c->reduced_motion) to->animation = 0;
+    free(c);
+    if (ap->verbose_asked) to->verbose = 1;
+    ux_verbs_set(to->verbs, to->nverbs, to->verbs_only);
+    ap->new_ed.vim = to->vim;
+    for (size_t i = 0; i < ap->nsess; i++) ap->sess[i]->ed.vim = to->vim;
+}
+
+typedef struct { FdxRuntimeDir rt; char *project, *keep; int days; } Cleanup;
+
+static void *cleanup_main(void *arg) {
+    Cleanup *c = arg;
+    int n = smgr_cleanup(&c->rt, c->project, c->days, c->keep, epersist_forget);
+    if (n) log_msg(LOG_INFO, "cleanupPeriodDays %d: %d saved session%s of %s deleted", c->days, n,
+                   n == 1 ? "" : "s", c->project);
+    free(c->project);
+    free(c->keep);
+    free(c);
+    return NULL;
+}
+
+/* In the background; it does nothing unless the person set the key. */
+static void app_cleanup(App *ap) {
+    pthread_t th;
+    if (ap->cfg.cleanup_days < 1 || run_options()->no_save) return;
+    Cleanup *c = xcalloc(1, sizeof *c);
+    c->rt = ap->smgr.rt;
+    c->project = xstrdup(ap->root);
+    c->keep = ap->attach_id ? xstrdup(ap->attach_id) : NULL;
+    c->days = ap->cfg.cleanup_days;
+    if (pthread_create(&th, NULL, cleanup_main, c) == 0) pthread_detach(th);
+    else { free(c->project); free(c->keep); free(c); }
+}
+
+/* The mark on the tab or in the taskbar, for terminals that have one. */
+static void app_progress(App *ap, int working) {
+    int on = working && !ap->cfg.hide_progress && ux_progress_supported();
+    if (on == ap->progress_on) return;
+    ap->progress_on = on;
+    term_pass(on ? "\033]9;4;3\007" : "\033]9;4;0\007");
+}
+
+static void note_turn_time(App *ap, TuiSession *t) {
+    int64_t took = t->turn_took;
+    t->turn_took = 0;
+    if (took < 1000 || ap->cfg.hide_turn_time) return;      /* the row of a quick one says nothing */
+    char how_long[32], at[16];
+    time_t now = time(NULL);
+    struct tm tm;
+    ux_duration((long)(took / 1000), how_long, sizeof how_long);
+    strftime(at, sizeof at, "%H:%M", localtime_r(&now, &tm));
+    char *text = xstrdupf("Worked for %s · done %s", how_long, at);
+    conv_add_system(&t->conv, text);
+    free(text);
+    ap->dirty = 1;
+}
+
 static void note_session_toast(App *ap, TuiSession *t) {
     if (!t || t->status == t->seen_status) return;
     AgentStatus before = t->seen_status;
@@ -137,6 +211,7 @@ void app_sync_sessions(App *ap) {
         TuiSession *t = tui_new(r->id, r->project, r->task, r->pid);
         respawn_init(&t->respawn, ap->cfg.auto_respawn);
         if (ap->hist_path) ed_history_load(&t->ed, ap->hist_path);
+        t->ed.vim = ap->cfg.vim;
         t->ed.hist_base = t->ed.nh;   /* entries after this are session prompts */
         snprintf(t->state, sizeof t->state, "%.23s", r->state);
         if (ap->nsess == ap->sesscap) {
@@ -450,6 +525,31 @@ static void hub_fetch_agents(App *ap) {
     if (ap->hub_agent_sel < 0) ap->hub_agent_sel = 0;
 }
 
+/* The person leaves: what becomes of the scheduled prompts. Shown after the
+ * screen is gone (main.c). */
+static void note_scheduled(App *ap, TuiSession *t) {
+    int background, n = tui_scheduled(t, &background);
+    if (n <= 0) return;
+    char *old = ap->sched_note;
+    ap->sched_note = background
+        ? xstrdupf("%s%d scheduled prompt%s of session %s go%s on in the background; /loop stop or /tasks ends %s.\n",
+                   old ? old : "", n, n == 1 ? "" : "s", t->id, n == 1 ? "es" : "", n == 1 ? "it" : "them")
+        : xstrdupf("%s%d scheduled prompt%s of session %s stop%s now; fdx --resume %s brings %s back.\n",
+                   old ? old : "", n, n == 1 ? "" : "s", t->id, n == 1 ? "s" : "", t->id, n == 1 ? "it" : "them");
+    free(old);
+}
+
+/* /background, Ctrl+B: unlike closing the window this is said on purpose. */
+static void send_to_background(App *ap) {
+    int n = ap->cur ? tui_background(ap->cur) : 0;
+    hub_enter(ap);
+    if (n > 0) {
+        snprintf(ap->hub_note, sizeof ap->hub_note, "%d scheduled prompt%s go%s on in the background", n,
+                 n == 1 ? "" : "s", n == 1 ? "es" : "");
+        ap->hub_note_err = 0;
+    }
+}
+
 /* End the attached session instead of detaching from it: the manager stops
  * the session process (kill only if it cannot stop), then the TUI exits.
  * Other sessions in the runtime keep running. */
@@ -458,6 +558,7 @@ static void app_end_current_session(App *ap) {
     if (!t) { ap->state = ST_EXIT; return; }
     char id[16];
     snprintf(id, sizeof id, "%s", t->id);
+    note_scheduled(ap, t);
     pthread_mutex_lock(&ap->smgr_mx);
     if (smgr_stop(&ap->smgr, id, 5000) != 0) smgr_kill(&ap->smgr, id);
     pthread_mutex_unlock(&ap->smgr_mx);
@@ -2250,13 +2351,14 @@ static int popup_mention_done(App *ap) {
 }
 
 /* 1 when Enter should run the command instead of accepting the menu row:
- * the typed token is already an exact command name (or alias). */
+ * the typed token is already an exact command name (or alias), with or without
+ * arguments: those of "/loop stop" also stand in a description. */
 static int popup_command_done(App *ap) {
     char *token = popup_token(ap);
     int done = 0;
-    if (token[0] && !strchr(token, ' ')) {
+    if (token[0]) {
         char name[160];
-        snprintf(name, sizeof name, "/%s", token);
+        snprintf(name, sizeof name, "/%.*s", (int)strcspn(token, " "), token);
         done = ux_command_find(name) != NULL;
     }
     free(token);
@@ -2301,7 +2403,8 @@ static void resolve_model_config(Config *c, const char *prov, const char *model)
         const CustomProvider *cp = config_provider_find(c, p);
         const ProviderModel *pm = provider_catalog_match(p, m);
         if (pm && strcmp(pm->provider, p) != 0) pm = NULL;
-        const char *base = cp && cp->base_url[0] ? cp->base_url
+        const char *own = provider_env_base(p);
+        const char *base = cp && cp->base_url[0] ? cp->base_url : own ? own
                          : pm ? pm->base_url : "";
         if (base[0])
             snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", base);
@@ -2335,7 +2438,10 @@ static void model_spec_split(const Config *c, const char *spec, char *prov, size
     const char *slash = strchr(spec, '/');
     *model = spec;
     snprintf(prov, pn, "%s", c->provider);
-    if (pm) {
+    const char *meant = !pm && provider_model_alias(spec) ? provider_claude_model(c->provider, spec) : NULL;
+    if (meant) {
+        *model = meant;
+    } else if (pm) {
         snprintf(prov, pn, "%s", pm->provider);
         *model = pm->model;
     } else if (slash && slash != spec) {
@@ -3529,9 +3635,9 @@ void app_doctor_text(Sb *b, const Config *c, const Config *rules, const char *pr
     free(home);
     sb_add(b, "\n· settings files: ");
     config_sources_report(rules, project, b);
-    if (rules->claude_unused[0])
-        sb_addf(b, "\n· no effect in fdx, from Claude Code's settings:\n%.*s",
-                (int)strlen(rules->claude_unused) - 1, rules->claude_unused);
+    if (rules->unused_keys[0])
+        sb_addf(b, "\n· no effect in fdx, from the settings files:\n%.*s",
+                (int)strlen(rules->unused_keys) - 1, rules->unused_keys);
     Sb unread; sb_init(&unread);
     if (config_unread_report(rules, &unread))
         sb_addf(b, "\n✗ settings that restrict something and have no effect in fdx:\n%.*s",
@@ -3886,22 +3992,36 @@ static void cmd_mcp(App *ap, const char *arg) {
             free(copy);
             return;
         }
+        int signs = !strcmp(action, "login") ? 1 : !strcmp(action, "logout") ? 2 : 0;
+        if (signs && server[0]) {
+            char said[900] = "";
+            int bad;
+            if (signs == 1) {
+                term_suspend();             /* as an editor: the address must be easy to copy */
+                bad = mcp_login(t->project, server, 0, said, sizeof said);
+                term_resume();
+            } else bad = mcp_logout(t->project, server, said, sizeof said);
+            if (bad) { sys_msg_error(ap, said); return; }
+            sys_msg(ap, said);
+            snprintf(action, sizeof action, "reconnect");      /* with the new token, or without */
+        }
         const char *method = !strcmp(action, "reconnect") ? "mcp.reconnect"
                            : !strcmp(action, "disable") ? "mcp.disable"
                            : !strcmp(action, "enable") ? "mcp.enable" : NULL;
         if (!method || !server[0]) {
-            sys_msg(ap, "usage: /mcp reconnect|disable|enable <server>");
+            sys_msg(ap, "usage: /mcp login|logout|reconnect|disable|enable <server>");
         } else {
             JVal *pl = j_obj();
             j_obj_set(pl, "server", j_str(server));
             int aok = 0;
             JVal *resp = NULL;
-            if (ipc_client_request(t->cl, method, pl, 5000, &aok, &resp) != 0 || !aok) {
+            if (ipc_client_request(t->cl, method, pl, signs ? 15000 : 5000, &aok, &resp) != 0 || !aok) {
                 sys_msg_error(ap, xstrdupf("MCP %s failed.", action));
             } else {
                 const char *err = j_as_str(j_obj_get(resp, "error"), "");
                 const char *msg = j_as_str(j_obj_get(resp, "message"), "ok");
-                if (err[0]) sys_msg_error(ap, xstrdupf("MCP %s: %s", action, err));
+                if (err[0] && signs == 2) {}         /* it is without a token now */
+                else if (err[0]) sys_msg_error(ap, xstrdupf("MCP %s: %s", action, err));
                 else sys_msg(ap, xstrdupf("MCP %s: %s", action, msg));
             }
             j_free(resp);
@@ -3946,6 +4066,7 @@ static void cmd_mcp(App *ap, const char *arg) {
                               : j_as_bool(j_obj_get(s, "rejected"), 0) ? "rejected"
                               : disabled ? "disabled"
                               : j_as_bool(j_obj_get(s, "connecting"), 0) ? "connecting"
+                              : j_as_bool(j_obj_get(s, "needs_auth"), 0) ? "needs authentication"
                               : alive ? (init ? "connected" : "starting")
                               : "disconnected";
             sb_addf(&b, "\n%s [%s] %s · %ld tools · %ld resources · %ld prompts\n", name, scope,
@@ -4322,6 +4443,47 @@ static void cmd_init(App *ap) {
     sys_msg(ap, "Created AGENTS.md - edit it to describe the project.");
 }
 
+/* The session keeps the loops, so that they go on without this window. */
+static void cmd_loop(App *ap, const char *arg) {
+    char err[256] = "", when[40], *prompt = NULL;
+    time_t now = time(NULL);
+    if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
+    int stop = !strcmp(arg, "stop") || !strcmp(arg, "off");
+    long seconds = stop ? -1 : sched_loop_args(arg, &prompt);
+    if (!stop && *arg && (seconds <= 0 || !*prompt)) {
+        sys_msg_error(ap, "Usage: /loop <interval, e.g. 5m> <prompt>");
+        free(prompt);
+        return;
+    }
+    JVal *r = tui_loop(ap->cur, seconds, prompt, err, sizeof err);
+    if (!r) sys_msg_error(ap, xstrdupf("/loop: %s", err));
+    else if (stop) {
+        long n = j_as_long(j_obj_get(r, "stopped"), 0);
+        sys_msg(ap, n ? xstrdupf("%ld loop%s stopped.", n, n == 1 ? "" : "s") : "No loop runs.");
+    } else if (seconds > 0) {
+        long got = j_as_long(j_obj_get(r, "seconds"), seconds), unit = got % 86400 == 0 ? 86400 : got % 3600 == 0 ? 3600 : 60;
+        sys_msg(ap, xstrdupf("Every %ld %s%s%s: %s\nTask %s (%s), for 30 days, while a window is open or after /background. /loop stop ends it, /tasks lists it.",
+                             got / unit, unit == 60 ? "minute" : unit == 3600 ? "hour" : "day", got == unit ? "" : "s",
+                             got == seconds ? "" : " (the nearest that a schedule can say)", prompt,
+                             j_as_str(j_obj_get(r, "id"), "?"), j_as_str(j_obj_get(r, "schedule"), "")));
+    } else {
+        JVal *l = j_obj_get(r, "tasks");
+        Sb b;
+        sb_init(&b);
+        for (size_t i = 0; i < j_arr_len(l); i++) {
+            const JVal *t = j_arr_get(l, i);
+            sched_when((time_t)j_as_long(j_obj_get(t, "next"), 0), now, when, sizeof when);
+            sb_addf(&b, "%s  %s  next run %s  %.200s\n", j_as_str(j_obj_get(t, "id"), ""),
+                    j_as_str(j_obj_get(t, "schedule"), ""), when, j_as_str(j_obj_get(t, "prompt"), ""));
+        }
+        sb_add(&b, "Usage: /loop <interval, e.g. 5m> <prompt> · /loop stop");
+        sys_msg(ap, b.s);
+        sb_free(&b);
+    }
+    j_free(r);
+    free(prompt);
+}
+
 static void cmd_memory(App *ap) {
     TuiSession *t = ap->cur;
     if (!t) { sys_msg(ap, "No session attached."); return; }
@@ -4504,7 +4666,9 @@ static void cmd_clear(App *ap, const char *arg) {
         sys_msg_error(ap, "Could not name this conversation, so it was not left.");
         return;
     }
+    int background, scheduled = tui_scheduled(t, &background);
     copy_forget(ap);
+    ap->copy.scheduled = scheduled;
     /* as documented, a name given with --name or /rename goes along */
     if (!arg[0]) snprintf(ap->copy.name, sizeof ap->copy.name, "%s", j_as_str(j_obj_get(terms, "name"), ""));
     j_obj_set(terms, "source", j_str("clear"));
@@ -4513,7 +4677,6 @@ static void cmd_clear(App *ap, const char *arg) {
     ap->copy.was_working = t->status == AG_WORKING || t->status == AG_WAITING;
     snprintf(ap->copy.from, sizeof ap->copy.from, "%s", t->id);
     snprintf(ap->create_project, sizeof ap->create_project, "%s", t->project);
-    ap->loop_active = 0;
     ed_clear(&ap->new_ed);
     ap->unopened[0] = 0;
     ap->send_on_open = 0;
@@ -4542,8 +4705,9 @@ static void clear_started(App *ap, TuiSession *t, int opened) {
                                    "earlier one: %s.", err));
     } else if (opened) {
         if (mode >= 0 && !app_mode_off(ap, (UxMode)mode, t->project)) ap->mode = (UxMode)mode;
-        sys_msg_owned(ap, xstrdupf("New conversation · /resume %s goes back to the earlier one%s", ap->copy.from,
-                                   ap->copy.was_working ? ", which finishes its turn" : ""));
+        sys_msg_owned(ap, xstrdupf("New conversation · /resume %s goes back to the earlier one%s%s", ap->copy.from,
+                                   ap->copy.was_working ? ", which finishes its turn" : "",
+                                   ap->copy.scheduled ? "; its scheduled prompts wait there" : ""));
     }
     copy_forget(ap);
 }
@@ -5048,8 +5212,10 @@ void app_do_command(App *ap, const char *line) {
         Config *rules = app_rules_of(ap, t->project);
         Sb files; sb_init(&files);
         config_sources_report(rules, t->project, &files);
+        if (rules->unused_keys[0])
+            sb_addf(&files, "\nNo effect in fdx:\n%.*s", (int)strlen(rules->unused_keys) - 1, rules->unused_keys);
         free(rules);
-        char msg[2400];
+        char msg[4000];
         snprintf(msg, sizeof msg,
                  "session-%.8s · %s %s\nTask: %.300s\nCurrent: %.200s\nSession state: %.23s\nProject: %.300s\nMode: %s\nSettings files: %s",
                  t->id, agent_status_sym(t->status), agent_status_str(t->status),
@@ -5206,7 +5372,7 @@ void app_do_command(App *ap, const char *line) {
                              real));
         ap->dirty = 1;
     } else if (!strcmp(cmd, "/background")) {
-        hub_enter(ap);                         /* the session keeps running */
+        send_to_background(ap);
     } else if (!strcmp(cmd, "/changelog")) {
         long want = 40;
         if (arg[0]) {
@@ -5292,34 +5458,7 @@ void app_do_command(App *ap, const char *line) {
     else if (!strcmp(cmd, "/btw")) cmd_side_agent(ap, arg, 1);
     else if (!strcmp(cmd, "/memory")) cmd_memory(ap);
     else if (!strcmp(cmd, "/loop")) {
-        if (!arg[0]) {
-            if (ap->loop_active)
-                sys_msg(ap, xstrdupf("Looping every %lds: %s (/loop stop)",
-                                     ap->loop_interval_ms / 1000, ap->loop_prompt));
-            else
-                sys_msg(ap, "Usage: /loop <interval, e.g. 5m> <prompt> · /loop stop");
-            return;
-        }
-        if (!strcmp(arg, "stop") || !strcmp(arg, "off")) {
-            ap->loop_active = 0;
-            sys_msg(ap, "Loop stopped.");
-            return;
-        }
-        char spec[32]; size_t sl = 0;
-        while (arg[sl] && arg[sl] != ' ' && sl + 1 < sizeof spec) { spec[sl] = arg[sl]; sl++; }
-        spec[sl] = 0;
-        const char *prompt = arg + sl;
-        while (*prompt == ' ') prompt++;
-        long ms = 0;
-        if (ux_interval_ms(spec, &ms) != 0 || !*prompt) {
-            sys_msg_error(ap, "Usage: /loop <interval, e.g. 5m> <prompt>");
-            return;
-        }
-        ap->loop_active = 1;
-        ap->loop_interval_ms = ms;
-        ap->loop_next_ms = now_ms() + ms;
-        snprintf(ap->loop_prompt, sizeof ap->loop_prompt, "%s", prompt);
-        sys_msg(ap, xstrdupf("Looping every %lds: %s (/loop stop)", ms / 1000, prompt));
+        cmd_loop(ap, arg);
     }
     else if (!strcmp(cmd, "/findings")) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
@@ -5393,7 +5532,7 @@ void app_do_command(App *ap, const char *line) {
     }
     else if (!strcmp(cmd, "/debug")) cmd_debug(ap);
     else if (!strcmp(cmd, "/cost")) cmd_cost(ap);
-    else if (!strcmp(cmd, "/bg")) hub_enter(ap);
+    else if (!strcmp(cmd, "/bg")) send_to_background(ap);
     else if (!strcmp(cmd, "/recap")) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
         char *text = conv_recap_text(&ap->cur->conv);
@@ -6399,7 +6538,7 @@ static void dispatch_conversation(App *ap, Key *k) {
         case CTRL_KEY('x'): ap->ctrl_x_armed = 1; return;
         case CTRL_KEY('b'):
             /* background: return to the hub; the session keeps running */
-            hub_enter(ap);
+            send_to_background(ap);
             return;
         case K_ALT:
             if (k->cp == 'b') ed_word_left(e);
@@ -7050,7 +7189,8 @@ static void selection_begin(App *ap) {
     if (ap->state == ST_CONVERSATION && ap->cur) {
         SegLine **lines = NULL;
         size_t n = conv_build_lines(&ap->cur->conv, term_w(),
-                                   spin_frame(ap->spin, ap->cfg.animation), 0, &lines);
+                                   spin_frame(ap->spin, ap->cfg.animation),
+                                   ap->cfg.verbose ? CONV_VERBOSE : 0, &lines);
         for (size_t i = 0; i < n && ap->sel_text.len < 65536; i++)
             for (size_t q = 0; q < lines[i]->n; q++) {
                 sb_add(&ap->sel_text, lines[i]->segs[q].text);
@@ -9976,6 +10116,8 @@ TuiSession *sel = NULL;
 }
 
 int app_run(App *ap) {
+    app_screen_settings(ap);
+    app_cleanup(ap);
     skills_load(ap);
     agent_notes_load(ap);
     ap->sweeper = sweeper_new(&ap->smgr.rt);
@@ -10058,6 +10200,7 @@ int app_run(App *ap) {
         for (size_t i = 0; i < ap->nsess; i++) {
             if (tui_pump(ap->sess[i], 0)) ap->dirty = 1;
             note_session_toast(ap, ap->sess[i]);
+            if (ap->sess[i]->turn_took) note_turn_time(ap, ap->sess[i]);
         }
 
         /* The process of the open session went away: say so, once, and leave a
@@ -10117,25 +10260,6 @@ int app_run(App *ap) {
             sweep_tick(ap);
             ap->dirty = 1;
         }
-        /* /loop: resend the prompt once the session is idle again */
-        if (ap->loop_active && now >= ap->loop_next_ms) {
-            int busy = ap->shell_busy ||
-                       (ap->cur && (ap->cur->status == AG_WORKING ||
-                                    ap->cur->status == AG_WAITING));
-            /* the previous prompt must have been answered: status is
-             * asynchronous, so a short interval could otherwise queue a
-             * second prompt before the session is marked working */
-            Conv *cv = ap->cur ? &ap->cur->conv : NULL;
-            int prompt_pending = cv && cv->n > 0 && cv->msgs[cv->n - 1]->type == MSG_USER;
-            if (ap->cur && !busy && !prompt_pending && !app_pending_approval_session(ap) &&
-                ap->state == ST_CONVERSATION) {
-                app_send_user_message(ap, ap->cur, ap->loop_prompt, NULL, 0);
-                ap->loop_next_ms = now + ap->loop_interval_ms;
-                ap->dirty = 1;
-            } else {
-                ap->loop_next_ms = now + 500;   /* wait for the session to be ready */
-            }
-        }
         sweep_apply(ap);
 
         /* the task manager shows live output while it is open */
@@ -10149,6 +10273,7 @@ int app_run(App *ap) {
         int working = ap->shell_busy;
         for (size_t i = 0; i < ap->nsess; i++)
             if (ap->sess[i]->status == AG_WORKING || ap->sess[i]->status == AG_WAITING) working++;
+        app_progress(ap, working > 0);
         if (working > 0 && ap->cfg.animation) {
             if (now - ap->last_spin >= 240) {
                 ap->last_spin = now;
@@ -10174,12 +10299,16 @@ int app_run(App *ap) {
         }
     }
 
+    app_progress(ap, 0);
     statusbar_end(ap);
     sweeper_free(ap->sweeper);     /* cancels a probe in flight */
     ap->sweeper = NULL;
     /* detach: sessions keep running (Rule 2); nothing else to clean up */
-    for (size_t i = 0; i < ap->nsess; i++)
+    const TuiSession *told = ap->sched_note ? ap->cur : NULL;      /* it was ended just now */
+    for (size_t i = 0; i < ap->nsess; i++) {
+        if (ap->sess[i] != told) note_scheduled(ap, ap->sess[i]);
         tui_detach(ap->sess[i]);
+    }
     j_free(ap->team);
     ap->team = NULL;
     j_free(ap->tasks);

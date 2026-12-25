@@ -66,9 +66,6 @@ const char *ux_key_action_list(void);
 
 /* Multiline keyboard-shortcut reference shown by /keybindings. */
 const char *ux_keybinding_help(void);
-/* Parse a loop interval ("30s", "5m", "1h" or plain seconds) into
- * milliseconds. Returns 0 on success; rejects 0, bad units and > 24h. */
-int ux_interval_ms(const char *spec, long *out);
 /* Code-review findings rendered for the /review command. The list takes the
  * review.list response ({findings:[...],critical_open:N}); the detail takes
  * one finding object. Caller frees. */
@@ -607,6 +604,10 @@ const char *ux_verb(int agent_status, const char *op);
  * thinking verbs as `tick` advances, like the reference's status spinner.
  * An operation-derived verb always wins, so tool wording stays truthful. */
 const char *ux_verb_rot(int agent_status, const char *op, int tick);
+/* spinnerVerbs: these after fdx's own, or in place of them. They stay the caller's. */
+void ux_verbs_set(const char (*verbs)[24], int n, int only);
+/* "45s", "1m 6s", "2h 5m" */
+void ux_duration(long seconds, char *buf, size_t n);
 
 /* Detects a pasted/dropped image file path (png/jpg/jpeg/gif/webp/bmp),
  * trimming whitespace and matching quotes. Copies the path into out. */
@@ -615,6 +616,8 @@ int ux_image_path(const char *s, char *out, size_t n);
 /* Whether the terminal understands OSC 8 hyperlinks. FDX_HYPERLINKS=0/1
  * overrides; otherwise common terminal programs and tmux are accepted. */
 int ux_hyperlinks_supported(void);
+/* ConEmu, Ghostty from 1.2.0 and iTerm2 from 3.6.6 on show OSC 9;4. */
+int ux_progress_supported(void);
 
 /* Request-status text that must not survive as a completed tool row detail. */
 int ux_transient_activity(const char *s);

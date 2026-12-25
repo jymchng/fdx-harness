@@ -71,6 +71,7 @@ typedef struct TuiSession {
     unsigned turns_begun;      /* agent.started events seen */
     int max_turns;             /* sent with every message; 0 = no limit */
     int turns, turn_limit;     /* how the last turn ended: answers of the model, TurnLimit */
+    int64_t turn_took;         /* ms of a turn that has just ended, 0 = told */
     int64_t turn_started;      /* ms timestamp of the current run, 0 = idle */
     char *goal;                 /* /goal, sent with every message; NULL = none */
     long turn_output_chars;     /* streamed reply characters this turn */
@@ -151,6 +152,13 @@ JVal *tui_context_stats_within(TuiSession *t, int timeout_ms);
  * Returns the owned response, or NULL with err filled. */
 JVal *tui_review_request(TuiSession *t, const char *method, JVal *params,
                         char *err, size_t errn);
+/* The session goes on without a window: its scheduled prompts, too. How many
+ * it has, or -1. */
+int   tui_background(TuiSession *t);
+int   tui_scheduled(TuiSession *t, int *background);
+/* /loop: a prompt every `seconds`; 0 = {"tasks":[…]} as sched_list() has them,
+ * -1 = stop the loops ({"stopped": n}). NULL and err when it fails. */
+JVal *tui_loop(TuiSession *t, long seconds, const char *prompt, char *err, size_t errn);
 /* The model's todo checklist ({"todos":[{content,status,activeForm}]}) or NULL. */
 JVal *tui_todos(TuiSession *t);
 /* compact the provider history for /compact [focus]; owned stats or NULL */

@@ -33,6 +33,8 @@ size_t storage_find_projects(const char *id, char ***out);
  * project; the original is not changed. 0 = ok. The open store is not touched. */
 int  storage_copy_session(const char *project_root, const char *from,
                           const char *to_root, const char *to);
+/* Delete a saved conversation, for good. The open store is not touched. 0 = ok. */
+int  storage_delete_session(const char *project_root, const char *id);
 /* isolate persistence per logical session (call BEFORE storage_open).
  * flat backend: separate file suffix; sqlite backend: project_path key suffix. */
 void storage_set_namespace(const char *ns);

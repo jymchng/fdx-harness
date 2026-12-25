@@ -107,8 +107,11 @@ static void usage(void) {
         "  fdx mcp list|get [<name>] [--json]\n"
         "                               show the configured MCP servers (starts none)\n"
         "  fdx mcp add [-s local|project|user] [-t stdio|http|sse] [-e K=V] [-H 'N: V']\n"
+        "              [--client-id ID] [--client-secret] [--callback-port N]\n"
         "              <name> <url> | <name> -- <command> [args...]\n"
         "  fdx mcp add-json <name> '<json>'|-  ·  fdx mcp remove <name> [-s <scope>]\n"
+        "  fdx mcp login <name> [--no-browser]  ·  fdx mcp logout <name>\n"
+        "                               sign in to a remote server (OAuth), and out\n"
         "  fdx mcp reset-project-choices  ask again about this folder's .mcp.json\n"
         "  fdx session create [--project DIR] [--task \"...\"] [--model M]\n"
         "                     [--permission-mode MODE] [--json]\n"
@@ -1256,6 +1259,7 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
         app_choose_model(&ap.cfg, args->model);
         ap.start_model = 1;
     }
+    ap.verbose_asked = args->verbose;
     snprintf(ap.launch_provider, sizeof ap.launch_provider, "%s", ap.cfg.provider);
     snprintf(ap.launch_model, sizeof ap.launch_model, "%s", ap.cfg.default_model);
     snprintf(ap.launch_base_url, sizeof ap.launch_base_url, "%s", ap.cfg.provider_base_url);
@@ -1568,6 +1572,8 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
     if (tree_said) printf("%s\n", tree_said);
     free(tree_said);
     if (!ap.trust_declined) print_running_sessions(&ap.smgr, &ap.cfg);
+    if (ap.sched_note) printf("%s", ap.sched_note);
+    free(ap.sched_note);
     smgr_free(&ap.smgr);
     free(ap.root);
     free(ap.extra_dirs);

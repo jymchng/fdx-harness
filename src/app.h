@@ -172,11 +172,6 @@ typedef struct {
     char profile_import_json[4096];
     char profile_import_preview[512];
     int profile_import_ready;
-    /* /loop: repeat a prompt while the session is idle */
-    int loop_active;
-    long loop_interval_ms;
-    int64_t loop_next_ms;
-    char loop_prompt[512];
     /* Optional host-provided scope ids for workspace/board theme overrides. */
     char workspace_id[64];
     char board_id[64];
@@ -267,6 +262,7 @@ typedef struct {
     char launch_key_env[FDX_KEY_ENV_MAX];
     UxToastStack toasts;             /* transient notices, newest first */
     char hub_note[256];              /* last spawn result / error */
+    char *sched_note;          /* what becomes of the scheduled prompts now that the person leaves */
     int hub_note_err;
     int hub_spawn_active;            /* A prompt owns the keys */
     Editor hub_spawn_ed;
@@ -449,6 +445,7 @@ typedef struct {
         char *prompt;                /* /fork <prompt>, or NULL */
         JVal *attachments;           /* of that prompt */
         int was_working;             /* the original, at that moment */
+        int scheduled;               /* prompts for later that stay with it (/clear) */
     } copy;
     char cleared_from[FDX_SESSION_ID_LEN + 1];   /* /clear left this session ... */
     char cleared_in[FDX_SESSION_ID_LEN + 1];     /* ... for this one */
@@ -506,6 +503,8 @@ typedef struct {
     int start_fork;                  /* the picker opens a copy */
     int start_resumed;               /* the options are for a resumed session */
     int start_prompt_kept;           /* the resumed conversation keeps its own system prompt */
+    int verbose_asked;               /* --verbose */
+    int progress_on;                 /* the terminal shows that something runs */
     int start_model;                 /* --model was given; cfg already has it */
 } App;
 

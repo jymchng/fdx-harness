@@ -367,18 +367,21 @@ static char *terms_dump(Engine *e) {
     if (e->todos_json) j_obj_set(doc, "todos", j_str(e->todos_json));
     if (e->agent) j_obj_set(doc, "agent", j_str(e->agent));
     pthread_mutex_unlock(&e->todos_mx);
+    if (e->sched && sched_count(e->sched)) j_obj_set(doc, "crons", sched_list(e->sched));
     char *json = j_dump(doc);
     j_free(doc);
     return json;
 }
 
-/* As documented, a fork does not resume plan mode. */
+/* As documented, a fork does not resume plan mode. The scheduled prompts stay
+ * with the session they were made in: both would run them. */
 static char *terms_for_fork(const char *json) {
     JVal *doc = json ? j_parse(json, strlen(json)) : NULL;
     if (!doc) return NULL;
     AgentMode mode;
     if (agent_mode_from_str(j_as_str(j_obj_get(doc, "permission_mode"), ""), &mode) == 0 && mode == AGM_PLAN)
         j_free(j_obj_take(doc, "permission_mode"));
+    j_free(j_obj_take(doc, "crons"));
     char *out = j_dump(doc);
     j_free(doc);
     return out;
@@ -394,6 +397,7 @@ static void terms_apply(Engine *e, const char *json, size_t len) {
         e->todos_json = xstrdup(todos);
         pthread_mutex_unlock(&e->todos_mx);
     }
+    if (e->sched) sched_restore(e->sched, j_obj_get(doc, "crons"), time(NULL));
     const char *agent = j_as_str(j_obj_get(doc, "agent"), "");
     if (*agent) {
         free(e->agent);
@@ -656,6 +660,23 @@ size_t epersist_load_events(EPersist *p, long after, char ***out) {
     return n;
 }
 
+void epersist_forget(const char *session_id) {
+    static const char *const SQL[] = {
+        "DELETE FROM engine_snapshots WHERE session_id=?1 OR session_id LIKE ?1||'/%';",
+        "DELETE FROM engine_events WHERE session_id=?1;",
+        "DELETE FROM engine_tools WHERE session_id=?1;",
+    };
+    EPersist *p = epersist_open("", session_id);
+    for (size_t i = 0; p && i < sizeof SQL / sizeof *SQL; i++) {
+        sqlite3_stmt *st = NULL;
+        if (sqlite3_prepare_v2(p->db, SQL[i], -1, &st, NULL) != SQLITE_OK) continue;
+        sqlite3_bind_text(st, 1, session_id, -1, SQLITE_STATIC);
+        sqlite3_step(st);
+        sqlite3_finalize(st);
+    }
+    epersist_close(p);
+}
+
 #else  /* ---- flat-file fallback backend ---- */
 
 EPersist *epersist_open(const char *project, const char *session_id) {
@@ -819,6 +840,17 @@ size_t epersist_load_events(EPersist *p, long after, char ***out) {
     free(json);
     *out = arr;
     return n;
+}
+
+void epersist_forget(const char *session_id) {
+    static const char *const WHAT[] = { "terms.json", "state.json", "events.jsonl", "tools.jsonl" };
+    EPersist *p = epersist_open("", session_id);
+    for (size_t i = 0; i < sizeof WHAT / sizeof *WHAT; i++) {
+        char path[1200];
+        flat_path(p, WHAT[i], path, sizeof path);
+        remove(path);
+    }
+    epersist_close(p);
 }
 
 #endif
