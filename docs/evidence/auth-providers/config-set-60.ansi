@@ -1,0 +1,23 @@
+added provider gw to /data/workspace/wt/tmp-fdx-uq/cmp/cap-s
+26e00ot/home/.config/fdx/settings.json
+gw is now the active provider
+✓ models: gpt-7, gpt-7-mini
+$ fdx config set providers.gw.bseUrl x; fdx config set provi
+ders.gw.api soap; fdx config get providers.gw
+fdx: providers.gw.bseUrl: unknown field providers.gw.bseUrl
+(see `fdx config help` for keys)
+fdx: providers.gw.api: "soap" is not valid (want openai, ant
+hropic, codex) (nothing written)
+{
+  "headers": {
+    "X-A": "b"
+  },
+  "model": "gpt-7"
+}
+  from /tmp/demo/shop/.
+fdx/settings.json
+  overrides /tmp/demo/h
+ome/.config/fdx/settings.json: {"api":"openai","baseUrl":"ht
+tp://127.0.0.1:37875/v1","discoverModels":true,"apiKeyEnv":[
+"GATEWAY_KEY"]}
+$

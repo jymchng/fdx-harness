@@ -10,17 +10,17 @@ exchanged.
 | `auth` | 0 | 0 | same |
 | `auth help` | 0 | 0 | same |
 | `auth login anthropic` | 0 | 0 | same |
-| `auth login openai --key sk-proj-abcdefghijklmnop9876` | 0 | 0 | FDX names the setting: it has no `config set provider` |
-| `auth login --key=sk-proj-abcdefghijklmnop9876 openai` | 0 | 0 | FDX names the setting: it has no `config set provider` |
+| `auth login openai --key sk-proj-abcdefghijklmnop9876` | 0 | 0 | same |
+| `auth login --key=sk-proj-abcdefghijklmnop9876 openai` | 0 | 0 | same |
 | `auth login anthropic` | 2 | 2 | same |
 | `auth login anthropic` | 2 | 2 | same |
 | `auth login` | 2 | 2 | same |
 | `auth login openai --key` | 2 | 2 | exit code the same; words of the error |
 | `auth login openai --nope` | 2 | 2 | exit code the same; words of the error |
-| `auth login openay --key x-abcdefghijklmnop9876` | 1 | 0 | OnlyBash refuses a provider it does not know (1), FDX stores it with a warning (0) until its table of providers is the same |
-| `auth status` | 0 | 0 | shows `openay` too, see above |
-| `auth login openai` | 0 | 0 | FDX names the setting: it has no `config set provider` |
-| `auth list` | 0 | 0 | shows `openay` too, see above |
+| `auth login openay --key x-abcdefghijklmnop9876` | 1 | 1 | same |
+| `auth status` | 0 | 0 | same |
+| `auth login openai` | 0 | 0 | same |
+| `auth list` | 0 | 0 | same |
 | `auth logout` | 2 | 2 | same |
 | `auth logout OpenAI` | 0 | 0 | same |
 | `auth logout openai` | 0 | 0 | same |
