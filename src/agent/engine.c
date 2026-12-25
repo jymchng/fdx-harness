@@ -2378,8 +2378,11 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
     PermDecision pd = call_decision(c, name, p);
     const char *known = c->in_call && c->call_tool ? c->call_tool : hooks_tool_name(name);
     if (!eng_offered(c, known)) {
-        char *said = xstrdupf("%.80s is not available to the agent '%.60s'.", known, a->def->name);
-        return call_refused(c, name, title, p, " (not a tool of this agent)", said, out, outlen, fail);
+        char *said = a->def && webtools_offered(c->cfg, known)
+            ? xstrdupf("%.80s is not available to the agent '%.60s'.", known, a->def->name)
+            : xstrdupf("%.80s is not available in this session.", known);
+        return call_refused(c, name, title, p, a->def ? " (not a tool of this agent)" : " (not available)",
+                            said, out, outlen, fail);
     }
     /* a PreToolUse hook that asks is like an ask rule */
     if (c->hook_says == HOOK_ASK && pd != PERM_DENY) pd = PERM_ASK;
