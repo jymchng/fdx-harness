@@ -435,7 +435,8 @@ int main(void) {
             "-p hello --disallowed-tools 'Bash(rm'",
             "-p hello --input-format stream-json </dev/null",
             "session list --nonsense", "runtime info --json", "agents --nonsense",
-            "mcp list --nonsense", "auth list --nonsense", "trust status --nonsense",
+            "mcp list --nonsense", "auth list --nonsense", "auth login --nonsense", "auth logout openai --nonsense",
+            "auth refresh openai --nonsense", "auth --nonsense", "trust status --nonsense",
             "doctor --nonsense", "update --nonsense", "task list deadbeef --nonsense",
         };
         for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {

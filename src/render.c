@@ -3449,7 +3449,7 @@ static void draw_sign_in(App *ap) {
         free(field);
         dlg_air(&d);
         if (ap->signin_note) dlg_text(&d, 1, ap->signin_note, ux_color(UXC_ERROR), 0, DLG_KEEP);
-        dlg_text(&d, 1, "It is saved in ~/.fdx/auth, readable by you alone.", FG_GRAY, 0, DLG_NOTE);
+        dlg_text(&d, 1, "It is saved in ~/.fdx/auth.json, readable by you alone.", FG_GRAY, 0, DLG_NOTE);
         dlg_air(&d);
         dlg_text(&d, 1, "Enter to save · Esc to go back", FG_GRAY, 0, DLG_KEYS);
     } else {

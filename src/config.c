@@ -625,7 +625,7 @@ static int env_key_reserved(const char *k, const char *v) {
         "CLAUDE_CODE_AUTO_MODE_MODEL",          /* who watches over the project is not the project's choice */
         NULL
     };
-    static const char *const BEGIN[] = { "XDG_", "ProgramFiles", "CLAUDE_CODE_OAUTH_", "CLAUDE_AX_", NULL };
+    static const char *const BEGIN[] = { "FDX_AUTH_", "XDG_", "ProgramFiles", "CLAUDE_CODE_OAUTH_", "CLAUDE_AX_", NULL };
     static const char *const OTLP_END[] = { "_ENDPOINT", "_HEADERS", "_PROTOCOL", "_CERTIFICATE", "_CLIENT_KEY",
                                             "_INSECURE", NULL };
     /* these may be turned off */
@@ -2017,18 +2017,32 @@ JVal *config_enabled_plugins(const char *project_root, int project_counts) {
     return out;
 }
 
-/* A provider whose login is in `fdx auth`'s store, the first in this order */
-static const char *stored_login(void) {
-    static const char *const ORDER[] = { "anthropic", "codex", "openai", "google", "xai" };
-    const char *env = getenv("FDX_AUTH_FILE"), *found = NULL;
-    char *home = fs_home_dir(), *path = env && *env ? xstrdup(env) : path_join(home, ".fdx/auth/credentials.json"), *text = NULL;
+static JVal *object_in(const char *path) {
+    char *text = NULL;
     size_t n = 0;
-    JVal *root = fs_exists(path) && fs_read_file(path, &text, &n) == 0 ? j_parse(text, n) : NULL;
-    const JVal *all = j_obj_get(root, "providers");
-    for (size_t i = 0; !found && i < sizeof ORDER / sizeof *ORDER; i++) if (j_obj_get(all, ORDER[i])) found = ORDER[i];
-    j_free(root);
+    JVal *root = path && fs_exists(path) && fs_read_file(path, &text, &n) == 0 ? j_parse(text, n) : NULL;
     free(text);
+    return root;
+}
+
+/* A provider whose login is in `fdx auth`'s store, the first in this order. Only
+ * the names are read here, of the file before auth.json too while that has not
+ * been taken over (see auth.c). */
+static const char *stored_login(void) {
+    static const char *const ORDER[][3] = { { "anthropic" }, { "codex", "chatgpt" }, { "openai" }, { "google", "gemini" }, { "xai" } };
+    const char *env = getenv("FDX_AUTH_FILE"), *found = NULL;
+    char *home = env && *env ? NULL : fs_home_dir();
+    char *path = env && *env ? xstrdup(env) : home ? path_join(home, ".fdx/auth.json") : NULL;
+    char *before = home ? path_join(home, ".fdx/auth/credentials.json") : NULL;
+    JVal *root = object_in(path), *old = j_obj_get(root, "taken_over") ? NULL : object_in(before);
+    const JVal *in[] = { j_obj_get(root, "credentials"), j_obj_get(root, "providers"), j_obj_get(old, "providers") };
+    for (size_t i = 0; !found && i < sizeof ORDER / sizeof *ORDER; i++)
+        for (int k = 0; k < 2 && ORDER[i][k]; k++)
+            for (int f = 0; f < 3; f++) if (j_obj_get(in[f], ORDER[i][k])) found = ORDER[i][0];
+    j_free(root);
+    j_free(old);
     free(path);
+    free(before);
     free(home);
     return found;
 }

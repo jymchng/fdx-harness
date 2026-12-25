@@ -1794,7 +1794,7 @@ int perm_is_settings_file(const char *root, const char *path) {
 }
 
 typedef struct { char *real; dev_t dev; ino_t ino; int there; } Closed;
-static _Thread_local Closed g_closed[16];
+static _Thread_local Closed g_closed[24];
 static _Thread_local size_t g_nclosed;
 static _Thread_local int64_t g_closed_at;
 
@@ -1808,10 +1808,11 @@ static void closed_add(const char *path) {
 
 /* A search asks for every file: the list is made anew each second. */
 static void closed_list(void) {
-    static const char *const OWN[] = { ".fdx/auth", ".fdx/auth/credentials.json", ".config/fdx/auth", ".config/fdx/auth.json",
+    static const char *const OWN[] = { ".fdx/auth.json", ".fdx/auth", ".fdx/auth/credentials.json", ".config/fdx/auth", ".config/fdx/auth.json",
         ".config/fdx/settings.json", ".config/fdx/settings.local.json", ".config/fdx/config.toml", ".config/fdx/profiles.json",
         ".config/fdx/shell-profiles.json", ".config/fdx/trust.json", ".config/fdx/mcp-approvals.json" };
     static const char *const NAMED[] = { "FDX_AUTH_FILE", "FDX_SETTINGS", "FDX_CONFIG", "FDX_TRUST_FILE" };
+    _Static_assert(sizeof OWN / sizeof *OWN + sizeof NAMED / sizeof *NAMED <= sizeof g_closed / sizeof *g_closed, "one would be open");
     if (g_nclosed && now_ms() - g_closed_at < 1000) return;
     while (g_nclosed) free(g_closed[--g_nclosed].real);
     char *home = fs_home_dir();
@@ -1825,13 +1826,16 @@ static void closed_list(void) {
     g_closed_at = now_ms();
 }
 
-/* Is it one of these, or in one? By what the files are and not only by name: a
+/* Is it one of these, in one, or a copy that is just being written (".tmp...")?
+ * By what the files are and not only by name: a
  * hard link or another spelling is the same file. */
 static int leads_into_closed(const char *real) {
     struct stat st;
     closed_list();
-    for (size_t i = 0; i < g_nclosed; i++)
-        if (g_closed[i].real && path_is_within(g_closed[i].real, real)) return 1;
+    for (size_t i = 0; i < g_nclosed; i++) {
+        const char *own = g_closed[i].real;
+        if (own && (path_is_within(own, real) || (!strncmp(real, own, strlen(own)) && !strncmp(real + strlen(own), ".tmp", 4)))) return 1;
+    }
     char *at = xstrdup(real);
     int hit = 0;
     while (!hit && *at) {

@@ -145,9 +145,9 @@ static void usage(void) {
         "  fdx session attach <id>      open the TUI attached to a session\n"
         "  fdx session stop|kill|restart|inspect|logs <id> [-f] [-n N]\n"
         "  fdx runtime info             show runtime directory + discovery\n"
-        "  fdx auth set|login <provider> store a provider credential (hidden input)\n"
-        "  fdx auth list|status         show stored credentials (masked)\n"
-        "  fdx auth remove <provider>   delete a stored credential\n"
+        "  fdx auth                     show the credentials of every provider (masked)\n"
+        "  fdx auth login <provider>    store an API key (hidden input); codex: sign in with ChatGPT\n"
+        "  fdx auth logout <provider>   remove a stored credential\n"
         "  fdx trust list|grant|revoke|status [dir]\n"
         "                               show or change per-directory workspace trust;\n"
         "                               after revoke, fdx -p uses nothing of the folder\n"
@@ -1870,7 +1870,13 @@ static int run_command(int argc, char **argv) {
     if (managed_start() != 0) return 1;         /* doctor says it, update may mend it */
     if (!strcmp(cmd, "plugin") || !strcmp(cmd, "plugins")) return plugin_cli(argc - 1, argv + 1);
     if (!strcmp(cmd, "mcp")) return mcp_cli(argc - 1, argv + 1);
-    if (!strcmp(cmd, "auth")) return auth_cli(argc, argv);     /* no session runtime needed */
+    if (!strcmp(cmd, "auth")) {                 /* no session runtime needed */
+        static Config cfg;
+        config_load(&cfg, NULL);
+        config_login(&cfg);
+        if (cfg.login != LOGIN_NONE) auth_cli_provider(cfg.provider);
+        return auth_cli(argc, argv);
+    }
     if (!strcmp(cmd, "trust")) return trust_cli(argc, argv);
 
     rc = cli_main(argc, argv);

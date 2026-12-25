@@ -21,6 +21,11 @@ Every merge is a release of its own; the number in brackets is the pull request.
   model, and no file of the project chooses it. An `allow` rule with a wildcard
   counts in this mode only for a plain program such as `ls` or `grep`. Before,
   everything ran that was not destructive.
+- **API keys are in `~/.fdx/auth.json`, in OnlyBash's form, and `fdx auth` has
+  OnlyBash's commands**: `login`, `logout`, `status`. Your keys are taken over from
+  `~/.fdx/auth/credentials.json` once; that file stays as it is. `set`, `remove`
+  and `refresh` still work. `fdx auth login PROVIDER` stores an API key;
+  `fdx auth login codex` signs in to ChatGPT in the browser or with a code.
 - **`fdx` opens a new conversation with its prompt**, no longer the agents view.
   `fdx agents`, `←` on an empty prompt and `/agents` show all sessions.
   `"startView": "agents"` or `FDX_START_VIEW=agents` keeps the old start. A
@@ -264,6 +269,11 @@ Every merge is a release of its own; the number in brackets is the pull request.
   tool search is off.
 
 ### Fixed
+- A damaged or unreadable file with credentials is reported and never written over.
+  Before, the next stored key replaced it, and all others were lost.
+- A stored key or token with more than 2047 characters is no longer cut off.
+- Commands in the sandbox cannot read a key that is stored while they run, and a
+  project's settings cannot set an `FDX_AUTH_...` variable.
 - The question for an edit shows the change as the file will have it: with line
   numbers and the lines around it. A line that stays is no longer shown as removed
   and added.

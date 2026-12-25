@@ -357,6 +357,12 @@ def test_outside():
     os.link(conf + "/settings.json", out + "/hard")
     os.symlink("../out/a", w.proj + "/away")
     os.symlink(conf + "/auth", w.proj + "/key")
+    keys = top + "/home/.fdx/auth.json"
+    os.makedirs(os.path.dirname(keys))
+    for name in (keys, keys + ".tmpAbC123"):
+        with open(name, "w") as f:
+            json.dump({"credentials": {"other": {"type": "api_key", "key": "KEY-3"}}}, f)
+    os.link(keys, out + "/hardkeys")
 
     def read(p):
         return "Read", {"file_path": p}
@@ -405,10 +411,13 @@ def test_outside():
 
     # what no answer opens
     shut = [read(conf + "/settings.json"), read(out + "/hard"), read(conf + "/auth/x"), read("key/x"), read("/proc/self/environ"),
+            read(keys), read(keys + ".tmpAbC123"), read(out + "/hardkeys"), grep(os.path.dirname(keys)), write(keys),
             read(out + "/loop"), grep(top + "/home"), grep(conf), grep("key"), grep("/proc/self/environ"), write(conf + "/settings.json"),
             write(out + "/hard"), write(conf + "/auth/new")]
     go("closed", shut, ("OUT-H", "keys, credentials or settings of fdx", "device or process file", "cannot be told"),
-       ("KEY-1", "KEY-2", "ANTHROPIC_API_KEY="), bypass, allow=["Read", "Edit"])
+       ("KEY-1", "KEY-2", "KEY-3", "ANTHROPIC_API_KEY="), bypass, allow=["Read", "Edit"])
+    with open(keys) as f:
+        check("KEY-3" in f.read(), "wrote to the keys")
     check(not os.path.exists(conf + "/auth/new") and os.path.getsize(out + "/hard") > 9, "wrote to a closed file")
     go("blocked", [read(out + "/a"), grep(out)], ("blockReadsOutsideWorkingDirectories",), ("OUT-",), bypass, allow=["Read"],
        blockReadsOutsideWorkingDirectories=True)
