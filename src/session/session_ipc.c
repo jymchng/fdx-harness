@@ -894,6 +894,12 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         s->print_waits = s->print_mode;
         j_obj_set(resp, "commands", j_num(commands));
         j_obj_set(resp, "watches", j_num(watches));
+        Sb names;
+        sb_init(&names);
+        if (a && s->eng && s->eng->pm) pm_owed_names(s->eng->pm, a->name, &names);
+        j_obj_set(resp, "agents", j_num(a && s->eng ? engine_agents_owe(s->eng, &names) : 0));
+        j_obj_set(resp, "names", j_str(names.s ? names.s : ""));
+        sb_free(&names);
         if (a) pthread_mutex_lock(&a->mx);
         j_obj_set(resp, "working", j_bool(a && (a->status == AG_WORKING || a->status == AG_WAITING || a->nq)));
         if (a) pthread_mutex_unlock(&a->mx);
@@ -943,7 +949,10 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
                     respond_error(cl, rid, "unsupported", "provider keeps no compactable history");
                 } else if (j_as_bool(j_obj_get(resp, "compacted"), 0)) {
                     const char *summary = j_as_str(j_obj_get(resp, "summary"), "");
-                    const char *note = at ? FDX_SUMMARIZED_BEFORE : FDX_COMPACTED_NOTE;
+                    char *typed = xstrndup(focus, strcspn(focus, "\n"));      /* the row of the command, and below it what it did */
+                    char *note = at ? xstrdup(FDX_SUMMARIZED_BEFORE)
+                                    : xstrdupf(FDX_COMMAND_ROW "compact%s%s\n" FDX_COMPACTED_NOTE, *typed ? " " : "", typed);
+                    free(typed);
                     if (at && later) {
                         sagent_summarized(s, at, summary);
                         provider_mark_last(a->prov, a->conv.msgs[a->conv.n - 1]->id);
@@ -955,6 +964,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
                         j_obj_set(evpl, "detail", j_str(summary));
                         sess_publish(s, "agent.compacted", evpl);
                     }
+                    free(note);
                     j_obj_set(resp, "noted", j_bool(1));
                     agent_hooks_post_compact(&s->mgr, NULL, "manual", summary);
                 }

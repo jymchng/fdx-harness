@@ -731,41 +731,36 @@ Approval *approval_new(const char *tool, const char *title, const char *target,
     return a;
 }
 
-/* The approval card shows what will change, not just where: a create/write
- * lists the content, an edit shows the removed and added lines. Bounded so a
- * huge write cannot flood the card or the event stream. */
-#define PREVIEW_MAX_LINES 12
-#define PREVIEW_MAX_BYTES 2048
+/* The first `max` bytes of a text that a question shows. What is left out is
+ * said in the first line: it is read before the answer. */
+char *perm_preview_cut(const char *text, size_t max) {
+    size_t n = strlen(text), keep = max, lines = 0;
+    if (n <= max) return xstrdup(text);
+    while (keep > 0 && ((unsigned char)text[keep] & 0xC0) == 0x80) keep--;
+    for (const char *p = text + keep; *p; p++) lines += *p == '\n' || !p[1];
+    return xstrdupf("NOT SHOWN: the last %zu bytes, %zu line%s. Only the beginning is here.\n%.*s\n", n - keep, lines,
+                    lines == 1 ? "" : "s", (int)keep, text);
+}
 
+/* The approval card shows what will change, not just where: a create/write
+ * lists the content, an edit the removed and added lines. */
 char *perm_approval_preview(const char *old_text, const char *new_text) {
     Sb s; sb_init(&s);
-    int lines = 0, truncated = 0;
     const char *parts[2] = { old_text, new_text };
-    const char markers[2] = { '-', '+' };
-    int first = old_text ? 0 : 1;
-    for (int part = first; part < 2 && !truncated; part++) {
-        const char *text = parts[part];
-        if (!text) continue;
-        const char *at = text;
-        while (*at) {
-            const char *nl = strchr(at, '\n');
-            size_t len = nl ? (size_t)(nl - at) : strlen(at);
-            if (lines >= PREVIEW_MAX_LINES || s.len + len > PREVIEW_MAX_BYTES) {
-                truncated = 1;
-                break;
-            }
-            if (old_text) sb_addf(&s, "%c ", markers[part]);
-            else sb_addf(&s, "%3d ", lines + 1);
+    int line = 0;
+    for (int part = old_text ? 0 : 1; part < 2; part++) {
+        for (const char *at = parts[part] ? parts[part] : ""; *at; ) {
+            size_t len = strcspn(at, "\n");
+            if (old_text) sb_addf(&s, "%c ", part ? '+' : '-');
+            else sb_addf(&s, "%3d ", ++line);
             sb_addn(&s, at, len);
             sb_addch(&s, '\n');
-            lines++;
-            if (!nl) break;
-            at = nl + 1;
+            at += len + (at[len] == '\n');
         }
     }
-    if (truncated) sb_addf(&s, "… preview truncated\n");
-    if (s.len == 0) { sb_free(&s); return NULL; }
-    return s.s;
+    char *shown = s.len ? perm_preview_cut(s.s, PERM_PREVIEW_MAX) : NULL;
+    sb_free(&s);
+    return shown;
 }
 
 Approval *approval_new_plan(const char *plan) {
@@ -1794,7 +1789,7 @@ int perm_is_settings_file(const char *root, const char *path) {
 }
 
 typedef struct { char *real; dev_t dev; ino_t ino; int there; } Closed;
-static _Thread_local Closed g_closed[16];
+static _Thread_local Closed g_closed[24];
 static _Thread_local size_t g_nclosed;
 static _Thread_local int64_t g_closed_at;
 
@@ -1808,10 +1803,11 @@ static void closed_add(const char *path) {
 
 /* A search asks for every file: the list is made anew each second. */
 static void closed_list(void) {
-    static const char *const OWN[] = { ".fdx/auth", ".fdx/auth/credentials.json", ".config/fdx/auth", ".config/fdx/auth.json",
+    static const char *const OWN[] = { ".fdx/auth.json", ".fdx/auth", ".fdx/auth/credentials.json", ".config/fdx/auth", ".config/fdx/auth.json",
         ".config/fdx/settings.json", ".config/fdx/settings.local.json", ".config/fdx/config.toml", ".config/fdx/profiles.json",
         ".config/fdx/shell-profiles.json", ".config/fdx/trust.json", ".config/fdx/mcp-approvals.json" };
     static const char *const NAMED[] = { "FDX_AUTH_FILE", "FDX_SETTINGS", "FDX_CONFIG", "FDX_TRUST_FILE" };
+    _Static_assert(sizeof OWN / sizeof *OWN + sizeof NAMED / sizeof *NAMED <= sizeof g_closed / sizeof *g_closed, "one would be open");
     if (g_nclosed && now_ms() - g_closed_at < 1000) return;
     while (g_nclosed) free(g_closed[--g_nclosed].real);
     char *home = fs_home_dir();
@@ -1825,13 +1821,16 @@ static void closed_list(void) {
     g_closed_at = now_ms();
 }
 
-/* Is it one of these, or in one? By what the files are and not only by name: a
+/* Is it one of these, in one, or a copy that is just being written (".tmp...")?
+ * By what the files are and not only by name: a
  * hard link or another spelling is the same file. */
 static int leads_into_closed(const char *real) {
     struct stat st;
     closed_list();
-    for (size_t i = 0; i < g_nclosed; i++)
-        if (g_closed[i].real && path_is_within(g_closed[i].real, real)) return 1;
+    for (size_t i = 0; i < g_nclosed; i++) {
+        const char *own = g_closed[i].real;
+        if (own && (path_is_within(own, real) || (!strncmp(real, own, strlen(own)) && !strncmp(real + strlen(own), ".tmp", 4)))) return 1;
+    }
     char *at = xstrdup(real);
     int hit = 0;
     while (!hit && *at) {

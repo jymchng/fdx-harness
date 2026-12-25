@@ -1,0 +1,32 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Use skill
+ tidy
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ This skill comes with the project. While it is used, these run without a question:
+   Bash(touch "a   b")
+   Bash(make rule00)
+   Bash(make rule01)
+   Bash(make rule02)
+   Bash(make rule03)
+   Bash(make rule04)
+   Bash(make rule05)
+   Bash(make rule06)
+   Bash(make rule07)
+   Bash(make rule08)
+   Bash(make rule09)
+   Bash(make rule10)
+   Bash(make rule11)
+   Bash(make rule12)
+   Bash(make rule13)
+   Bash(make rule14)
+   Bash(make rule15)
+   Bash(make rule16)
+ … 13 more lines not shown here · PgUp/PgDn
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again this session
+   3. No
+
+ Esc to cancel · Tab to amend

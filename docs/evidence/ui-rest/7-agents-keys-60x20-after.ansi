@@ -1,0 +1,20 @@
+
+[1mfdx [0m[90mv4.0.184[39m
+[90mNew sessions: Opus 5.6 · medium effort · ~/fdx[39m
+[90m1 completed[39m
+
+  [1mCompleted[0m
+[38;5;173m❯[39m [32m∙[39m [1mI'm a local mock…[0m  [90mfdx[39m                                [90m1s
+────────────────────────────────────────────────────────────
+[39m❯ [7md[0m[90mescribe a task for a new session[39m
+[90m────────────────────────────────────────────────────────────
+[39m  [90mctrl+f to find[39m            [90mctrl+j for newline[39m
+  [90malt+↑/↓ to jump groups[39m    [90mesc to quit[39m
+  [90mctrl+s to switch views[39m    [90m? to close[39m
+  [90mtab for details[39m           [90mctrl+r to rename[39m
+  [90mspace to reply[39m            [90mctrl+x to stop[39m
+                            [90malt+p to switch model[39m
+                            [90malt+d to detach[39m
+                            [90malt+t for trusted folders[39m
+                            [90mctrl+g to edit in $EDITOR[39m
+                            [90m/help for all keys[39m

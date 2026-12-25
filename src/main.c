@@ -5,6 +5,7 @@
 #include "managed.h"
 #include "agents.h"
 #include "app.h"
+#include "account.h"
 #include "auth.h"
 #include "cli.h"
 #include "doctor.h"
@@ -146,9 +147,12 @@ static void usage(void) {
         "  fdx session attach <id>      open the TUI attached to a session\n"
         "  fdx session stop|kill|restart|inspect|logs <id> [-f] [-n N]\n"
         "  fdx runtime info             show runtime directory + discovery\n"
-        "  fdx auth set|login <provider> store a provider credential (hidden input)\n"
-        "  fdx auth list|status         show stored credentials (masked)\n"
-        "  fdx auth remove <provider>   delete a stored credential\n"
+        "  fdx auth                     show the credentials of every provider (masked)\n"
+        "  fdx auth login <provider>    store an API key (hidden input); codex: sign in with ChatGPT\n"
+        "  fdx auth logout <provider>   remove a stored credential\n"
+        "  fdx login [--no-browser]  ·  fdx logout\n"
+        "                               your OnlyBash account, with Google or GitHub (optional)\n"
+        "  fdx setup-token              make a token of the account for scripts, valid for a year\n"
         "  fdx trust list|grant|revoke|status [dir]\n"
         "                               show or change per-directory workspace trust;\n"
         "                               after revoke, fdx -p uses nothing of the folder\n"
@@ -455,15 +459,24 @@ static int cmd_approval(SessionManager *m, int argc, char **argv) {
         if (engine_rpc(c, "approval.list", pl, &resp) == 0) {
             JVal *arr = j_obj_get(resp, "approvals");
             size_t n = j_arr_len(arr);
-            printf("%-10s %-14s %-10s %-24s %s\n", "ID", "STATE", "RISK", "AGENT", "TARGET");
+            printf("%-10s %-14s %-10s %-24s %s\n", "ID", "STATE", "RISK", "AGENT", "WHAT");
             for (size_t i = 0; i < n; i++) {
                 JVal *a = j_arr_get(arr, i);
-                printf("%-10s %-14s %-10ld %-24s %s\n",
+                /* as in the question: nothing acts on the terminal or looks like another row */
+                char *what = xstrdupf("%s: %s", j_as_str(j_obj_get(a, "action"), ""), j_as_str(j_obj_get(a, "target"), ""));
+                char *seen = plain_sight(what, 1);
+                printf("%-10s %-14s %-10ld %-24s ",
                        j_as_str(j_obj_get(a, "approval_id"), "?"),
                        j_as_str(j_obj_get(a, "state"), "?"),
                        j_as_long(j_obj_get(a, "risk"), 0),
-                       j_as_str(j_obj_get(a, "agent"), "?"),
-                       j_as_str(j_obj_get(a, "target"), ""));
+                       j_as_str(j_obj_get(a, "agent"), "?"));
+                for (const char *at = seen; *at; at++) {
+                    putchar(*at);
+                    if (*at == '\n') printf("%62s", "");
+                }
+                putchar('\n');
+                free(seen);
+                free(what);
             }
             printf("\n%zu approval request%s\n", n, n == 1 ? "" : "s");
             j_free(resp);
@@ -994,6 +1007,7 @@ static int start_question(App *ap, AppState state, int rows) {
     term_discard_input();
     for (;;) {
         ap->dirty = 1;
+        if (state == ST_THEME_ASK) ux_theme_set((size_t)ap->signin_sel);     /* the screen shows it */
         ui_render(ap);
         Key k;
         if (!term_read_key(&k, -1)) { if (term_eof()) return 0; continue; }
@@ -1003,6 +1017,17 @@ static int start_question(App *ap, AppState state, int rows) {
         else if (k.code == K_ENTER) return 1;
         else if (k.code == K_CHAR && k.cp >= '1' && (int)k.cp < '1' + rows) { ap->signin_sel = (int)k.cp - '1'; return 1; }
     }
+}
+
+/* The very first start: nobody has trusted a folder yet or chosen colours. Esc
+ * keeps the usual ones; either way this was asked once. */
+static void theme_question(App *ap) {
+    char trust[PATH_MAX];
+    if (ap->cfg.theme_source || strcmp(ap->cfg.theme, "dark") || getenv("NO_COLOR") ||
+        trust_file_path(trust, sizeof trust) != 0 || fs_exists(trust)) return;
+    int said = start_question(ap, ST_THEME_ASK, START_THEMES);
+    if (!said) ux_theme_set((size_t)(ap->signin_sel = 0));
+    if (said || !term_eof()) app_save_theme(ap, ux_theme_name((size_t)ap->signin_sel));
 }
 
 /* The key itself, never shown. 1: it is stored. */
@@ -1049,7 +1074,13 @@ static int sign_in(App *ap) {
         else if (ap->signin_sel == 1) {
             char *args[] = { "auth", "login", "codex", NULL };
             term_suspend();
-            auth_cli(3, args);
+            if (auth_cli(3, args) != 0) {       /* the reason, before the screen covers it */
+                printf("\nPress Enter to go back.");
+                fflush(stdout);
+                char ch;
+                ssize_t r;
+                while ((r = read(0, &ch, 1)) > 0 ? ch != '\n' : r < 0 && errno == EINTR) { }
+            }
             term_resume();
         } else {
             ap->signin_step = 1;
@@ -1175,6 +1206,7 @@ static void mcp_prompt(App *ap) {
         ap->mcp_ask_where = where;
         ap->mcp_ask_others = others.len ? utf8_visible(others.s) : NULL;
         ap->mcp_ask_sel = 0;
+        ap->appr_plan_off = 0;
         int options = ap->mcp_ask_others ? 3 : 2;
         if (choice < 0) {
             msleep(300);            /* keys typed ahead are no answer, as for trust */
@@ -1189,6 +1221,8 @@ static void mcp_prompt(App *ap) {
             else if (k.code == K_DOWN || k.code == K_TAB) ap->mcp_ask_sel = (ap->mcp_ask_sel + 1) % options;
             else if (k.code == K_ESC || k.code == CTRL_KEY('c')) stop = 1;
             else if (k.code == K_ENTER) choice = ap->mcp_ask_sel;
+            else if (k.code == K_PGDN) ap->appr_plan_off += 5;
+            else if (k.code == K_PGUP) ap->appr_plan_off = ap->appr_plan_off > 5 ? ap->appr_plan_off - 5 : 0;
         }
         if (choice == 2) all = 1;   /* as they are now: a later change asks again, and so does
                                      * a server on this machine or in the private network */
@@ -1565,6 +1599,8 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
      * No/Esc. Nothing in the project is opened before the answer. */
     int trust_ok = 1;
     char wanted_id[FDX_SESSION_ID_LEN + 1];      /* outlives app_run() */
+    account_renew_behind();
+    theme_question(&ap);
     if (!login_prompt(&ap)) {
         term_restore();
         printf("fdx did not start because no model provider is connected.\n");
@@ -1877,7 +1913,14 @@ static int run_command(int argc, char **argv) {
     if (managed_start() != 0) return 1;         /* doctor says it, update may mend it */
     if (!strcmp(cmd, "plugin") || !strcmp(cmd, "plugins")) return plugin_cli(argc - 1, argv + 1);
     if (!strcmp(cmd, "mcp")) return mcp_cli(argc - 1, argv + 1);
-    if (!strcmp(cmd, "auth")) return auth_cli(argc, argv);     /* no session runtime needed */
+    if (!strcmp(cmd, "login") || !strcmp(cmd, "logout") || !strcmp(cmd, "setup-token")) return account_cli(argc, argv);
+    if (!strcmp(cmd, "auth")) {                 /* no session runtime needed */
+        static Config cfg;
+        config_load(&cfg, NULL);
+        config_login(&cfg);
+        if (cfg.login != LOGIN_NONE) auth_cli_provider(cfg.provider);
+        return auth_cli(argc, argv);
+    }
     if (!strcmp(cmd, "trust")) return trust_cli(argc, argv);
     if (!strcmp(cmd, "purge")) return purge_cli(argc, argv);
 
@@ -1922,6 +1965,7 @@ int main(int argc, char **argv) {
     int step = boxnet_main(argc, argv);
     if (step >= 0) return step;
     signal(SIGPIPE, SIG_IGN);
+    account_take_env();
     log_level_from_env();
     if (getenv("FDX_LOG_LEVEL") == NULL)
         log_set_level(LOG_WARN);   /* PRD 22: never flood the terminal */

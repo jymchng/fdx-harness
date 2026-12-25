@@ -626,6 +626,7 @@ static int subagent_wait_one(Agent *caller, Agent *a, int timeout_ms, Sb *sb) {
     }
     int done = subagent_terminal(a->status);
     subagent_result_text(a, sb);
+    if (done && a->report_due == REPORT_AT_END) a->report_due = 0;     /* collected */
     if (!done && moved) {
         a->report_due = 2;
         sb_add(sb, "note: still running. The user moved it to the background: do not wait for it, "
@@ -837,6 +838,7 @@ static int agent_spawn(Engine *e, Agent *parent, const char *prompt, const JVal 
         child->passed = agents_passed_over(&set, def ? def->name : role);
         child->model = model ? model : pmodel;
         if (child->model == model) model = NULL; else pmodel = NULL;
+        if (ask && e->print_mode) child->report_due = REPORT_AT_END;
         child->effort = ask && ask->effort ? ask->effort : def && def->effort ? def->effort : ask ? ask->above : 0;
         if (def) {
             child->max_turns = def->max_turns;
@@ -934,10 +936,67 @@ int engine_agent_send(Engine *e, Agent *from, const char *to, const char *text,
     if (stopping) { snprintf(err, errn, "%s is still stopping; try again", a->name); return -1; }
     int lead = !from || from == e->mgr->a[0];
     if (mail_send(e, lead ? "main" : from->name, a->name, "message", text, err, errn) != 0) return -1;
+    if (e->print_mode) {
+        pthread_mutex_lock(&a->mx);
+        a->report_due = REPORT_AT_END;
+        pthread_mutex_unlock(&a->mx);
+    }
     *said = busy ? xstrdupf("sent to %s, which reads it at its next step", a->name)
                  : xstrdupf("%s goes on with its whole conversation, in the background; use TaskOutput to collect "
                             "its result", a->name);
     return 0;
+}
+
+int engine_agents_owe(Engine *e, Sb *names) {
+    int n = 0;
+    pthread_mutex_lock(&e->spawn_mx);
+    for (size_t i = 1; i < e->mgr->n; i++) {
+        Agent *a = e->mgr->a[i];
+        pthread_mutex_lock(&a->mx);
+        if (a->report_due == REPORT_AT_END && a->status != AG_STOPPED) {
+            n++;
+            if (names) sb_addf(names, "%ssubagent %s", names->len ? ", " : "", a->name);
+            if (names && a->task && *a->task) {
+                char *cut = xstrncut(a->task, 60);
+                sb_addf(names, " (%.*s)", (int)strcspn(cut, "\r\n"), cut);
+                free(cut);
+            }
+        }
+        pthread_mutex_unlock(&a->mx);
+    }
+    pthread_mutex_unlock(&e->spawn_mx);
+    return n;
+}
+
+char *engine_agents_report(Engine *e, char **shown) {
+    Sb b, s;
+    sb_init(&b);
+    sb_init(&s);
+    pthread_mutex_lock(&e->spawn_mx);
+    for (size_t i = 1; i < e->mgr->n; i++) {
+        Agent *a = e->mgr->a[i], *above = a->parent_id ? mgr_by_id(e->mgr, a->parent_id) : NULL;
+        int kept = 0;                   /* the subagent that started it may still collect it */
+        if (above && above != e->mgr->a[0]) {
+            pthread_mutex_lock(&above->mx);
+            kept = !subagent_terminal(above->status);
+            pthread_mutex_unlock(&above->mx);
+        }
+        pthread_mutex_lock(&a->mx);
+        if (!kept && a->report_due == REPORT_AT_END && subagent_terminal(a->status)) {
+            a->report_due = 0;
+            if (a->status != AG_STOPPED) {
+                if (b.len) sb_addch(&b, '\n');
+                subagent_result_text(a, &b);
+                if (a->nch && a->root) sb_addf(&b, "Its changes are in %s\n", a->root);
+                sb_addf(&s, "%sSubagent %s %s", s.len ? " · " : "", a->name, a->status == AG_FAILED ? "failed" : "has finished");
+            }
+        }
+        pthread_mutex_unlock(&a->mx);
+    }
+    pthread_mutex_unlock(&e->spawn_mx);
+    if (!b.len) { sb_free(&b); sb_free(&s); return NULL; }
+    *shown = s.s;
+    return b.s;
 }
 
 char *engine_agent_list(Engine *e, const Agent *caller) {

@@ -3,6 +3,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "agent/provider_registry.h"
 #include "config.h"
 #include "managed.h"
 #include "agent/effort.h"
@@ -98,7 +99,7 @@ static int set_text(char *dst, size_t n, const char *what, const char *val) {
 }
 
 static void set_provider(Config *c, const char *val) {
-    if (set_text(c->provider, sizeof c->provider, "provider", val)) c->provider_set = 1;
+    if (set_text(c->provider, sizeof c->provider, "provider", provider_own_name(val))) c->provider_set = 1;
 }
 
 /* A comma-separated list keeps the whole entries that fit. */
@@ -127,6 +128,7 @@ static void config_set_dialect(Config *c, const char *val) {
     if (!val || !*val) return;
     if (!strcasecmp(val, "anthropic")) snprintf(c->dialect, sizeof c->dialect, "anthropic");
     else if (!strcasecmp(val, "openai")) snprintf(c->dialect, sizeof c->dialect, "openai");
+    else if (!strcasecmp(val, "codex")) snprintf(c->dialect, sizeof c->dialect, "codex");
     /* anything else keeps the current value; resolution falls back to the
      * catalog and then openai */
 }
@@ -460,7 +462,7 @@ static void settings_apply_providers(Config *c, JVal *provs) {
         }
         JVal *def = provs->items[i];
         if (!def || def->t != J_OBJ) continue;
-        CustomProvider *cp = custom_provider_get(c, id);
+        CustomProvider *cp = custom_provider_get(c, provider_own_name(id));
         if (!cp) {
             fprintf(stderr, "fdx: too many provider definitions; ignoring '%s'\n", id);
             continue;
@@ -625,7 +627,7 @@ static int env_key_reserved(const char *k, const char *v) {
         "CLAUDE_CODE_AUTO_MODE_MODEL",          /* who watches over the project is not the project's choice */
         NULL
     };
-    static const char *const BEGIN[] = { "XDG_", "ProgramFiles", "CLAUDE_CODE_OAUTH_", "CLAUDE_AX_", NULL };
+    static const char *const BEGIN[] = { "FDX_AUTH_", "XDG_", "ProgramFiles", "CLAUDE_CODE_OAUTH_", "CLAUDE_AX_", NULL };
     static const char *const OTLP_END[] = { "_ENDPOINT", "_HEADERS", "_PROTOCOL", "_CERTIFICATE", "_CLIENT_KEY",
                                             "_INSECURE", NULL };
     /* these may be turned off */
@@ -2017,18 +2019,32 @@ JVal *config_enabled_plugins(const char *project_root, int project_counts) {
     return out;
 }
 
-/* A provider whose login is in `fdx auth`'s store, the first in this order */
-static const char *stored_login(void) {
-    static const char *const ORDER[] = { "anthropic", "codex", "openai", "google", "xai" };
-    const char *env = getenv("FDX_AUTH_FILE"), *found = NULL;
-    char *home = fs_home_dir(), *path = env && *env ? xstrdup(env) : path_join(home, ".fdx/auth/credentials.json"), *text = NULL;
+static JVal *object_in(const char *path) {
+    char *text = NULL;
     size_t n = 0;
-    JVal *root = fs_exists(path) && fs_read_file(path, &text, &n) == 0 ? j_parse(text, n) : NULL;
-    const JVal *all = j_obj_get(root, "providers");
-    for (size_t i = 0; !found && i < sizeof ORDER / sizeof *ORDER; i++) if (j_obj_get(all, ORDER[i])) found = ORDER[i];
-    j_free(root);
+    JVal *root = path && fs_exists(path) && fs_read_file(path, &text, &n) == 0 ? j_parse(text, n) : NULL;
     free(text);
+    return root;
+}
+
+/* A provider whose login is in `fdx auth`'s store, the first in this order. Only
+ * the names are read here, of the file before auth.json too while that has not
+ * been taken over (see auth.c). */
+static const char *stored_login(void) {
+    static const char *const ORDER[][3] = { { "anthropic" }, { "codex", "chatgpt" }, { "openai" }, { "google", "gemini" }, { "xai" } };
+    const char *env = getenv("FDX_AUTH_FILE"), *found = NULL;
+    char *home = env && *env ? NULL : fs_home_dir();
+    char *path = env && *env ? xstrdup(env) : home ? path_join(home, ".fdx/auth.json") : NULL;
+    char *before = home ? path_join(home, ".fdx/auth/credentials.json") : NULL;
+    JVal *root = object_in(path), *old = j_obj_get(root, "taken_over") ? NULL : object_in(before);
+    const JVal *in[] = { j_obj_get(root, "credentials"), j_obj_get(root, "providers"), j_obj_get(old, "providers") };
+    for (size_t i = 0; !found && i < sizeof ORDER / sizeof *ORDER; i++)
+        for (int k = 0; k < 2 && ORDER[i][k]; k++)
+            for (int f = 0; f < 3; f++) if (j_obj_get(in[f], ORDER[i][k])) found = ORDER[i][0];
+    j_free(root);
+    j_free(old);
     free(path);
+    free(before);
     free(home);
     return found;
 }
@@ -3681,8 +3697,8 @@ int config_supports_images(const Config *c) {
         if (!strcmp(c->provider, "anthropic")) d = "anthropic";
         else if (!strcmp(c->provider, "openai")) d = "openai";
     }
-    if (!strcmp(d, "anthropic") || !strcmp(d, "openai")) return 1;
-    /* An HTTP provider with auto dialect still speaks one of the two. */
+    if (!strcmp(d, "anthropic") || !strcmp(d, "openai") || !strcmp(d, "codex")) return 1;
+    /* An HTTP provider with auto dialect still speaks one of them. */
     return c->provider_base_url[0] != 0 || d[0] == 0;
 }
 

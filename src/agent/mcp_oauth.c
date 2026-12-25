@@ -205,7 +205,7 @@ char *mcp_oauth_challenge(const char *header, const char *name) {
 
 /* ---- a sign-in ---- */
 
-static void base64url(const unsigned char *in, size_t n, char *out) {
+void oauth_base64url(const unsigned char *in, size_t n, char *out) {
     static const char A[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
     for (size_t i = 0; i < n; i += 3) {
         unsigned v = (unsigned)in[i] << 16 | (i + 1 < n ? in[i + 1] : 0u) << 8 | (i + 2 < n ? in[i + 2] : 0u);
@@ -214,14 +214,14 @@ static void base64url(const unsigned char *in, size_t n, char *out) {
     *out = 0;
 }
 
-static char *random_text(void) {
+char *oauth_random_text(void) {
     unsigned char raw[32];
     char text[48];
     int fd = open("/dev/urandom", O_RDONLY | O_CLOEXEC);
     ssize_t n = fd >= 0 ? read(fd, raw, sizeof raw) : -1;
     if (fd >= 0) close(fd);
     if (n != (ssize_t)sizeof raw) return NULL;       /* nothing weaker instead */
-    base64url(raw, sizeof raw, text);
+    oauth_base64url(raw, sizeof raw, text);
     return xstrdup(text);
 }
 
@@ -338,8 +338,8 @@ int mcp_oauth_begin(McpSignIn *in, const McpServerCfg *c, int port, volatile int
     const JVal *oauth = j_obj_get(c->written, "oauth");
     const char *fixed = text_of(oauth, "authServerMetadataUrl");
     in->redirect = xstrdupf("http://localhost:%d/callback", port);
-    in->state = random_text();
-    in->verifier = random_text();
+    in->state = oauth_random_text();
+    in->verifier = oauth_random_text();
     if (!in->state || !in->verifier) { snprintf(err, errn, "there is no source of random numbers"); return -1; }
     if (*fixed && strncmp(fixed, "https://", 8)) {
         snprintf(err, errn, "'authServerMetadataUrl' must begin with https://");
@@ -433,7 +433,7 @@ int mcp_oauth_begin(McpSignIn *in, const McpServerCfg *c, int port, volatile int
         sha256_init(&s);
         sha256_update(&s, in->verifier, strlen(in->verifier));
         sha256_final(&s, d);
-        base64url(d, sizeof d, challenge);
+        oauth_base64url(d, sizeof d, challenge);
         Sb b; sb_init(&b);
         sb_addf(&b, "%s%c", authorize, strchr(authorize, '?') ? '&' : '?');
         add_param(&b, "response_type", "code");
@@ -467,7 +467,7 @@ void mcp_oauth_end(McpSignIn *in) {
 }
 
 /* A field of "a=b&c=d", decoded and malloc'd, or NULL. */
-static char *field(const char *q, const char *name) {
+char *oauth_field(const char *q, const char *name) {
     size_t n = strlen(name);
     for (; q && *q; q += strcspn(q, "&"), q += *q == '&') {
         if (strncmp(q, name, n) || q[n] != '=') continue;
@@ -487,8 +487,8 @@ static char *field(const char *q, const char *name) {
 int mcp_oauth_answer(const McpSignIn *in, const char *answer, char **code, char *err, size_t errn) {
     const char *q = strchr(answer, '?');
     char *text = xstrndup(q ? q + 1 : answer, strcspn(q ? q + 1 : answer, "# \t\r\n"));
-    char *state = field(text, "state"), *iss = field(text, "iss"), *error = field(text, "error");
-    char *more = field(text, "error_description");
+    char *state = oauth_field(text, "state"), *iss = oauth_field(text, "iss"), *error = oauth_field(text, "error");
+    char *more = oauth_field(text, "error_description");
     int rc = 0;
     *code = NULL;
     if (!state || strcmp(state, in->state)) {
@@ -505,7 +505,7 @@ int mcp_oauth_answer(const McpSignIn *in, const char *answer, char **code, char 
     } else if (error) {
         said(err, errn, "The authorization server refused", more && *more ? more : error);
         rc = -1;
-    } else if (!(*code = field(text, "code")) || !**code) {
+    } else if (!(*code = oauth_field(text, "code")) || !**code) {
         snprintf(err, errn, "The answer has no code");
         free(*code);
         *code = NULL;
@@ -538,7 +538,7 @@ static int post_form(const McpServerCfg *c, const char *url, Sb *form, const cha
         sb_clear(&pair);
         add_param(&pair, "", secret);
         char *both = xstrdupf("%s%s", id, pair.s + 1), *b64 = xmalloc(strlen(both) * 4 / 3 + 8);
-        base64url((const unsigned char *)both, strlen(both), b64);
+        oauth_base64url((const unsigned char *)both, strlen(both), b64);
         size_t n = strlen(b64);
         for (char *p = b64; *p; p++) if (*p == '-') *p = '+'; else if (*p == '_') *p = '/';
         basic = xstrdupf("Authorization: Basic %s%s", b64, n % 4 == 2 ? "==" : n % 4 == 3 ? "=" : "");

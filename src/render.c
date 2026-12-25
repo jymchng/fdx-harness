@@ -6,6 +6,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "agent/effort.h"
 #include "render.h"
 #include "app.h"
 #include "plugin_panel.h"
@@ -155,6 +156,12 @@ static int header_lines(App *ap, SegLine *out, int max) {
         char effort[32] = "";
         if (t && t->effort[0] && strcmp(t->effort, "auto") && (!t->model[0] || strstr(t->model, id)))
             snprintf(effort, sizeof effort, " · %.15s effort", t->effort);
+        else if (!simulated && (!t || !t->effort_known)) {              /* no session has said it yet */
+            EffortAsk ask = { .cfg = &ap->cfg, .url = ap->cfg.provider_base_url, .model = id, .openai = strcmp(prov, "anthropic") != 0 };
+            EffortTerms terms;
+            effort_terms(&ask, &terms);
+            if (terms.levels && terms.level) snprintf(effort, sizeof effort, " · %s effort", effort_name(terms.level));
+        }
         if (W >= 50) snprintf(text[nt++], sizeof text[0], "New sessions: %s%s · %s", model, effort, ap->root_label);
         else {
             snprintf(text[nt++], sizeof text[0], "New sessions: %s", model);
@@ -291,7 +298,7 @@ static int turn_seed(const App *ap) {
 static int status_lines(App *ap, SegLines *tip) {
     memset(tip, 0, sizeof *tip);
     int H = term_h();
-    if (H >= 20 && !ap->cfg.hide_tips && !ap->shell_busy) {
+    if (H >= 20 && !ap->cfg.hide_tips && !ap->shell_busy && !ap->compacting) {
         char *text = xstrdupf("Tip: %s", ux_tip(turn_seed(ap)));
         wrap_text(text, term_w(), "  ⎿  ", FG_GRAY, 0, "     ", FG_GRAY, 0, FG_GRAY, 0, tip);
         free(text);
@@ -303,14 +310,16 @@ static void draw_status_row(App *ap, int y, const SegLines *tip) {
     int W = term_w();
     char line[256], more[320] = "";
     const char *op = ap->cur ? ap->cur->op : "", *verb;
-    if (ap->shell_busy) verb = "Running commands";
+    int64_t since = ap->compacting ? ap->compacting : ap->cur ? ap->cur->turn_started : 0;
+    if (ap->compacting) verb = "Compacting conversation";
+    else if (ap->shell_busy) verb = "Running commands";
     else if (!strncmp(op, "Waiting", 7) || !strncmp(op, "Checking the goal", 17)) verb = op;
     else verb = ux_verb_rot(0, NULL, turn_seed(ap) * 8);
     snprintf(line, sizeof line, "%s %.200s…", ux_spin(ap->spin, ap->cfg.animation), verb);
     if (ap->cur) {
         char took[32] = "", counter[48] = "";
-        if (ap->cur->turn_started && !ap->shell_busy) ux_duration((long)((now_ms() - ap->cur->turn_started) / 1000), took, sizeof took);
-        long tokens = ux_estimate_tokens((size_t)ap->cur->turn_output_chars);
+        if (since && !ap->shell_busy) ux_duration((long)((now_ms() - since) / 1000), took, sizeof took);
+        long tokens = ap->compacting ? 0 : ux_estimate_tokens((size_t)ap->cur->turn_output_chars);
         if (tokens > 0 && !ap->cur->retry_note[0]) ux_token_counter(tokens, counter, sizeof counter);
         if (took[0] || counter[0]) snprintf(more, sizeof more, " (%s%s%s)", took, took[0] && counter[0] ? " · " : "", counter);
         if (ap->cur->retry_note[0] && !ap->shell_busy) {
@@ -334,7 +343,7 @@ static void draw_status_row(App *ap, int y, const SegLines *tip) {
 /* `◐ medium · /effort`, on the row above the input until a turn has ended. */
 static void draw_effort_row(const App *ap, int y) {
     const TuiSession *t = ap->cur;
-    if (!t || t->had_turn || !t->effort[0]) return;
+    if (!t || t->had_turn || t->turn_started || !t->effort[0]) return;
     const char *mark = !strcmp(t->effort, "low") ? "○" : !strcmp(t->effort, "medium") || !strcmp(t->effort, "auto") ? "◐" : "●";
     char text[64];
     snprintf(text, sizeof text, "%s %s · /effort", mark, t->effort);
@@ -495,18 +504,6 @@ static char *ellipsis1(const char *s, int maxw) {
     return r;
 }
 
-/* byte offset just past `cols` display columns (used to wrap a description) */
-static size_t skip_cols(const char *s, int cols) {
-    size_t i = 0, len = strlen(s);
-    int w = 0;
-    while (i < len && w < cols) {
-        int cw;
-        utf8_next(s, len, &i, &cw);
-        w += cw;
-    }
-    return i;
-}
-
 /* description column measured from Claude Code: 37 at 100 cols, 28 at 60,
  * 20 at 40. Clamped so the menu stays readable on very narrow panes. */
 static int popup_desc_col(int W) {
@@ -626,26 +623,33 @@ static int draw_popup(App *ap, int y_bottom) {
     if (ap->popup.kind == POPUP_EFFORT || ap->popup.kind == POPUP_STYLE || ap->popup.kind == POPUP_MEMORY ||
         (ap->popup.kind == POPUP_SETTINGS && ap->popup.notice[0])) y_bottom--;     /* all its rows and the line below */
     int avail = y_bottom - 1;              /* never overwrite the top row */
+    if (ap->popup.kind == POPUP_HUB && y_bottom > 8) {     /* as measured: below the header, with air above the prompt */
+        clear_row(--y_bottom, W);
+        avail = y_bottom - 5;
+    }
     if (avail < 2) return 0;
     int cap = 17;
     int maxrows = avail < cap ? avail : cap;
     int total = (int)ap->popup.n;
     int sel = ap->popup.sel;
-    int desc_col = popup_desc_col(W);
+    int desc_col = popup_desc_col(W), dw = W - desc_col - 1;
+    /* the description of the chosen row takes a second one */
+    const char *said = ap->popup.descs && sel >= 0 && sel < total && ap->popup.descs[sel] ? ap->popup.descs[sel] : "";
+    int extra = maxrows > 3 && dw > 0 && str_disp_width(said) > dw;
 
     /* one row is reserved for the ↑/↓ overflow indicator when needed */
-    int rows_avail = total <= maxrows ? total : maxrows - 1;
+    int rows_avail = total + extra <= maxrows ? total : maxrows - 1 - extra;
     int first = sel >= rows_avail ? sel - rows_avail + 1 : 0;
     int more_above = first > 0;
     int more_below = first + rows_avail < total;
     int partial = files && files->truncated;
     int indicator = more_above || more_below || partial;
-    if (indicator) rows_avail = maxrows - 1;
+    if (indicator) rows_avail = maxrows - 1 - extra;
     if (rows_avail < 1) rows_avail = 1;
     if (sel >= rows_avail) first = sel - rows_avail + 1;
     if (first < 0) first = 0;
 
-    int ytop = y_bottom - (indicator ? 1 : 0) - rows_avail;
+    int ytop = y_bottom - (indicator ? 1 : 0) - rows_avail - extra;
     if (ytop < 1) ytop = 1;
     int y = ytop;
     int idx = first;
@@ -693,21 +697,25 @@ static int draw_popup(App *ap, int y_bottom) {
 
         const char *full = ap->popup.descs && ap->popup.descs[idx] ? ap->popup.descs[idx] : "";
 
-        int dw = W - desc_col - 1;
         if (dw > 0 && full[0]) {
-            int can_wrap = is_sel && str_disp_width(full) > dw &&
-                           y + 1 < y_bottom - (indicator ? 1 : 0);
-            char *d1 = ellipsis1(full, can_wrap ? dw - 2 : dw);
-            put_text(desc_col, y, d1, is_sel ? fg : FG_GRAY, 0, W - desc_col);
-            free(d1);
-            if (can_wrap) {
-                size_t off = skip_cols(full, dw - 2);
-                char *d2 = ellipsis1(full + off, dw);
-                y++;
-                clear_row(y, W);
-                put_text(desc_col, y, d2, fg, 0, W - desc_col);
-                free(d2);
+            SegLines sl;
+            wrap_text(full, dw, "", 0, 0, "", 0, 0, 0, 0, &sl);
+            int rows = is_sel && extra && sl.n > 1 ? 2 : 1;
+            for (int l = 0; l < rows; l++) {
+                Sb b; sb_init(&b);
+                /* the last row takes what is left and says when it is not all */
+                if (l == rows - 1 && !l) sb_add(&b, full);
+                else for (size_t k = (size_t)l; k < (l ? sl.n : 1); k++) {
+                    if (k > (size_t)l) sb_add(&b, " ");
+                    for (size_t g = 0; g < sl.lines[k].n; g++) sb_add(&b, sl.lines[k].segs[g].text);
+                }
+                char *d = ellipsis1(b.s ? b.s : "", dw);
+                if (l) clear_row(++y, W);
+                put_text(desc_col, y, d, is_sel ? fg : FG_GRAY, 0, W - desc_col);
+                free(d);
+                sb_free(&b);
             }
+            seglines_free(&sl);
         }
         y++;
         idx++;
@@ -943,7 +951,7 @@ static void draw_input(App *ap, int y0, int rows) {
     }
     /* ghost completion (classic style): dim remainder of the top match when
      * the editor starts with '/' and no menu is open */
-    if (ap->popup.kind == POPUP_NONE && !ap->search_active &&
+    if (ap->popup.kind == POPUP_NONE && !ap->search_active && is_talk(ap) &&
         e->buf.len > 1 && e->buf.s[0] == '/') {
         char token[64] = "";
         size_t tl = 0;
@@ -956,7 +964,7 @@ static void draw_input(App *ap, int y0, int rows) {
         if (ghost && *ghost) {
             char full[96];
             snprintf(full, sizeof full, "%s%s", token, ghost);
-            int gx = 2 + str_disp_width(token);
+            int gx = 3 + str_disp_width(token);      /* behind the "/" and the word */
             int extra = ux_command_ghost_extra(token);
             char gtxt[96];
             if (extra > 0) snprintf(gtxt, sizeof gtxt, "%s +%d", ghost, extra);
@@ -1017,15 +1025,23 @@ static const char *const HELP_KEYS[3][8] = {
     { "ctrl+shift+_ to undo", "ctrl+z to suspend", "ctrl+v to paste images", "alt+p to switch model",
       "ctrl+s to stash prompt", "ctrl+g to edit in $EDITOR", "/keybindings to customize" },
 };
-static int help_panel(int y0) {              /* y0 < 0: only count the rows */
+static int help_panel(int y0, const App *ap) {              /* y0 < 0: only count the rows */
+    static const char *const HUB[3][8] = {
+        { "ctrl+f to find", "alt+↑/↓ to jump groups", "ctrl+s to switch views", "tab for details", "space to reply" },
+        { "ctrl+j for newline", "esc to quit", "? to close", "ctrl+r to rename", "ctrl+x to stop" },
+        { "alt+p to switch model", "alt+d to detach", "alt+t for trusted folders", "ctrl+g to edit in $EDITOR", "/help for all keys" },
+    };
+    const char *const (*KEYS)[8] = is_talk(ap) ? HELP_KEYS : HUB;
     /* three columns as measured at 100, closer at 80; fewer when they would not fit */
     int W = term_w(), cols = W >= 80 ? 3 : W >= 60 ? 2 : 1, most = 0, used[3] = { 0, 0, 0 };
-    const int AT[3] = { 2, 26, W >= 88 ? 61 : 55 };
+    const int AT[3] = { 2, KEYS == HUB ? 28 : 26, KEYS == HUB ? 53 : W >= 88 ? 61 : 55 };
     for (int c = 0; c < 3; c++) {
         int col = c < cols ? c : cols - 1, x = AT[col], w = (col + 1 < cols ? AT[col + 1] - 2 : W) - x;
-        for (int i = 0; i < 8 && HELP_KEYS[c][i]; i++) {
+        for (int i = 0; i < 8 && KEYS[c][i]; i++) {
             SegLines sl;
-            wrap_text(HELP_KEYS[c][i], w, "", 0, 0, "", 0, 0, 0, 0, &sl);
+            const char *key = KEYS[c][i];
+            if (ap->cur && !strcmp(key, "esc to quit")) key = "esc to go back";
+            wrap_text(key, w, "", 0, 0, "", 0, 0, 0, 0, &sl);
             for (size_t l = 0; l < sl.n; l++, used[col]++) {
                 int at = x;
                 for (size_t s = 0; y0 >= 0 && y0 + used[col] < term_h() && s < sl.lines[l].n; s++) {
@@ -1180,11 +1196,6 @@ static void draw_footer(App *ap, int y0) {
     }
     char line[512];
     const char *pill = is_talk(ap) ? ux_mode_pill(ap->mode) : NULL;
-    char pbuf[80];
-    if (ap->mode == UX_MODE_MANUAL && pill) {
-        snprintf(pbuf, sizeof pbuf, "%s (shift+tab to cycle)", pill);
-        pill = pbuf;
-    }
     if (is_talk(ap)) {
         /* the reference footer is the mode line, not a key list */
         if (ap->cfg.statusline[0]) {
@@ -1197,7 +1208,7 @@ static void draw_footer(App *ap, int y0) {
             free(sl);
         } else if (session_working(ap))
             snprintf(line, sizeof line, "  %s%s · esc to interrupt", pill ? pill : "",
-                     pill && !strstr(pill, "shift+tab") ? " (shift+tab to cycle)" : "");
+                     pill && ap->mode != UX_MODE_MANUAL ? " (shift+tab to cycle)" : "");
         else if (ap->popup.kind != POPUP_NONE && ap->popup.kind != POPUP_COMMANDS && ap->popup.kind != POPUP_FILES)
             snprintf(line, sizeof line, "  %s · ↑↓ select · tab/enter accept · esc close", pill ? pill : "");
         else if (ap->search_active)
@@ -1219,7 +1230,7 @@ static void draw_footer(App *ap, int y0) {
             case UX_MODE_DONT_ASK:
                 snprintf(line, sizeof line, "  ⏵⏵ don't ask mode on (shift+tab to cycle)"); break;
             default:
-                snprintf(line, sizeof line, "  ⏸ manual mode on (shift+tab to cycle)%s",
+                snprintf(line, sizeof line, "  ⏸ manual mode on%s",
                          ap->cfg.status.command[0] ? "" : " · ? for shortcuts"); break;
         }
     } else {
@@ -1278,6 +1289,7 @@ static void draw_footer(App *ap, int y0) {
         if (pill && pill[0]) snprintf(line, sizeof line, "  %s · %s", pill, hints);
         else snprintf(line, sizeof line, "  %s", hints);
     }
+    if (ap->popup.kind == POPUP_HUB) return;        /* the menu says it all */
     if (ap->state == ST_CONVERSATION) {
         Editor *ve = ap->cur ? &ap->cur->ed : &ap->new_ed;
         if (ve->vim && !(ap->cfg.status.command[0] && ap->cfg.status.hide_vim)) {
@@ -1314,7 +1326,7 @@ static void draw_footer(App *ap, int y0) {
             snprintf(line + used, sizeof line - used, " · %d shell%s", ns, ns == 1 ? "" : "s");
     }
     /* the other view, until a turn has ended */
-    if (is_talk(ap) && (ap->opening || (ap->cur && !ap->cur->had_turn)) && !front_editor(ap)->buf.len &&
+    if (is_talk(ap) && (ap->opening || (ap->cur && !ap->cur->had_turn && !session_working(ap))) && !front_editor(ap)->buf.len &&
         ap->popup.kind == POPUP_NONE && !ap->search_active && !ap->cfg.statusline[0] && strlen(line) + 32 < sizeof line)
         strcat(line, " · ← for agents");
     char asks[64] = "";
@@ -2655,7 +2667,7 @@ static void draw_hub(App *ap, int y0, int height) {
  * dialog is exactly as high as it has to be. */
 enum { DLG_KEEP = 0, DLG_KEYS, DLG_NOTE, DLG_AIR };   /* what goes first when the screen is too small: the last */
 typedef struct {
-    char *text; int x, fg, attr, option, give; uint32_t fill;
+    char *text; int x, fg, attr, option, give; int broken; uint32_t fill;
     char *note; int note_x, note_fg;       /* a second text in the row, in its own colour */
     int mark_x, mark_w;                    /* the tab that is open */
 } DlgRow;
@@ -2665,6 +2677,7 @@ typedef struct {
     int body, body_n;      /* the rows that scroll when not all of them fit */
     int follow;            /* a body row that must be visible, or -1 */
     int from_top;          /* a screen of its own, before there is a conversation */
+    int exact;             /* the first column tells a row that was broken for the width from a new line */
     int most;              /* no more body rows than these, 0 = all that fit */
     const char *more;      /* says how many "%d" rows are not visible */
     int more_fg;
@@ -2681,29 +2694,6 @@ static DlgRow *dlg_row(Dlg *d, int x, const char *text, int fg, int attr, int gi
 
 static void dlg_fill(Dlg *d, uint32_t cp, int fg, int give) { dlg_row(d, 0, "", fg, 0, give)->fill = cp; }
 static void dlg_air(Dlg *d) { dlg_row(d, 0, "", FG_DEFAULT, 0, DLG_AIR); }
-
-/* What a dialog shows is what will be used: a character that would not be seen,
- * or that acts on the terminal or the writing direction, stands as <XXXX>.
- * With all, for commands and paths, also a tab, a mark on another letter and
- * a blank that is not a space. */
-static char *plain_sight(const char *text, int all) {
-    char *clean = utf8_sanitize(text, strlen(text));
-    size_t len = strlen(clean), i = 0;
-    Sb b; sb_init(&b);
-    while (i < len) {
-        size_t from = i;
-        int w;
-        uint32_t cp = utf8_next(clean, len, &i, &w);
-        int blank = cp == 0xA0 || cp == 0x1680 || (cp >= 0x2000 && cp <= 0x200A) || cp == 0x202F || cp == 0x205F ||
-                    cp == 0x2800 || cp == 0x3000;
-        if (cp == '\n') sb_addch(&b, '\n');
-        else if (cp == '\t' && !all) sb_add(&b, "    ");
-        else if (utf8_invisible(cp) || (all && (w == 0 || blank))) sb_addf(&b, "<%04X>", cp);
-        else sb_addn(&b, clean + from, i - from);
-    }
-    free(clean);
-    return b.s ? b.s : xstrdup("");
-}
 
 /* One line of text on as many rows as it needs. Nothing is left out: every
  * blank of a command is seen, as that is what will run. Breaks after a blank. */
@@ -2732,7 +2722,7 @@ static void dlg_wrap(Dlg *d, int x, const char *lead, const char *rest, const ch
         sb_add(&b, head);
         sb_addn(&b, line + at, i - at);
         at = i;
-        dlg_row(d, x, b.s ? b.s : "", fg, attr, give);
+        dlg_row(d, x, b.s ? b.s : "", fg, attr, give)->broken = !first;
         sb_free(&b);
         first = 0;
     } while (at < len);
@@ -2809,7 +2799,11 @@ static int dlg_draw(App *ap, Dlg *d, int *off) {
         int hidden = cut && at >= 0 && at < d->body_n && (at < first || at >= first + shown);
         if (!hidden && y >= 0) {
             if (r->fill) for (int x = 0; x < W; x++) put_cell(x, y, r->fill, r->fg, 0);
-            else put_text(r->x, y, r->text, r->fg, r->attr, W - r->x);
+            else {
+                put_text(r->x, y, r->text, r->fg, r->attr, W - r->x);
+                /* no text of the question can stand there */
+                if (d->exact && r->broken && r->x > 0 && at >= 0 && at < d->body_n) put_text(0, y, "↳", FG_GRAY, 0, 1);
+            }
             if (r->note && r->note_x < W) put_text(r->note_x, y, r->note, r->note_fg, 0, W - r->note_x);
             for (int x = r->mark_x; x < r->mark_x + r->mark_w && x < W; x++) term_back_buffer()[y * W + x].attr |= AT_REV;
             if (r->option >= 0 && r->option < 8 && ap->appr_opt_y[r->option] < 0) ap->appr_opt_y[r->option] = y;
@@ -3004,6 +2998,19 @@ static int reason_adds_nothing(const TuiSession *t) {
     return t->appr_target[0] && strstr(why, t->appr_target) && !strstr(why, ". ");
 }
 
+/* Why it is asked, where a path leads: this stays when the window is small. */
+static void reason_rows(Dlg *d, const char *why) {
+    while (*why) {
+        size_t len = strcspn(why, "\n");
+        char *line = xstrndup(why, len);
+        int from = d->n;
+        dlg_wrap(d, 1, "│ ", "│ ", line, FG_GRAY, 0, DLG_KEEP);
+        for (int i = from; i < d->n; i++) d->v[i].broken = 0;
+        free(line);
+        why += len + (why[len] == '\n');
+    }
+}
+
 /* The question of the session `t`; returns the first row it covers. */
 static int draw_approval(App *ap, TuiSession *t) {
     if (t->form) return form_dialog(ap, t, t->form);
@@ -3034,34 +3041,33 @@ static int draw_approval(App *ap, TuiSession *t) {
     }
     /* All of it: nobody can approve the part of a command that is not shown.
      * What does not fit on the screen is counted and can be scrolled to. */
+    d.exact = 1;
+    const char *why = t->appr_reason[0] && !reason_adds_nothing(t) ? reason : "";
+    Dlg probe;
+    dlg_init(&probe);
+    reason_rows(&probe, why);
+    int why_scrolls = probe.n > 5 && (preview[0] || target[0]);
+    for (int i = 0; i < probe.n; i++) free(probe.v[i].text);
+    free(probe.v);
     if (preview[0]) {
         dlg_body_from(&d);
         if (target[0]) dlg_text(&d, 1, target, FG_DEFAULT, 0, DLG_KEEP);
         dlg_fill(&d, 0x254C, FG_GRAY, DLG_KEEP);
         diff_rows(&d, preview, 1, is_edit, FG_DEFAULT);
+        if (why_scrolls) reason_rows(&d, why);
         dlg_body_to(&d);
         dlg_fill(&d, 0x254C, FG_GRAY, DLG_NOTE);
     } else if (target[0]) {
         dlg_fill(&d, 0x254C, FG_GRAY, DLG_NOTE);
         dlg_body_from(&d);
         dlg_text(&d, 1, target, FG_DEFAULT, 0, DLG_KEEP);
+        if (why_scrolls) reason_rows(&d, why);
         dlg_body_to(&d);
         dlg_fill(&d, 0x254C, FG_GRAY, DLG_NOTE);
     }
     d.more = "… %d more lines not shown here · PgUp/PgDn";
 
-    if (t->appr_reason[0] && !reason_adds_nothing(t)) {
-        SegLines sl;
-        wrap_text(reason, term_w() - 4, "", FG_GRAY, 0, "", FG_GRAY, 0, FG_GRAY, 0, &sl);
-        for (size_t i = 0; i < sl.n; i++) {
-            Sb b; sb_init(&b);
-            sb_add(&b, "│ ");
-            for (size_t s = 0; s < sl.lines[i].n; s++) sb_add(&b, sl.lines[i].segs[s].text);
-            dlg_row(&d, 1, b.s, FG_GRAY, 0, DLG_NOTE);
-            sb_free(&b);
-        }
-        seglines_free(&sl);
-    }
+    if (why[0] && !why_scrolls) reason_rows(&d, why);
     if (t->appr_destructive) dlg_text(&d, 1, "⚠ destructive operation", ux_color(UXC_ERROR), AT_BOLD, DLG_KEEP);
     dlg_air(&d);
     dlg_text(&d, 1, "Do you want to proceed?", FG_DEFAULT, 0, DLG_KEEP);
@@ -3112,11 +3118,16 @@ static const char *theme_label(const char *name) {
 
 /* What the colours of the chosen theme look like. */
 static void theme_sample(Dlg *d) {
+    char line[600];
+    int at = 0, in = d->from_top ? 1 : 2;
+    for (int i = in + 1; i < term_w() && at < (int)sizeof line - 4; i++) at += snprintf(line + at, sizeof line - (size_t)at, "╌");
     dlg_air(d);
-    dlg_row(d, 3, "1  function greet() {", FG_DEFAULT, 0, DLG_NOTE);
-    dlg_row(d, 3, "2 -  console.log(\"Hello, World!\");", ux_color(UXC_ERROR), 0, DLG_NOTE);
-    dlg_row(d, 3, "2 +  console.log(\"Hello, fdx!\");", ux_color(UXC_SUCCESS), 0, DLG_NOTE);
-    dlg_row(d, 3, "3  }", FG_DEFAULT, 0, DLG_NOTE);
+    dlg_row(d, in, line, FG_GRAY, 0, DLG_AIR);
+    dlg_row(d, in + 1, "1  function greet() {", FG_DEFAULT, 0, DLG_NOTE);
+    dlg_row(d, in + 1, "2 -  console.log(\"Hello, World!\");", ux_color(UXC_ERROR), 0, DLG_NOTE);
+    dlg_row(d, in + 1, "2 +  console.log(\"Hello, fdx!\");", ux_color(UXC_SUCCESS), 0, DLG_NOTE);
+    dlg_row(d, in + 1, "3  }", FG_DEFAULT, 0, DLG_NOTE);
+    dlg_row(d, in, line, FG_GRAY, 0, DLG_AIR);
 }
 
 /* The pickers that are typed into the prompt stand above it. */
@@ -3394,12 +3405,12 @@ static void ask_open(Dlg *d, const char *title) {
     dlg_air(d);
 }
 
-static void ask_close(App *ap, Dlg *d, const char *const *options, int n, int sel, const char *keys) {
+static void ask_close(App *ap, Dlg *d, const char *const *options, int n, int sel, const char *keys, int *off) {
     dlg_air(d);
     for (int i = 0; i < n; i++) dlg_option(d, 1, i, 0, sel == i, options[i]);
     dlg_air(d);
     dlg_text(d, 1, keys, FG_GRAY, AT_DIM, DLG_KEYS);
-    dlg_draw(ap, d, NULL);
+    dlg_draw(ap, d, off);
     for (int i = 0; i < 8; i++) ap->appr_opt_y[i] = -1;
 }
 
@@ -3451,7 +3462,40 @@ static void draw_trust(App *ap) {
         [TRUST_ASK_FOLDER] = { "No, exit", "Yes, I trust this folder" },
         [TRUST_ASK_HOOKS] = { "No, keep them off", "Yes, use them" },
     };
-    ask_close(ap, &d, OPTIONS[ap->trust_ask], 2, ap->trust_sel, "Enter to confirm · Esc to cancel");
+    ask_close(ap, &d, OPTIONS[ap->trust_ask], 2, ap->trust_sel, "Enter to confirm · Esc to cancel", NULL);
+}
+
+/* rows: of the whole screen with the logo; it is not shown in part */
+static void welcome(Dlg *d, int rows) {
+    char line[80];
+    dlg_init(d);
+    d->from_top = 1;
+    snprintf(line, sizeof line, "Welcome to fdx v%s", FDX_VERSION);
+    dlg_text(d, 0, line, ux_color(UXC_ACCENT), 0, DLG_NOTE);
+    dlg_air(d);
+    if (term_h() < rows) return;
+    for (int i = 0; i < 3; i++) dlg_row(d, 1, FDX_LOGO[i], ux_color(UXC_ACCENT), 0, DLG_AIR);
+    dlg_air(d);
+}
+
+/* The very first question */
+static void draw_theme_ask(App *ap) {
+    Dlg d;
+    welcome(&d, 28);
+    dlg_text(&d, 1, "Let's get started.", FG_DEFAULT, 0, DLG_NOTE);
+    dlg_air(&d);
+    dlg_text(&d, 1, "Choose the text style that looks best with your terminal", FG_DEFAULT, AT_BOLD, DLG_KEEP);
+    dlg_text(&d, 1, "To change this later, run /theme", FG_GRAY, 0, DLG_NOTE);
+    dlg_air(&d);
+    for (int i = 0; i < START_THEMES; i++) {
+        char *row = xstrdupf("%s %s", ap->signin_sel == i ? "✔" : " ", theme_label(ux_theme_name((size_t)i)));
+        dlg_option(&d, 1, i, 0, ap->signin_sel == i, row);
+        free(row);
+    }
+    theme_sample(&d);
+    dlg_air(&d);
+    dlg_text(&d, 1, "Enter to confirm", FG_GRAY, 0, DLG_KEYS);
+    dlg_draw(ap, &d, NULL);
 }
 
 /* The question about the key of the environment, and which login to use */
@@ -3462,12 +3506,7 @@ static void draw_sign_in(App *ap) {
     static const char *const YES[] = { "Yes", "No (recommended)" };
     char line[200];
     Dlg d;
-    dlg_init(&d);
-    d.from_top = 1;
-    for (int i = 0; i < 3; i++) dlg_row(&d, 1, FDX_LOGO[i], ux_color(UXC_ACCENT), 0, DLG_AIR);
-    snprintf(line, sizeof line, "Welcome to fdx v%s", FDX_VERSION);
-    dlg_text(&d, 1, line, ux_color(UXC_ACCENT), 0, DLG_NOTE);
-    dlg_air(&d);
+    welcome(&d, 20);
     if (ap->state == ST_KEY_ASK) {
         const char *key = getenv("ANTHROPIC_API_KEY");
         size_t len = key ? strlen(key) : 0;
@@ -3498,7 +3537,7 @@ static void draw_sign_in(App *ap) {
         free(field);
         dlg_air(&d);
         if (ap->signin_note) dlg_text(&d, 1, ap->signin_note, ux_color(UXC_ERROR), 0, DLG_KEEP);
-        dlg_text(&d, 1, "It is saved in ~/.fdx/auth, readable by you alone.", FG_GRAY, 0, DLG_NOTE);
+        dlg_text(&d, 1, "It is saved in ~/.fdx/auth.json, readable by you alone.", FG_GRAY, 0, DLG_NOTE);
         dlg_air(&d);
         dlg_text(&d, 1, "Enter to save · Esc to go back", FG_GRAY, 0, DLG_KEYS);
     } else {
@@ -3535,7 +3574,7 @@ static void draw_import_ask(App *ap) {
     dlg_air(&d);
     dlg_text(&d, 1, "Yes sends their text to the model, now and later.", FG_DEFAULT, 0, DLG_KEEP);
     static const char *const OPTIONS[2] = { "No, leave such files out", "Yes, load them for this project" };
-    ask_close(ap, &d, OPTIONS, 2, ap->import_sel, "Enter to confirm · Esc to ask me later");
+    ask_close(ap, &d, OPTIONS, 2, ap->import_sel, "Enter to confirm · Esc to ask me later", NULL);
 }
 
 /* A server that the project brings and that needs the person's yes */
@@ -3563,16 +3602,18 @@ static void draw_mcp_ask(App *ap) {
         free(origin);
     }
     dlg_air(&d);
-    char *text = mcp_command_text(c, 1);
+    char *said = mcp_command_text(c, 1), *text = plain_sight(said, 1);
+    free(said);
     dlg_body_from(&d);
     dlg_text(&d, 3, text, FG_DEFAULT, AT_BOLD, DLG_KEEP);
     dlg_body_to(&d);
-    d.more = "… %d more rows: read the file first";
+    d.exact = 1;
+    d.more = "… %d more rows not shown here · PgUp/PgDn";
     dlg_air(&d);
     dlg_text(&d, 1, "Your answer holds until this entry changes.", FG_GRAY, 0, DLG_NOTE);
     char *all = ap->mcp_ask_others ? xstrdupf("Use this one and the others in .mcp.json: %s", ap->mcp_ask_others) : NULL;
     const char *options[3] = { "Continue without this server", "Use this server", all };
-    ask_close(ap, &d, options, all ? 3 : 2, ap->mcp_ask_sel, "Enter to confirm · Esc to ask me later");
+    ask_close(ap, &d, options, all ? 3 : 2, ap->mcp_ask_sel, "Enter to confirm · Esc to ask me later", &ap->appr_plan_off);
     free(all);
     free(text);
     free(title);
@@ -3595,7 +3636,7 @@ static void draw_plugin_ask(App *ap) {
     dlg_text(&d, 1, "fdx changes nothing in ~/.claude. A yes holds for these files as they are now. /plugin changes it later.",
              FG_GRAY, 0, DLG_NOTE);
     static const char *const OPTIONS[] = { "Do not use them in fdx", "Use these plugins in fdx, too" };
-    ask_close(ap, &d, OPTIONS, 2, ap->plugin_ask_sel, "Enter to confirm · Esc to ask me later");
+    ask_close(ap, &d, OPTIONS, 2, ap->plugin_ask_sel, "Enter to confirm · Esc to ask me later", NULL);
 }
 
 /* At the end of a session in a worktree */
@@ -3612,7 +3653,7 @@ static void draw_tree_ask(App *ap) {
     dlg_text(&d, 1, "Files that git ignores are not counted, and go with it.", FG_GRAY, 0, DLG_NOTE);
     char *off = xstrdupf("Remove the worktree and its branch %s", ap->tree_branch);
     const char *options[2] = { "Keep the worktree", off };
-    ask_close(ap, &d, options, 2, ap->tree_sel, "Enter to confirm · Esc to keep it");
+    ask_close(ap, &d, options, 2, ap->tree_sel, "Enter to confirm · Esc to keep it", NULL);
     free(off);
 }
 
@@ -3715,14 +3756,14 @@ void ui_render(App *ap) {
     (void)W;
 
     int status = statusbar_rows(ap);
-    int footer = 1 + status, panel = ap->state == ST_CONVERSATION && ap->help_panel;
+    int footer = 1 + status, panel = ap->help_panel && (ap->state == ST_CONVERSATION || ap->state == ST_AGENTS_HUB || ap->state == ST_NEW_AGENT);
     if (panel) {                             /* the keys, but never the prompt itself */
-        footer = help_panel(-1);
+        footer = help_panel(-1, ap);
         if (footer > H - 6) footer = H > 7 ? H - 6 : 1;
         status = 0;
     }
     int input_rows = ui_input_rows(ap);
-    int working = session_working(ap) && ap->state == ST_CONVERSATION;
+    int working = (session_working(ap) || ap->compacting) && ap->state == ST_CONVERSATION;
     int tasks = task_rows(ap);
     int gap = is_talk(ap) && H >= 12;       /* the row above the input */
     SegLines tip = { 0 };
@@ -3760,6 +3801,7 @@ void ui_render(App *ap) {
     void (*ask)(App *) = ap->state == ST_TRUST ? draw_trust : ap->state == ST_IMPORT_ASK ? draw_import_ask
                        : ap->state == ST_MCP_ASK ? draw_mcp_ask : ap->state == ST_PLUGIN_ASK ? draw_plugin_ask
                        : ap->state == ST_TREE_ASK ? draw_tree_ask
+                       : ap->state == ST_THEME_ASK ? draw_theme_ask
                        : ap->state == ST_KEY_ASK || ap->state == ST_SIGN_IN ? draw_sign_in : NULL;
     if (ask || ap->state == ST_TRANSCRIPT || ap->state == ST_RESUME) {
         if (ask) ask(ap);
@@ -3820,7 +3862,7 @@ void ui_render(App *ap) {
     draw_toasts(ap, ap->toast_y);
     seglines_free(&tip);
     if (status) statusbar_draw(ap, H - footer, status);
-    if (panel) help_panel(H - footer);
+    if (panel) help_panel(H - footer, ap);
     else draw_footer(ap, H - 1);
     term_flip();
 }

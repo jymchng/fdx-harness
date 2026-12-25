@@ -607,7 +607,7 @@ static void test_config_errors(const char *argv0) {
     unsetenv("GW_API_KEY");
     CHECK(gateway_turns(base, "MOCK_FAULT=401x99:ra=0 hello", 1, &cap) != 0);
     CHECK(says(&cap, "No API key is set for provider 'gw'"));
-    CHECK(says(&cap, "fdx auth set gw` or set GW_API_KEY"));
+    CHECK(says(&cap, "fdx auth login gw` or set GW_API_KEY"));
     setenv("GW_API_KEY", "test-key", 1);
     CHECK(gateway_turns(base, "MOCK_FAULT=401x99:ra=0 hello", 1, &cap) != 0);
     CHECK(says(&cap, "refused the API key"));

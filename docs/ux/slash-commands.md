@@ -93,7 +93,8 @@ Claude Code, `[FDX]` how fdx does it.
 | `/cd [dir]` | another project folder for the terminal program; the open session keeps its own |
 | `/exit` | leave fdx; the session keeps running |
 | `/stop` | end this session and leave |
-| `/status` | version, provider and its host, model, where the key comes from (never the key), kind of the session, task, mode, settings files, sandbox; also while the agent works |
+| `/login`, `/logout` | your OnlyBash account, optional ([details](auth.md#your-onlybash-account-fdx-login)) |
+| `/status` | version, account, provider and its host, model, where the key comes from (never the key), kind of the session, task, mode, settings files, sandbox; also while the agent works |
 | `/usage` | tokens and cost of the session by model, then of all sessions on this computer by day ([details](../settings.md#usage-by-day)). `/cost` and `/stats` are the same |
 | `/insights` | an HTML report of the sessions on this machine |
 | `/doctor` | runtime folder, model, settings, and what is wrong with them: files that are no JSON, rules, hooks, MCP servers and skills that cannot work |

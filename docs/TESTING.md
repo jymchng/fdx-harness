@@ -45,7 +45,7 @@ the docs match the `Makefile` and `tests/visual_capture.py`.
 | test_taskboard / test_workspace / test_toolreg / test_approvals / test_orchestrator / test_subagents / test_engine_ipc | execution engine (subagents: spawn/wait, delegation depth, capability inheritance) |
 | test_permissions_engine | allow/ask/deny rules applied to real tool calls through the engine |
 | test_provider_retry | provider HTTP retry policy: 429/5xx retry-then-success, exhaustion, fail-fast 401, cancel during backoff, waits and time limits, answers that break off or never come (against the mock Messages API) |
-| test_auth | credential store: roundtrip, 0600/0700 permissions, atomic rewrites, provider validation, masking, remove, env > file precedence, malformed/expired JSON, OAuth exchange stub + token paste, and no secret in any captured CLI output |
+| test_auth | credential store: roundtrip, permissions, atomic rewrites, damaged files, taking over the file of an earlier fdx, the commands, masking, env > file precedence, OAuth exchange stub, and no secret in any captured CLI output |
 | test_memory | which instruction files are loaded, in which order, at the start or with a file that is used, their imports, rules with `paths:`, and what is held back and why |
 | test_automem | auto memory: where the notes are, what is written and refused, the limits, what of Claude Code is read |
 | test_goal | the state of `/goal`: counts, retries, check-ins |
@@ -140,15 +140,15 @@ editor) and `shell` (a command line, and whether it runs without a question). Th
 program is saved as `crash-fuzz_<name>-<pid>`; run the harness with that file as
 its only argument to see it again, mend the fault, and add the file to the seeds.
 
-## Visual regression (mission section 20 — 78 screen entries)
+## Visual regression (mission section 20 — 79 screen entries)
 
 ```sh
 make visual         # (re)capture goldens + invariant samples
-make visual-check   # verify (CI): 72 golden byte-diffs + 6 live invariants
+make visual-check   # verify (CI): 73 golden byte-diffs + 6 live invariants
 ```
 
 `tests/visual_capture.py` drives the real fdx binary in a PTY (80×24 main
-run + 60×20 narrow run + 40×16 tiny run) through all 78 entries: initial
+run + 60×20 narrow run + 40×16 tiny run) through all 79 entries: initial
 screen, empty conversation, user message, assistant streaming, long
 response, tool invocation/execution/completion/failure, permission
 request, command and mention autocomplete, model selector, help view,

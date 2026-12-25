@@ -1,0 +1,24 @@
+[38;5;147m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+[39m  [1m[38;5;147mKeyboard shortcuts[0m
+
+
+  [1m[38;5;173many text[0m     [90ma task for a new session[39m
+  [1m[38;5;173mUp/Down[0m      [90mmove the session selection[39m
+  [1m[38;5;173mEnter/Right[0m  [90mopen the selected session[39m
+  [1m[38;5;173mSpace[0m        [90mreply in place (composer)[39m
+  [1m[38;5;173mTab[0m          [90mdetails pane[39m
+  [1m[38;5;173mAlt+J/K[0m      [90mselect agent (details)[39m
+  [1m[38;5;173mAlt+S[0m        [90mstop agent (details, press twice)[39m
+  [1m[38;5;173mAlt+A[0m        [90mspawn subagent (details)[39m
+  [1m[38;5;173mCtrl+F[0m       [90mfilter by name, task, project, state or section[39m
+  [1m[38;5;173mAlt+P[0m        [90mmodel for new sessions from this window[39m
+  [1m[38;5;173mCtrl+S[0m       [90mcompact / section view[39m
+  [1m[38;5;173mCtrl+R[0m       [90mrename the selected session[39m
+  [1m[38;5;173mCtrl+X[0m       [90mstop the selected session (press twice)[39m
+  [1m[38;5;173mCtrl+N[0m       [90mnew session[39m
+  [1m[38;5;173mAlt+T[0m        [90mtrusted directories (also /trust)[39m
+  [1m[38;5;173mAlt+D[0m        [90mdetach (the session keeps running)[39m
+  [1m[38;5;173mCtrl+C[0m       [90mquit the TUI (press twice)[39m                      [7m[90m notices paused [0m
+[90m↑↓ PgUp/PgDn scroll · rows 1-17 of 20 · ? close[39m   [7m[32m ✓ session-0bc89d00 finished [0m
+
+[90m  ? or esc close[39m

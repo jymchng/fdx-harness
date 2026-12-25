@@ -46,6 +46,8 @@ struct FdxIpcClient {
     size_t ev_bytes;
     long dropped_events;
     const atomic_int *cancel;      /* optional, see ipc_client_set_cancel */
+    void (*tick)(void *);          /* optional, see ipc_client_set_tick */
+    void *tick_ud;
 };
 
 FdxIpcClient *ipc_client_new(const char *socket_path, size_t max_msg) {
@@ -59,6 +61,11 @@ FdxIpcClient *ipc_client_new(const char *socket_path, size_t max_msg) {
 
 void ipc_client_set_cancel(FdxIpcClient *c, const atomic_int *cancel) {
     c->cancel = cancel;
+}
+
+void ipc_client_set_tick(FdxIpcClient *c, void (*tick)(void *), void *ud) {
+    c->tick = tick;
+    c->tick_ud = ud;
 }
 
 int ipc_client_is_connected(FdxIpcClient *c) { return c && c->connected; }
@@ -282,6 +289,7 @@ int ipc_client_request(FdxIpcClient *c, const char *method, JVal *payload,
             c->has_resp = 0;
             return -1;
         }
+        if (c->tick) c->tick(c->tick_ud);
         int64_t remain = deadline - now_ms();
         if (remain <= 0) {
             c->has_resp = 0;

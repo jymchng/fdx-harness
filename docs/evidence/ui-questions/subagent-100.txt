@@ -1,0 +1,32 @@
+  row27\necho row28\necho row29\necho row30\necho row31\necho row32\necho row33\necho row34\necho
+  row35\necho row36\necho row37\necho row38\necho row39\necho row40\necho row41\necho row42\necho
+  row43\necho row44\necho row45\necho row46\necho row47\necho row48\necho row49\necho row50\necho
+  row51\necho row52\necho row53\necho row54\necho row55\necho row56\necho row57\necho row58\necho
+  row59\n"}
+
+● Write(deploy.sh)
+  ⎿  Denied
+
+● ANSWER to Error: Operation denied by the user.
+
+✻ Baked for 6s · done 3:59 PM
+
+❯ call: Agent {"description": "Look", "prompt": "Look around\n and say what you find",
+  "subagent_type": "Explore"}
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Spawn subagent
+ Look   around
+     and say what you find
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ description: Look
+ subagent_type: Explore
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ A permission rule asks before this tool runs.
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again this session
+   3. No
+
+ Esc to cancel · Tab to amend

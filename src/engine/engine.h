@@ -184,6 +184,8 @@ void pm_limit(ProcMgr *m, int id, long ms);
 /* How many commands there are whose end the agent will be told, those of
  * pm_adopt() among them, and how many Monitors. The last two may be NULL. */
 int  pm_owes(ProcMgr *m, const char *agent, int *moved, int *watches);
+/* What pm_owes() counts, by name. */
+void pm_owed_names(ProcMgr *m, const char *agent, Sb *names);
 /* A call of an MCP tool that goes on in the background, told and listed like a
  * command. pm_stop() sets *cancel, which stays valid until pm_call_end(). */
 int  pm_call(ProcMgr *m, const char *label, const char *agent, volatile int *cancel);
@@ -296,8 +298,7 @@ typedef struct ApprovalRec {
     char agent[32];
     int agent_id;
     char action[64];
-    char target[512];
-    char reason[512];
+    char *target, *reason;     /* all of it: it is approved from here as well */
     int risk;                  /* 0 low, 1 medium, 2 high */
     ApprovalState state;
     time_t created, expires;
@@ -624,6 +625,12 @@ int  engine_agent_send(Engine *e, Agent *from, const char *to, const char *text,
                        char **said, char *err, size_t errn);
 /* The subagents of the session as text (malloc'd). */
 char *engine_agent_list(Engine *e, const Agent *caller);
+/* `fdx -p`: how many subagents have a result that the main agent still gets.
+ * Their names are added to names, which may be NULL. */
+int  engine_agents_owe(Engine *e, Sb *names);
+/* The results of those that have ended, once each, or NULL; *shown is for the
+ * transcript. One that a working subagent started waits for that one's end. */
+char *engine_agents_report(Engine *e, char **shown);
 
 /* tool execution from IPC (controller only; goes through the same
  * permission gate as agent tool calls, PRD 6/14.2) */

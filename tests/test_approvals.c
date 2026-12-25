@@ -85,11 +85,19 @@ int main(void) {
     CHECK(pv && strstr(pv, "- old line") && strstr(pv, "+ new line"));
     free(pv);
     CHECK(perm_approval_preview(NULL, "") == NULL);
-    char many[256] = "";
-    for (int i = 0; i < 20; i++) strcat(many, "line\n");
-    pv = perm_approval_preview(NULL, many);
-    CHECK(pv && strstr(pv, "preview truncated"));
+    Sb many; sb_init(&many);
+    for (int i = 1; i <= 500; i++) sb_addf(&many, "line-%d\n", i);
+    pv = perm_approval_preview(NULL, many.s);
+    CHECK(pv && strstr(pv, "500 line-500\n") && !strstr(pv, "NOT SHOWN"));     /* all of it */
     free(pv);
+    pv = perm_preview_cut("one\ntwo\nthr\xC3\xA9\nfour", 12);
+    CHECK(pv && !strcmp(pv, "NOT SHOWN: the last 7 bytes, 2 lines. Only the beginning is here.\none\ntwo\nthr\n"));
+    free(pv);
+
+    /* the record that `fdx approval` answers has all of a command */
+    ApprovalRec *whole = ac_raise(&e, NULL, "Execute command", many.s, many.s, 1, 0);
+    CHECK(whole && !strcmp(whole->target, many.s) && !strcmp(whole->reason, many.s));
+    sb_free(&many);
 
     /* ---------- direct messaging (PRD 7.2) ---------- */
     char merr[256];

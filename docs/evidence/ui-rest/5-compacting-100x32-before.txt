@@ -1,0 +1,32 @@
+❯ SLOW
+
+● This is a deliberately slow stream used to capture animation frames and to test interruption. This
+  is a deliberately slow stream used to capture animation frames and to test interruption. This is a
+  deliberate
+  ⎿  Interrupted · What should fdx do instead?
+
+❯ BASH
+
+● I'll run a harmless command.
+
+● Bash(touch /data/tmp/perm-demo)
+  ⎿  Denied
+
+● The tool result came back, so this is the final turn: the task is complete and I will not call the
+  same tool again.
+
+✻ Cogitated for 4s · done 3:49 PM
+
+❯ TODO
+
+● I'll update the todo list.
+
+  The tool result came back, so this is the final turn: the task is complete and I will not call the
+  same tool again.
+
+  ❯ /compact                    Compact the model history and keep a summary
+    /autocompact                When to compact the context by itself
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ /compact
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ plan mode on (shift+tab to cycle)
