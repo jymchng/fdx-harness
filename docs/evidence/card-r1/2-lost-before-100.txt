@@ -1,11 +1,11 @@
  ▟██████▙  fdx 4.0.172
- █  ✻   █  session-5009d5f0 ● · stand-in
+ █  ✻   █  session-304beab8 ● · stand-in
  ▜██████▛  /home/user/proj
 
 > are you crowded
 
 ● The whole answer.
-· Worked for 10s · done 08:27
+· Worked for 9s · done 08:35
 > in a tunnel
 
 ● The first half of the answer, and
@@ -22,7 +22,7 @@
 
 
 
-✽ Musing… (0s) · ↓ 9 tokens
+✢ Noodling… (0s) · ↓ 9 tokens
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 > Try "how does this project work?"
 ────────────────────────────────────────────────────────────────────────────────────────────────────

@@ -1,15 +1,15 @@
  ▟██████▙  fdx 4.0.172
- █  ✻   █  session-5009d5f0 ● · stand-in
+ █  ✻   █  session-304beab8 ● · stand-in
  ▜██████▛  /home/user/proj
 
 > are you crowded
 
 ● The whole answer.
-· Worked for 10s · done 08:27
+· Worked for 9s · done 08:35
 > in a tunnel
 
 ● The whole answer.
-· Worked for 3s · done 08:27
+· Worked for 3s · done 08:35
 > only half please
 
 ∴ Thinking (ctrl+o to expand)
@@ -17,12 +17,12 @@
 ● The first half of the answer, and
 
   (This answer is incomplete: the connection was lost in the middle of it. Send a message to go on.)
-· Worked for 2s · done 08:27
+· Worked for 2s · done 08:35
 > far away
 
 
 
-✶ Thinking… (48s) · waiting for API response · will retry in 4m 12s · check your network
+* Waiting for API response · will retry in 4m 12s · check your network
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 > Try "how does this project work?"
 ────────────────────────────────────────────────────────────────────────────────────────────────────
