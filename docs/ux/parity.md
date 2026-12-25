@@ -4,9 +4,10 @@ What Claude Code documents, and what fdx does. This is the one table to keep up
 to date: a change that closes a gap changes its row in the same pull request.
 
 - Checked on 24 December 2026 at commit `36da006`, in the source and with the
-  built `fdx` against a stand-in model. Later work is not in here.
-- Claude Code: its public documentation of the same day
-  (<https://code.claude.com/docs>), nothing else.
+  built `fdx` against a stand-in model; read again on 25 December with the work
+  merged since.
+- Claude Code: its public documentation and changelog of 25 December, version
+  2.1.358 (<https://code.claude.com/docs>), nothing else.
 
 | Status | Meaning |
 | --- | --- |
@@ -15,13 +16,13 @@ to date: a change that closes a gap changes its row in the same pull request.
 | missing | fdx has nothing for it |
 | not for fdx | belongs to Anthropic's own services, to another platform, or is removed in Claude Code |
 
-**Proof.** A file and line, a test (`test_x` is `tests/test_x.c`) or a golden
+**Proof.** A function and its file, a test (`test_x` is `tests/test_x.c`) or a golden
 screen (`golden 41` is `tests/visual/golden/41-*.txt`). *run* means that the
 built program was started and gave that answer. Everything else was read, not
 run; the tests named here run in CI. For a missing name the proof is that the place where such names are defined
-does not have it: commands `src/ux.c:26-79` and `src/app.c:3586-4430`, options
+does not have it: commands `UX_COMMANDS` in `src/ux.c` and `app_do_command()` in `src/app.c`, options
 `src/cli.c`, tools `src/agent/tool_schema.c`, settings `src/config.c`, hook
-events `src/engine/hooks.c`. Card numbers are explained in
+events `src/engine/hooks.c`. What is still open stands in
 [the list of gaps](#gaps-in-order-of-use).
 
 ## Slash commands
@@ -31,67 +32,67 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/add-dir` | partly | adds a folder to the session, also `remove <path>`; no panel, no trust question, does not write the settings; `test_added_folder`, `docs/evidence/card-370` |
 | `/agents` | partly | opens the Agents Hub; own subagents are files, `/doctor` lists them |
 | `/autocompact` | same | besides on, off and a percentage; fdx compacts at 85 % of the window that is set; not saved to an account (`pty_context`, `test_config`) |
-| `/background` | partly | goes to the hub, the session keeps running; takes no prompt (`src/app.c:4200`) |
+| `/background` | partly | goes to the hub, the session keeps running; takes no prompt (`app_do_command()` in `src/app.c`) |
 | `/branch` | partly | a copy of the conversation, you are in it; work in the background stays with the original, as its turn does (`pty_branch_fork`, `docs/evidence/card-377`) |
-| `/btw` | partly | a subagent that only reads answers from a copy of the conversation text (`src/app.c:3551`) |
-| `/bug`, `/feedback` | partly | writes a report to a local file, sends nothing (`src/app.c:2765`); meant so |
-| `/cd` | partly | moves the terminal program; the open session keeps its project (`src/app.c:4177`) |
-| `/changelog` | partly | shows the project's `CHANGELOG.md`, not the release notes of fdx (`src/app.c:4202`) |
+| `/btw` | partly | a subagent that only reads answers from a copy of the conversation text (`cmd_side_agent()` in `src/app.c`) |
+| `/bug`, `/feedback` | partly | writes a report to a local file, sends nothing (`cmd_bug()` in `src/app.c`); meant so |
+| `/cd` | partly | moves the terminal program; the open session keeps its project (`app_do_command()` in `src/app.c`) |
+| `/changelog` | partly | shows the project's `CHANGELOG.md`, not the release notes of fdx (`app_do_command()` in `src/app.c`) |
 | `/clear` | same | a new session; `pty_new_conversation`, `docs/evidence/card-425` |
-| `/code-review`, `/review` | partly | a prompt about the working tree with a focus text; no effort level, `--fix`, `--comment` or pull request; `/review` is missing (`src/app.c:4057`) |
+| `/code-review`, `/review` | partly | a prompt about the working tree with a focus text; no effort level, `--fix`, `--comment` or pull request; `/review` is missing (`app_do_command()` in `src/app.c`) |
 | `/color` | partly | alias of `/theme`; documented is the colour of the prompt bar (`src/ux.c`, alias table) |
-| `/compact` | same | with focus text (`src/app.c:3590`) |
-| `/config` | partly | panel and `key=value`; only the settings fdx has (`src/config.c:800`) |
+| `/compact` | same | with focus text (`app_do_command()` in `src/app.c`) |
+| `/config` | partly | panel and `key=value`; only the settings fdx has (`SETTINGS` in `src/config.c`) |
 | `/context` | same | grid, hints and `all`; the counts are estimates (`pty_context`, `test_contextview`) |
-| `/copy` | partly | Nth reply; no choice between code blocks (`src/app.c:4390`) |
-| `/debug` | partly | prints paths, versions and the log file; does not look for the problem (`src/app.c:2819`) |
-| `/diff` | same | `src/app.c:4033` |
-| `/doctor` | partly | a few facts about runtime and config; no checks of settings, no repairs (`src/app.c:2798`) |
+| `/copy` | partly | Nth reply; no choice between code blocks (`app_do_command()` in `src/app.c`) |
+| `/debug` | partly | prints paths, versions and the log file; does not look for the problem (`cmd_debug()` in `src/app.c`) |
+| `/diff` | same | `app_do_command()` in `src/app.c` |
+| `/doctor` | partly | a few facts about runtime and config; no checks of settings, no repairs (`cmd_doctor()` in `src/app.c`) |
 | `/effort` | partly | levels, `auto`, `status`, saved for the model or for the session only; no `ultracode`, not in `-p` (`tests/test_effort.c`, `tests/test_thinking.py`) |
-| `/exit` | partly | leaves the session running, as fdx sessions are processes of their own (`src/app.c:4419`) |
-| `/export` | partly | writes a file, replaces an existing one, no dialog (`src/app.c:3179`) |
+| `/exit` | partly | leaves the session running, as fdx sessions are processes of their own (`app_do_command()` in `src/app.c`) |
+| `/export` | partly | writes a file, replaces an existing one, no dialog (`cmd_export()` in `src/app.c`) |
 | `/fewer-permission-prompts` | missing | |
-| `/focus` | same | `src/app.c:4049` |
+| `/focus` | same | `app_do_command()` in `src/app.c` |
 | `/fork` | partly | a copy as a session in the background; it is not told to make a worktree of its own (`pty_branch_fork`, `docs/evidence/card-377`) |
-| `/goal` | partly | the text goes along with every message; the model does not go on by itself until it is met (`src/app.c:4248`) |
+| `/goal` | partly | the text goes along with every message; the model does not go on by itself until it is met (`app_do_command()` in `src/app.c`) |
 | `/heapdump` | not for fdx | no JavaScript heap; the command says so |
 | `/help` | same | golden 14 |
 | `/hooks` | partly | a list, no menu |
 | `/ide` | missing | |
 | `/import` | missing | |
-| `/init` | partly | writes a starter `AGENTS.md` from a template, without the model (`src/app.c:3458`) |
-| `/insights` | same | HTML report of the sessions on this machine (`src/app.c:4118`) |
+| `/init` | partly | writes a starter `AGENTS.md` from a template, without the model (`cmd_init()` in `src/app.c`) |
+| `/insights` | same | HTML report of the sessions on this machine (`app_do_command()` in `src/app.c`) |
 | `/keybindings` | same | makes `keybindings.json` when it is not there and opens it; `tests/pty_keys.py` keybindings_command |
 | `/list-agents` | partly | alias of `/agents` |
 | `/loop` | same | with an interval, or paced by the model; `loop.md` or a maintenance prompt; kept by the session (`pty_schedule`, `test_schedule`) |
 | `/mcp` | partly | list, sign in and out, reconnect, enable, disable, as commands: no menu for one server; `mcp_login_in_session`, goldens 41 and 42 |
 | `/memory` | partly | lists what is loaded, what waits, what is not loaded and why, and the notes; no editing, no auto memory |
 | `/model` | partly | picker, also for this session only; no effort slider (goldens 13 and 37) |
-| `/notifications` | same | `src/app.c:4053` |
+| `/notifications` | same | `app_do_command()` in `src/app.c` |
 | `/output-style` | partly | lists and switches; saved in `.fdx/settings.local.json`; not in `-p`, where the setting counts ([Output styles](output-styles.md), `pty_output_style`) |
-| `/permissions` | partly | shows and adds rules by scope; no dialog (`src/app.c:3355`); also card 373 |
+| `/permissions` | partly | shows and adds rules by scope; no dialog (`cmd_permissions()`) |
 | `/plan` | partly | a task, or `open`; the plan is a part of the conversation, not a file, so a change made in the editor is sent as a message (`pty_branch_fork`) |
 | `/plugin`, `/reload-plugins`, `/plugin-authoring` | missing | no plugins in fdx |
 | `/powerup`, `/team-onboarding` | missing | |
-| `/recap` | partly | put together from the conversation, not written by the model (`src/app.c:4355`) |
-| `/reload-skills` | same | `src/app.c:4362` |
-| `/rename` | partly | needs a name, makes none up (`src/app.c:4373`) |
+| `/recap` | partly | put together from the conversation, not written by the model (`app_do_command()` in `src/app.c`) |
+| `/reload-skills` | same | `app_do_command()` in `src/app.c` |
+| `/rename` | partly | needs a name, makes none up (`app_do_command()` in `src/app.c`) |
 | `/restart` | missing | after an update; `fdx session restart` exists |
 | `/resume` | partly | picker, or an id or name (`pty_new_conversation`); the mode is the one of the conversation, not of the session you come from; a folder that is not trusted has to be opened from the shell |
 | `/rewind`, `/undo` | partly | the same menu; files can go back only while the session runs, and one changed outside of fdx is left alone (`pty_rewind`, `test_checkpoint`, `docs/evidence/card-425`) |
 | `/run`, `/verify`, `/run-skill-generator` | missing | |
 | `/sandbox` | missing | run: unknown command; card 385 |
 | `/scroll-speed` | missing | |
-| `/security-review` | partly | a prompt about the working tree, not about the branch (`src/app.c:4057`) |
+| `/security-review` | partly | a prompt about the working tree, not about the branch (`app_do_command()` in `src/app.c`) |
 | `/simplify`, `/batch` | missing | run: unknown command |
 | `/skill-doctor` | missing | |
 | `/skills` | partly | a list with the source, the restrictions and the fields without effect; no sorting, no switching off (`pty_daily_use skills`) |
-| `/status` | partly | session, task, state, mode; no version, model or account (`src/app.c:3994`) |
+| `/status` | partly | session, task, state, mode; no version, model or account (`app_do_command()` in `src/app.c`) |
 | `/statusline` | same | the model writes `~/.config/fdx/statusline.sh`; text with `{model}` `{mode}` `{cwd}` `{session}` `{project}` stays a template; `test_status_line` |
-| `/stop` | same | `src/app.c:4421` |
-| `/subtask` | partly | a subagent with the conversation as text, not a real copy of the context (`src/app.c:3551`) |
-| `/tasks` | partly | the board of agents (`src/app.c:4009`); run: `/bashes` is unknown |
-| `/terminal-setup` | partly | explains, changes nothing (`src/app.c:4105`) |
+| `/stop` | same | `app_do_command()` in `src/app.c` |
+| `/subtask` | partly | a subagent with the conversation as text, not a real copy of the context (`cmd_side_agent()` in `src/app.c`) |
+| `/tasks` | partly | the board of agents (`app_do_command()` in `src/app.c`); run: `/bashes` is unknown |
+| `/terminal-setup` | partly | explains, changes nothing (`app_do_command()` in `src/app.c`) |
 | `/theme` | partly | own names and palettes; which of the documented ones are missing was not compared |
 | `/tui` | missing | fdx has one renderer |
 | `/update-config` | missing | |
@@ -148,7 +149,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `--print`, `-p` | same | `test_headless`, `test_print_run.py` |
 | `--output-format`, `--input-format` | partly | see [Output of -p](#output-of--p) |
 | `--max-turns` | same: the model's answers to one message | `test_run_options.py` |
-| `--allowedTools`, `--disallowedTools`, `--allowed-tools`, `--disallowed-tools` | partly | see card 373 |
+| `--allowedTools`, `--disallowedTools`, `--allowed-tools`, `--disallowed-tools` | same | the rule forms are [below](#permission-modes-and-rules); a rule fdx does not understand is named on stderr; `test_headless` |
 | `--permission-mode` | same | all six modes and `manual`, also with `fdx -p` (`tests/test_print_mode.py`) |
 | `--dangerously-skip-permissions` | partly | destructive commands still ask; meant so |
 | `--continue`, `--resume` | partly | an id is found from any folder; a name only in the current one, not in the other worktrees; no path of a transcript; `tests/pty_resume_anywhere.py`, `test_print_run.py`, `tests/pty_command_line.py` |
@@ -158,7 +159,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `--verbose` | partly | whole tool calls on the screen; with `-p` accepted, `stream-json` needs no more, elsewhere a note says that it changes nothing |
 | `--debug`, `--debug-file` | missing | |
 | `--add-dir` | partly | files only: skills, commands and agents of the folder are not loaded; `test_added_folder` |
-| `--settings`, `--setting-sources`, `--mcp-config`, `--strict-mcp-config` | same | `test_run_options.py`; only local (stdio) MCP servers; what the user's own files forbid holds although they are left out |
+| `--settings`, `--setting-sources`, `--mcp-config`, `--strict-mcp-config` | same | `test_run_options.py`; what the user's own files forbid holds although they are left out |
 | `--system-prompt`, `--system-prompt-file`, `--append-system-prompt`, `--append-system-prompt-file`, `--system-prompt-snapshot` | same | `test_run_options.py`, `pty_command_line.py` |
 | `--append-subagent-system-prompt`, `--append-subagent-system-prompt-file`, `--exclude-dynamic-system-prompt-sections` | missing | |
 | `--tools`, `--disable-slash-commands`, `--bare` | same | `test_run_options.py` |
@@ -188,21 +189,21 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | Feature | Status | Difference, and proof |
 | --- | --- | --- |
 | `text` | same | `test_headless` |
-| `json`: `result`, `session_id`, `is_error`, `subtype`, `num_turns` | same | `src/headless.c:219` |
+| `json`: `result`, `session_id`, `is_error`, `subtype`, `num_turns` | same | `emit_result()` in `src/headless.c` |
 | `json`: usage and cost | partly | tokens as reported, cost at list or `modelPricing` prices, `null` when not known; the cost of earlier runs is not carried over by `--resume` (`test_print_mode.py` usage) |
 | `stream-json`: `system`/`init` | partly | real model, tools and MCP servers (`test_print_mode.py` init); no agents, skills, slash commands or plugins |
-| `stream-json`: messages with tool calls and results | partly | only the text of the assistant (`src/headless.c:200`) |
-| `stream-json`: `permission_denials`, `uuid`, `duration_ms` | same | `src/headless.c:236` |
-| `stream-json` as input | partly | user messages with text; no images (`src/headless.c:286`) |
+| `stream-json`: messages with tool calls and results | same | text, thinking, `tool_use` and `tool_result` blocks (`src/headless.c`, `test_print_mode.py`) |
+| `stream-json`: `permission_denials`, `uuid`, `duration_ms` | same | `emit_result()` in `src/headless.c` |
+| `stream-json` as input | partly | user messages with text; no images (`user_text_from_line()` in `src/headless.c`) |
 | Slash commands and skills in the prompt | missing | run: `/cost` goes to the model as text |
 | MCP, resume and compaction with `-p` | partly | walked through in card 353 (`docs/evidence/card-353`); a resumed conversation forgets that it was compacted |
-| Time limit | partly | stops after 120 s unless `FDX_PRINT_TIMEOUT_MS` says otherwise (`src/headless.c:76`) |
+| Time limit | same | a turn takes as long as it needs; only one from which nothing at all is heard for 15 minutes ends. `FDX_PRINT_TIMEOUT_MS` sets a limit (`timeout_ms()` in `src/headless.c`) |
 
 ## Tools
 
 | Tool | Status | Difference, and proof |
 | --- | --- | --- |
-| `Read` | partly | pictures, PDF files with `pages`, notebooks; `test_media`, `docs/evidence/card-375`. A picture over 3.75 MB is refused with a hint, not made smaller; a longer text file is cut at 256 KB (`src/agent/tools.c:35`), a notebook refused from 60 KB of cells on; no `allow_large` |
+| `Read` | partly | pictures, PDF files with `pages`, notebooks; `test_media`, `docs/evidence/card-375`. A picture over 3.75 MB is refused with a hint, not made smaller; a longer text file is cut at 256 KB (`MAX_READ_SIZE` in `src/agent/tools.c`), a notebook refused from 60 KB of cells on; no `allow_large` |
 | `Write`, `Edit` | same | `test_tools_exec` |
 | `NotebookEdit` | same | `test_notebook` |
 | `Bash` | partly | no `bashOutputMaxChars`; background commands run with `/bin/sh` and without a time limit (`src/engine/procmgr.c`); `tests/test_tools_exec.c`, `tests/test_print_mode.py` |
@@ -250,18 +251,18 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 
 | Feature | Status | Difference, and proof |
 | --- | --- | --- |
-| `default`/`manual`, `acceptEdits`, `plan`, `dontAsk` | same | `src/ux.c:2150`, `test_permissions`, `test_plan_mode` |
+| `default`/`manual`, `acceptEdits`, `plan`, `dontAsk` | same | `ux_mode_ipc_name()` in `src/ux.c`, `test_permissions`, `test_plan_mode` |
 | The mode while no terminal has the session open | same | the session answers by it; what only a person can answer waits for one; `test_engine_ipc` |
 | `auto` | partly | fixed rules decide, there is no classifier |
 | `bypassPermissions` | partly | destructive commands still ask; meant so |
 | Order: deny, ask, allow | same | `test_permissions` |
 | `Tool`, `*`, `mcp__server__*` | same | `test_permissions` |
 | `Bash(npm run *)`, `Bash(npm run:*)`, `Bash(* --version)` | same | `test_permissions`; run with the rule functions of the program |
-| `Read(...)`, `Edit(...)` with `//`, `~/`, `/` and `**` | same | `src/permissions.c:899`; run as above |
-| `WebFetch(...)`, `WebSearch`, `mcp__server`, `Agent(...)`, `Skill(...)`, `Cd(...)`, `Tool(param:value)` | partly | see card 373 |
-| Rules by scope: person, project, local, command line | partly | see card 373; no managed scope |
+| `Read(...)`, `Edit(...)` with `//`, `~/`, `/` and `**` | same | `file_tool_path()` in `src/permissions.c`; run as above |
+| `WebFetch(...)`, `WebSearch`, `mcp__server`, `Agent(...)`, `Skill(...)`, `Cd(...)`, `Tool(param:value)` | partly | a bare `deny` of a built-in tool refuses its calls, but the model still sees the tool; `test_permissions`, `test_agent_loop`, `docs/evidence/card-373` |
+| Rules by scope: person, project, local, command line | partly | no managed scope; `test_permissions` |
 | "Yes, and don't ask again", a comment with the answer | same | goldens 10 and 10b |
-| Protected paths (`.git`, settings, shell start files) | same | `src/permissions.c:336` |
+| Protected paths (`.git`, settings, shell start files) | same | `component_protected()` in `src/permissions.c` |
 | Working folders outside the project | same | `test_added_folder`, `test_added_folders` |
 | Sandbox for commands | missing | card 385 |
 | Trust of a folder | same | goldens 42 and 43, `test_trust` |
@@ -280,7 +281,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | `headersHelper` | same | `headers_helper` |
 | Scopes: local, project (`.mcp.json`), person | same | `local` is `projects["<path>"].mcpServers` in the person's file, `test_own_local_scope`; the settings files of fdx have servers too; `tests/pty_mcp_json.py` |
 | `${VAR}` in the configuration | same | `test_variables`, `test_mcpjson_variables`; the names withheld from remote servers: `mcp-reference.md`, 1.3; fdx also says which |
-| Enabling and disabling a server | partly | see card 373 |
+| Enabling and disabling a server | partly | `/mcp disable` and `enable`; kept in the project's `.fdx/settings.local.json`, not in `~/.claude.json` |
 | Prompts as commands | partly | `/server:prompt (MCP)` in the menu and `/mcp__server__prompt`, `mcp_in_the_prompt`; the last argument takes the rest of the line; with `-p` a prompt is plain text |
 | Resources, `@server:resource` | same | `mcp_in_the_prompt`, `test_read_resource`; plain text with `-p` |
 | Reconnecting by itself | partly | three more tries at the start, and the next call connects anew; no tries in the background (`test_http_session_lost`) |
@@ -345,8 +346,8 @@ A `#` at the start of a message is fdx's own: a note for the session.
 
 | Key | Status | Difference, and proof |
 | --- | --- | --- |
-| Ctrl+C, Ctrl+D | partly | interrupt, clear, leave; the last Ctrl+C ends the session, Ctrl+D twice leaves it running (`src/app.c:5236`) |
-| Ctrl+L, Ctrl+O, Ctrl+R, Ctrl+S, Ctrl+Z | same | `src/app.c:5200`, `tests/pty_suspend.py` |
+| Ctrl+C, Ctrl+D | partly | interrupt, clear, leave; the last Ctrl+C ends the session, Ctrl+D twice leaves it running (`dispatch_conversation()` in `src/app.c`) |
+| Ctrl+L, Ctrl+O, Ctrl+R, Ctrl+S, Ctrl+Z | same | `dispatch_conversation()` in `src/app.c`, `tests/pty_suspend.py` |
 | Ctrl+G | same | the prompt in the editor, in the hub too; `tests/pty_keys.py` editor |
 | Ctrl+B | same | the running command, or the wait for an agent, goes to the background and the turn goes on; `tests/pty_keys.py` background_command, background_wait. A command that ends there is not announced to the model |
 | Ctrl+T | partly | opens the board of agents; the checklist is `/todos` |
@@ -355,16 +356,16 @@ A `#` at the start of a message is fdx's own: a note for the session.
 | Ctrl+X Ctrl+K, Ctrl+X Ctrl+S, Ctrl+Enter, Ctrl+X Enter | same | `tests/pty_keys.py` kill_agents, send_now; Ctrl+Enter needs a terminal that reports it, fdx asks for that (`src/term.c`) |
 | ← on an empty prompt | partly | opens the Agents Hub, with a second press after a deletion or a walk through the history; → does the same; no count of waiting sessions in the footer |
 | Esc, Esc Esc | same | `test_rewind` |
-| Shift+Tab | same | manual, accept edits, plan, auto (`src/ux.c:2139`) |
+| Shift+Tab | same | manual, accept edits, plan, auto (`MODE_CYCLE` in `src/ux.c`) |
 | Alt+P | same | model picker |
 | Alt+T, Shift+Up, Shift+Down, Ctrl+X `=` and `-` (thinking, effort) | same | `tests/pty_thinking.py` keys |
 | Alt+O (fast mode) | not for fdx | |
-| Tab, arrows, Ctrl+P, Ctrl+N | same | `src/app.c:5318` |
-| Ctrl+A, Ctrl+E, Ctrl+K, Ctrl+U, Ctrl+W, Ctrl+Y, Alt+Y, Alt+B, Alt+F, Alt+D, Ctrl+_ | same | `src/app.c:5262`, `test_input` |
+| Tab, arrows, Ctrl+P, Ctrl+N | same | `dispatch_conversation()` in `src/app.c` |
+| Ctrl+A, Ctrl+E, Ctrl+K, Ctrl+U, Ctrl+W, Ctrl+Y, Alt+Y, Alt+B, Alt+F, Alt+D, Ctrl+_ | same | `dispatch_conversation()` in `src/app.c`, `test_input` |
 | New line: `\` Enter, Ctrl+J, Alt+Enter, Shift+Enter | same | golden 19 |
 | `/`, `!`, `@`, `:`, `?` at the start | same | goldens 11, 12, 14, 30 |
 | Transcript: `?`, `{`, `}`, `[`, `v`, `q` | same | `src/app.c` |
-| Vim mode | partly | motions, counts, `d`, `c`, `y`, text objects, registers, `.`, visual mode; not compared key by key (`src/input.c:818`, `test_input`) |
+| Vim mode | partly | motions, counts, `d`, `c`, `y`, text objects, registers, `.`, visual mode; not compared key by key (`vim_line_bounds()` in `src/input.c`, `test_input`) |
 | `keybindings.json` | partly | contexts, chords, `null`, `command:<name>`, read again when it changes, warnings in the log; `test_keymap`, `tests/pty_keys.py` file. Actions for things fdx does not have (fast mode, voice, panes, the footer, plugins, text selection) are named in the log and leave the key as it is |
 | Voice | not for fdx | |
 
@@ -377,10 +378,10 @@ managed settings, and `/doctor` names the keys without effect.
 
 | Setting | Status | Difference, and proof |
 | --- | --- | --- |
-| `permissions.allow`, `.ask`, `.deny`, `.defaultMode` | partly | `src/config.c:655`; see card 373 |
+| `permissions.allow`, `.ask`, `.deny`, `.defaultMode` | same | `settings_apply_obj()` in `src/config.c`; the rules are [above](#permission-modes-and-rules) |
 | `disableSkillShellExecution`, `skillListingBudgetFraction`, `skillListingMaxDescChars` | same | `test_agent_loop` |
-| `permissions.disableBypassPermissionsMode` | partly | see card 373 |
-| `env` | same | `src/config.c:585` |
+| `permissions.disableBypassPermissionsMode` | same | also in a project's settings; `test_headless` |
+| `env` | same | `settings_apply_obj()` in `src/config.c` |
 | `hooks`, `disableAllHooks`, `allowedHttpHookUrls`, `httpHookAllowedEnvVars` | partly | also from the settings files of Claude Code (`config_settings_files()` in `src/config.c`) |
 | `model` | partly | in a file of Claude Code only when the provider is `anthropic`; not `opusplan` or `[1m]` |
 | `theme` | partly | own names; `auto` and `custom:` have no effect |
@@ -451,7 +452,7 @@ is likely to set.
 
 | Variable | Status | Difference, and proof |
 | --- | --- | --- |
-| `ANTHROPIC_API_KEY` | same | `src/agent/provider_registry.c:12` |
+| `ANTHROPIC_API_KEY` | same | `CATALOG` in `src/agent/provider_registry.c` |
 | `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL` | same | for the provider `anthropic`; `FDX_BASE_URL` and `FDX_MODEL` go first |
 | `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_CUSTOM_HEADERS`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL` | same | for the provider `anthropic`; `test_documented_settings.py` |
 | `BASH_DEFAULT_TIMEOUT_MS`, `BASH_MAX_TIMEOUT_MS`, `BASH_MAX_OUTPUT_LENGTH`, `CLAUDE_ENV_FILE` | same | `src/agent/bash.c` |
@@ -462,7 +463,7 @@ is likely to set.
 | `HTTPS_PROXY`, `NO_PROXY` | same | `curl` reads them; `test_documented_settings.py` proxy |
 | `API_TIMEOUT_MS` | missing | no card; a silent connection ends after a fixed time |
 | `ENABLE_TOOL_SEARCH` | same | |
-| `NO_COLOR`, `EDITOR`, `VISUAL` | same | `src/app.c:2617` |
+| `NO_COLOR`, `EDITOR`, `VISUAL` | same | `open_external_editor()` in `src/app.c` |
 
 ## Everything else
 
@@ -475,7 +476,7 @@ is likely to set.
 | Output styles | partly | the five built-in ones in fdx's own words, own files with their three fields; none from plugins or managed settings; an untrusted project's file waits, also with `-p` ([Output styles](output-styles.md), `test_output_styles.py`, `docs/evidence/card-383`) |
 | Status line from a command | partly | not in the JSON: `prompt_cache`, `rate_limits`, `pr`, `worktree`, `agent`, `thinking`, `fast_mode`, `transcript_path`; cost and duration start again when a session is resumed |
 | Scheduled prompts | same | cron tools and `/loop`, seen and stopped in `/tasks`, sent only while a window is attached or after `/background`; in the terminal, not with `fdx -p` |
-| Worktrees for sessions | partly | only for fdx's own workers (`src/engine/workspace.c:207`); card 380 |
+| Worktrees for sessions | partly | `--worktree`, `EnterWorktree`, `isolation: worktree`; no pull request as the name and no `WorktreeCreate` hook; `test_worktree`, `docs/evidence/card-380` |
 | Many sessions at once | same | the Agents Hub, goldens 25, 26 and 35 to 40 |
 | Images in a prompt | partly | Ctrl+V, the pasted path of the file, or `@picture.png` for one in the project; a PDF file is not attached by `@`, the model reads it; `test_agent_loop`, `docs/evidence/card-375` |
 | Messages typed while the model works | same | read after the current step, or at once with Ctrl+Enter or Ctrl+X Ctrl+S; `tests/pty_keys.py` send_now |
@@ -488,30 +489,21 @@ is likely to set.
 
 Each line is one pull request.
 
-| Card | What |
+| What | Rows |
 | --- | --- |
-| 373 | Permission rules |
-| 388 | Settings that restrict something |
-| 353 | `-p` with MCP, resume and compaction |
-| 364 | System prompt, settings and tools from the command line |
-| 365 | Usage, cost, JSON schema, budget and fallback model for `-p` |
-| 368 | Own subagents |
-| 369 | Memory: nested files, rules, imports (done; auto memory has no card yet) |
-| 370 | More working folders |
-| 371 | MCP over HTTP, `fdx mcp add` |
-| 372 | Thinking and effort |
-| 376 | `Bash` and `Grep` with the documented parameters and limits |
-| 377 | `/plan`, `/branch`, `/fork` (done) |
-| 378 | Status line from a command (done) |
-| 379 | Settings and variables under their documented names |
-| 380 | Worktrees |
-| 382 | Task tools and `EnterPlanMode` |
-| 383 | Output styles (done) |
-| 384 | Tool search (done) |
-| 385 | Sandbox for commands |
-| 386 | MCP login |
-| 387 | Keys as documented, `keybindings.json` |
+| Auto memory: fdx's own folder, and what Claude Code kept for the project is read in a trusted one | Memory |
+| Commands, skills and prompts of MCP servers in `fdx -p` | Output of -p |
+| Pictures from MCP servers and `@` files | MCP, Everything else |
+| Rest of the options and messages of `-p`: hook events, replayed messages, the permission tool | Command line, Output of -p |
+| `/goal` goes on by itself until the goal is met | Slash commands |
+| A command at its time limit goes on in the background | Tools |
+| Task tools and `EnterPlanMode`, plugins, the sandbox, managed settings | Tools, Settings |
+| `Agent` with `model` and `isolation` for one call, messages to a running subagent | Tools, Subagents |
+| `auto`: a classifier decides instead of fixed rules; until it has been tried with a real model it is not the default mode, which it is in Claude Code | Permission modes and rules |
+| `opusplan`: Opus in plan mode, Sonnet otherwise | Everything else |
 
-Without a card so far: plugins, workflows, agent teams, `LSP`, an editor
-connection, managed settings, the skills that come with Claude Code, and the
-rows above that are missing without a number.
+Not planned: `Workflow`, `/workflows` and Code Mode, which run JavaScript. There
+is no JavaScript engine in fdx; it would be a new dependency.
+
+Without a plan so far: agent teams, `LSP`, an editor connection, the skills that
+come with Claude Code, and the rows above that are missing without a word here.
