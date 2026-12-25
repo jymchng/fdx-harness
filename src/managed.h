@@ -31,6 +31,9 @@ typedef struct ManagedSettings {
  * so. Never NULL, valid until the program ends, safe from every thread. */
 const ManagedSettings *managed_settings(int again);
 
+/* The folder they are in, for who watches it. */
+const char *managed_dir(void);
+
 /* "Enterprise managed settings (file)", "(drop-ins)", "(file + drop-ins)" or NULL. */
 const char *managed_source_name(const ManagedSettings *m);
 

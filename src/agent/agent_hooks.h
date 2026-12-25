@@ -21,6 +21,7 @@ typedef struct AgentHook {
     HookOutcome o;
     HookServices services;
     char *own[4];           /* strings the call points to */
+    int hushed;             /* a failure is only in the log */
 } AgentHook;
 
 /* 0 when nobody configured a hook for this event: nothing to do, nothing to
@@ -89,6 +90,10 @@ void agent_hooks_settle(void);
 char *agent_hooks_env_file(AgentMgr *m);
 /* The folder of this session's long tool results, malloc'd; NULL without a session. */
 char *agent_results_dir(const AgentMgr *m);
+
+/* fdx itself has just written settings for this session, on the word of the
+ * person: that is no change for ConfigChange. */
+void agent_hooks_config_own(void);
 
 /* Called again and again by the session's main loop: files that changed, a
  * session that waits for the user, a background hook that wakes it. */

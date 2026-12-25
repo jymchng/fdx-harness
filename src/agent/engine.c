@@ -92,6 +92,9 @@ typedef struct {
     Bucket bucket;
     Msg *cur_msg;      /* streaming agent message */
     int text_open;
+    size_t shown_to;            /* MessageDisplay: so much of cur_msg has been to the hooks */
+    int shown_n;                /* in so many batches */
+    char shown_id[48];
     int tool_calls;
     char *note;        /* the call is about this note of the auto memory (automem.h) */
     AutoMem notes;     /* which is there */
@@ -407,18 +410,79 @@ static void bucket_ensure_live(EngCtx *c) {
 /* ---- ops callbacks ---- */
 static void clear_retry_note(EngCtx *c);
 
+static int hook_begin(EngCtx *c, AgentHook *h, HookEvent ev, const char *match);
+static void uuid_new(char *out, size_t n) {
+    unsigned char b[16];
+    FILE *f = fopen("/dev/urandom", "r");
+    if (!f || fread(b, 1, sizeof b, f) != sizeof b)
+        for (size_t i = 0; i < sizeof b; i++) b[i] = (unsigned char)(now_ms() >> (i % 8) * 8);
+    if (f) fclose(f);
+    b[6] = (b[6] & 0x0f) | 0x40;
+    b[8] = (b[8] & 0x3f) | 0x80;
+    size_t at = 0;
+    for (int i = 0; i < 16; i++)
+        at += (size_t)snprintf(out + at, n - at, "%s%02x", i == 4 || i == 6 || i == 8 || i == 10 ? "-" : "", b[i]);
+}
+
+/* MessageDisplay: what the screen shows of the message that streams. The hook
+ * gets each batch of complete lines before they are shown, at the end the rest;
+ * in `fdx -p` the whole message once, when it is complete. raw: no hook, what is
+ * left is shown as it is. */
+static void show_lines(EngCtx *c, int final, int raw) {
+    Msg *m = c->cur_msg;
+    int whole = c->cfg->print_mode;
+    if (!m || (!whole && !m->shown) || (whole && (!final || raw || !is_lead(c)))) return;
+    eng_lock(c->a);
+    const char *from = m->text + c->shown_to, *nl = strrchr(from, '\n');
+    size_t n = final ? strlen(from) : nl ? (size_t)(nl - from) + 1 : 0;
+    char *delta = n || final ? xstrndup(from, n) : NULL;
+    eng_unlock(c->a);
+    if (!delta) return;
+    c->shown_to += n;
+    const JVal *put = NULL;
+    AgentHook h;
+    int hook = !raw && hook_begin(c, &h, HOOK_MESSAGE_DISPLAY, NULL);
+    if (hook) {
+        agent_hook_str(&h, "turn_id", c->a->prompt_id);
+        agent_hook_str(&h, "message_id", c->shown_id);
+        agent_hook_set(&h, "index", j_num(c->shown_n++));
+        agent_hook_set(&h, "final", j_bool(final));
+        agent_hook_str(&h, "delta", delta);
+        h.hushed = c->shown_n > 1;          /* one word about a hook that fails is enough */
+        agent_hook_fire(&h);
+        put = j_obj_get(h.o.specific, "displayContent");
+        if (put && put->t != J_STR) put = NULL;
+    }
+    if (!whole || put) {
+        eng_lock(c->a);
+        char *all = xstrdupf("%s%s", m->shown ? m->shown : "", put ? j_as_str(put, "") : delta);
+        free(m->shown);
+        m->shown = all;
+        eng_unlock(c->a);
+    }
+    if (hook) agent_hook_end(&h);
+    free(delta);
+    ev_post(EV_MSG, c->a->id);
+}
+
 static void eng_text(void *ud, const char *s, size_t n) {
     EngCtx *c = ud;
     if (c->bucket.n) bucket_flush(c, (ActStatus)-1);
     clear_retry_note(c);
+    int displayed = is_lead(c) && agent_hooks_wanted(c->mgr, c->a, HOOK_MESSAGE_DISPLAY);
     eng_lock(c->a);
     if (!c->text_open || !c->cur_msg) {
         c->cur_msg = conv_add_agent(&c->a->conv);
         c->text_open = 1;
+        c->shown_to = 0;
+        c->shown_n = 0;
+        uuid_new(c->shown_id, sizeof c->shown_id);
+        if (displayed && !c->cfg->print_mode) c->cur_msg->shown = xstrdup("");
     }
     msg_append(c->cur_msg, s, n);
     eng_unlock(c->a);
     ev_post(EV_MSG, c->a->id);
+    if (memchr(s, '\n', n)) show_lines(c, 0, 0);
 }
 
 static void eng_brk(void *ud);
@@ -448,6 +512,7 @@ static void eng_thought(void *ud, const char *text) {
 static void eng_brk(void *ud) {
     EngCtx *c = ud;
     bucket_flush(c, (ActStatus)-1);
+    if (c->text_open) show_lines(c, 1, c->a->cancel);
     eng_lock(c->a);
     if (c->text_open && c->cur_msg) {
         Msg *m = c->cur_msg;
@@ -2351,6 +2416,7 @@ static int call_refused(EngCtx *c, const char *name, const char *title, const ch
 }
 
 /* The user's note on "No" (owned) is the retry hint the model needs. */
+static char *auto_refused(EngCtx *c, const char *why);
 static int user_refused(EngCtx *c, const char *name, const char *title, const char *p,
                         char *feedback, char **out, size_t *outlen, int *fail) {
     char *said = feedback && *feedback
@@ -2933,7 +2999,14 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
                 free(feedback);
                 return call_refused(c, name, title, p, "", said, out, outlen, fail);
             }
-            if (!ok) return user_refused(c, name, title, p, feedback, out, outlen, fail);
+            if (!ok) {
+                if (feedback && !strcmp(feedback, UX_AUTO_REFUSED)) {
+                    char *said = auto_refused(c, feedback);
+                    free(feedback);
+                    return call_refused(c, name, title, p, "", said, out, outlen, fail);
+                }
+                return user_refused(c, name, title, p, feedback, out, outlen, fail);
+            }
             free(feedback);
         }
         free(remember_key);
@@ -3718,6 +3791,21 @@ int agent_mode_answers(int mode, PermDecision pd, const char *root, const char *
     return ux_mode_decide((UxMode)mode, perm_accept_edits(tool, target, root), destructive);
 }
 
+/* Auto mode itself refused the call in `fdx -p`: what the model is told. The
+ * PermissionDenied hooks may say that it can try again; the no stays. */
+static char *auto_refused(EngCtx *c, const char *why) {
+    AgentHook h;
+    int retry = 0;
+    if (call_begin(c, &h, HOOK_PERMISSION_DENIED)) {
+        agent_hook_str(&h, "reason", why);
+        agent_hook_fire(&h);
+        retry = j_as_bool(j_obj_get(h.o.specific, "retry"), 0);
+        agent_hook_end(&h);
+    }
+    return xstrdupf("Operation denied: %s.%s", why,
+                    retry ? " A PermissionDenied hook says that you may try this call again." : "");
+}
+
 /* PermissionRequest: 1 = allowed, 0 = denied, -1 = ask the user. Only where a
  * person would be asked, or the mode would refuse for him. */
 static int permission_hook(EngCtx *c, int destructive, const char *name, const char *target,
@@ -4051,7 +4139,7 @@ static ToolResult run_bash(EngCtx *c, const char *cmd, const char *ms, int boxed
     if (b.move) can_move(c, 0);
     free(env);
     if (b.ended_in && is_lead(c) && !c->answer && !(off && !strcmp(off, "1"))) {
-        char real[PATH_MAX];
+        char real[PATH_MAX], *before = xstrdup(cwd ? cwd : root);
         free(c->a->cwd);
         c->a->cwd = NULL;
         if (!perm_path_inside(root, b.ended_in)) {
@@ -4063,6 +4151,16 @@ static ToolResult run_bash(EngCtx *c, const char *cmd, const char *ms, int boxed
             c->a->cwd = b.ended_in;
             b.ended_in = NULL;
         }
+        const char *now = c->a->cwd ? c->a->cwd : root;
+        AgentHook h;
+        if (strcmp(before, now) && hook_begin(c, &h, HOOK_CWD_CHANGED, NULL)) {
+            agent_hook_str(&h, "old_cwd", before);
+            agent_hook_str(&h, "new_cwd", now);
+            agent_hook_str(&h, "cwd", now);
+            agent_hook_fire(&h);            /* the next command has its variables */
+            agent_hook_end(&h);
+        }
+        free(before);
     }
     free(b.ended_in);
     return t;
@@ -4183,6 +4281,12 @@ static void session_start(EngCtx *c) {
     const char *source = e->start_source;
     e->start_source = NULL;
     AgentHook h;
+    const char *setup = run_options()->setup;
+    if (setup && hook_begin(c, &h, HOOK_SETUP, setup)) {
+        agent_hook_str(&h, "trigger", setup);
+        agent_hook_fire(&h);
+        agent_hook_end(&h);
+    }
     if (hook_begin(c, &h, HOOK_SESSION_START, source)) {
         agent_hook_str(&h, "source", source);
         session_title(c, &h);
@@ -4203,18 +4307,10 @@ static void session_start(EngCtx *c) {
 }
 
 static void new_prompt_id(Agent *a) {
-    unsigned char b[16];
-    FILE *f = fopen("/dev/urandom", "r");
-    if (!f || fread(b, 1, sizeof b, f) != sizeof b)
-        for (size_t i = 0; i < sizeof b; i++) b[i] = (unsigned char)(now_ms() >> (i % 8) * 8);
-    if (f) fclose(f);
-    b[6] = (b[6] & 0x0f) | 0x40;
-    b[8] = (b[8] & 0x3f) | 0x80;
+    char id[sizeof a->prompt_id];
+    uuid_new(id, sizeof id);
     eng_lock(a);
-    size_t at = 0;
-    for (int i = 0; i < 16; i++)
-        at += (size_t)snprintf(a->prompt_id + at, sizeof a->prompt_id - at, "%s%02x",
-                               i == 4 || i == 6 || i == 8 || i == 10 ? "-" : "", b[i]);
+    memcpy(a->prompt_id, id, sizeof id);
     eng_unlock(a);
 }
 
@@ -5032,6 +5128,12 @@ next_prompt:
         eng_unlock(c.a);
         turn_reset(&c);
         session_start(&c);
+        if (run_options()->init_only) {     /* there is no conversation */
+            free(c.held_prompt);
+            c.held_prompt = NULL;
+            free(prompt);
+            continue;
+        }
         if (c.held_prompt) {        /* the hook's message first, this one after it */
             eng_lock(c.a);
             agent_push_queue(c.a, "");
@@ -5074,6 +5176,7 @@ next_prompt:
             run_rc = c.a->prov->run(&c.ops, prompt);
             free(prompt);
             prompt = NULL;
+            if (c.text_open) show_lines(&c, 1, c.a->cancel);
             if (c.a->cancel) break;
             eng_lock(c.a);
             c.a->turns = c.ops.turns;

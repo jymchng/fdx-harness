@@ -38,6 +38,7 @@ typedef struct Msg {
     MsgType type;
     int id;
     char *text;
+    char *shown;                  /* what the screen shows of it (MessageDisplay hooks), NULL = text */
     Activity act;                 /* MSG_ACTIVITY */
     Attachment **atts; size_t natt; /* borrowed pointers, MSG_USER */
     time_t ts;

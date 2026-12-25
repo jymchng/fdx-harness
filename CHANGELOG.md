@@ -9,6 +9,10 @@ Every merge is a release of its own; the number in brackets is the pull request.
 ## Unreleased
 
 ### Added
+- More hook events: `Setup` with `--init`, `--maintenance` and `--init-only`,
+  `CwdChanged`, `ConfigChange`, `MessageDisplay`, which can replace what the
+  screen shows of an answer, and `PermissionDenied` for what auto mode refuses
+  in `fdx -p`.
 - `/loop` without an interval: the model says after each iteration when the next
   one runs, 1 minute to 1 hour later, or ends the loop; Esc on an empty prompt
   stops one that waits. Without a prompt it takes `loop.md` or a built-in
