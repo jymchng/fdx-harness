@@ -37,7 +37,7 @@ enum {
     O_NAME, O_MODEL, O_PERMISSION_MODE, O_SKIP_PERMISSIONS, O_OUTPUT_FORMAT,
     O_INPUT_FORMAT, O_MAX_TURNS, O_ALLOWED, O_DISALLOWED, O_VERBOSE, O_ADD_DIR,
     O_SYSTEM, O_SYSTEM_FILE, O_APPEND, O_APPEND_FILE, O_SNAPSHOT, O_SETTINGS, O_SOURCES,
-    O_MCP, O_STRICT_MCP, O_TOOLS, O_NO_COMMANDS, O_BARE,
+    O_MCP, O_STRICT_MCP, O_TOOLS, O_NO_COMMANDS, O_BARE, O_SAFE,
     O_BUDGET, O_SCHEMA, O_FALLBACK, O_PARTIAL, O_NO_SAVE, O_AGENT, O_AGENTS, O_WORKTREE, O_EFFORT, O_PLUGIN_DIR, O_AUTOCOMPACT, O_COUNT
 };
 
@@ -81,6 +81,7 @@ static const Option OPTIONS[] = {
     { O_TOOLS,             "--tools",             NULL,                ARG_VALUE,    IN_ALL },
     { O_NO_COMMANDS,       "--disable-slash-commands", NULL,                ARG_NONE,     IN_ALL },
     { O_BARE,              "--bare",              NULL,                ARG_NONE,     IN_ALL },
+    { O_SAFE,              "--safe-mode",         NULL,                ARG_NONE,     IN_ALL },
     { O_BUDGET,            "--max-budget-usd",    NULL,                ARG_VALUE,    IN_PRINT },
     { O_SCHEMA,            "--json-schema",       NULL,                ARG_VALUE,    IN_PRINT },
     { O_PARTIAL,           "--include-partial-messages", NULL,         ARG_NONE,     IN_PRINT },
@@ -98,7 +99,6 @@ static const Option OPTIONS[] = {
  * more than the person allowed. */
 static const struct { const char *name; int limits; } NOT_YET[] = {
     { "--restricted", 1 },
-    { "--safe-mode", 1 },
     { "--permission-prompts", 1 }, { "--permission-prompt-tool", 1 },
     { "--no-chrome", 1 },
     { "--append-subagent-system-prompt", 0 },
@@ -227,6 +227,7 @@ static int set_option(CliArgs *a, const Option *o, const char *v) {
         case O_TOOLS:            a->tools = v; break;
         case O_NO_COMMANDS:      a->no_commands = 1; break;
         case O_BARE:             a->bare = 1; break;
+        case O_SAFE:             setenv("CLAUDE_CODE_SAFE_MODE", "1", 1); break;
         case O_SCHEMA:           a->json_schema = v; break;
         case O_FALLBACK:         a->fallback = v; break;
         case O_PARTIAL:          a->partial = 1; break;
@@ -573,6 +574,11 @@ static JVal *agents_value(const CliArgs *a) {
     return o;
 }
 
+int cli_safe_mode(void) {
+    const char *v = getenv("CLAUDE_CODE_SAFE_MODE");
+    return v && (!strcmp(v, "1") || !strcasecmp(v, "true") || !strcasecmp(v, "yes") || !strcasecmp(v, "on"));
+}
+
 int cli_run_options(const CliArgs *a) {
     JVal *doc = j_obj();
     int rc = prompt_text(doc, "system", "--system-prompt-file", a->system_file, a->system);
@@ -636,6 +642,14 @@ int cli_run_options(const CliArgs *a) {
     if (a->strict_mcp) j_obj_set(doc, "strictMcp", j_bool(1));
     if (a->no_commands) j_obj_set(doc, "noCommands", j_bool(1));
     if (a->bare) j_obj_set(doc, "bare", j_bool(1));
+    if (cli_safe_mode()) {
+        j_obj_set(doc, "safe", j_bool(1));
+        const struct { int given; const char *name; } OUT[] = {
+            { a->nmcp_config > 0, "--mcp-config" }, { a->nplugin_dir > 0, "--plugin-dir" }, { a->agents != NULL, "--agents" },
+        };
+        for (int i = 0; !rc && i < 3; i++)
+            if (OUT[i].given) fprintf(stderr, "fdx: warning: safe mode leaves out %s\n", OUT[i].name);
+    }
     if (a->snapshot) j_obj_set(doc, "promptSnapshot", j_bool(a->snapshot > 0));
     if (!rc && doc->n) {
         char *text = j_dump(doc);

@@ -1207,11 +1207,16 @@ int headless_main(const char *project, const char *prompt_arg,
         config_load_settings(&eff, proj, level);
         ProjectHooks ph = project_brings(proj);
         ph.styles = 0;                  /* these wait here too, see below */
+        if (run_options()->safe) {
+            ph.n = ph.helper;
+            ph.skills = ph.agents = ph.plugins = ph.status = 0;
+        }
         Sb has; sb_init(&has);
         if (level == PROJECT_PRINT) {   /* nobody has said yes to these */
             ProjectHooks runs = ph;
             runs.n = runs.allow = runs.dirs = runs.mode = runs.other = runs.status = runs.agents = runs.plugins = runs.styles = 0;
             runs.skills = skills_project_acting(proj);
+            if (run_options()->safe) runs.skills = 0;
             if (!hooks_trusted(&eff.hooks, HOOK_SRC_PROJECT)) runs.helper = 0;
             else runs.n = eff.hooks.disabled ? ph.helper : ph.n;
             config_project_has(&runs, &has);

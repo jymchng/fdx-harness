@@ -44,6 +44,10 @@ Every merge is a release of its own; the number in brackets is the pull request.
   `sandbox.network.allowedDomains` and `deniedDomains`, and a question for every
   other host, which `strictAllowlist` refuses instead. It filters by name and does
   not look into TLS.
+- `--safe-mode` and `CLAUDE_CODE_SAFE_MODE=1` start fdx without your and the
+  project's CLAUDE.md, skills, plugins, hooks, agents, MCP servers, output styles,
+  themes, keys and status line, to find which of them causes trouble. Permission
+  rules, model and sign-in stay.
 
 ### Changed
 - Claude's current models: `opus`, `sonnet`, `haiku`, `fable` and `best` mean

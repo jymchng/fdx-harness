@@ -57,6 +57,7 @@ Print mode in detail: `headless-sdk-reference.md`.
 | `--tools <list>` | the built-in tools the model has: `"Bash,Read"`, `""` for none, `default` |
 | `--disable-slash-commands` | no skills and no commands |
 | `--bare` | no hooks, skills, commands, MCP servers or memory files; only Bash, Read and Edit |
+| `--safe-mode` | without your and the project's additions, to find what causes trouble: see below |
 | `--autocompact <tokens>` | the size of the context at which fdx compacts by itself in this run: `200000`, `500k`, `1M`, from 100k on |
 | `--effort <level>` | how much the model thinks: `low`, `medium`, `high`, `xhigh`, `max` |
 | `--fallback-model <list>` | models to go on with when the model is overloaded or not available |
@@ -110,6 +111,12 @@ was allowed.
 - **`--tools`** decides what the model is offered. A tool that is left out cannot
   be called either, whatever the rules allow. MCP tools are not affected. An
   unknown name gives a warning.
+- **`--safe-mode`** (or `CLAUDE_CODE_SAFE_MODE=1`) starts without CLAUDE.md and the
+  other memory files, skills, commands of your own, plugins, hooks, agents, MCP
+  servers, output styles, themes, key bindings and the status line, also those
+  that the command line gives. Sign-in, model, permission rules and all built-in
+  tools work as ever, so a hook that forbids something is off as well. If the
+  trouble is gone, one of these caused it.
 - **`--bare`** still reads settings and rules, but in a folder that is not trusted
   only what they forbid. Use it with `-p` in a folder you do not know: without it
   `fdx -p` runs the hooks, servers and skills that the folder brings along. There are no background commands.
@@ -190,7 +197,7 @@ an option without its value, and one used where it has no effect. (`-p --verbose
 without `stream-json` prints a note.)
 
 Options of Claude Code that fdx does not have yet are named as such. For those
-that restrict a run (`--restricted`, `--safe-mode`,
+that restrict a run (`--restricted`,
 `--permission-prompts`, ...) this is a matter of safety: running without them
 would do more than was allowed.
 

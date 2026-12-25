@@ -692,6 +692,7 @@ int mcp_config_load(McpSet *m, const char *project_root) {
         free(m->root);
         m->root = xstrdup(project_root);
     }
+    if (run->safe) return m->n;
     /* the settings files in their order, .mcp.json after the person's own, and
      * what the command line gives */
     enum { MAX_FILES = FDX_SETTINGS_FILES + 6 };
