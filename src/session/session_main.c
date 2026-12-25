@@ -11,6 +11,7 @@
 #endif
 #include "../agents.h"
 #include "session.h"
+#include "../agent/boxnet.h"
 #include "../agent/sandbox.h"
 #include "../runopts.h"
 #include "../log.h"
@@ -88,7 +89,8 @@ static int redirect_output(const char *id) {
 int main(int argc, char **argv) {
     const char *id = NULL, *project = NULL, *task = NULL, *rtdir = NULL, *loglevel = NULL;
     const char *options = NULL;
-    int print_mode = 0;
+    int print_mode = 0, step = boxnet_main(argc, argv);
+    if (step >= 0) return step;
 
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--id") && i + 1 < argc) id = argv[++i];
