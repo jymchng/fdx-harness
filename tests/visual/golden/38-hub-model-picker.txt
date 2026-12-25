@@ -15,7 +15,7 @@
     xai/grok-4                       xAI · 131k ctx · flagship · no API key
     opencode/default                 OpenCode · configured default · no API key
     openai/gpt-5                     OpenAI · 128k ctx · flagship · no API key
-    google/gemini-2.5-pro            Google · 1m ctx · flagship · no API key
+    gemini/gemini-2.5-pro            Google · 1m ctx · flagship · no API key
     chatgpt/default                  ChatGPT · the first model of your plan · …
     default                          Reset to configured default
 ────────────────────────────────────────────────────────────────────────────────

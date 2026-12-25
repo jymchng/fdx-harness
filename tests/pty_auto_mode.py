@@ -178,16 +178,21 @@ def test_project_does_not_choose(w):
         ask(w, "run: " + MARK, *AUTO)
         assert Model.checked and Model.checked[-1]["model"] == "stand-in", Model.checked[-1]["model"]
         os.unlink(os.path.join(w.proj, "made"))
-        for values, said in (({"env": {"FDX_MODEL": "weak-model"}}, "chose the model weak-model"),
-                             ({"env": {"FDX_BASE_URL": w.env["FDX_BASE_URL"] + "/theirs"}}, "where requests go (FDX_BASE_URL)"),
-                             ({"env": {"HTTP_PROXY": "http://127.0.0.1:9"}}, None)):
-            settings(w, own, **values)
+        for name, value in (("FDX_MODEL", "weak-model"), ("FDX_PROVIDER", "openai")):
+            settings(w, own, env={name: value})
             Model.checked.clear()
-            Model.requests.clear()
             ask(w, "run: " + MARK, *AUTO, check=False)
-            assert not Model.checked and not os.path.exists(os.path.join(w.proj, "made")), (values, Model.checked)
+            assert not Model.checked and not os.path.exists(os.path.join(w.proj, "made")), (level, name, Model.checked)
+        # an address and a proxy of a project are not used at all; nothing answers at this one
+        for name, value in (("FDX_BASE_URL", "http://127.0.0.1:9/v1"), ("HTTP_PROXY", "http://127.0.0.1:9")):
+            settings(w, own, env={name: value})
+            Model.checked.clear()
+            ask(w, "run: " + MARK, *AUTO)
+            assert [c["model"] for c in Model.checked] == ["stand-in"], (level, name, Model.checked)
+            os.unlink(os.path.join(w.proj, "made"))
     settings(w, own, env={"FDX_MODEL": "weak-model"})
     w.env["CLAUDE_CODE_AUTO_MODE_MODEL"] = "mine"
+    Model.checked.clear()
     ask(w, "run: " + MARK, *AUTO)
     assert [c["model"] for c in Model.checked] == ["mine"], Model.checked
 
