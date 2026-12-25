@@ -282,7 +282,7 @@ A prompt that begins with `/name` runs a skill or a command, as in a session.
 | `/init` | the prompt of the command goes to the model |
 | `/code-review`, `/security-review` and the other [skills of fdx](skills-reference.md#skills-that-come-with-fdx) | like skills of your own; the run waits for the review, and a level is not remembered |
 | `/compact [focus]` | summarizes the conversation, useful with `--continue`; `stream-json` has a `compact_boundary` line |
-| `/context [all]`, `/cost` (`/usage`), `/mcp` | print their text |
+| `/context [all]`, `/usage` (`/cost`, `/stats`), `/mcp` | print their text |
 | `/model name`, `/effort level` (`auto`, `status`) | count for this session and are not saved |
 | `/config key=value ...`, `/output-style style`, `/rename name` | change it and save it; `/config --help` names the keys, `/output-style` alone the styles |
 | any other command of fdx | an error, exit code 1: it needs the window |
@@ -309,10 +309,19 @@ heard from the session for 15 minutes. `FDX_PRINT_TIMEOUT_MS` sets a limit for
 the whole turn instead. Both interrupt the turn, emit an
 `error_during_execution` result and exit 1.
 
-- A run waits for commands in the background, and up to 10 minutes for a
-  `Monitor` ([time limits](tool-suite-parity.md)). The model answers once more
-  when one ends: `text` prints every answer, `stream-json` has a result for each,
-  `json` the last one, with those before it in `earlier_results`.
+- A run waits for its work in the background: for commands of the main agent until
+  their [time limit](tool-suite-parity.md), for subagents and each `Monitor` up to
+  10 minutes after the last answer. The model answers once more when one ends, and
+  has the result of a subagent then, unless `TaskOutput` has collected it: `text`
+  prints every answer, `stream-json` has a result for each, `json` the last one,
+  with those before it in `earlier_results`.
+- `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` sets those 10 minutes, in milliseconds;
+  `0` is no limit. At the limit the rest is stopped, its partial results are lost,
+  and stderr has a line that begins with `Background tasks still running` and names
+  it. The exit code stays 0. Ctrl+C stops everything, with exit code 130.
+- When stderr is a terminal, it says after 5 seconds what the run waits for; with
+  `json` and `stream-json` only if stdout is not a terminal.
+- A command that a subagent left in the background is not waited for.
 
 ## 5. Tool permissions
 

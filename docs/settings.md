@@ -65,6 +65,7 @@ name the files that were read and the keys in them that do nothing in fdx.
 | `apiKeyHelper` | a command that prints the API key, for the active provider; in a file of Claude Code for `anthropic`. It runs again after five minutes (`CLAUDE_CODE_API_KEY_HELPER_TTL_MS`) and when the key is refused. A provider can have one of its own. Never from the files of a project |
 | `autoMemoryEnabled`, `autoMemoryDirectory` | [auto memory](auto-memory.md) |
 | `preferredNotifChannel` | how fdx [calls you](#notifications) |
+| `autoMode` | what auto mode is told of your surroundings, and more rules for it: [auto mode](ux/auto-mode.md). Not from project files |
 | `verbose` | tool calls with all their input and output |
 | `showTurnDuration`, `spinnerTipsEnabled`, `terminalProgressBarEnabled` | `false` takes away the row "✻ Worked for 1m 6s · done 8:27 AM", the tip under the spinner, or the mark on the tab in ConEmu, Ghostty and iTerm2 |
 | `spinnerVerbs`, `prefersReducedMotion` | other words while the model works; no animation |
@@ -75,6 +76,9 @@ name the files that were read and the keys in them that do nothing in fdx.
 | `CLAUDE_CODE_SUBAGENT_MODEL` | the model of subagents whose definition names none; with `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` of all of them |
 | `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`, `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` | how many [subagents](ux/subagents.md) work at once, and how deep they may start others |
 | `CLAUDE_CODE_DISABLE_AUTO_MEMORY` | `1`: no [auto memory](auto-memory.md) |
+| `CLAUDE_CODE_AUTO_MODE_MODEL` | the model that checks the calls of auto mode ([auto mode](ux/auto-mode.md)). Not from project files |
+| `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` | `1`: no [titles](#titles), and the title of the terminal stays as it is |
+| `CLAUDE_CODE_DISABLE_WEB_FETCH` | `1`: the model has no `WebFetch` |
 | `CLAUDE_CODE_GOAL_CHECKIN_MINUTES` | how long work in the background may keep a [`/goal`](ux/slash-commands.md#goal) waiting, 30 without it; `0`: no check-ins and no tries after an error |
 | `MCP_PROTOCOL_NEGOTIATION`, `MCP_SDK_GENERATION` | `legacy`, or `v1`: no MCP server is asked for protocol revision 2026-07-28; `auto`: every one is ([MCP](mcp.md)) |
 | `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS` | after how long an MCP call goes on in the background ([MCP](mcp.md)) |
@@ -109,6 +113,7 @@ Effort and thinking (`effortLevel`, `maxEffortLevel`, `modelSettings`,
 | `FDX_SETTINGS`, `FDX_CONFIG` | another settings file on top; another `config.toml` |
 | `FDX_PERMISSION_MODE` | the mode sessions start in |
 | `FDX_RUNTIME_DIR` | where sockets and locks are |
+| `FDX_LOGIN_TOKEN` | a token of `fdx setup-token`, for the optional [OnlyBash account](ux/auth.md#your-onlybash-account-fdx-login) |
 | `FDX_AUTH_FILE`, `FDX_TRUST_FILE` | other places for credentials and trusted folders |
 | `FDX_IDLE_STOP_SECONDS`, `FDX_AUTO_RESPAWN` | as `idle_stop_minutes` (in seconds) and `auto_respawn` |
 | `FDX_PRINT_TIMEOUT_MS` | a time limit for `fdx -p` |
@@ -116,6 +121,21 @@ Effort and thinking (`effortLevel`, `maxEffortLevel`, `modelSettings`,
 | `FDX_LOG_LEVEL` | `debug` for more in `~/.local/state/fdx/sessions/<id>.log` |
 | `FDX_CLIPBOARD`, `FDX_OSC52`, `FDX_HYPERLINKS`, `FDX_TAB_WIDTH`, `FDX_AMBIGUOUS_WIDTH`, `NO_COLOR` | what the terminal can do |
 | `FDX_MCP_PERSIST` | `0`: `/mcp disable` holds for the session only |
+
+## Titles
+
+The first prompt of a new session makes one more, short model request: it gives the
+conversation a title, which `/resume` and the Agents Hub show. The small fast model
+does it (Haiku at Anthropic's own address, or `ANTHROPIC_DEFAULT_HAIKU_MODEL`), with
+another provider the model of the session. A session with a name (`--name`,
+`/rename`) gets no title, and `fdx -p` never asks for one.
+`CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1` turns it off.
+
+## Usage by day
+
+For `/usage` fdx keeps a small file for each day in `~/.local/share/fdx/usage/`, for
+30 days: names of models, tokens and cost, nothing of a conversation. With
+`--no-session-persistence` nothing is written.
 
 ## Projects and trust
 

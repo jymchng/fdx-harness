@@ -18,6 +18,7 @@ typedef struct {
     long cache_write_tokens; /* written to cache */
     long output_tokens;      /* written by the model */
     int  reported;           /* the provider said how much was used */
+    long web_searches;       /* made by Anthropic's search tool, paid each */
 } PromptCacheUsage;
 
 void prompt_cache_usage_clear(PromptCacheUsage *u);

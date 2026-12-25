@@ -1,0 +1,40 @@
+ ▟██████▙  fdx 4.0.181
+ █  ✻   █  session-fe24cce2 ✓ · stand-in
+ ▜██████▛  /tmp/demo/proj
+
+❯ blocks please, the login form is broken
+
+● Look:
+
+  print(1)
+  print(2)
+
+  ▎ a quote
+  ▎ of two lines
+
+  Done.
+
+  ⎿  Saved 17 characters in
+     /tmp/demo/proj/fdx-reply.txt
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Export the conversation
+
+  ❯ Copy to clipboard         196 characters
+    Save to a file            fdx-session-fe24cce2.txt in
+                              the project
+
+  Enter to select · /export <file> names it · Esc to cancel

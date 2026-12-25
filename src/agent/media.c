@@ -30,7 +30,7 @@
 
 /* First bytes and size of a regular file; -1 with errno. Never waits. */
 static int peek(const char *path, char *head, size_t n, size_t *got, off_t *size) {
-    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    int fd = fs_open(path, O_RDONLY | O_NONBLOCK, 0);
     if (fd < 0) return -1;
     struct stat st;
     int rc = fstat(fd, &st);
@@ -430,6 +430,15 @@ static char *save_picture(const char *dir, const char *type, const unsigned char
     if (ok) return path;
     free(path);
     return NULL;
+}
+
+char *media_save_picture(const char *dir, const char *base64) {
+    size_t len = 0;
+    unsigned char *data = base64_decode(base64, &len);
+    const char *type = data ? image_type_of((const char *)data, len) : NULL;
+    char *path = type ? save_picture(dir, type, data, len) : NULL;
+    free(data);
+    return path;
 }
 
 char *media_tool_picture(MediaSlot *slot, const char *base64, int n, const char *dir) {

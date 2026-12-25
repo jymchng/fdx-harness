@@ -249,7 +249,8 @@ def test_file(w):
     a.see("ANSWER to a PEAR")
     a.gone("esc to interrupt")
     a.keys("a draft\x1bg")
-    a.see("stand-in")
+    a.see("Session kind")
+    a.keys("\x1b")                          # the dialog stood in place of the prompt
     a.see("a draft")
     a.keys("\x15")
     bind(w, "Chat", {})

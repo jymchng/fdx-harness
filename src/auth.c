@@ -1004,6 +1004,19 @@ void auth_headers(AuthHeaders *out, const Config *c, int anthropic, int renew) {
         if (anthropic && !k.token) add_header(&b, "x-api-key", "", send);
         if (!anthropic || k.token || both) add_header(&b, "authorization", "Bearer ", send);
     }
+    if (d && d->auth == PROV_AUTH_CHATGPT) {        /* what the service asks of a program, measured for OnlyBash */
+        AuthCredential is;
+        if (key && auth_load("chatgpt", &is) == 0 && !strcmp(is.kind, "oauth") && !strcmp(is.access_token, key)) {
+            out->token = xstrdup(key);
+            if (*is.account_id) add_header(&b, "chatgpt-account-id", "", is.account_id);
+        }
+        memset(&is, 0, sizeof is);
+        add_header(&b, "openai-beta", "", "responses=experimental");
+        add_header(&b, "originator", "", "fdx");
+        add_header(&b, "user-agent", "", "fdx/" FDX_VERSION);
+        if (!key && !auth_problem(out->problem, sizeof out->problem))
+            snprintf(out->problem, sizeof out->problem, "ChatGPT is not signed in. Sign in: fdx auth login codex");
+    }
     for (size_t i = 0; d && d->headers && i < d->headers->n; i++)
         add_header(&b, d->headers->keys[i], "", d->headers->items[i]->str);
     if (!strcmp(name, "anthropic")) {
@@ -1017,10 +1030,20 @@ void auth_headers(AuthHeaders *out, const Config *c, int anthropic, int renew) {
     free(key);
 }
 
+static int env_set(const char *name) {
+    char *v = env_nonempty(name);
+    free(v);
+    return v != NULL;
+}
+
+
 void auth_headers_free(AuthHeaders *h) {
     if (h->lines) memset(h->lines, 0, strlen(h->lines));
     free(h->lines);
     h->lines = NULL;
+    if (h->token) memset(h->token, 0, strlen(h->token));
+    free(h->token);
+    h->token = NULL;
 }
 
 /* ---- secret input ---- */
@@ -1824,6 +1847,16 @@ static JVal *jwt_claims(const char *token) {
 }
 
 /* 0, 1 = the session is over and only a new sign-in helps, -1. */
+/* {"error": "code"}, {"error": {"code"}} or {"code"}: all three are met */
+static const char *error_code(const JVal *v) {
+    const JVal *e = j_obj_get(v, "error");
+    const char *code = j_as_str(j_obj_get(v, "error_code"), "");
+    if (!*code) code = j_as_str(j_obj_get(v, "code"), "");
+    if (!*code && e && e->t == J_OBJ) code = j_as_str(j_obj_get(e, "code"), "");
+    if (!*code && e && e->t == J_OBJ) code = j_as_str(j_obj_get(e, "type"), "");
+    return *code ? code : j_as_str(e, "");
+}
+
 static int chatgpt_tokens(const char *form, const char *old_refresh, AuthCredential *c, char *msg, size_t n) {
     int status = 0;
     char *url = xstrdupf("%s/oauth/token", chatgpt_origin());
@@ -1831,12 +1864,11 @@ static int chatgpt_tokens(const char *form, const char *old_refresh, AuthCredent
     free(url);
     if (!status) { j_free(v); return -1; }
     const char *access = j_as_str(j_obj_get(v, "access_token"), ""), *refresh = j_as_str(j_obj_get(v, "refresh_token"), "");
-    const char *id = j_as_str(j_obj_get(v, "id_token"), ""), *code = j_as_str(j_obj_get(v, "error_code"), "");
-    if (!*code) code = j_as_str(j_obj_get(v, "error"), "");
+    const char *id = j_as_str(j_obj_get(v, "id_token"), ""), *code = error_code(v);
     if (!*refresh) refresh = old_refresh;
     int rc = -1;
     if (status != 200 || !*access) {
-        if (*old_refresh && (strstr(code, "refresh_token") || !strcmp(code, "invalid_grant"))) {
+        if (*old_refresh && *code && (status == 400 || status == 401)) {
             snprintf(msg, n, "the ChatGPT session expired; run `fdx auth login codex`");
             rc = 1;
         } else snprintf(msg, n, "token endpoint: HTTP %d %.80s", status, code);     /* never the body: it may hold a token */
@@ -2137,7 +2169,7 @@ static int chatgpt_device(int64_t end, AuthCredential *c, char *msg, size_t n) {
             if (cancelled) { snprintf(msg, n, "cancelled, nothing was stored"); break; }
             if (time(NULL) > until || now_ms() > end) { snprintf(msg, n, "the device code expired; run the login again"); break; }
             v = post_json("/api/accounts/deviceauth/token", POLL, 2, &status, msg, n);
-            const char *code = j_as_str(j_obj_get(v, "authorization_code"), ""), *why = j_as_str(j_obj_get(v, "code"), "");
+            const char *code = j_as_str(j_obj_get(v, "authorization_code"), ""), *why = error_code(v);
             int over = 1;
             if (cancelled || status == 403 || !strcmp(why, "deviceauth_authorization_pending")) over = 0;
             else if (status == 200 && *code)
@@ -2310,8 +2342,6 @@ static int login_by_endpoints(const char *provider) {
 static int login_chatgpt(int device) {
     AuthCredential c;
     char msg[512];
-    printf("Note: this version of FDX cannot answer over ChatGPT yet. A later one can, and uses this sign-in.\n\n");
-    fflush(stdout);
     if (chatgpt_login(device, &c, msg, sizeof msg) != 0) return fail(msg);
     int rc = auth_store(&c) != 0 ? fail_store() : 0;
     if (!rc) {
@@ -2553,14 +2583,35 @@ static int cmd_status(void) {
     return 0;
 }
 
+/* No option is ignored: 2 after saying which, 0 after the help, else -1. */
+static int refuse_options(int argc, char **argv) {
+    for (int i = 2; i < argc; i++) {
+        if (argv[i][0] != '-') continue;
+        if (!strcmp(argv[i], "--help") || !strcmp(argv[i], "-h")) { puts(USAGE); return 0; }
+        if (is_key(argv[i] + strspn(argv[i], "-"))) return key_as_name();
+        fprintf(stderr, "fdx: auth %s: unknown option %.80s\n", argv[1], argv[i]);
+        return 2;
+    }
+    return -1;
+}
+
 int auth_cli(int argc, char **argv) {
     static const char *const KNOWN[] = { "help", "list", "login", "logout", "status" };
     const char *action = argc > 1 ? argv[1] : "status";
     if (!strcmp(action, "help") || !strcmp(action, "--help") || !strcmp(action, "-h")) { puts(USAGE); return 0; }
-    if (!strcmp(action, "status") || !strcmp(action, "list")) return cmd_status();
+    if (!strcmp(action, "status") || !strcmp(action, "list")) {
+        int rc = refuse_options(argc, argv);
+        return rc >= 0 ? rc : cmd_status();
+    }
     if (!strcmp(action, "login") || !strcmp(action, "set")) return cmd_login(argc, argv, action[0] == 's');
-    if (!strcmp(action, "logout") || !strcmp(action, "remove") || !strcmp(action, "rm")) return cmd_logout(argc, argv);
-    if (!strcmp(action, "refresh")) return cmd_refresh(argc, argv);
+    if (!strcmp(action, "logout") || !strcmp(action, "remove") || !strcmp(action, "rm")) {
+        int rc = refuse_options(argc, argv);
+        return rc >= 0 ? rc : cmd_logout(argc, argv);
+    }
+    if (!strcmp(action, "refresh")) {
+        int rc = refuse_options(argc, argv);
+        return rc >= 0 ? rc : cmd_refresh(argc, argv);
+    }
     if (is_key(action)) return key_as_name();
     const char *near = NULL;
     for (size_t i = 0; i < sizeof KNOWN / sizeof *KNOWN; i++) if (mistakes(action, KNOWN[i]) <= 2) near = KNOWN[i];

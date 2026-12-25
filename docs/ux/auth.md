@@ -85,8 +85,14 @@ A damaged old file is reported and taken over after you repaired it. If
 to port 1455 of this machine. The token is renewed when less than two minutes
 are left; several fdx renew it once, not each for itself.
 
-**This version cannot answer over ChatGPT yet**, and the command says so. A later
-version can, with the sign-in that is stored now.
+After that fdx answers over the subscription when no provider is chosen;
+`"provider": "chatgpt"` in your settings chooses it, `codex` is the same name. The
+models are those of your plan; without a chosen one fdx takes the first that
+ChatGPT lists. When the plan's limit is reached fdx shows what ChatGPT says and
+when it ends, and does not ask again. What fdx asks beside the
+conversation (titles, the page questions of WebFetch, the check of auto mode)
+counts to the same plan. The sign-in is sent only to ChatGPT, or to an address
+that you set yourself: when a project's settings choose the address, fdx refuses.
 
 ## Endpoints of your own
 
@@ -123,12 +129,44 @@ a short one only dots. A key given in the place of a name is refused
 without being shown. Errors and logs never contain it, nor the answer of a
 server that refused a sign-in.
 
+## Your OnlyBash account (`fdx login`)
+
+This is another thing than the key of a model provider: it says who you are at
+`https://onlybash.uvwx.ai`, with your Google or GitHub account. **It is optional.**
+fdx asks for it nowhere, works the same without it, and sends nothing to that
+website before you sign in. It is the account that OnlyBash uses.
+
+| | |
+| --- | --- |
+| `fdx login`, `/login` | opens the browser; choose Google or GitHub, then **Allow** on the page that names FDX |
+| `fdx login --no-browser` | shows an address for a browser on any computer; its page shows a code to paste |
+| `fdx logout`, `/logout` | forgets the login on this computer |
+| `fdx setup-token` | prints a token for scripts and CI, valid for a year, alone on standard output; set it as `FDX_LOGIN_TOKEN`. It is not stored |
+| `/status` | shows who is signed in |
+
+- The login is in the file of `fdx auth` (`0600`), as the entry
+  `account:onlybash`. `fdx auth status` does not list it, and no request to a
+  model provider ever has it.
+- It lasts 30 days. When fdx starts and the login is a week old, it is renewed in
+  the background; only the token is sent for that. One year after the sign-in it
+  ends, and `/status` says so.
+- The answer of the browser comes to `127.0.0.1` and counts only with the secret
+  state of this sign-in; the code is worth nothing without a verifier that never
+  leaves fdx before.
+- `FDX_LOGIN_TOKEN` comes before the stored login. fdx takes it out of its
+  environment at the start, so no command gets it. A command that the agent runs
+  cannot sign you in or out, or make a token.
+
+Source: `src/account.c`. Tests: `account` and `account_in_session` in
+`tests/pty_command_line.py`.
+
 ## Tests
 
 - `tests/test_auth.c`: the file and its permissions, damaged files, taking over
   the old one (also by many at once, into a file that is there already, and in a
   home that cannot be written), the commands, the order of the keys, renewal.
 - `tests/test_chatgpt_login.py`: the sign-in against a stand-in for ChatGPT.
+- `tests/test_chatgpt_wire.py`: the answers, the first start and what is refused.
 - `tests/test_codex_oauth_e2e.py`: endpoints of your own, and an answer with the
   token.
 - `tests/test_sandbox.c`: commands cannot read the file.

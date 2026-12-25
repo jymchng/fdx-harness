@@ -1,0 +1,40 @@
+
+[38;5;173m ▟██████▙[39m  [1mfdx [0m[90mv4.0.181[39m
+[38;5;173m █  ✻   █[39m  [90mgpt-6-luna · API Usage Billing[39m
+[38;5;173m ▜██████▛[39m  [90m/tmp/demo/project[39m
+
+[90m[48;5;237m❯ [39mWhat does this project do, and what is odd in calc.py? Answer with a short list and one small code
+[90m  [39mblock.
+[49m
+[90m  Read 2 files, listed 1 directory[39m
+
+● - This is a small Python shop-calculation project with helpers for adding values, averaging, and
+    totaling prices; the README says to run tests with python3 -m unittest.
+  - mean() divides by len(values) - 1, so it gives the wrong result for lists with two or more
+    values and divides by zero for a one-item list.
+  - total() says the discount is a percentage, but applies it as a fraction: discount=10 makes the
+    total negative.
+
+  def mean(values):
+      return sum(values) / (len(values) - 1)
+
+[90m✻ Cogitated for 9s · done 12:25 PM[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m❯ [7m [0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[39m

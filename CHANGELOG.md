@@ -22,11 +22,31 @@ Every merge is a release of its own; the number in brackets is the pull request.
   `.fdx/settings.local.json`, not committed, or into your own settings.
 - Without a chosen provider: `anthropic` if it has a key, else the only one with a
   key. With several, fdx asks which.
+- Other keys in the list of past conversations, as in Claude Code: Ctrl+E archives
+  (was Ctrl+D), Ctrl+S shows the archived ones (was Ctrl+A). `j` and `k` move;
+  any other letter, or `/`, begins a search, and Esc ends it first.
+- A prompt to an archived conversation brings it back into the list.
+- `/export <file>` refuses a file that exists already instead of replacing it.
+- `WebFetch` answers the question it was called with: the small fast model reads
+  the page and only its answer goes into the conversation. A long page is read in
+  parts of 100,000 characters, a page is kept for 15 minutes, and Esc ends a
+  download.
+- Auto mode asks another model before a call runs that no rule covers and that
+  does more than read or change a file of the project. It sees your messages and
+  the calls, not what they returned; without an answer the call does not run.
+  `autoMode` in your settings adds rules, `CLAUDE_CODE_AUTO_MODE_MODEL` names the
+  model, and no file of the project chooses it. An `allow` rule with a wildcard
+  counts in this mode only for a plain program such as `ls` or `grep`. Before,
+  everything ran that was not destructive.
 - **API keys are in `~/.fdx/auth.json`, in OnlyBash's form, and `fdx auth` has
   OnlyBash's commands**: `login`, `logout`, `status`. Your keys are taken over from
   `~/.fdx/auth/credentials.json` once; that file stays as it is. `set`, `remove`
   and `refresh` still work. `fdx auth login PROVIDER` stores an API key;
   `fdx auth login codex` signs in to ChatGPT in the browser or with a code.
+- **fdx answers over a ChatGPT subscription**
+  after `fdx auth login codex`, with the models of your plan: tools, pictures,
+  `/compact` and the prompt cache work as with an API key. When the limit of the
+  plan is reached fdx says when it ends.
 - **`fdx` opens a new conversation with its prompt**, no longer the agents view.
   `fdx agents`, `←` on an empty prompt and `/agents` show all sessions.
   `"startView": "agents"` or `FDX_START_VIEW=agents` keeps the old start. A
@@ -48,12 +68,17 @@ Every merge is a release of its own; the number in brackets is the pull request.
   only; `/theme` shows a sample. The slash menu lists names and descriptions
   without `command · `, five at a time.
 - `?` shows the keys below the prompt, and the conversation stays.
+- `/tasks`, `/agents`, `/rewind`, `/skills`, `/trust`, plugins and the diff view open
+  with the same rule and title instead of `✻ fdx / …`.
 - The questions about trust, imports, MCP servers and plugins are shorter and
   look the same.
 - The conversation and the input look like Claude Code's: `❯` and `●`, empty rows
   between messages, what was read or searched in one line, `● Bash(make)` with its
   output, edits as a numbered diff, `✻ Worked for 2s · done 8:27 AM`, tips while
   working (`spinnerTipsEnabled`), the effort above the input.
+- Up on the first line of the input takes back the messages you queued, one per
+  line, ahead of what you had typed, with their pictures and pasted texts. Until the
+  model reads a message, it stays at the end of the conversation.
 - `Agent` without a type starts `general-purpose`, which works in the project itself,
   not `coder` in a copy. 64 subagents may work at once (32 with 4 GB of memory or
   less), three levels deep; `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` and
@@ -106,6 +131,36 @@ Every merge is a release of its own; the number in brackets is the pull request.
   as in OnlyBash. Wrong values are refused and nothing is written.
 - `/model` shows what the provider lists, without waiting for it, and without a
   chosen model the first of that list is used.
+- The list of past conversations (`/resume`, `fdx --resume`): Space shows a
+  conversation, Ctrl+A widens the list to all projects, Ctrl+W to the other
+  worktrees of the repository, Ctrl+B narrows it to the current git branch. A
+  conversation of another project puts the command that opens it into the
+  clipboard.
+- `--resume` and `/resume` find a name in the other worktrees of the repository,
+  too. `--resume` takes the path of a conversation's file (without SQLite).
+- `fdx purge [path]` deletes what fdx keeps about a project on this computer:
+  conversations with their notes, tool results and logs, typed prompts, auto
+  memory, trust. It shows a plan and asks. `--dry-run`, `--yes`,
+  `--interactive`, `--all`. A session that runs keeps its files.
+- A conversation gets a title from its first prompt, by the small fast model, so
+  that `/resume` and the Agents Hub show what it is about. A name you gave stays;
+  `/rename` without a name makes one from the conversation.
+  `CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1` turns titles off.
+- `/usage`, with `/cost` and `/stats` as other names, also shows tokens and cost
+  by day for all sessions on this computer, up to 30 days back, from this version
+  on.
+- `/status` shows the version, the model, the provider, where the key comes from
+  and the kind of the session.
+- `/copy` offers the code blocks and quotes of a reply one by one; `w` writes the
+  choice into a file. `/export` without a name asks: clipboard or file.
+- `/permissions`, `/mcp` and `/help` are dialogs below the conversation, with tabs
+  and a search. Rules can be deleted there, folders added and removed, and each MCP
+  server has a page of its own. `/permissions allow ...` refuses a rule that would do
+  nothing, and no rule is written over a settings file that cannot be read.
+- `fdx login`, `fdx logout`, `/login` and `/logout`: your OnlyBash account, with
+  Google or GitHub. It is optional: fdx asks for it nowhere and works the same
+  without it. `fdx setup-token` makes a token for scripts, and `/status` shows
+  who is signed in ([auth.md](docs/ux/auth.md#your-onlybash-account-fdx-login)).
 - MCP servers that speak only protocol revision 2026-07-28, which has no
   handshake: tools, questions, prompts, resources and changed lists, over stdio
   and HTTP. fdx asks each server first and uses the handshake with the others;
@@ -114,6 +169,11 @@ Every merge is a release of its own; the number in brackets is the pull request.
   `/mcp reconnect all` tries every server that failed or needs a sign-in. A
   server may ask for the project's folders (`roots/list`), and the handshake
   offers protocol revision 2025-11-25.
+- Read, Grep, Glob, LS, Write, Edit and NotebookEdit reach files outside the project:
+  they ask first, or a rule such as `Read(//srv/data/**)` answers. Until now they said
+  "invalid path". A link counts by its own path and by its target, and the keys,
+  credentials and settings of fdx stay closed. An `allow` rule with one leading `/` is
+  about the project only, as documented; an absolute path takes `//`.
 - `fdx -p --permission-prompt-tool mcp__<server>__<tool>`: an MCP tool answers what
   a person would be asked. It allows, denies with a message or changes the input,
   and answers `AskUserQuestion` and plans. `--permission-prompts none` denies
@@ -175,6 +235,11 @@ Every merge is a release of its own; the number in brackets is the pull request.
   `sandbox.network.allowedDomains` and `deniedDomains`, and a question for every
   other host, which `strictAllowlist` refuses instead. It filters by name and does
   not look into TLS.
+- `WebSearch` works without a search address when the provider is `anthropic` at
+  Anthropic's own address: it uses the search tool of the API (10 USD for 1,000
+  searches, counted in `/cost`), at most 200 calls a session, and takes
+  `allowed_domains` or `blocked_domains`. Where nothing can search, the tool is
+  no longer offered.
 - An answer survives a bad network: a request that fails on the way or finds no
   room is sent again up to 10 times instead of 2, with growing waits
   (`CLAUDE_CODE_MAX_RETRIES`, `CLAUDE_CODE_RETRY_WATCHDOG`). When the connection
@@ -249,6 +314,12 @@ Every merge is a release of its own; the number in brackets is the pull request.
 - A stored key or token with more than 2047 characters is no longer cut off.
 - Commands in the sandbox cannot read a key that is stored while they run, and a
   project's settings cannot set an `FDX_AUTH_...` variable.
+- `fdx -p` waits for subagents in the background, up to 10 minutes after the last
+  answer (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`), and the main agent answers with
+  their results. What they said after its turn was lost.
+- The database of the engine keeps at most about 4096 events for each conversation, as
+  it was meant to; it grew without end. A long conversation from before loses only the
+  oldest ones when it is opened, not its messages.
 - The question for an edit shows the change as the file will have it: with line
   numbers and the lines around it. A line that stays is no longer shown as removed
   and added.
@@ -257,6 +328,16 @@ Every merge is a release of its own; the number in brackets is the pull request.
   session counts for both.
 - Rows of subagents and background commands: no stray `·`, whole names, how a
   subagent ended instead of "Waiting for", and no text that is meant for the model.
+- A conversation that was last open before 22 December (v4.0.35 or earlier) has its
+  todo list, scheduled prompts, permission mode and agents again when you resume it.
+  Later releases looked for them in another place and began without them. What was
+  saved since then stays: for each conversation the newer one counts. Of such an old
+  state nothing runs on its own: scheduled prompts whose time has passed are left
+  out, those that are back are named once, and a goal, added folders and a looser
+  permission mode are only named, so that you can set them again.
+- Reading the output of a background command, or stopping it, no longer asks for a
+  permission: starting it did.
+- "Worked for 9s" counts the whole turn. The clock began anew after every question.
 - After Esc in the middle of an answer the model still knows what it had said, also
   after a restart. The text was on the screen, but the next request left it out.
 - `fdx -p --input-format stream-json` answers a subagent that asks for a permission

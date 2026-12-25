@@ -62,7 +62,7 @@ An entry with the name of a built-in provider changes that one, field by field:
 | Field | Meaning |
 | --- | --- |
 | `title` | the name that is shown |
-| `api` | `openai` (chat completions: OpenAI and every compatible server) or `anthropic` (Messages). `codex`, the one of a ChatGPT subscription, is not spoken yet: a request says so |
+| `api` | `openai` (chat completions: OpenAI and every compatible server) or `anthropic` (Messages). `codex` is the Responses API of a ChatGPT subscription |
 | `baseUrl` | where it is. For `openai` with the version in it (`https://host/v1`), for `anthropic` without |
 | `auth` | `apiKey` (the default), `optional`, `none` or `chatgpt-oauth` |
 | `apiKey` | the key itself; one of the next two is better |

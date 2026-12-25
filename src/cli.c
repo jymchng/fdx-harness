@@ -761,6 +761,7 @@ static const struct {
     { "session", "spawn", "--project= --task= --model= --permission-mode= --dangerously-skip-permissions --json", 0 },
     { "session", "logs", "-f --follow -n= --lines=", 0 },
     { "agents", NULL, "--json", 0 },
+    { "purge", NULL, "--dry-run -y --yes -i --interactive --all", 0 },
     { "mcp", "add", "-s= --scope= -t= --transport= -e= --env= -H= --header= --client-id= --client-secret --callback-port= --", 0 },
     { "mcp", "add-json", "-s= --scope= --client-secret", 0 },
     { "mcp", "login", "--no-browser", 0 },
@@ -781,14 +782,14 @@ static const struct {
 
 static const char *const COMMAND_WORDS[] = {
     "session", "runtime", "execution", "agent", "task", "approval", "review",
-    "integration", "workspace", "tool", "agents", "mcp", "auth", "config", "trust", "plugin", "plugins",
-    "doctor", "update", NULL
+    "integration", "workspace", "tool", "agents", "mcp", "auth", "config", "login", "logout", "setup-token", "trust", "plugin", "plugins",
+    "doctor", "update", "purge", NULL
 };
 
 static const char *const COMMANDS_NOT_YET[] = {
     "attach", "auto-mode", "daemon", "gateway", "import", "install", "kill", "logs",
-    "purge", "rc", "remote-control", "respawn", "rm",
-    "self-hosted-agent-proxy", "self-hosted-runner", "setup-token", "stop",
+    "rc", "remote-control", "respawn", "rm",
+    "self-hosted-agent-proxy", "self-hosted-runner", "stop",
     "ultrareview", NULL
 };
 
@@ -820,7 +821,8 @@ int cli_command_args(int *argc, char ***argv, int *help) {
     int n = *argc, out = 0;
     char **in = *argv;
     *help = 0;
-    if (!strcmp(in[0], "update") || !strcmp(in[0], "auth")) return 0;      /* they check their own */
+    static const char *const OWN[] = { "update", "auth", "login", "logout", "setup-token" };   /* they check their own */
+    for (size_t i = 0; i < sizeof OWN / sizeof *OWN; i++) if (!strcmp(in[0], OWN[i])) return 0;
     const char *options = "";
     int text = 0;
     for (size_t i = 0; i < sizeof COMMANDS / sizeof *COMMANDS; i++) {

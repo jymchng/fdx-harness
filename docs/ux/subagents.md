@@ -91,6 +91,9 @@ conversation, model, level and tools. `TaskOutput` collects the new answer. One 
 stopped takes no message of the model, until you write to it yourself. `ListAgents`
 names them all.
 
+In `fdx -p` the main agent may end its turn without `TaskOutput`: the run
+[waits](headless-sdk-reference.md) and the result comes to it then.
+
 This also works after `--resume`: the subagent gets its saved conversation again, as the
 main conversation does, with long tool output shortened.
 

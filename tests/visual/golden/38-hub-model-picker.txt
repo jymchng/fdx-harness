@@ -16,7 +16,7 @@
     opencode/default                 OpenCode · configured default · no API key
     openai/gpt-5                     OpenAI · 128k ctx · flagship · no API key
     google/gemini-2.5-pro            Google · 1m ctx · flagship · no API key
-    codex/gpt-5-codex                Codex · 128k ctx · Codex subscription/API…
+    chatgpt/default                  ChatGPT · the first model of your plan · …
     default                          Reset to configured default
 ────────────────────────────────────────────────────────────────────────────────
 ❯ describe a task for a new session

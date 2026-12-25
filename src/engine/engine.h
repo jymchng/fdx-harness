@@ -184,6 +184,8 @@ void pm_limit(ProcMgr *m, int id, long ms);
 /* How many commands there are whose end the agent will be told, those of
  * pm_adopt() among them, and how many Monitors. The last two may be NULL. */
 int  pm_owes(ProcMgr *m, const char *agent, int *moved, int *watches);
+/* What pm_owes() counts, by name. */
+void pm_owed_names(ProcMgr *m, const char *agent, Sb *names);
 /* A call of an MCP tool that goes on in the background, told and listed like a
  * command. pm_stop() sets *cancel, which stays valid until pm_call_end(). */
 int  pm_call(ProcMgr *m, const char *label, const char *agent, volatile int *cancel);
@@ -516,9 +518,11 @@ typedef struct Engine {
 
     Sched *sched;                 /* the lead agent's prompts for later */
     struct Goal *goal;            /* /goal (goal.h) */
+    struct AutoLog *autolog;      /* for auto mode (agent/classifier.h) */
 
     /* persistence handle (PRD 13) */
     struct EPersist *ep;
+    char *old_note;              /* of epersist_load(): what a state of long ago brought back, or did not */
 } Engine;
 
 /* lifecycle */
@@ -566,9 +570,29 @@ char *engine_model_for(const Config *cfg, const char *spec, char *why, size_t wh
  * or NULL), its definition, CLAUDE_CODE_SUBAGENT_MODEL, the parent. */
 char *engine_subagent_model(const Config *cfg, const struct AgentDef *def, const char *asked, const char *parent,
                             char *why, size_t whyn);
+/* A question to a model beside the conversation, with no history. The usage
+ * counts for the session. */
+typedef struct {
+    const char *name;           /* for the log */
+    const char *model;          /* NULL: the small fast one */
+    const char *system, *prompt;
+    const char *cwd;            /* NULL: the project */
+    const char *const *tools;   /* NULL-terminated; it may only look */
+    int steps;                  /* answers at most */
+    const JVal *server_tools;   /* tools that the provider runs itself, or NULL */
+    JVal *found;                /* an array that gets the blocks of their results, or NULL */
+    volatile int *stop;
+    int *complete;              /* or NULL: gets 1 when the answer was not cut off. With it the
+                                   model is asked as it is named, and no other in its place */
+} SideAsk;
+#define SIDE_NO_MODEL (-3)      /* there is no provider to ask */
+/* 0 and *out (malloc'd), or an error. */
+int engine_side_answer(AgentMgr *m, const SideAsk *q, char **out, char *err, size_t errn);
 /* The small fast model (malloc'd): Haiku at Anthropic's own address or as set in
  * ANTHROPIC_DEFAULT_HAIKU_MODEL, else the model of the session. */
 char *engine_small_model(const Config *cfg);
+/* the model that judges the calls of auto mode */
+char *engine_classifier_model(const Config *cfg, char *why, size_t n);
 int  engine_agent_spawn(Engine *e, Agent *parent, const char *prompt,
                         const char *role, const char *label,
                         char *name_out, size_t n, char *err, size_t errn);
@@ -602,6 +626,12 @@ int  engine_agent_send(Engine *e, Agent *from, const char *to, const char *text,
                        char **said, char *err, size_t errn);
 /* The subagents of the session as text (malloc'd). */
 char *engine_agent_list(Engine *e, const Agent *caller);
+/* `fdx -p`: how many subagents have a result that the main agent still gets.
+ * Their names are added to names, which may be NULL. */
+int  engine_agents_owe(Engine *e, Sb *names);
+/* The results of those that have ended, once each, or NULL; *shown is for the
+ * transcript. One that a working subagent started waits for that one's end. */
+char *engine_agents_report(Engine *e, char **shown);
 
 /* tool execution from IPC (controller only; goes through the same
  * permission gate as agent tool calls, PRD 6/14.2) */

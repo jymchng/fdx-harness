@@ -688,11 +688,19 @@ static void test_cli(void) {
 
     /* a key in the place of a name: never printed, nothing stored */
     static const char *const AS_NAME[][3] = { { "sk-ant-cli-secret-1234567890abcd" }, { "login", "sk-ant-cli-secret-1234567890abcd" }, { "logout", "sk-ant-cli-secret-1234567890abcd" }, { "refresh", "sk-ant-cli-secret-1234567890abcd" },
-        { "set", "sk-ant-cli-secret-1234567890abcd" }, { "login", "--sk-ant-cli-secret-1234567890abcd" }, { "login", "0123456789abcdef0123456789abcdef" } };
+        { "set", "sk-ant-cli-secret-1234567890abcd" }, { "login", "--sk-ant-cli-secret-1234567890abcd" }, { "login", "0123456789abcdef0123456789abcdef" },
+        { "status", "--sk-ant-cli-secret-1234567890abcd" } };
     for (size_t i = 0; i < sizeof AS_NAME / sizeof *AS_NAME; i++) {
         CHECK(cli(out, sizeof out, "k", AS_NAME[i][0], AS_NAME[i][1], NULL, NULL) == 2);
         CHECK(strstr(out, "looks like a key") && !strstr(out, "secret") && !strstr(out, "abcdef"));
     }
+
+    static const char *const EACH[] = { "status", "list", "login", "set", "logout", "remove", "rm", "refresh" };
+    for (size_t i = 0; i < sizeof EACH / sizeof *EACH; i++) {
+        CHECK(cli(out, sizeof out, "k", EACH[i], "--nonsense", NULL, NULL) == 2 && strstr(out, "unknown option --nonsense"));
+        CHECK(cli(out, sizeof out, "k", EACH[i], "openai", "--nonsense", NULL) == 2 && strstr(out, "unknown option --nonsense"));
+    }
+    CHECK(cli(out, sizeof out, "k", "status", "--help", NULL, NULL) == 0 && strstr(out, "Usage"));
 
     /* nothing given, or too much */
     CHECK(cli(out, sizeof out, "", "login", "anthropic", NULL, NULL) == 2 && strstr(out, "no key given"));

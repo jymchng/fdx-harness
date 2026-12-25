@@ -1,0 +1,20 @@
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Help   General   Commands   Custom commands
+
+  fdx understands your project, makes edits with your
+  permission, and runs commands, right in your terminal.
+  Sessions keep running when you exit.
+
+  Shortcuts
+  ! for shell mode
+  / for commands
+  @ for file paths
+  /btw for side question
+  esc esc to clear input
+  shift+tab to cycle modes
+    ↓ 11 more
+
+  For more help:
+  https://github.com/jymchng/fdx-harness/tree/main/docs
+
+  ←/→ to switch tabs · Esc to close

@@ -7,6 +7,8 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "../agent/classifier.h"
+#include "../agent/webtools.h"
 #include "../skills.h"
 #include "../agent/sandbox.h"
 #include "session.h"
@@ -26,6 +28,10 @@
 #include "../util.h"
 #include "../runopts.h"
 #include "../log.h"
+#include "../auth.h"
+#include "../agent/provider_registry.h"
+#include "../version.h"
+#include "titles.h"
 
 #include <stdlib.h>
 #include <unistd.h>
@@ -69,11 +75,11 @@ static int role_allows(ClientRole role, const char *method) {
         "schedule.loop", "schedule.stop_loops", "schedule.stop_wakeup", "session.background",
         "agent.send_message", "agent.interrupt", "agent.approve", "agent.reject", "agent.ask_host",
         "agent.revert_change", "agent.rewind", "agent.rewind_points", "agent.clear_history", "agent.compact", "session.cancel",
-        "session.rename", "session.copy_terms", "session.adopt_terms", "session.leave",
+        "session.rename", "session.make_name", "session.about", "session.copy_terms", "session.adopt_terms", "session.leave",
         "session.set_model",
-        "agent.run_skill", "agent.background", "agent.send_now", "agent.await_background",
+        "agent.run_skill", "agent.background", "agent.send_now", "agent.take_queued", "agent.await_background",
         "session.set_mode",
-        "session.add_rule", "session.reload_sandbox",
+        "session.add_rule", "session.drop_rule", "session.reload_sandbox",
         "session.add_dir", "session.remove_dir",
         "session.set_autocompact", "session.set_effort", "session.set_style", "session.set_skills", "session.set_automemory",
         "session.set_theme",
@@ -108,7 +114,7 @@ static int role_allows(ClientRole role, const char *method) {
 /* Requests that a terminal sends after it has saved a setting itself. */
 static int settings_saved(const char *method) {
     static const char *const AFTER[] = {
-        "session.add_rule", "session.reload_sandbox", "session.set_model", "session.set_autocompact",
+        "session.add_rule", "session.drop_rule", "session.reload_sandbox", "session.set_model", "session.set_autocompact",
         "session.set_effort", "session.set_style", "session.set_skills", "session.set_automemory",
         "session.set_theme", NULL };
     for (int i = 0; AFTER[i]; i++) if (!strcmp(AFTER[i], method)) return 1;
@@ -196,6 +202,32 @@ static JVal *session_info_payload(FdxSession *s) {
     return o;
 }
 
+/* For /status: never the key, and of the address the host only, which has no
+ * password in it. */
+static void about(FdxSession *s, JVal *o) {
+    const Config *c = &s->cfg;
+    const ProviderModel *pm = provider_catalog_match(c->provider, c->default_model);
+    const char *base = c->provider_base_url;
+    if (!*base && provider_env_base(c->provider)) base = provider_env_base(c->provider);
+    if (!*base && pm && !strcmp(pm->provider, c->provider)) base = pm->base_url;
+    const char *host = strstr(base, "://");
+    host = host ? host + 3 : base;
+    size_t n = strcspn(host, "/?#");
+    for (size_t i = n; i-- > 0; ) if (host[i] == '@') { host += i + 1; n -= i + 1; break; }
+    char *at = xstrndup(host, n);
+    char key[160];
+    provider_has_key(c, c->provider, key, sizeof key);
+    j_obj_set(o, "version", j_str(FDX_VERSION));
+    j_obj_set(o, "provider", j_str(c->provider));
+    j_obj_set(o, "model", j_str(c->default_model));
+    j_obj_set(o, "address", j_str(at));
+    j_obj_set(o, "key_from", j_str(key));
+    pthread_mutex_lock(&s->mx);
+    j_obj_set(o, "background", j_bool(s->background));
+    pthread_mutex_unlock(&s->mx);
+    free(at);
+}
+
 /* current permission mode: the primary agent owns the canonical copy */
 static AgentMode session_mode(FdxSession *s) {
     if (!s->agent) return mgr_mode(&s->mgr);
@@ -220,6 +252,7 @@ static JVal *dirs_payload(void) {
  * to speak to it, when the client knows. The agent is idle. */
 static void use_model(FdxSession *s, JVal *pl) {
     const char *base = j_as_str(j_obj_get(pl, "base_url"), "");
+    if (strcmp(s->cfg.default_model, j_as_str(j_obj_get(pl, "model"), ""))) s->cfg.project_model = 0;    /* the person's choice */
     snprintf(s->cfg.provider, sizeof s->cfg.provider, "%s", j_as_str(j_obj_get(pl, "provider"), ""));
     snprintf(s->cfg.default_model, sizeof s->cfg.default_model, "%s", j_as_str(j_obj_get(pl, "model"), ""));
     if (base[0]) snprintf(s->cfg.provider_base_url, sizeof s->cfg.provider_base_url, "%s", base);
@@ -240,7 +273,7 @@ static void use_model(FdxSession *s, JVal *pl) {
 static JVal *runtime_rules(const PermRuleSet *set) {
     JVal *arr = j_arr();
     for (int i = 0; i < set->n; i++)
-        if (set->v[i].source == PERM_SRC_RUNTIME) j_arr_add(arr, j_str(set->v[i].text));
+        if (set->v[i].source == PERM_SRC_RUNTIME && set->v[i].text[0]) j_arr_add(arr, j_str(set->v[i].text));
     return arr;
 }
 
@@ -552,6 +585,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         }
         pthread_mutex_unlock(&s->mx);
         j_obj_set(resp, "session_id", j_str(s->id));
+        j_obj_set(resp, "task", j_str(s->task));
         j_obj_set(resp, "protocol_version", j_num(FDX_PROTO_VERSION));
         j_obj_set(resp, "status", j_str(sess_state_str(s->state)));
         j_obj_set(resp, "mode", j_str(agent_mode_str(session_mode(s))));
@@ -589,6 +623,10 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         if (j_as_bool(j_obj_get(pl, "history"), 0)) {
             sagent_pump(s);
             j_obj_set(resp, "history", sagent_history_so_far(s));
+            JVal *q = j_obj();
+            j_obj_set(q, "waiting", j_num((double)s->queue_told));
+            j_obj_set(q, "editable", j_num((double)s->edit_told));
+            j_obj_set(resp, "queue", q);
         }
         pthread_mutex_lock(&s->mx);
         sc->subscribed = 1;
@@ -655,6 +693,18 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         j_obj_set(resp, "sent", j_num(sagent_send_now(s, &moved)));
         j_obj_set(resp, "moved", j_bool(moved));
 
+    } else if (!strcmp(method, "agent.take_queued")) {
+        const char *id = j_as_str(j_obj_get(pl, "id"), "");
+        if (a && strlen(id) < sizeof s->take_id) {
+            j_free(resp);
+            resp = sagent_take_queued(s, id, sc->cid, j_as_bool(j_obj_get(pl, "commands"), 0));
+        } else {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid, "bad_request", a ? "id is too long" : "the session has no agent");
+        }
+
     } else if (!strcmp(method, "agent.send_message")) {
         s->leaving = 0;
         const char *text = j_as_str(j_obj_get(pl, "text"), "");
@@ -685,23 +735,36 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             if (a && (max_turns > 0 || (a->status != AG_WORKING && a->status != AG_WAITING)))
                 a->max_turns = max_turns > 0 ? max_turns : 0;
             if (a) pthread_mutex_unlock(&a->mx);
+            int other = from || j_as_bool(j_obj_get(pl, "by_agent"), 0) || (sess_by_agent && s->print_mode);
+            if (s->eng) autolog_said(s->eng->autolog, other ? SAID_ELSEWHERE : SAID_PERSON, text, NULL);
             sagent_send_message(s, text, j_obj_get(pl, "attachments"), from, reply_to, &queued);
+            if (a && !from) sagent_typed(s, j_as_str(j_obj_get(pl, "typed"), text), j_obj_take(pl, "attachments"), sc->cid, 0, text);
+            if (s->eng) engine_terms_save(s->eng);
             j_obj_set(resp, "queued", j_bool(queued));
         }
 
     } else if (!strcmp(method, "agent.run_skill")) {
+        SaidBy by = j_as_bool(j_obj_get(pl, "by_agent"), 0) || (sess_by_agent && s->print_mode) ? SAID_ELSEWHERE : SAID_PERSON;
         /* what the person typed as /name args; the skill itself is read here */
         char why[256] = "";
         int queued = 0;
         if (s->eng && s->eng->goal) goal_person(s->eng->goal);
+        char *noted = xstrdupf("/%s %s", j_as_str(j_obj_get(pl, "name"), ""), j_as_str(j_obj_get(pl, "args"), ""));
+        if (s->eng) autolog_said(s->eng->autolog, by, noted, NULL);
+        if (s->eng) engine_terms_save(s->eng);
         if (sagent_run_skill(s, j_as_str(j_obj_get(pl, "name"), ""), j_as_str(j_obj_get(pl, "args"), ""), why, sizeof why, &queued) != 0) {
             ok = 0;
             j_free(resp);
             resp = NULL;
             respond_error(cl, rid, "bad_request", why);
         } else {
+            const char *args = j_as_str(j_obj_get(pl, "args"), "");
+            char *typed = xstrdupf("/%s%s%s", j_as_str(j_obj_get(pl, "name"), ""), *args ? " " : "", args);
+            sagent_typed(s, typed, NULL, sc->cid, 1, noted);
+            free(typed);
             j_obj_set(resp, "queued", j_bool(queued));
         }
+        free(noted);
 
     } else if (!strcmp(method, "agent.get_history")) {
         const char *agent = j_as_str(j_obj_get(pl, "agent"), "");
@@ -831,6 +894,12 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         s->print_waits = s->print_mode;
         j_obj_set(resp, "commands", j_num(commands));
         j_obj_set(resp, "watches", j_num(watches));
+        Sb names;
+        sb_init(&names);
+        if (a && s->eng && s->eng->pm) pm_owed_names(s->eng->pm, a->name, &names);
+        j_obj_set(resp, "agents", j_num(a && s->eng ? engine_agents_owe(s->eng, &names) : 0));
+        j_obj_set(resp, "names", j_str(names.s ? names.s : ""));
+        sb_free(&names);
         if (a) pthread_mutex_lock(&a->mx);
         j_obj_set(resp, "working", j_bool(a && (a->status == AG_WORKING || a->status == AG_WAITING || a->nq)));
         if (a) pthread_mutex_unlock(&a->mx);
@@ -955,6 +1024,27 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             ok = 0; j_free(resp); resp = NULL;
             respond_error(cl, rid, "bad_request", "expected a deny or ask rule");
         }
+    } else if (!strcmp(method, "session.drop_rule")) {
+        /* Taken out of the settings by the person whose terminal has the session.
+         * It stays when another file has it as well. */
+        const char *list = j_as_str(j_obj_get(pl, "list"), ""), *rule = j_as_str(j_obj_get(pl, "rule"), "");
+        int which = !strcmp(list, "deny") ? 0 : !strcmp(list, "ask") ? 1 : !strcmp(list, "allow") ? 2 : -1;
+        Config *now = xmalloc(sizeof *now);
+        config_load(now, NULL);
+        now->print_mode = s->print_mode;
+        config_load_settings(now, s->project, s->cfg.project_level);
+        PermRuleSet *has[] = { &s->cfg.perm_deny, &s->cfg.perm_ask, &s->cfg.perm_allow };
+        PermRuleSet *read[] = { &now->perm_deny, &now->perm_ask, &now->perm_allow };
+        int still = which < 0;
+        for (int i = 0; !still && i < read[which]->n; i++) still = !strcmp(read[which]->v[i].text, rule);
+        for (int i = 0; !still && i < has[which]->n; i++) {
+            PermRule *r = &has[which]->v[i];
+            int from = r->source;
+            /* emptied where it is: the engine may be going through the list */
+            if (!strcmp(r->text, rule) && (from == PERM_SRC_USER || from == PERM_SRC_PROJECT || from == PERM_SRC_LOCAL ||
+                                           from == PERM_SRC_RUNTIME)) r->text[0] = 0;
+        }
+        free(now);
     } else if (!strcmp(method, "session.reload_sandbox")) {
         Config *now = xmalloc(sizeof *now);
         config_load(now, NULL);
@@ -1155,6 +1245,18 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             respond_error(cl, rid, "bad_request", "name must be 1..511 bytes");
         } else {
             j_obj_set(resp, "name", j_str(name));
+        }
+
+    } else if (!strcmp(method, "session.about")) {
+        about(s, resp);
+
+    } else if (!strcmp(method, "session.make_name")) {
+        char why[200];
+        if (titles_ask(s, why, sizeof why) != 0) {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid, "no_name", why);
         }
 
     } else if (!strcmp(method, "context.add_file")) {
@@ -1452,7 +1554,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         const AgentDef *kind = s->agent ? s->agent->def : NULL;
         for (size_t i = 0; i < j_arr_len(decl); i++) {
             const char *name = j_as_str(j_obj_get(j_arr_get(decl, i), "name"), "");
-            if (!kind || agentdef_offers(kind, name)) j_arr_add(offered, j_str(name));
+            if (webtools_offered(&s->cfg, name) && (!kind || agentdef_offers(kind, name))) j_arr_add(offered, j_str(name));
         }
         if (run_options()->schema) j_arr_add(offered, j_str(STRUCTURED_OUTPUT));
         j_free(decl);
@@ -1678,7 +1780,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         char err[256] = "";
         s->leaving = 0;
         if (!*text) snprintf(err, sizeof err, "a condition is needed");
-        else if (sagent_goal_set(s, text, &queued, err, sizeof err) == 0) j_obj_set(resp, "queued", j_bool(queued));
+        else if (sagent_goal_set(s, text, j_as_bool(j_obj_get(pl, "by_agent"), 0) || (sess_by_agent && s->print_mode), &queued, err, sizeof err) == 0) j_obj_set(resp, "queued", j_bool(queued));
         if (err[0]) {
             ok = 0;
             j_free(resp);

@@ -1,0 +1,40 @@
+
+ ▟██████▙  fdx v4.0.181
+ █  ✻   █  gpt-6-luna · API Usage Billing
+ ▜██████▛  /tmp/demo/project
+
+❯ What does this project do, and what is odd in calc.py? Answer with a short list and one small code
+  block.
+
+  Read 2 files, listed 1 directory
+
+● - This is a small Python shop-calculation project with helpers for adding values, averaging, and
+    totaling prices; the README says to run tests with python3 -m unittest.
+  - mean() divides by len(values) - 1, so it gives the wrong result for lists with two or more
+    values and divides by zero for a one-item list.
+  - total() says the discount is a percentage, but applies it as a fraction: discount=10 makes the
+    total negative.
+
+  def mean(values):
+      return sum(values) / (len(values) - 1)
+
+✻ Cogitated for 9s · done 12:25 PM
+
+❯ Run the tests, repair what fails in calc.py, and run them again.
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command
+ Run the project unit tests
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ python3 -m unittest
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again this session
+   3. Yes, and don't ask again in this project
+   4. Yes, and switch to auto mode
+   5. No
+
+ Esc to cancel · Tab to amend

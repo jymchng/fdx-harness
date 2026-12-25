@@ -1,0 +1,12 @@
+To sign in, open this page on any device:
+
+  https://auth.openai.com/codex/device
+
+and enter the code:
+
+  ABCD-1234
+
+Waiting for approval… (ctrl+c to cancel)
+✓ Signed in as person@example.invalid (plus plan).
+Start with: fdx
+$

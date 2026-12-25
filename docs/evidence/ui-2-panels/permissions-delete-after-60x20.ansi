@@ -1,0 +1,20 @@
+[1m[38;5;173m ▟██████▙  [39mfdx 4.0.179[0m
+[1m[38;5;173m █  ✻   █  [0m[90msession-004c930b ✓ · standin-1[39m
+[1m[38;5;173m ▜██████▛  [0m[90m/work/de
+[39m
+[90m[48;5;237m❯ [39mhello
+[49m
+● Hello from the stand-in. You said: hello
+
+[38;5;147m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+[39m  [1m[38;5;147mDelete allowed tool?[0m
+
+  Bash(git diff *)
+  From user settings, ~/.config/fdx/settings.json
+
+  Are you sure you want to delete this permission rule?
+
+    Yes
+  [38;5;147m❯ No[39m
+
+  [90m↑/↓ to navigate · Enter to select · Esc to go back[39m

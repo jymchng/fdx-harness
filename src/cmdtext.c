@@ -8,11 +8,13 @@
 #include "auth.h"
 #include "providers.h"
 #include "contextview.h"
+#include "usagelog.h"
 #include "util.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 /* ---- /model ---- */
 
@@ -31,8 +33,7 @@ void cmdtext_model_config(Config *c, const char *prov, const char *model) {
         if (base[0])
             snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", base);
         snprintf(c->dialect, sizeof c->dialect, "%s",
-                 d && !strcmp(d->api, "anthropic") ? "anthropic" : d && *d->api ? "openai"
-                 : provider_dialect_resolve(p, m, NULL) == PROV_DIALECT_ANTHROPIC ? "anthropic" : "openai");
+                 d && *d->api ? d->api : provider_dialect_name(provider_dialect_resolve(p, m, NULL)));
         /* its own variables; nothing of the provider before */
         c->api_key_env[0] = 0;
     }
@@ -90,11 +91,17 @@ static void cost_total(Sb *b, const JVal *total) {
     else if (total) sb_add(b, "  total cost    not known (modelPricing in your settings sets prices)\n");
 }
 
-/* /cost: tokens as the provider reported them, and the cost where the price
+/* /usage: tokens as the provider reported them, and the cost where the price
  * is known (usage.c). */
-char *cmdtext_cost(TuiSession *t, int *bad) {
+char *cmdtext_usage(TuiSession *t) {
     JVal *st = tui_context_stats(t);
-    if (!st) { *bad = 1; return xstrdup("No usage reported for this session yet."); }
+    Sb b; sb_init(&b);
+    if (!st) {
+        sb_add(&b, "No usage reported for this session yet.\n\n");
+        usagelog_report(time(NULL), &b);
+        str_trim(b.s);
+        return b.s;
+    }
     long real = j_as_long(j_obj_get(st, "input_tokens"), 0);
     long total = j_as_long(j_obj_get(st, "total_tokens"), 0);
     long used = real > 0 ? real : total;
@@ -102,7 +109,6 @@ char *cmdtext_cost(TuiSession *t, int *bad) {
     long cp = j_as_long(j_obj_get(st, "cache_prompt_tokens"), 0);
     long cr = j_as_long(j_obj_get(st, "cache_read_tokens"), 0);
     long cw = j_as_long(j_obj_get(st, "cache_write_tokens"), 0);
-    Sb b; sb_init(&b);
     sb_add(&b, "Usage\n");
     sb_addf(&b, "  last request  %ld input tokens%s\n", used,
             real > 0 ? " (provider-reported)" : " (estimated)");
@@ -113,6 +119,9 @@ char *cmdtext_cost(TuiSession *t, int *bad) {
                 used * 100 / window);
     cost_total(&b, j_obj_get(st, "total_usage"));
     j_free(st);
+    sb_add(&b, "\n");
+    usagelog_report(time(NULL), &b);
+    str_trim(b.s);
     return b.s;
 }
 
@@ -308,24 +317,8 @@ char *cmdtext_style(TuiSession *t, const char *project, const StyleSet *s, const
 /* ---- /rename ---- */
 
 char *cmdtext_name(const char *arg) {
-    char *clean = utf8_sanitize(arg, strlen(arg));
-    Sb b; sb_init(&b);
-    int space = 0, count = 0;
-    for (const char *p = clean; *p && count < 200;) {
-        unsigned char c = (unsigned char)*p;
-        size_t len = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
-        unsigned cp = len == 1 ? c : c & (0x7Fu >> len);
-        for (size_t k = 1; k < len; k++) cp = cp << 6 | ((unsigned char)p[k] & 0x3F);
-        if (cp == ' ' || cp == 0xA0 || utf8_invisible(cp)) space = b.len > 0;
-        else {
-            if (space && ++count < 200) sb_add(&b, " ");
-            if (count < 200) { sb_addn(&b, p, len); count++; }
-            space = 0;
-        }
-        p += len;
-    }
-    free(clean);
-    if (b.len) return b.s;
-    sb_free(&b);
+    char *name = name_clean(arg);
+    if (*name) return name;
+    free(name);
     return NULL;
 }

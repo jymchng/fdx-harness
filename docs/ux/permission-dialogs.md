@@ -185,9 +185,9 @@ network paths under `/net` and a folder inside the project cannot be added.
 #### Differences
 
 Where this differs from Claude Code's documentation: it also approves `rm`, `rmdir`
-and `sed` in accept edits mode; it has a classifier that checks commands in auto
-mode, which fdx does not have (auto mode runs everything that is not destructive);
-its bypass mode asks only for critical removals.
+and `sed` in accept edits mode; in auto
+mode its classifier also decides about destructive commands and protected files,
+where fdx still asks ([auto mode](auto-mode.md)); its bypass mode asks only for critical removals.
 
 ### Plan approval (`ExitPlanMode`) `[FDX]`
 

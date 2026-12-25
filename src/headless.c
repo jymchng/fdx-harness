@@ -219,10 +219,17 @@ static int approval_rule_decision(Run *r) {
     }
     /* an explicit deny always wins */
     if (perm_rules_hit((const char *const *)r->deny, r->ndeny, r->project, tool, target)) return 0;
-    if (t->appr_by_rule && !t->appr_unsandboxed) return 2;            /* nobody is there to be asked */
+    if (t->appr_by_rule == 1 && !t->appr_unsandboxed) return 2;            /* nobody is there to be asked */
     if (perm_writes_protected(tool, target, r->project)) return t->appr_unsandboxed ? 2 : -1;    /* only bypass mode */
-    if (perm_rules_allow((const char *const *)r->allow, r->nallow, r->project, tool, target))
-        return 1;
+    /* In auto mode a broad rule counts no more than one of the settings. The rest
+     * is looked at together: the parts of one command may need a rule each. */
+    const char **kept = xmalloc((r->nallow + 1) * sizeof *kept);
+    size_t n = 0;
+    for (size_t i = 0; i < r->nallow; i++)
+        if (r->mode != UX_MODE_AUTO || !perm_rule_broad(r->allow[i], 0)) kept[n++] = r->allow[i];
+    int allowed = perm_rules_allow(kept, n, r->project, tool, target);
+    free(kept);
+    if (allowed) return 1;
     if (t->appr_unsandboxed) return 2;        /* no mode answers that */
     return -1;   /* no explicit rule: fall back to the permission mode */
 }
@@ -688,7 +695,8 @@ static int answer_question(Run *r) {
     int is_edit = perm_accept_edits(t->appr_tool, t->appr_target, r->project);
     int guarded = pm != UX_MODE_BYPASS && pm != UX_MODE_DONT_ASK &&
                   perm_writes_protected(t->appr_tool, t->appr_target, r->project);
-    int dec = guarded ? UX_DECIDE_ASK : ux_mode_decide(pm, is_edit, t->appr_destructive);
+    int unjudged = pm == UX_MODE_AUTO && t->appr_by_rule != APPROVAL_JUDGED;
+    int dec = guarded || unjudged ? UX_DECIDE_ASK : ux_mode_decide(pm, is_edit, t->appr_destructive);
     if (dec == UX_DECIDE_APPROVE) { tui_approve(t, 0); return 0; }
     if (dec == UX_DECIDE_DECLINE) { tui_reject_ex(t, "declined by permission mode"); return 0; }
     if (pm == UX_MODE_AUTO && !r->host) { tui_reject_ex(t, UX_AUTO_REFUSED); return 0; }
@@ -1069,7 +1077,7 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
             JVal *set = tui_goal(t, NULL, cmd.text, refused, sizeof refused);
             send_rc = set ? 0 : -1;
             j_free(set);
-        } else { send_rc = tui_send(t, cmd.text ? cmd.text : prompt, r->pictures, &queued); r->pictures = NULL; }
+        } else { send_rc = tui_send(t, cmd.text ? cmd.text : prompt, NULL, r->pictures, &queued); r->pictures = NULL; }
         headless_command_free(&cmd);
         if (r->pictures) fprintf(stderr, "fdx: warning: a command takes no pictures: those of this message were not sent\n");
         j_free(r->pictures);
@@ -1223,8 +1231,9 @@ static char *next_line(Run *r, Sb *in) {
 }
 
 /* As documented, the run stays while commands of the main agent are in the
- * background, each until its time limit, and up to 10 minutes for a Monitor.
- * The model answers once more when one ends. */
+ * background, each until its time limit, and up to 10 minutes after the last
+ * turn for subagents and Monitors. The model answers once more when one ends;
+ * what still runs at the limit is stopped, which is no failure. */
 static int wait_background(Run *r, int rc) {
     TuiSession *t = r->t;
     const char *given = getenv("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS");
@@ -1240,10 +1249,13 @@ static int wait_background(Run *r, int rc) {
             break;
         }
         long commands = j_as_long(j_obj_get(owed, "commands"), 0), watches = j_as_long(j_obj_get(owed, "watches"), 0);
+        long agents = j_as_long(j_obj_get(owed, "agents"), 0);
         int working = j_as_bool(j_obj_get(owed, "working"), 0);
+        char *names = xstrdup(j_as_str(j_obj_get(owed, "names"), ""));
         j_free(owed);
         for (int i = 0; i < 5 && t->turns_begun == r->begun && !g_interrupted; i++)
-            if (look_after(r, HEADLESS_PUMP_MS) < 0) return 1;
+            if (look_after(r, HEADLESS_PUMP_MS) < 0) { free(names); return 1; }
+        if (t->turns_begun != r->begun || working) free(names);
         if (t->turns_begun != r->begun) {
             r->by_itself = 1;
             rc = run_turn(r, NULL, ++r->turns);
@@ -1253,12 +1265,15 @@ static int wait_background(Run *r, int rc) {
             continue;
         }
         if (working) continue;                  /* it is about to say so */
-        if (!commands && (!watches || (ceiling && now_ms() - since > ceiling))) break;
+        int over = !commands && ceiling && now_ms() - since > ceiling;
+        if (over && watches + agents)
+            fprintf(stderr, "Background tasks still running after %g s, stopped: %s\n", (double)ceiling / 1000, names);
+        if (over || !(commands + watches + agents)) { free(names); break; }
         if (!told && now_ms() - since > 5000 && isatty(STDERR_FILENO) && (!strcmp(r->o->format, "text") || !isatty(STDOUT_FILENO))) {
             told = 1;
-            fprintf(stderr, "Waiting for background work to finish: %ld command%s, %ld Monitor%s\n", commands,
-                    commands == 1 ? "" : "s", watches, watches == 1 ? "" : "s");
+            fprintf(stderr, "Waiting for background work to finish: %s\n", names);
         }
+        free(names);
         struct pollfd out = { .fd = STDOUT_FILENO, .events = POLLOUT };
         if (poll(&out, 1, 0) > 0 && (out.revents & (POLLERR | POLLHUP))) {
             fprintf(stderr, "fdx: nothing reads the output any more\n");
@@ -1569,8 +1584,9 @@ int headless_main(const char *project, const char *prompt_arg,
             rc = smgr_locate(&look, launch, opts->resume_id, home, sizeof home);
             smgr_free(&look);
         }
-        if (rc == SMGR_ERR_NOTFOUND) {
-            fprintf(stderr, "No conversation found with session ID: %s\n", opts->resume_id);
+        if (rc == SMGR_ERR_NOTFOUND || rc == SMGR_ERR_AMBIGUOUS) {
+            if (rc == SMGR_ERR_NOTFOUND) fprintf(stderr, "No conversation found with session ID: %s\n", opts->resume_id);
+            else fprintf(stderr, "fdx: cannot resume '%s': %s\n", opts->resume_id, smgr_strerror(rc));
             free(prompt);
             rules_free(r.allow, r.nallow);
             rules_free(r.deny, r.ndeny);
@@ -1756,7 +1772,15 @@ int headless_main(const char *project, const char *prompt_arg,
     mgr.print_mode = 1;
     mgr.print_wait_ms = mcp_start_timeout(FDX_MCP_PRINT_TIMEOUT_MS);
     mgr.stop = &g_interrupted;
+    /* in auto mode the session asks the classifier before us: our narrow rules
+     * save that. The answer stays with us. */
+    JVal *narrow = j_arr();
+    for (size_t i = 0; i < r.nallow && r.mode == UX_MODE_AUTO; i++)
+        if (!perm_rule_broad(r.allow[i], 0)) j_arr_add(narrow, j_str(r.allow[i]));
+    mgr.unjudged = narrow;
     int rc = open_session(&r, &mgr);
+    mgr.unjudged = NULL;
+    j_free(narrow);
     if (rc != 0) {
         smgr_free(&mgr);
         free(prompt);
@@ -1797,11 +1821,12 @@ int headless_main(const char *project, const char *prompt_arg,
     }
 
     if (opts->name) {
-        char sock[700] = "";
+        char sock[700] = "", *name = name_clean(opts->name);
         smgr_socket_path(&mgr, r.session_id, sock, sizeof sock);
-        if (tui_rename(r.t, sock, opts->name) != 0 ||
-            (!run_options()->no_save && smgr_rename_persisted(r.project, r.session_id, opts->name) != 0))
+        if (tui_rename(r.t, sock, name) != 0 ||
+            (!run_options()->no_save && smgr_rename_persisted(r.project, r.session_id, name) != 0))
             fprintf(stderr, "fdx: warning: the session could not be named\n");
+        free(name);
     }
 
     r.t->max_turns = opts->max_turns;

@@ -862,7 +862,7 @@ static const struct { const char *tool, *name, *field, *params; } TOOL_NAMES[] =
     { "edit_once",      "Edit",            "file_path",     "old_string new_string replace_all" },
     { "edit_all",       "Edit",            "file_path",     "old_string new_string replace_all" },
     { "notebook.edit",  "NotebookEdit",    "notebook_path", "cell_id cell_index new_source cell_type edit_mode" },
-    { "web.fetch",      "WebFetch",        "url",           "prompt" },
+    { "web.fetch",      "WebFetch",        "url",           "prompt offset" },
     { "web.search",     "WebSearch",       "",              "query" },
     { "tool.search",    "ToolSearch",      "",              "" },
     { "ListMcpResourcesTool", "ListMcpResourcesTool", "",   "server" },
@@ -1010,6 +1010,7 @@ static int spec_is_any(const char *spec) { return strspn(spec, "*") == strlen(sp
  * they look at a folder, and leave out files that may not be read. */
 static char *file_tool_path(const char *tool, const char *arg) {
     if (!strcmp(tool, "glob") || !strcmp(tool, "grep")) {
+        if (arg && *arg == '/') return xstrdup(arg);         /* the folder itself */
         JVal *o = arg && *arg == '{' ? j_parse(arg, strlen(arg)) : NULL;
         char *path = xstrdup(o ? j_as_str(j_obj_get(o, "path"), ".") : ".");
         j_free(o);
@@ -1028,7 +1029,7 @@ static int spec_hits_path(const char *spec, const char *root, const char *path, 
     while (!strncmp(spec, "./", 2)) spec += 2;
     if (!strncmp(spec, "~/", 2)) abs = home = path_join(fs_home_dir(), spec + 2);
     else if (!strncmp(spec, "//", 2)) abs = spec + 1;
-    else if (spec[0] == '/') abs = spec;
+    else if (spec[0] == '/' && below) abs = spec;    /* it is one of the project: leave is given with // */
     char *full = path[0] == '/' || !root ? xstrdup(path) : path_join(root, path);
     int hit = 0;
     for (int round = 0; round < 2 && !hit; round++) {
@@ -1036,6 +1037,7 @@ static int spec_hits_path(const char *spec, const char *root, const char *path, 
         const char *pat = round ? abs : spec[0] == '/' && spec[1] != '/' ? spec + 1 : spec;
         const char *subject = round ? full : path;
         if (!pat || (!round && (home || !strncmp(spec, "//", 2)))) continue;
+        if (!round && !below && root && path[0] == '/') continue;        /* "*.txt" is about the project */
         int any_depth = !strncmp(pat, "**/", 3);
         int name_only = below && !strchr(spec, '/');
         hit = glob_match(pat, subject) || (any_depth && glob_match(pat + 3, subject));
@@ -1108,15 +1110,16 @@ static int spec_hits_spelling(const char *spec, const char *root, const char *pa
     return hit;
 }
 
-/* every: the asked path and the file behind it must both match (allow);
- * otherwise either is enough (deny, ask) */
+/* EVERY: the asked path and the file behind it must both match (allow); ASKED,
+ * LEADS: only this one of them; 0: either is enough (deny, ask) */
+enum { EVERY = 1, ASKED, LEADS };
 static int spec_hits_file(const char *spec, const char *root, const char *path, int every) {
     char *asked, *leads;
     path_spellings(root, path, &asked, &leads);
     int hit = glob_match(spec, path) || spec_hits_spelling(spec, root, asked, !every);
     /* an allowed "a/" + "**" must not cover a/../b */
-    if (every) hit = spec_hits_spelling(spec, root, asked, 0);
-    if (leads && hit == every) hit = spec_hits_spelling(spec, root, leads, !every);
+    if (every) hit = spec_hits_spelling(spec, root, every == LEADS && leads ? leads : asked, 0);
+    if (leads && every < ASKED && hit == every) hit = spec_hits_spelling(spec, root, leads, !every);
     free(asked);
     free(leads);
     return hit;
@@ -1269,7 +1272,8 @@ static int rule_matches(const char *rule, const char *root, const char *tool,
     /* leave to edit is not leave to delete */
     if (every && !strncasecmp(rule, "Edit", 4) && !strcmp(cc_alias(tool) ? cc_alias(tool) : "", "Delete"))
         return 0;
-    if (spec_is_any(spec)) return 1;
+    int any = spec_is_any(spec);
+    if (any && (!*spec || !every || !root || !is_file_tool(tool))) return 1;
     if (!every && spec_hits_param(spec, tool, input)) return 1;
     if (!strcmp(tool, "web.fetch")) return spec_hits_url(spec, arg ? arg : "", every);
     if (!strcmp(tool, "spawn_agent") && spec_hits_agent(spec, input)) return 1;
@@ -1278,8 +1282,19 @@ static int rule_matches(const char *rule, const char *root, const char *tool,
     /* where a search looks: a Glob call has its pattern as the argument */
     const char *where = every || strcmp(tool, "glob") ? "" : j_as_str(j_obj_get(input, "path"), "");
     if (*where) { free(text); text = xstrdup(where); }
-    int hit = is_file_tool(tool) ? spec_hits_file(spec, root, text, every)
+    char *full = text[0] == '/' || !root ? xstrdup(text) : path_join(root, text);
+    int hit = any ? (every == ASKED && path_is_within(root, full)) ||
+                    perm_path_inside(root, text)        /* "Read(*)" ends at the project, "Read" does not */
+            : is_file_tool(tool) ? spec_hits_file(spec, root, text, every)
                                  : command_match(spec, text);
+    if (!hit && !any && every && (!strcmp(tool, "glob") || !strcmp(tool, "grep") || !strcmp(tool, "list")) &&
+        !perm_path_inside(root, text)) {
+        /* leave to read everything in a folder is leave to search it: a name nobody has, at some depth */
+        char *some = path_join(text, "\x01/\x01");
+        hit = spec_hits_file(spec, root, some, every);
+        free(some);
+    }
+    free(full);
     free(text);
     return hit;
 }
@@ -1394,7 +1409,14 @@ int perm_rules_allow(const char *const *rules, size_t n, const char *root,
         int ok = 0;
         JVal *input = arg && *arg == '{' ? j_parse(arg, strlen(arg)) : NULL;
         for (size_t i = 0; i < n; i++)
-            if (rule_matches(rules[i], root, tool, arg, input, 1)) { ok = 1; break; }
+            if (rule_matches(rules[i], root, tool, arg, input, EVERY)) { ok = 1; break; }
+        /* one rule may be for the link and another for its target */
+        for (int half = ASKED; !ok && is_file_tool(tool) && half <= LEADS; half++) {
+            size_t i = 0;
+            while (i < n && !rule_matches(rules[i], root, tool, arg, input, half)) i++;
+            if (i == n) break;
+            ok = half == LEADS;
+        }
         j_free(input);
         return ok;
     }
@@ -1674,10 +1696,9 @@ static int runs_unasked(const Config *cfg, const ShellCmd *c, const char *root, 
     return !(has_read_rules(cfg) && reads_unnamed_files(c, k));
 }
 
-int perm_reads_unasked(const Config *cfg, const char *root, const char *command) {
+static int only_reads(const Config *cfg, const char *root, const char *command, int git) {
     if (!cfg || !root || !*root || !command || strlen(command) > 10000) return 0;
-    if (cfg->project_level != PROJECT_TRUSTED || !cfg->auto_approve_reads ||
-        !strcmp(cfg->perm_mode, "always_ask")) return 0;
+    if (!cfg->auto_approve_reads || !strcmp(cfg->perm_mode, "always_ask")) return 0;
     if (perm_is_destructive(command) || perm_is_network(command)) return 0;
     ShellLine l;
     shell_split(command, &l);
@@ -1691,11 +1712,23 @@ int perm_reads_unasked(const Config *cfg, const char *root, const char *command)
         /* a last `cd` moves nothing that follows */
         if (i + 1 == l.n && !dir && c->nw == 2 && !strcmp(c->w[0].s, "cd"))
             ok = !c->w[1].dyn && c->w[1].s[0] != '-' && perm_path_inside(root, c->w[1].s);
-        else ok = runs_unasked(cfg, c, root, dir);
+        else {
+            size_t k = shell_skip_wrappers(c, 0);
+            ok = (git || (k < c->nw && strcmp(c->w[k].s, "git"))) && runs_unasked(cfg, c, root, dir);
+        }
     }
     free(dir);
     shell_line_free(&l);
     return ok;
+}
+
+int perm_reads_unasked(const Config *cfg, const char *root, const char *command) {
+    return cfg && cfg->project_level == PROJECT_TRUSTED && only_reads(cfg, root, command, 1);
+}
+
+int perm_reads_unjudged(const Config *cfg, const char *root, const char *command) {
+    if (!cfg || cfg->project_level == PROJECT_UNTRUSTED) return 0;
+    return only_reads(cfg, root, command, cfg->project_level == PROJECT_TRUSTED);
 }
 
 int perm_may_read_outside(const char *root, const char *command) {
@@ -1756,6 +1789,79 @@ int perm_is_settings_file(const char *root, const char *path) {
         free(norm);
     }
     free(leads);
+    free(full);
+    return hit;
+}
+
+typedef struct { char *real; dev_t dev; ino_t ino; int there; } Closed;
+static _Thread_local Closed g_closed[24];
+static _Thread_local size_t g_nclosed;
+static _Thread_local int64_t g_closed_at;
+
+static void closed_add(const char *path) {
+    struct stat st;
+    if (!path || !*path || g_nclosed == sizeof g_closed / sizeof *g_closed) return;
+    Closed *c = &g_closed[g_nclosed++];
+    *c = (Closed){ .real = path_canonical(path) };
+    if (stat(path, &st) == 0) { c->dev = st.st_dev; c->ino = st.st_ino; c->there = 1; }
+}
+
+/* A search asks for every file: the list is made anew each second. */
+static void closed_list(void) {
+    static const char *const OWN[] = { ".fdx/auth.json", ".fdx/auth", ".fdx/auth/credentials.json", ".config/fdx/auth", ".config/fdx/auth.json",
+        ".config/fdx/settings.json", ".config/fdx/settings.local.json", ".config/fdx/config.toml", ".config/fdx/profiles.json",
+        ".config/fdx/shell-profiles.json", ".config/fdx/trust.json", ".config/fdx/mcp-approvals.json" };
+    static const char *const NAMED[] = { "FDX_AUTH_FILE", "FDX_SETTINGS", "FDX_CONFIG", "FDX_TRUST_FILE" };
+    _Static_assert(sizeof OWN / sizeof *OWN + sizeof NAMED / sizeof *NAMED <= sizeof g_closed / sizeof *g_closed, "one would be open");
+    if (g_nclosed && now_ms() - g_closed_at < 1000) return;
+    while (g_nclosed) free(g_closed[--g_nclosed].real);
+    char *home = fs_home_dir();
+    for (size_t i = 0; home && *home && i < sizeof OWN / sizeof *OWN; i++) {
+        char *own = path_join(home, OWN[i]);
+        closed_add(own);
+        free(own);
+    }
+    free(home);
+    for (size_t i = 0; i < sizeof NAMED / sizeof *NAMED; i++) closed_add(getenv(NAMED[i]));
+    g_closed_at = now_ms();
+}
+
+/* Is it one of these, in one, or a copy that is just being written (".tmp...")?
+ * By what the files are and not only by name: a
+ * hard link or another spelling is the same file. */
+static int leads_into_closed(const char *real) {
+    struct stat st;
+    closed_list();
+    for (size_t i = 0; i < g_nclosed; i++) {
+        const char *own = g_closed[i].real;
+        if (own && (path_is_within(own, real) || (!strncmp(real, own, strlen(own)) && !strncmp(real + strlen(own), ".tmp", 4)))) return 1;
+    }
+    char *at = xstrdup(real);
+    int hit = 0;
+    while (!hit && *at) {
+        if (stat(at, &st) == 0)
+            for (size_t i = 0; i < g_nclosed; i++)
+                hit |= g_closed[i].there && st.st_dev == g_closed[i].dev && st.st_ino == g_closed[i].ino;
+        char *slash = strrchr(at, '/');
+        if (!slash) break;
+        *slash = 0;
+    }
+    free(at);
+    return hit;
+}
+
+int perm_path_closed(const char *root, const char *path, int *device) {
+    if (device) *device = 0;
+    if (!path || !*path) return 0;
+    char *full = path[0] == '/' ? xstrdup(path) : path_join(root ? root : ".", path);
+    char *real = path_canonical(full);
+    int hit = !real || perm_is_settings_file(root, full);
+    if (real && (path_is_within("/proc", real) || path_is_within("/dev", real))) {
+        hit = 1;
+        if (device) *device = 1;
+    }
+    if (!hit) hit = leads_into_closed(real);
+    free(real);
     free(full);
     return hit;
 }
@@ -1991,4 +2097,41 @@ const char *perm_decision_name(PermDecision d) {
         case PERM_DENY:  return "deny";
         default:         return "none";
     }
+}
+
+/* ---- allow rules that auto mode does not go by ---- */
+
+/* The next word of a rule; 0 at its end. */
+static int rule_word(const char **at, char *w, size_t n) {
+    *at += strspn(*at, " \t");
+    size_t len = strcspn(*at, " \t");
+    snprintf(w, n, "%.*s", (int)len, *at);
+    *at += len;
+    return len > 0;
+}
+
+int perm_rule_broad(const char *rule, int all_shell) {
+    /* They read, print or make an empty file or folder, and start no other
+     * program. What is not here goes to the classifier: no list of the programs
+     * that do start others would be complete. */
+    static const char *const PLAIN[] = {
+        "ls", "cat", "head", "tail", "wc", "echo", "pwd", "date", "stat", "file", "du", "df", "tree", "basename", "dirname",
+        "realpath", "readlink", "cut", "tr", "uniq", "nl", "tac", "rev", "paste", "join", "comm", "cmp", "diff", "grep",
+        "egrep", "fgrep", "mkdir", "rmdir", "touch", "seq", "sleep", "which", "whoami", "id", "uname", "ps", "md5sum",
+        "sha1sum", "sha256sum", "sha512sum", "cksum", "od", "hexdump", "xxd", "strings", "jq", "column", "fold", NULL
+    };
+    static const char *const GIT[] = { "status", "diff", "log", "show", "blame", "rev-parse", "ls-files", NULL };
+    char pat[FDX_PERM_RULE_MAX], spec[FDX_PERM_RULE_MAX], w[FDX_PERM_RULE_MAX];
+    if (!rule || config_perm_split(rule, pat, sizeof pat, spec, sizeof spec) != 0) return 0;
+    if (!strcasecmp(pat, "Agent") || !strcasecmp(pat, "Task") || !strcasecmp(pat, "spawn_agent") ||
+        !strcasecmp(pat, "Monitor")) return 1;
+    if (!is_command_tool(pat) && !perm_tool_matches(pat, "run") && !perm_tool_matches(pat, "terminal.start")) return 0;
+    if (all_shell || spec_is_any(spec)) return 1;
+    if (!strchr(spec, '*')) return 0;                   /* one line, as it stands */
+    size_t n = strlen(spec);
+    if (n > 1 && !strcmp(spec + n - 2, ":*")) spec[n - 2] = ' ';
+    const char *at = spec;
+    if (!rule_word(&at, w, sizeof w)) return 1;
+    if (!strcmp(w, "git")) return !rule_word(&at, w, sizeof w) || !word_is(w, GIT);
+    return !word_is(w, PLAIN);
 }

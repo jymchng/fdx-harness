@@ -30,6 +30,7 @@ void prompt_cache_usage_merge(PromptCacheUsage *u, const PromptCacheUsage *more)
     u->cache_write_tokens = larger(u->cache_write_tokens, more->cache_write_tokens);
     u->prompt_tokens = in + u->cached_tokens + u->cache_write_tokens;
     u->output_tokens = larger(u->output_tokens, more->output_tokens);
+    u->web_searches = larger(u->web_searches, more->web_searches);
     u->reported |= more->reported;
 }
 
@@ -42,6 +43,7 @@ int prompt_cache_usage_anthropic(PromptCacheUsage *u, const JVal *usage) {
     u->cached_tokens = rd;
     u->cache_write_tokens = wr;
     u->output_tokens = token_count(j_obj_get(usage, "output_tokens"));
+    u->web_searches = token_count(j_obj_get(j_obj_get(usage, "server_tool_use"), "web_search_requests"));
     u->reported = u->prompt_tokens > 0;
     return (rd || wr) ? 1 : 0;
 }

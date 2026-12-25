@@ -81,10 +81,28 @@ struct Provider;
 
 enum { MOVE_NO = 0, MOVE_ONCE, MOVE_QUEUED };
 
+/* Agent.report_due in `fdx -p`: the main agent gets the result once its own turn
+ * is over, unless it has collected it before (engine_agents_report) */
+#define REPORT_AT_END 3
+
+/* A prompt that waits. Those that came in while the agent worked are `queued`;
+ * what the person typed can be taken back until the agent reads it. */
+typedef struct {
+    char *prompt;          /* for the model, or an item (AGENT_ITEM) */
+    int msg_id;            /* its row in the conversation, 0 = none */
+    int queued;
+    char *typed;           /* what the person typed; NULL = not from the person */
+    char *said;            /* the words of it that auto mode has noted (autolog_said) */
+    JVal *files;           /* and what they attached, as it was sent */
+    int cid;               /* the client it came from */
+    int command;           /* typed is a /command: it stands alone */
+} QItem;
+
 typedef struct Agent {
     int id;
     char name[32];
     char *task;
+    char *order;                /* a subagent: the whole prompt it was started with */
     char *op;              /* current operation description (may be NULL) */
     AgentStatus status;
     time_t created, updated;
@@ -105,7 +123,7 @@ typedef struct Agent {
     struct Provider *prov;
     struct AgentMgr *mgr;  /* backpointer (stable: mgr owns Agent* pointers) */
     struct Engine *eng;    /* execution engine backpointer (may be NULL) */
-    char **queue; size_t nq, qcap;
+    QItem *queue; size_t nq, qcap;
     char *last_error;
     int max_turns;         /* --max-turns of the prompt, 0 = none (guarded by mx) */
     int turns;             /* answers of the model to the last prompt */
@@ -154,7 +172,7 @@ typedef struct Agent {
                             * background (guarded by mx, like move) */
     volatile int move;     /* do that: MOVE_ONCE, or MOVE_QUEUED: until it has read what is queued */
     int report_due;        /* its last text goes into the session's conversation: 1 for the
-                            * person, 2 as a message to the model */
+                            * person, 2 as a message to the model, REPORT_AT_END */
     struct Memory *memory; /* its instruction files (memory.h); only its own thread uses it */
     int memory_old;        /* what it knew of them is gone: begin again (guarded by mx) */
     char *memory_report;   /* for /memory (guarded by mx) */
@@ -232,6 +250,8 @@ void agent_set_summary(Agent *a, const char *summary, int from);
 #define AGENT_ITEM '\x02'         /* what such a prompt starts with */
 void agent_push_item(Agent *a, const JVal *item);
 char *agent_pop_queue(Agent *a);        /* malloc'd, caller frees; NULL if empty */
+void agent_push_front(Agent *a, char *prompt);     /* takes over prompt, which may be an item */
+void agent_queue_drop(Agent *a, size_t i);
 void agent_changes_add(Agent *a, const char *path,
                        const char *before, size_t blen,
                        const char *after, size_t alen);
@@ -244,5 +264,7 @@ void engine_start(AgentMgr *m, Agent *a);
 /* Output and end of commands in the background (pm_watch_take): a row on the screen, and a
  * reminder for the model at the end of *context. Takes text and shown. */
 void engine_monitor_note(Agent *a, char *text, char *shown, char **context);
+/* The same for engine_agents_report(). */
+void engine_report_note(Agent *a, char *text, char *shown, char **context);
 
 #endif

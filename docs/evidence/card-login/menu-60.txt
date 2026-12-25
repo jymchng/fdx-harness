@@ -1,0 +1,34 @@
+
+ ▟██████▙  fdx v4.0
+ █  ✻   █  stand-in · API Usage Billing
+ ▜██████▛  /work
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ❯ /login                  Sign in to your OnlyBash
+                            account with Google or GitHub …
+    /logout                 Sign out of your OnlyBash
+                            account on this computer
+    /changelog              Show the project changelog
+    /mcp                    Show MCP servers, sign in, turn
+                            them on or off
+    /debug                  Find out what is wrong in this
+                            session, from its log (bundled)
+────────────────────────────────────────────────────────────
+❯ /log
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

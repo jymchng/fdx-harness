@@ -14,7 +14,7 @@ void cmdtext_model_split(const Config *c, const char *spec, char *prov, size_t p
 void cmdtext_model_config(Config *c, const char *prov, const char *model);
 
 /* All of these return malloc'd text; *bad (0 before) says that it is an error. */
-char *cmdtext_cost(TuiSession *t, int *bad);
+char *cmdtext_usage(TuiSession *t);     /* of the session, then by day */
 char *cmdtext_context(TuiSession *t, const char *arg, int width, int *bad);
 char *cmdtext_mcp(TuiSession *t, int *bad);
 /* level 0 = auto. path: the settings file that keeps it, NULL = this session only. */

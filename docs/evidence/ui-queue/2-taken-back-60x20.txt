@@ -1,0 +1,20 @@
+ ▜██████▛  /data/workspace/wt/tmp-fdx-uq/run/ev60x20-3988240
+
+❯ SLOW
+
+● This is a deliberately slow stream used to capture
+  animation frames and to test interruption. This is a
+  deliberately slow stream used to capture animation frames
+  and to test interruption. This is a deliberately slow
+  stream used to capture animation frames and to test
+  interruption.
+
+· Cogitating… (5s · ↓ 71 tokens)
+  ⎿  Tip: Type @ to name a file of the project
+                                          ◐ auto · /effort
+────────────────────────────────────────────────────────────
+❯ and then hello
+  and one more
+  a draft
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · esc to interrupt

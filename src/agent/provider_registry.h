@@ -7,6 +7,7 @@
 #ifndef FDX_PROVIDER_REGISTRY_H
 #define FDX_PROVIDER_REGISTRY_H
 
+#include <strings.h>
 #include <stddef.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,7 +15,9 @@
 typedef enum {
     PROV_DIALECT_MOCK = 0,
     PROV_DIALECT_ANTHROPIC,   /* Messages API */
-    PROV_DIALECT_OPENAI     /* OpenAI-compatible chat completions */
+    PROV_DIALECT_OPENAI,    /* OpenAI-compatible chat completions */
+    PROV_DIALECT_CODEX      /* the Responses API of a ChatGPT subscription; the
+                             * conversation is kept as for PROV_DIALECT_OPENAI */
 } ProviderDialect;
 
 typedef struct {
@@ -49,6 +52,10 @@ static inline const char *provider_env_base(const char *provider) {
     const char *url = strcmp(provider, "anthropic") ? NULL : getenv("ANTHROPIC_BASE_URL");
     return url && *url ? url : NULL;
 }
+static inline const char *provider_dialect_name(ProviderDialect d) {
+    return d == PROV_DIALECT_ANTHROPIC ? "anthropic" : d == PROV_DIALECT_CODEX ? "codex" : "openai";
+}
+
 /* Wire dialect precedence: explicit dialect > catalog entry for the
  * provider/model > default openai. `explicit_dialect` may be NULL or "". */
 ProviderDialect provider_dialect_resolve(const char *provider, const char *model,

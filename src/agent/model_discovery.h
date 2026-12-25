@@ -29,6 +29,9 @@ void model_discovery_free(char **models, size_t n);
 /* Fetch <baseUrl>/models for cfg. On success returns 0 and fills *out and *n
  * with the ids in the order of the provider. On failure returns -1 and writes a concise,
  * secret-free reason into err. */
+/* The same, with the HTTP status (0: none came). */
+int model_discovery_ask(const Config *cfg, char ***out, size_t *n,
+                        char *err, size_t errn, int *status);
 int model_discovery_fetch(const Config *cfg, char ***out, size_t *n,
                           char *err, size_t errn);
 

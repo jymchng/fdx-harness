@@ -1,0 +1,34 @@
+
+ ▟██████▙  fdx v4.0
+ █  ✻   █  stand-in · API Usage Billing
+ ▜██████▛  /work
+
+  ⎿  Login successful. Signed in as Ada (ada@example.com)
+     with your GitHub account.
+  ⎿  session-a4d5f7fc · ○ Idle
+     Account: Ada (ada@example.com), GitHub account, until
+     24 January 2027
+     Task: (none)
+     Current: -
+     Session state: READY
+     Project: /work
+     Mode: manual
+     Setting sources: Enterprise managed settings (file)
+     Sandbox: off
+  ⎿  Successfully logged out from your OnlyBash account.
+
+
+
+
+
+
+
+
+
+
+
+                                          ◐ auto · /effort
+────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts ·…

@@ -1,10 +1,10 @@
-✻ fdx / Background tasks                                               2 running
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Background tasks                                                   2 running
+
 filter: all · agent: all · sort: default · group: off
-› proc-1  running Ns    lead-1  echo first task; sleep 30
+❯ proc-1  running Ns    lead-1  echo first task; sleep 30
     first task
   proc-2  running Ns    lead-1  echo second task; sleep 25
-
-
 
 
 

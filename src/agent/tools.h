@@ -46,6 +46,17 @@ void tools_open_log(const char *path);
  * automem_file() gave) and nothing else; NULL: it is an ordinary one. */
 void tools_set_note(const char *file);
 int tools_validate_read(const char *root, const char *rel, char **abs_out);
+/* Where a path of a call leads. TOOLS_INSIDE: into the project, an added folder
+ * or the long results, or it is no path. TOOLS_SPELLED: there as well, by a name
+ * that needs tools_permit(). TOOLS_OUTSIDE: elsewhere; TOOLS_LOST: elsewhere,
+ * and it cannot be followed (a link in a circle or to nothing).
+ * full: the path as it was asked for, absolute; real: with every link followed.
+ * Both malloc'd or NULL. */
+typedef enum { TOOLS_INSIDE, TOOLS_SPELLED, TOOLS_OUTSIDE, TOOLS_LOST } ToolsPlace;
+ToolsPlace tools_place(const char *root, const char *rel, char **full, char **real);
+/* The rules or a person have agreed to this real path: until NULL the file
+ * tools of this thread take it, and nothing else. */
+void tools_permit(const char *real);
 
 ToolResult tool_list_dir(const char *root, const char *rel);
 ToolResult tool_read_file(const char *root, const char *rel);
@@ -136,7 +147,10 @@ int web_fetch_url_allowed(const char *url);
 char *web_html_to_text(const char *html);   /* owned */
 void web_fetch_cache_clear(void);
 size_t web_fetch_cache_count(void);
-ToolResult tool_web_fetch(const char *url);
+ToolResult tool_web_fetch(const char *url, volatile int *cancel);     /* code 1: not the page, but where it is now */
+/* Characters from..from + max of a page (malloc'd), NULL when it is shorter;
+ * *end is where the part ends, *all how long the page is. */
+char *web_page_part(const char *page, size_t from, size_t max, size_t *end, size_t *all);
 /* WebSearch: read-only query against a configured endpoint ("" = not
  * configured -> an actionable error). Results are parsed, deduped and capped;
  * allow/deny are comma-separated domain lists (deny wins, empty allow = all).

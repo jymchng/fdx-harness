@@ -65,7 +65,7 @@ Verdict legend for the tables:
 | Identity lines | `Claude Code v2.1.336` / `Opus 5.5 · API Usage Billing` / `~/fdx`; agents view: `New sessions: Opus 5.5 · medium effort · ~/fdx` + `nothing running` **[O]** (24, 07) | `fdx v4.0.x` / `Opus 5.6 · API Usage Billing` / folder; agents view: `New sessions: Opus 5.6 · medium effort · folder` + the count. The effort is named when a session of this window knows it **[F]** (`header_lines`) | Match |
 | Conversation header | Content, not chrome: it scrolls away with the transcript **[O]** (first-screen doc) | Same: once there are messages the header lines are part of the transcript **[F]** (`build_header_lines`) | Match |
 | Narrow widths | Art dropped at 68 columns in the agents view; 3 text rows remain; text wraps at 40x16 **[O]** (17/18 series; first-screen doc) | The same three rows of text without the art; below 50 columns one item to a row **[F]** (`header_lines`) | Match |
-| Secondary screens | No separate chrome header: menus and dialogs overlay the transcript, whose header may still be visible above **[O]** (menus/04, 05) | Every state gets a header: `✻ fdx / Transcript`, `/Keyboard shortcuts` **[F]** (`draw_header`) | Different |
+| Secondary screens | No separate chrome header: menus and dialogs overlay the transcript, whose header may still be visible above **[O]** (menus/04, 05) | No brand header: dialogs stand below the conversation; screens that need the height (`/tasks`, `/agents`, `/rewind`, `/skills`, `/trust`, diff) open with the `▔` rule and a title, but cover the conversation **[F]** (`draw_header`) | Close |
 
 ## 3. Conversation message markers
 
@@ -76,7 +76,7 @@ Verdict legend for the tables:
 | Tool block | Consolidated summary line, 2-space indent, no bullet: `Read 1 file` **[O]** (33) | The same **[F]** (`fold_lines`) | Match |
 | Turn completion | `✻ Cogitated for 2s · done 8:27 AM` **[O]** (29/32) | The same line with five verbs; not under one second, as before **[F]** (`note_turn_time`) | Match |
 | Interrupt | Partial text kept, then `  ⎿ Interrupted · What should Claude do instead?` **[O]** (37/40) | `  ⎿  Interrupted · What should fdx do instead?`; Ctrl+C the same **[F]** (`FDX_INTERRUPTED_NOTE`) | Match |
-| Queued message | `  ⎿ Queued · ctrl+x ctrl+s to send now`; input `Press up to edit queued messages` **[O]** (27) | `  ⎿  Queued · ctrl+x ctrl+s to send now`, gone when the turn ends. Up recalls the last prompt but does not take it out of the queue, so the input does not say `Press up to edit queued messages` **[F]** (`src/tui_client.c`) | Close |
+| Queued message | `  ⎿ Queued · ctrl+x ctrl+s to send now`; input `Press up to edit queued messages` **[O]** (27) | The same row and the same words in the input. The messages that wait stand below what the agent adds, and the row goes as soon as the agent has read its message **[F]** (`mirror_queue`) | Match |
 | System notices | Not captured inside the conversation **[U]** | `  ⎿  ` + grey text **[F]** | UNKNOWN |
 | Error | Not observed in a conversation **[U]** | `  ⎿  ` + red text **[F]** (`MSG_ERROR`) | UNKNOWN |
 | Spacing | Blank line between user message and reply, and before the completion line **[O]** (28/29) | One empty row between message, answer, tool, completion line and next message **[F]** (`blank_before`) | Match |
@@ -152,6 +152,18 @@ Reference sample: `MARKDOWN` prompt, capture 50. fdx: `docs/evidence/ui-1/50-mar
 | Layout | 3 grouped columns **[O]** (03-help) | 3 columns, 2 below 80 and 1 below 60 **[F]** | Match |
 | Close | `?` again **[O]** (03-help) | `?`, Esc, or any other key, which then does its own work **[F]** | Match |
 
+### `/help`, `/permissions` and `/mcp`
+
+There is no capture of these three screens; what is known of them comes from the
+public documentation and changelog **[D]**. So the wording and the colours are fdx's.
+Before and now: [`docs/evidence/ui-2-panels`](../evidence/ui-2-panels/README.md).
+
+| Surface | Claude Code (documented) | fdx (current) | Verdict |
+|---|---|---|---|
+| `/help` | Tabs with general help, commands and custom commands; a search in the lists **[D]** | The same three tabs **[F]** (`draw_panel_dialog`) | Close |
+| `/permissions` | Tabs Allow, Ask, Deny, Workspace, Recently blocked, Auto mode; rules added and removed, No chosen first when one is deleted **[D]** | The first four **[F]** (`perm_fill`) | Close |
+| `/mcp` | Servers in groups (Plugin MCPs, Other MCPs, ...), a page for each that ends in Back **[D]** | The same; a server that waits for approval has no button for it **[F]** (`mcp_fill`) | Close |
+
 ## 9. Modes
 
 | Surface | Claude Code (observed) | fdx (current) | Verdict |
@@ -160,7 +172,7 @@ Reference sample: `MARKDOWN` prompt, capture 50. fdx: `docs/evidence/ui-1/50-mar
 | Default | auto in this build **[O]** (24) | manual **[F]** (`UX_MODE_MANUAL`) | Different |
 | Pill set | `⏵⏵ auto mode on`, `⏸ manual mode on`, `⏵⏵ accept edits on`, `⏸ plan mode on` **[O]** (mode captures) | `⏸ manual mode on`, `⏵⏵ accept edits on`, `⏸ plan mode on`, `⏵⏵ auto mode on`, `⏵⏵⏵ bypass permissions on`, `⏵⏵ don't ask mode on` **[F]** (`ux_mode_pill`) | Close |
 | Placement | Footer, pill first, hints after **[O]** (24) | Footer, pill first, hints after **[F]** (`draw_footer`) | Match |
-| Auto mode | Risk classifier that blocks unsafe calls **[O]** (docs + notices) | `auto` mode exists (non-destructive calls run, destructive ones prompt) but there is no classifier **[F]** (`ux_mode_decide`) | Partial |
+| Auto mode | Risk classifier that blocks unsafe calls **[O]** (docs + notices) | another model checks what no rule covers, destructive calls prompt ([auto mode](auto-mode.md)) **[F]** | Same, not the default |
 | Hub pill | Shortened to `⏵⏵ auto mode` **[O]** (41) | Full pill + hub hints **[F]** (golden 25) | Close |
 
 ## 10. Model / theme selectors
@@ -190,7 +202,7 @@ Reference sample: `MARKDOWN` prompt, capture 50. fdx: `docs/evidence/ui-1/50-mar
 | Turn completion | `✻ {Verb} for {n}s · done {h:mm AM/PM}` **[O]** (29/32) | The same **[F]** (`note_turn_time`) | Match |
 | Interrupt | Partial text + `⎿ Interrupted · What should Claude do instead?` **[O]** (37/40) | The same **[F]** | Match |
 | Waiting / retry | `✻ Waiting for API response · will retry in 3m 37s · check your network` **[O]** (27) | The same words; between two tries the verb and `retrying in 8s · attempt 4/10 · HTTP 529` **[F]** (`ux_countdown`) | Close |
-| Queued message | `⎿ Queued · ctrl+x ctrl+s to send now` **[O]** (27) | The same row; no edit with Up **[F]** | Close |
+| Queued message | `⎿ Queued · ctrl+x ctrl+s to send now` **[O]** (27) | The same row; Up takes the messages back into the input **[F]** (`take_queued`) | Match |
 | Resize mid-stream | Re-wraps, work continues **[O]** (39) | Same; visual screen 21-part-B asserts `esc to interrupt` and live content after a resize **[F]** | Match |
 
 ## 12. Tool call / result
@@ -398,8 +410,6 @@ fdx still clears silently.
   `ctrl+x r to report unwanted prompt`; "don't ask again" is session-scoped
   for file edits (matching the reference docs) and persists a project rule
   for Bash (`src/render.c` `draw_approval`, `src/app.c`).
-- **Queued messages** — no editing of a queued message with Up
-  (`src/app.c`, `src/tui_client.c`).
 - **Startup notices** — the `▎` notice has no fdx equivalent.
 - **Model dialog depth** — no prices, no short names for models
   (`src/agent/model_discovery.c`).

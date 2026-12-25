@@ -29,7 +29,7 @@ minor difference · **Adapted** = fdx-architecture variant ·
 | Left on an empty prompt | agents view | the same; asks for a second press within 2 s of a deletion or of a walk through the history. Right does the same | Equivalent |
 | Left/Right in dialogs | cycle dialog tabs | permission dialog tabs | Equivalent |
 | Tab | accept autocomplete; on permission prompt opens comment field | same | Exact |
-| Up/Down (Ctrl+P/N) | cursor in wrapped/multiline first, then history; Up takes back queued messages | same (multi-row aware, column kept; history persists per project directory) | Exact |
+| Up/Down (Ctrl+P/N) | cursor in wrapped/multiline first, then history; Up takes back queued messages | same (multi-row aware, column kept; history persists per project directory). Queued messages come back one per line, ahead of the draft; a `/command` comes back alone, into an empty input | Exact |
 | Esc | interrupt mid-turn (work kept); close dialogs; on permission prompt = No; deselect footer items | same | Exact |
 | Esc Esc | clear draft (saved to history, Up recalls); empty input → rewind menu | same: the menu of [/rewind](claude-code-session-lifecycle.md#going-back-to-a-prompt) | Exact |
 | Ctrl+Enter / Ctrl+X Ctrl+S | send queued messages now | what runs goes to the background and the model reads them in this turn; an answer that is being written ends. Ctrl+Enter needs a terminal that reports it | Exact |

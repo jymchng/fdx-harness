@@ -11,6 +11,7 @@
 #include "agent/effort.h"
 #include "model_discovery.h"
 #include "provider_registry.h"
+#include "codex.h"
 #include "../auth.h"
 #include "../providers.h"
 #include "../ipc/json.h"
@@ -28,7 +29,7 @@
 #include <unistd.h>
 
 #define MODELS_STATUS_MARKER "__FDX_MODELS_STATUS__:"
-#define MODELS_BODY_MAX      (1024 * 1024)   /* a model list is never this big */
+#define MODELS_BODY_MAX      (8 * 1024 * 1024)   /* that of ChatGPT carries instructions for each model */
 
 static int g_timeout_seconds = 5;
 
@@ -258,6 +259,13 @@ static void seterr(char *err, size_t errn, const char *fmt, ...) {
 
 int model_discovery_fetch(const Config *cfg, char ***out, size_t *n,
                           char *err, size_t errn) {
+    int status;
+    return model_discovery_ask(cfg, out, n, err, errn, &status);
+}
+
+int model_discovery_ask(const Config *cfg, char ***out, size_t *n,
+                        char *err, size_t errn, int *http) {
+    *http = 0;
     if (out) *out = NULL;
     if (n) *n = 0;
     if (err && errn) err[0] = 0;
@@ -302,13 +310,22 @@ int model_discovery_fetch(const Config *cfg, char ***out, size_t *n,
         free(auth.lines);
         auth.lines = more;
     }
+    int codex = dialect == PROV_DIALECT_CODEX;
+    if (codex && auth.token && cfg->project_address[0] && strcmp(base, CODEX_BASE_URL)) {     /* nor is it asked there */
+        auth_headers_free(&auth);
+        seterr(err, errn, "the project's settings choose another address, and your sign-in is not sent there");
+        return -1;
+    }
+    /* without a version of Codex the service lists nothing */
     int versioned = bl > 3 && !strncmp(base + bl - 3, "/v1", 3);
-    snprintf(url, sizeof url, !anthropic ? "%.*s/models" : versioned ? "%.*s/models?limit=1000" : "%.*s/v1/models?limit=1000",
-             (int)bl, base);
+    snprintf(url, sizeof url, codex ? "%.*s/models?client_version=0.177.3" : !anthropic ? "%.*s/models"
+             : versioned ? "%.*s/models?limit=1000" : "%.*s/v1/models?limit=1000", (int)bl, base);
 
     char *body = NULL;
     int status = 0, curl_rc = 0;
-    int rc = http_get(url, auth.lines, g_timeout_seconds, &body, &status, &curl_rc);
+    int rc = http_get(url, auth.lines, codex && !strcmp(cfg->default_model, "default") && g_timeout_seconds < 15 ? 15 : g_timeout_seconds, &body, &status, &curl_rc);
+    *http = status;
+    char *said = codex && !rc && status && (status < 200 || status >= 300) ? codex_said(body, auth.token) : NULL;
     auth_headers_free(&auth);
     if (rc != 0) {
         seterr(err, errn, "could not run curl");
@@ -327,14 +344,23 @@ int model_discovery_fetch(const Config *cfg, char ***out, size_t *n,
         return -1;
     }
     if (status < 200 || status >= 300) {
-        seterr(err, errn, "HTTP %d from the model endpoint", status);
+        seterr(err, errn, "HTTP %d%s%.200s", status, said ? ": " : " from the model endpoint", said ? said : "");
+        free(said);
         free(body);
         return -1;
     }
 
     char **models = NULL;
     size_t count = 0;
-    if (model_discovery_parse(body, &models, &count) != 0) {
+    JVal *own = codex ? j_parse(body, strlen(body)) : NULL, *ids = own ? codex_models(own, base) : NULL;
+    if (ids) {
+        models = xcalloc(ids->n + 1, sizeof *models);
+        for (; count < ids->n; count++) models[count] = xstrdup(ids->items[count]->str);
+    }
+    int bad = !ids && model_discovery_parse(body, &models, &count) != 0;
+    j_free(ids);
+    j_free(own);
+    if (bad) {
         free(body);
         seterr(err, errn, "malformed /models response");
         return -1;
@@ -494,7 +520,7 @@ size_t model_discovery_rows(const Config *cfg, char *const *live, size_t nlive,
         descs[k] = xstrdupf("%s · %s%s%s%s", p->label,
                             row_ctx[0] ? row_ctx : "", row_ctx[0] ? " · " : "",
                             p->desc,
-                            key_ok ? "" : " · no API key");
+                            key_ok ? "" : p->dialect == PROV_DIALECT_CODEX ? " · not signed in" : " · no API key");
         k++;
     }
 

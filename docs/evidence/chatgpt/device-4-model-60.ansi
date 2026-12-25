@@ -1,0 +1,36 @@
+
+[38;5;173m ▟██████▙[39m  [1mfdx [0m[90mv4.0.185[39m
+[38;5;173m █  ✻   █[39m  [90mgpt-first · ChatGPT subscription[39m
+[38;5;173m ▜██████▛[39m  [90m/tmp/demo/shop[39m
+
+[90m[48;5;237m❯ [39mwhich word is in note.txt?
+[49m
+● The word in note.txt is [1mplum[0m.
+
+
+
+
+
+
+
+[38;5;147m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+[39m  [1m[38;5;147mSelect model[0m
+  [90mYour pick is the model of new sessions too. For other [39m
+  [90mmodels, use --model.[39m
+
+  [38;5;147m❯ 1. codex/default ✔        current · [39m
+  [38;5;147m                            https://chatgpt.com/backend-api/codex[39m
+    2. codex/gpt-first        live · from the provider's
+                              /models endpoint
+    3. codex/gpt-later        live · from the provider's
+                              /models endpoint
+    4. mock/default           Built-in · simulated backend
+                              · no key needed
+  [90m  5. anthropic/claude-opus… Anthropic · 1m ctx · [39m
+  [90m                            flagship coding model · no [39m
+  [90m  ↓ 20 more[39m
+
+  [90m◐ Medium effort (default) ←/→ to adjust[39m
+
+  [90ms to use this session only · Enter to save · Esc to [39m
+  [90mcancel[39m

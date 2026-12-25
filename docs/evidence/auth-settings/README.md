@@ -36,5 +36,7 @@ Also different, on purpose:
   letters of every key from nine letters on.
 - `fdx auth login --key KEY PROVIDER` works. OnlyBash takes KEY for the name of
   the provider there, and prints it in its answer.
+- `fdx auth status --nonsense` is an error (2), as everywhere in FDX. OnlyBash
+  ignores the word.
 - The ChatGPT sign-in was compared with OnlyBash's source and tested against a
   stand-in, not against ChatGPT.

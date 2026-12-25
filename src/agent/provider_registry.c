@@ -1,5 +1,6 @@
 /* fdx - provider_registry.c: /model catalog (see provider_registry.h). */
 #include "provider_registry.h"
+#include "codex.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -56,13 +57,14 @@ static const ProviderModel CATALOG[] = {
       "GEMINI_API_KEY",
       "https://generativelanguage.googleapis.com/v1beta/openai",
       PROV_DIALECT_OPENAI, 1000000 },
-    { "chatgpt", "ChatGPT", "gpt-5-codex",
-      "Codex subscription/API",
-      "CODEX_API_KEY", "https://chatgpt.com/backend-api/codex",
-      PROV_DIALECT_OPENAI, 128000 },
     { "mock", "Built-in", "default",
       "simulated backend · no key needed",
       NULL, "", PROV_DIALECT_MOCK, 0 },
+    /* behind the mock one: "default" alone means that. Which models there are
+     * depends on the plan, so none is named here. */
+    { "chatgpt", "ChatGPT", "default",
+      "the first model of your plan",
+      "CODEX_API_KEY", CODEX_BASE_URL, PROV_DIALECT_CODEX, 0 },
 };
 
 const ProviderModel *provider_catalog(size_t *n) {
@@ -160,9 +162,11 @@ ProviderDialect provider_dialect_resolve(const char *provider, const char *model
     if (explicit_dialect && *explicit_dialect) {
         if (!strcmp(explicit_dialect, "anthropic")) return PROV_DIALECT_ANTHROPIC;
         if (!strcmp(explicit_dialect, "openai")) return PROV_DIALECT_OPENAI;
+        if (!strcmp(explicit_dialect, "codex")) return PROV_DIALECT_CODEX;
         if (!strcmp(explicit_dialect, "mock")) return PROV_DIALECT_MOCK;
     }
     if (provider && !strcmp(provider, "mock")) return PROV_DIALECT_MOCK;
+    if (provider && (!strcmp(provider, "chatgpt") || !strcmp(provider, "codex"))) return PROV_DIALECT_CODEX;
     const ProviderModel *pm = provider_catalog_match(provider, model);
     if (pm) return pm->dialect;
     return PROV_DIALECT_OPENAI;
