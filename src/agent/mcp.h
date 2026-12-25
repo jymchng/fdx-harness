@@ -119,6 +119,15 @@ typedef struct McpServer {
     char *instructions;           /* owned: what the server says of its use, or NULL */
     int  changed;                 /* MCP_TOOLS ..: the server said that this list is another now */
     long next_id;
+    int  modern;                  /* it speaks revision 2026-07-28: mcp_modern.h */
+    int  speaks;                  /* MCP_SPEAKS_..: what the last refusal or a late answer named */
+    long code;                    /* of the last error that it answered with */
+    long probe_id;                /* the question for its revisions, answered late */
+    int  gone_when_asked;         /* .. which it did not survive, */
+    int  mute_when_asked;         /* .. or did not answer */
+    char *subscribe;              /* owned: the message that asks for changes, or NULL */
+    int  subscribed;              /* the server tells of changes */
+    int64_t unsubscribed;         /* .. no more since then */
     int  ntools;
     McpTool tools[FDX_MCP_MAX_TOOLS_PER_SERVER];
     int  nresources;

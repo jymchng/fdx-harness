@@ -5,6 +5,7 @@
  */
 #include "../src/agent/mcp.h"
 #include "../src/agent/mcp_oauth.h"
+#include "../src/agent/mcp_modern.h"
 #include "../src/runopts.h"
 #include "../src/log.h"
 #include "../src/util.h"
@@ -646,13 +647,16 @@ static void test_same_looking_servers(void) {
 static int http_pid, http_port;
 static char HTTP_LOG[384];
 
+static const char *HTTP_KIND;       /* of mcp_modern_server.py, or NULL: the other one */
+
 static void http_server_start(void) {
     char port[384];
     snprintf(port, sizeof port, "%s/port", ROOT);
     snprintf(HTTP_LOG, sizeof HTTP_LOG, "%s/http.log", ROOT);
     http_pid = fork();
     if (http_pid == 0) {
-        execlp("python3", "python3", "tests/fixtures/mcp_http_server.py", port, HTTP_LOG, (char *)NULL);
+        if (HTTP_KIND) execlp("python3", "python3", "tests/fixtures/mcp_modern_server.py", HTTP_KIND, HTTP_LOG, port, (char *)NULL);
+        else execlp("python3", "python3", "tests/fixtures/mcp_http_server.py", port, HTTP_LOG, (char *)NULL);
         _exit(127);
     }
     for (int i = 0; i < 1000 && !fs_exists(port); i++) msleep(10);
@@ -1380,6 +1384,204 @@ static void test_oauth_parts(void) {
     }
 }
 
+/* ---- revision 2026-07-28 ------------------------------------------- */
+
+static const char *headers_of(const char *schema, const char *args, Sb *b) {
+    char *hs[MCP_MAX_MIRRORED + 2];
+    JVal *p = j_obj();
+    j_obj_set(p, "name", j_str("t"));
+    j_obj_set(p, "arguments", j_parse(args, strlen(args)));
+    int n = mcp_modern_headers("tools/call", p, schema, hs, MCP_MAX_MIRRORED + 2);
+    sb_clear(b);
+    sb_add(b, "");
+    for (int i = 0; i < n; i++) { if (i > 1) sb_addf(b, "%s|", hs[i]); free(hs[i]); }
+    j_free(p);
+    return b->s;
+}
+
+static void test_modern_parts(void) {
+    static const struct { const char *schema; int bad; } S[] = {
+        { "{\"type\":\"object\",\"properties\":{\"a\":{\"type\":\"string\",\"x-mcp-header\":\"A\"}}}", 0 },
+        { "{\"properties\":{\"x-mcp-header\":{\"type\":\"string\"}}}", 0 },            /* only a parameter of that name */
+        { "{\"properties\":{\"a\":{\"type\":\"object\",\"properties\":{\"b\":{\"type\":\"boolean\",\"x-mcp-header\":\"B\"}}}}}", 0 },
+        { "{\"properties\":{\"a\":{\"type\":\"string\",\"default\":{\"x-mcp-header\":\"A\"}}}}", 0 },
+        { "{\"properties\":{\"a\":{\"type\":\"number\",\"x-mcp-header\":\"A\"}}}", 1 },
+        { "{\"properties\":{\"a\":{\"type\":\"string\",\"x-mcp-header\":\"\"}}}", 1 },
+        { "{\"properties\":{\"a\":{\"type\":\"string\",\"x-mcp-header\":\"A: b\\r\\nX\"}}}", 1 },
+        { "{\"properties\":{\"a\":{\"type\":\"string\",\"x-mcp-header\":\"A\"},\"b\":{\"type\":\"string\",\"x-mcp-header\":\"a\"}}}", 1 },
+        { "{\"properties\":{\"a\":{\"type\":\"array\",\"items\":{\"type\":\"string\",\"x-mcp-header\":\"A\"}}}}", 1 },
+        { "{\"oneOf\":[{\"properties\":{\"a\":{\"type\":\"string\",\"x-mcp-header\":\"A\"}}}]}", 1 },
+        { "{\"$defs\":{\"d\":{\"type\":\"string\",\"x-mcp-header\":\"A\"}}}", 1 },
+    };
+    for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
+        JVal *v = j_parse(S[i].schema, strlen(S[i].schema));
+        CHECK(v != NULL);
+        if (!mcp_mirrored_problem(v) != !S[i].bad) { fprintf(stderr, "schema %zu: %s\n", i, S[i].schema); fails++; }
+        j_free(v);
+    }
+    static const char ALL[] = "{\"properties\":{\"s\":{\"type\":\"string\",\"x-mcp-header\":\"S\"},"
+        "\"n\":{\"type\":\"integer\",\"x-mcp-header\":\"N\"},\"o\":{\"type\":\"object\",\"properties\":"
+        "{\"b\":{\"type\":\"boolean\",\"x-mcp-header\":\"B\"}}}}}";
+    Sb b; sb_init(&b);
+    CHECK(!strcmp(headers_of(ALL, "{\"s\":\"us west\",\"n\":42,\"o\":{\"b\":false}}", &b),
+                  "Mcp-Param-S: us west|Mcp-Param-N: 42|Mcp-Param-B: false|"));
+    CHECK(!strcmp(headers_of(ALL, "{\"s\":null,\"n\":1.5}", &b), ""));
+    CHECK(!strcmp(headers_of(ALL, "{\"s\":\"a\\r\\nX-Evil: 1\"}", &b), "Mcp-Param-S: =?base64?YQ0KWC1FdmlsOiAx?=|"));
+    CHECK(!strcmp(headers_of(ALL, "{\"s\":\" a\"}", &b), "Mcp-Param-S: =?base64?IGE=?=|"));
+    CHECK(!strcmp(headers_of(ALL, "{\"s\":\"=?base64?YQ==?=\"}", &b), "Mcp-Param-S: =?base64?PT9iYXNlNjQ/WVE9PT89?=|"));
+    sb_free(&b);
+}
+
+static int asked;
+static const char *says;            /* accept or cancel */
+static JVal *person(void *ud, const char *server, const JVal *params, volatile int *cancel) {
+    (void)ud; (void)cancel; (void)server;
+    CHECK(!strcmp(j_as_str(j_obj_get(params, "message"), ""), "Which colour?"));
+    asked++;
+    JVal *o = j_obj(), *c = j_obj();
+    j_obj_set(o, "action", j_str(says));
+    j_obj_set(c, "colour", j_str("red"));
+    if (!strcmp(says, "accept")) j_obj_set(o, "content", c);
+    else j_free(c);
+    return o;
+}
+
+static void says_back(McpSet *m, const char *tool, const char *args, const char *want) {
+    char err[400] = "", *out = NULL, name[80];
+    snprintf(name, sizeof name, "mcp__r__%s", tool);
+    int rc = mcp_call_tool(m, name, args, &out, err, sizeof err);
+    if (!strstr(rc == 0 && out ? out : err, want)) {
+        fprintf(stderr, "%s %s: got '%s', error '%s'\n", tool, args, out ? out : "", err);
+        fails++;
+    }
+    free(out);
+}
+
+/* tools, questions and changed lists with a server that has no handshake */
+static void use_modern(McpSet *m, int http) {
+    char err[400] = "", *out = NULL;
+    if (!m->srv[0].modern) fprintf(stderr, "error: %s\n", m->srv[0].err);
+    CHECK(m->srv[0].modern && !strcmp(m->srv[0].instructions ? m->srv[0].instructions : "", "Be modern."));
+    CHECK(mcp_tool_count(m) == (http ? 5 : 6));      /* over HTTP the wrong header leaves one out */
+    CHECK((mcp_find_tool(m, "mcp__r__badhead") == NULL) == http);
+    says_back(m, "echo", "{\"a\":1}", "echo {\"a\": 1}");
+    says_back(m, "region", "{\"where\":\"M\\u00fcnchen\",\"n\":7}", "region {");
+    says_back(m, "later", "{}", "ready after 2");
+    mcp_take_questions(person, NULL);
+    says = "accept";
+    asked = 0;
+    says_back(m, "ask", "{\"times\":2}", "{\"action\": \"accept\", \"content\": {\"colour\": \"red\"}}");
+    CHECK(asked == 2);
+    says_back(m, "ask", "{\"times\":1000}", "it goes on asking");
+    CHECK(asked == 2 + 25);
+    says_back(m, "ask", "{\"strange\":1}", "asks for something that fdx does not have");
+    CHECK(mcp_read_resource(m, "r", "x://\u00e9", 5000, NULL, &out, err, sizeof err) == 0 && strstr(out, "accept"));
+    free(out);
+    says = "cancel";
+    says_back(m, "ask", "{\"times\":2}", "{\"action\": \"cancel\"}");
+    mcp_take_questions(NULL, NULL);                 /* fdx -p: nobody can answer */
+    says_back(m, "ask", "{}", "{\"action\": \"cancel\"}");
+    says_back(m, "grow", "{}", "grow");
+    for (int i = 0; i < 100 && !mcp_find_tool(m, "mcp__r__grown"); i++) { mcp_refresh(m, 3000); msleep(30); }
+    CHECK(mcp_find_tool(m, "mcp__r__grown") != NULL);
+    says_back(m, "grown", "{}", "grown");
+    CHECK(logged("server/discover ok") == 1 && logged("subscriptions/listen ok") == 1);
+    CHECK(!logged("initialize") && !logged("notifications/") && !logged("GET"));
+}
+
+static McpSet *local_set(const char *kind) {
+    char text[1200];
+    snprintf(HTTP_LOG, sizeof HTTP_LOG, "%s/http.log", ROOT);
+    unlink(HTTP_LOG);
+    snprintf(text, sizeof text, "{\"mcpServers\":{\"r\":{\"command\":\"python3\","
+             "\"args\":[\"tests/fixtures/mcp_modern_server.py\",\"%s\",\"%s\"]}}}", kind, HTTP_LOG);
+    write_text(USER_SETTINGS, text);
+    return connect_set(1, 8000);
+}
+
+static void test_modern_stdio(void) {
+    static const char *const KINDS[] = { "new", "both" };
+    for (int i = 0; i < 2; i++) {
+        reset_dirs();
+        McpSet *m = local_set(KINDS[i]);
+        use_modern(m, 0);
+        mcp_set_free(m);
+    }
+    setenv("MCP_PROTOCOL_NEGOTIATION", "legacy", 1);
+    McpSet *m = local_set("both");
+    CHECK(mcp_tool_count(m) == 6 && !m->srv[0].modern && !logged("server/discover") && logged("initialize ok") == 1);
+    mcp_set_free(m);
+    unsetenv("MCP_PROTOCOL_NEGOTIATION");
+}
+
+static void test_modern_http(void) {
+    static const char *const KINDS[] = { "new", "both" };
+    for (int i = 0; i < 2; i++) {
+        reset_dirs();
+        HTTP_KIND = KINDS[i];
+        http_server_start();
+        write_remote(USER_SETTINGS, "http", "/", "");
+        McpSet *m = connect_set(1, 8000);
+        use_modern(m, 1);
+        CHECK(!logged("version-or-method") && !logged(" name") && !logged(" param"));
+        /* the tool wants another header now: fdx asks for the list and tries once more */
+        says_back(m, "grow", "{\"move\":1}", "grow");
+        says_back(m, "region", "{\"where\":\"here\"}", "region {");
+        CHECK(logged("tools/call param") == 1);
+        mcp_set_free(m);
+        http_server_stop();
+    }
+    HTTP_KIND = NULL;
+}
+
+/* A server of before works as ever, and is asked once at the most in 7 days
+ * when it does not answer, or ends at it. */
+static void test_older_servers(void) {
+    static const struct { const char *kind; int again; } K[] = { { "old", 1 }, { "mute", 0 }, { "exit", 0 } };
+    for (size_t i = 0; i < sizeof K / sizeof *K; i++) {
+        reset_dirs();
+        for (int run = 0; run < 2; run++) {
+            int64_t t0 = now_ms();
+            McpSet *m = local_set(K[i].kind);
+            int took = (int)(now_ms() - t0), want = run ? K[i].again : 1;
+            if (mcp_tool_count(m) != 6 || m->srv[0].modern || logged("initialize ok") != 1 || logged("server/discover") != want ||
+                (took > 2900 && (run || strcmp(K[i].kind, "mute")))) {
+                fprintf(stderr, "%s, run %d: %d ms, %d tools, asked %d, error '%s'\n", K[i].kind, run, took,
+                        mcp_tool_count(m), logged("server/discover"), m->srv[0].err);
+                fails++;
+            }
+            says_back(m, "echo", "{}", "echo");
+            mcp_set_free(m);
+        }
+    }
+    char *path = path_join(HOME_DIR, ".config/fdx/mcp-older.json"), *text = NULL;
+    size_t n;
+    struct stat st;
+    CHECK(fs_read_file(path, &text, &n) == 0 && !strstr(text, "python3") && stat(path, &st) == 0 && (st.st_mode & 0777) == 0600);
+    free(text);
+    free(path);
+    /* four that say nothing are waited for together, not one after the other */
+    reset_dirs();
+    Sb b; sb_init(&b);
+    sb_add(&b, "{\"mcpServers\":{");
+    for (int i = 0; i < 4; i++)
+        sb_addf(&b, "%s\"m%d\":{\"command\":\"python3\",\"args\":[\"tests/fixtures/mcp_modern_server.py\",\"mute\",\"%s/m%d.log\"]}",
+                i ? "," : "", i, ROOT, i);
+    sb_add(&b, "}}");
+    write_text(USER_SETTINGS, b.s);
+    sb_free(&b);
+    int64_t t0 = now_ms();
+    McpSet *four = connect_set(0, 8000);
+    CHECK(mcp_tool_count(four) == 24);
+    CHECK(now_ms() - t0 < 7000);
+    mcp_set_free(four);
+    setenv("MCP_PROTOCOL_NEGOTIATION", "auto", 1);
+    McpSet *m = local_set("exit");                  /* asked all the same */
+    CHECK(mcp_tool_count(m) == 6 && logged("server/discover") == 1);
+    mcp_set_free(m);
+    unsetenv("MCP_PROTOCOL_NEGOTIATION");
+}
+
 int main(void) {
     log_set_level(LOG_ERROR);
     static const char *const PROXIES[] = { "http_proxy", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY" };
@@ -1419,6 +1621,10 @@ int main(void) {
     test_read_resource();
     test_changed_lists();
     test_oauth_parts();
+    test_modern_parts();
+    test_modern_stdio();
+    test_modern_http();
+    test_older_servers();
     char cmd[600];
     snprintf(cmd, sizeof cmd, "rm -rf %s", ROOT);
     if (system(cmd) != 0) { /* best effort */ }

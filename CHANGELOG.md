@@ -9,6 +9,10 @@ Every merge is a release of its own; the number in brackets is the pull request.
 ## Unreleased
 
 ### Added
+- MCP servers that speak only protocol revision 2026-07-28, which has no
+  handshake: tools, questions, prompts, resources and changed lists, over stdio
+  and HTTP. fdx asks each server first and uses the handshake with the others;
+  `MCP_PROTOCOL_NEGOTIATION=legacy` turns the question off.
 - `--worktree "#12"`, or the address of a pull or merge request, starts at that
   change. Hooks for `WorktreeCreate` and `WorktreeRemove` make worktrees without
   git. fdx removes old worktrees of subagents and background sessions that hold

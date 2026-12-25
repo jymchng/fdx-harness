@@ -37,7 +37,7 @@ override CFLAGS += $(SAN)
 CORE = src/util.c src/runopts.c src/text.c src/conversation.c src/contextview.c src/diffutil.c src/permissions.c src/shellwords.c \
        src/input.c src/ux.c src/skills.c src/bundled_skills.c src/frontmatter.c src/yaml.c src/agents.c src/plugins.c src/pluginset.c src/styles.c src/config.c src/managed.c src/shellstate.c src/events.c src/log.c \
        src/auth.c src/mention.c src/notebook.c \
-       src/agent/manager.c src/agent/checkpoint.c src/agent/engine.c src/agent/agent_hooks.c src/agent/elicit.c src/agent/tools.c src/agent/grep.c src/agent/bash.c src/agent/sandbox.c src/agent/boxnet.c src/agent/media.c src/agent/weburl.c src/agent/mcp.c src/agent/mcp_http.c src/agent/mcp_oauth.c src/sha256.c src/agent/provider_mock.c \
+       src/agent/manager.c src/agent/checkpoint.c src/agent/engine.c src/agent/agent_hooks.c src/agent/elicit.c src/agent/tools.c src/agent/grep.c src/agent/bash.c src/agent/sandbox.c src/agent/boxnet.c src/agent/media.c src/agent/weburl.c src/agent/mcp.c src/agent/mcp_http.c src/agent/mcp_modern.c src/agent/mcp_oauth.c src/sha256.c src/agent/provider_mock.c \
        src/agent/provider_registry.c \
        src/agent/provider_http.c src/agent/http_retry.c \
        src/agent/model_discovery.c \
@@ -142,7 +142,7 @@ tests/test_yaml: tests/test_yaml.c src/yaml.c src/util.c src/ipc/json.c
 tests/test_skills: tests/test_skills.c src/skills.c src/bundled_skills.c src/agent/effort.c $(AGENTS_SRC)
 	$(CC) $(CFLAGS) -o $@ tests/test_skills.c src/skills.c src/bundled_skills.c src/agent/effort.c $(AGENTS_SRC) $(LDLIBS)
 # what mcp.c needs, here and for its fuzz program
-MCP_NEEDS = src/agent/mcp_http.c src/agent/mcp_oauth.c src/auth.c src/agent/provider_registry.c src/agent/weburl.c $(AGENTS_SRC) src/log.c
+MCP_NEEDS = src/agent/mcp_http.c src/agent/mcp_modern.c src/agent/mcp_oauth.c src/auth.c src/agent/provider_registry.c src/agent/weburl.c $(AGENTS_SRC) src/log.c
 tests/test_mcp: tests/test_mcp.c src/agent/mcp.c $(MCP_NEEDS)
 	$(CC) $(CFLAGS) -o $@ tests/test_mcp.c src/agent/mcp.c $(MCP_NEEDS) $(LDLIBS)
 tests/test_statusline: tests/test_statusline.c src/statusline.c src/engine/hooks.c src/text.c src/util.c src/ipc/json.c

@@ -306,6 +306,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | Pictures in a result (PNG, JPEG, GIF, WebP) | same | the model sees them, and gets the path of a private file with the bytes; not kept with `--no-session-persistence`; 20 pictures and 15 MB a result, 3.75 MB a picture; `test_tool_search.py pictures`, `test_media` |
 | Limits: `MCP_TIMEOUT`, `MCP_TOOL_TIMEOUT`, `MAX_MCP_OUTPUT_TOKENS` | partly | a longer result is cut, not saved to a file: at 50,000 characters, or at `MAX_MCP_OUTPUT_TOKENS` times four |
 | Tool search | same | done by fdx, for every provider; loading a tool costs the prompt cache once, as the request changes (`test_tool_search.py`) |
+| Protocol revision 2026-07-28 (`MCP_PROTOCOL_NEGOTIATION`, `MCP_SDK_GENERATION`) | partly | asked first, else the handshake of before; tools, questions (`input_required`), changed lists (`subscriptions/listen`), `x-mcp-header`: `test_modern_stdio`, `test_modern_http`, `test_older_servers`. Not done: `resourceSubscriptions`, `ttlMs` of lists, tasks. `v1` only stops the question; it does not weaken sign-in checks (stricter) |
 | MCP tasks, channels, skills from servers, the program itself as a server | missing | |
 | Connectors of claude.ai | not for fdx | |
 

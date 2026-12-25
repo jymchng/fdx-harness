@@ -55,6 +55,11 @@ struct McpHttp {
     int raw;                       /* one request, its answer as it comes */
     const char *ctype;             /* .. and the type of its body */
     char *challenge;               /* WWW-Authenticate of a refusal */
+    int modern;                    /* see mcp_http_modern() */
+    int refused;                   /* the server says why, in `queue` */
+    char **with; int nwith;        /* headers of the next message */
+    char *listen_body;             /* what opens the stream below, or NULL for a GET */
+    char **listen_with; int nlisten;
     int deaf;                      /* no stream for what the server says by itself */
     int64_t listened;              /* when that stream was opened */
     char err[256];
@@ -63,6 +68,21 @@ struct McpHttp {
 const char *mcp_http_error(const McpHttp *h) { return h->err; }
 int mcp_http_status(const McpHttp *h) { return h->status; }
 int mcp_http_lost(const McpHttp *h) { return h->lost; }
+
+int mcp_http_refused(const McpHttp *h) { return h->refused; }
+
+static void headers_free(char ***hs, int *n) {
+    while (*n) free((*hs)[--*n]);
+    free(*hs);
+    *hs = NULL;
+}
+
+static void headers_take(char ***to, int *nto, char **hs, int n) {
+    headers_free(to, nto);
+    *to = xcalloc((size_t)n + 1, sizeof **to);
+    for (int i = 0; i < n; i++) (*to)[i] = hs[i];
+    *nto = n;
+}
 
 static int origin_of(const WebUrl *u, char *out, size_t n) {
     char port[16] = "";
@@ -163,6 +183,8 @@ static int stream_open(McpHttp *h, Stream *s, const char *method, const char *ur
     config_line(&cfg, "header", "", "Expect:");
     if (h->session[0]) config_line(&cfg, "header", "Mcp-Session-Id: ", h->session);
     if (h->version[0]) config_line(&cfg, "header", "MCP-Protocol-Version: ", h->version);
+    char **more = s == &h->get ? h->listen_with : h->with;
+    for (int i = 0, n = s == &h->get ? h->nlisten : h->nwith; i < n; i++) config_line(&cfg, "header", "", more[i]);
 
     int in[2] = { -1, -1 }, out[2] = { -1, -1 }, conf[2] = { -1, -1 };
     pid_t pid = -1;
@@ -291,7 +313,7 @@ static void head_line(McpHttp *h, Stream *s, const char *line, size_t n) {
     else if (kn == 8 && !strncasecmp(line, "location", kn)) {
         free(s->location);
         s->location = xstrndup(v, vn);
-    } else if (kn == 14 && !strncasecmp(line, "mcp-session-id", kn) && s == &h->post &&
+    } else if (kn == 14 && !strncasecmp(line, "mcp-session-id", kn) && s == &h->post && !h->modern &&
                s->status / 100 == 2 && vn < sizeof h->session) {
         size_t ok = 0;
         while (ok < vn && v[ok] > 0x20 && v[ok] < 0x7f) ok++;
@@ -368,6 +390,11 @@ static int pump(McpHttp *h, int timeout_ms) {
         if (h->raw) continue;
         if (s != &h->get && s->body && !s->events && s->in.len && s->status / 100 == 2 && s->rc == 0)
             queue_add(h, s->in.s, s->in.len);
+        else if (h->modern && s == &h->post && s->body && s->status / 100 == 4 && s->rc == 0 &&
+                 s->in.len > 1 && s->in.s[strspn(s->in.s, " \t\r\n")] == '{') {
+            queue_add(h, s->in.s, s->in.len);
+            h->refused = 1;
+        }
         sb_clear(&s->in);
     }
     return 0;
@@ -402,6 +429,10 @@ static int wait_head(McpHttp *h, Stream *s, const char *url, char **again,
         snprintf(h->err, sizeof h->err, "it redirects to %.200s; fdx does not follow it there", other);
         return -1;
     }
+    if (h->modern && s == &h->post && s->status / 100 == 4 && s->status != 401 && s->status != 403) {
+        while (!s->eof && !given_up(h, deadline, cancel) && pump(h, 100) == 0) {}
+        if (h->refused) return 0;
+    }
     /* what the server wrote can repeat a header of ours: only its number */
     snprintf(h->err, sizeof h->err, "HTTP %d%s", s->status,
              s->status == 401 ? ": it needs a sign-in; give a key with a header"
@@ -414,7 +445,7 @@ static int wait_head(McpHttp *h, Stream *s, const char *url, char **again,
 static int request(McpHttp *h, Stream *s, const char *method, char **url,
                    const char *body, int64_t deadline, volatile int *cancel) {
     h->err[0] = 0;
-    h->status = 0;
+    h->status = h->refused = 0;
     free(h->challenge);
     h->challenge = NULL;
     for (int hop = 0; ; hop++) {
@@ -458,6 +489,9 @@ void mcp_http_free(McpHttp *h) {
     stream_close(&h->post);
     for (size_t i = 0; i < h->nqueue; i++) free(h->queue[i]);
     for (int i = 0; i < h->nheaders; i++) free(h->headers[i]);
+    headers_free(&h->with, &h->nwith);
+    headers_free(&h->listen_with, &h->nlisten);
+    free(h->listen_body);
     free(h->challenge);
     free(h->queue);
     free(h->headers);
@@ -533,7 +567,8 @@ void mcp_http_listen(McpHttp *h) {
     if (h->sse || h->deaf || (h->get.pid > 0 && !h->get.eof)) return;
     snprintf(kept, sizeof kept, "%s", h->err);
     h->listened = now_ms();
-    if (stream_open(h, &h->get, "GET", h->url, NULL, now_ms() + 1000, NULL) != 0) h->deaf = 1;
+    if (stream_open(h, &h->get, h->listen_body ? "POST" : "GET", h->url, h->listen_body, now_ms() + 1000, NULL) != 0)
+        h->deaf = 1;
     snprintf(h->err, sizeof h->err, "%s", kept);
 }
 
@@ -550,6 +585,24 @@ int mcp_http_poll(McpHttp *h, char **msg) {
     }
     return h->nqueue ? take(h, msg) : -1;
 }
+
+void mcp_http_modern(McpHttp *h, const char *version, int on) {
+    h->modern = on;
+    h->session[0] = 0;
+    snprintf(h->version, sizeof h->version, "%s", on ? version : "");
+    if (!on) headers_free(&h->with, &h->nwith);
+}
+
+void mcp_http_with(McpHttp *h, char **headers, int n) { headers_take(&h->with, &h->nwith, headers, n); }
+
+void mcp_http_subscribe(McpHttp *h, const char *json, char **headers, int n) {
+    headers_take(&h->listen_with, &h->nlisten, headers, n);
+    free(h->listen_body);
+    h->listen_body = xstrdup(json);
+    mcp_http_listen(h);
+}
+
+void mcp_http_drop(McpHttp *h) { stream_close(&h->post); }
 
 void mcp_http_patient(McpHttp *h, int ms) { h->patient = ms; }
 

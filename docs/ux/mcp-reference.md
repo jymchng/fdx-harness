@@ -408,6 +408,8 @@ src/mcp/mcp_tool.c       ToolResult bridge, schema/annotation mapping
 - One JSON object per line on both directions (`j_dump` + `\n`); the probe
   against `instabox` confirms this framing works. Reject lines over a cap
   (for example 8 MiB) and log them.
+- fdx first asks with `server/discover` for revision 2026-07-28, which has no
+  handshake (`src/agent/mcp_modern.h`); what follows is for the servers of before.
 - Handshake: `initialize` with `protocolVersion` (start with
   `"2025-06-18"`), empty `capabilities`, `clientInfo {name:"fdx",version}`;
   wait for the result; send `notifications/initialized`; then `tools/list`

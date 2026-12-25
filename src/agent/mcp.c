@@ -11,6 +11,7 @@
 #include "mcp.h"
 #include "../managed.h"
 #include "mcp_http.h"
+#include "mcp_modern.h"
 #include "mcp_oauth.h"
 #include "weburl.h"
 #include "../pluginset.h"
@@ -1000,19 +1001,26 @@ static int remote_start(McpServer *s, int sse, int timeout_ms) {
 }
 
 static int mcp_server_start(McpServer *s) {
+    static pthread_mutex_t one = PTHREAD_MUTEX_INITIALIZER;     /* no pipe of ours for a server started beside it */
     int in[2], out[2];
-    if (pipe(in) != 0) return -1;
-    if (pipe(out) != 0) { close(in[0]); close(in[1]); return -1; }
+    char **argv = build_argv(&s->cfg);
+    char **envp = build_envp(&s->cfg);
+    pthread_mutex_lock(&one);
+    int piped = pipe(in) == 0;
+    if (piped && pipe(out) != 0) { close(in[0]); close(in[1]); piped = 0; }
+    if (!piped) {
+        pthread_mutex_unlock(&one);
+        free(argv); free(envp);
+        return -1;
+    }
     /* not for a curl that another thread starts meanwhile */
     for (int i = 0; i < 2; i++) {
         fcntl(in[i], F_SETFD, FD_CLOEXEC);
         fcntl(out[i], F_SETFD, FD_CLOEXEC);
     }
 
-    char **argv = build_argv(&s->cfg);
-    char **envp = build_envp(&s->cfg);
-
     pid_t pid = fork();
+    if (pid != 0) pthread_mutex_unlock(&one);
     if (pid < 0) {
         free(argv); free(envp);
         close(in[0]); close(in[1]); close(out[0]); close(out[1]);
@@ -1206,9 +1214,24 @@ void mcp_take_questions(McpAsk ask, void *ud) {
     take_question_ud = ud;
 }
 
+static JVal *ask_person(McpServer *s, const JVal *params, volatile int *cancel) {
+    char server[64];
+    mcp_sanitize_name(s->cfg.name, server, sizeof server);
+    JVal *said = take_question ? take_question(take_question_ud, server, params, cancel) : NULL;
+    if (!said) {
+        said = j_obj();
+        j_obj_set(said, "action", j_str("cancel"));
+    }
+    return said;
+}
+
 /* What a server asks of us: a ping is answered, a question goes to the person,
  * the rest is not there. */
 static void mcp_reply(McpServer *s, JVal *id, const char *method, const JVal *params, volatile int *cancel) {
+    if (s->modern) {                /* it has no such messages, and none for an answer */
+        log_msg(LOG_WARN, "mcp: '%s': %s is no message of " MCP_MODERN, s->cfg.name, method);
+        return;
+    }
     JVal *o = j_obj();
     j_obj_set(o, "jsonrpc", j_str("2.0"));
     char *idj = j_dump(id);
@@ -1216,16 +1239,8 @@ static void mcp_reply(McpServer *s, JVal *id, const char *method, const JVal *pa
     free(idj);
     j_obj_set(o, "id", idc ? idc : j_null());
     if (!strcmp(method, "ping")) j_obj_set(o, "result", j_obj());
-    else if (!strcmp(method, "elicitation/create")) {
-        char server[64];
-        mcp_sanitize_name(s->cfg.name, server, sizeof server);
-        JVal *said = take_question ? take_question(take_question_ud, server, params, cancel) : NULL;
-        if (!said) {
-            said = j_obj();
-            j_obj_set(said, "action", j_str("cancel"));
-        }
-        j_obj_set(o, "result", said);
-    } else {
+    else if (!strcmp(method, "elicitation/create")) j_obj_set(o, "result", ask_person(s, params, cancel));
+    else {
         JVal *err = j_obj();
         j_obj_set(err, "code", j_num(-32601));
         j_obj_set(err, "message", j_str("method not supported by fdx"));
@@ -1238,6 +1253,7 @@ static void mcp_reply(McpServer *s, JVal *id, const char *method, const JVal *pa
 /* The answer to request `id` is no longer wanted. A late one is skipped by the
  * next request, because its id does not match. */
 static void mcp_notify_cancelled(McpServer *s, long id) {
+    if (s->http && s->modern) { mcp_http_drop(s->http); return; }
     JVal *o = j_obj(), *params = j_obj();
     j_obj_set(o, "jsonrpc", j_str("2.0"));
     j_obj_set(o, "method", j_str("notifications/cancelled"));
@@ -1279,19 +1295,51 @@ static void call_took_too_long(McpServer *s, long id, int64_t heard, int idle_ms
     if (s->alive) mcp_notify_cancelled(s, id);
 }
 
+/* An answer that nobody waits for: the end of the subscription, or what the
+ * server said late to the question for its revisions. */
+static void other_answer(McpServer *s, const JVal *v) {
+    const JVal *id = j_obj_get(v, "id"), *err = j_obj_get(v, "error");
+    if (id && id->t == J_STR && !strncmp(id->str, "fdx-listen", 10)) {
+        s->subscribed = 0;
+        s->unsubscribed = now_ms();
+        if (err) {
+            log_msg(LOG_INFO, "mcp: '%s' does not tell of changes: %.200s", s->cfg.name, j_as_str(j_obj_get(err, "message"), "error"));
+            free(s->subscribe);
+            s->subscribe = NULL;
+        }
+    } else if (s->probe_id && j_as_long(id, -1) == s->probe_id) {
+        s->speaks = mcp_speaks(j_obj_get(j_obj_get(v, "result"), "supportedVersions"));
+    }
+}
+
+/* The headers of a request of revision 2026-07-28. */
+static void mirror_headers(McpServer *s, const char *method, const JVal *params) {
+    char *hs[MCP_MAX_MIRRORED + 2];
+    const char *schema = NULL, *name = j_as_str(j_obj_get(params, "name"), "");
+    for (int k = 0; k < s->ntools && !schema; k++)
+        if (!strcmp(s->tools[k].remote, name)) schema = s->tools[k].schema_json;
+    mcp_http_with(s->http, hs, mcp_modern_headers(method, params, schema, hs, MCP_MAX_MIRRORED + 2));
+}
+
 /* One synchronous JSON-RPC request. Takes ownership of params (may be NULL);
  * returns an owned result on success. Notifications from the server are
  * skipped, malformed lines are logged and skipped, and the whole request is
  * bounded by timeout_ms. */
-static int mcp_request_cancel(McpServer *s, const char *method, JVal *params,
-                              int timeout_ms, volatile int *cancel, JVal **result) {
+static int one_request(McpServer *s, const char *method, JVal *params,
+                       int timeout_ms, volatile int *cancel, JVal **result) {
     if (result) *result = NULL;
+    s->code = 0;
     long id = ++s->next_id;
     int call = !strcmp(method, "tools/call"), idle_ms = call ? idle_limit(s) : 0;
     if (call && params) {           /* so that the server can say that it is still at it */
         JVal *meta = j_obj();
         j_obj_set(meta, "progressToken", j_num((double)id));
         j_obj_set(params, "_meta", meta);
+    }
+    if (s->modern) {
+        if (!params) params = j_obj();
+        mcp_modern_meta(params);
+        if (s->http) mirror_headers(s, method, params);
     }
     s->too_long = 0;
     JVal *req = j_obj();
@@ -1328,7 +1376,9 @@ static int mcp_request_cancel(McpServer *s, const char *method, JVal *params,
         }
         JVal *idv = j_obj_get(v, "id");
         const char *rm = j_as_str(j_obj_get(v, "method"), "");
-        if (!idv) {                       /* notification */
+        JVal *err = j_obj_get(v, "error");
+        int refused = s->modern && s->http && err && !rm[0] && mcp_http_refused(s->http);    /* also without an id */
+        if (!idv && !refused) {           /* notification */
             note_change(s, rm);
             j_free(v);
             continue;
@@ -1336,18 +1386,22 @@ static int mcp_request_cancel(McpServer *s, const char *method, JVal *params,
         long rid = j_as_long(idv, -1);
         /* The server numbers its own requests: one of them can carry the id
          * we wait for, and is still not the answer. */
-        if (rid != id || rm[0]) {         /* server-initiated request */
-            if (rm[0]) mcp_reply(s, idv, rm, j_obj_get(v, "params"), cancel);
+        if ((rid != id || rm[0]) && !refused) {         /* server-initiated request */
+            if (!rm[0]) other_answer(s, v);
+            else mcp_reply(s, idv, rm, j_obj_get(v, "params"), cancel);
             deadline += now_ms() - heard;       /* a person has all the time */
             heard = now_ms();
             j_free(v);
             continue;
         }
-        JVal *err = j_obj_get(v, "error");
         if (err) {
+            s->code = j_as_long(j_obj_get(err, "code"), 0);
+            s->speaks = mcp_speaks(j_obj_get(j_obj_get(err, "data"), "supported"));
             /* resources/list is optional: a server without resources is normal */
             int lvl = !strcmp(method, "resources/list") ? LOG_DEBUG : LOG_WARN;
-            snprintf(s->err, sizeof s->err, "%.200s", j_as_str(j_obj_get(err, "message"), "error"));
+            /* the text of a refusal can repeat a header of ours */
+            if (refused) snprintf(s->err, sizeof s->err, "HTTP %d (error %ld)", mcp_http_status(s->http), s->code);
+            else snprintf(s->err, sizeof s->err, "%.200s", j_as_str(j_obj_get(err, "message"), "error"));
             log_msg(lvl, "mcp: '%s': %s failed: %s (code %ld)", s->cfg.name, method, s->err,
                     j_as_long(j_obj_get(err, "code"), 0));
             j_free(v);
@@ -1359,6 +1413,62 @@ static int mcp_request_cancel(McpServer *s, const char *method, JVal *params,
     }
 }
 
+/* One question to a server of revision 2026-07-28. It cannot ask back in the
+ * middle: it ends the request with its questions, and gets the same request
+ * again with the answers. */
+#define MCP_MAX_QUESTIONS 25
+static int mcp_request_cancel(McpServer *s, const char *method, JVal *params,
+                              int timeout_ms, volatile int *cancel, JVal **result) {
+    int may = !strcmp(method, "tools/call") || !strcmp(method, "resources/read") || !strcmp(method, "prompts/get");
+    if (!s->modern || !may) return one_request(s, method, params, timeout_ms, cancel, result);
+    char *kept = j_dump(params);
+    j_free(params);
+    JVal *answers = NULL, *state = NULL, *res = NULL;
+    int64_t deadline = now_ms() + timeout_ms;
+    int rc, asked = 0, refused = 0, wait = 250;
+    for (;;) {
+        params = j_parse(kept, strlen(kept));
+        if (answers) j_obj_set(params, "inputResponses", answers);
+        if (state) j_obj_set(params, "requestState", state);
+        answers = state = NULL;
+        int64_t left = deadline - now_ms();
+        rc = one_request(s, method, params, left > 1 ? (int)left : 1, cancel, &res);
+        if (rc != 0 || strcmp(j_as_str(j_obj_get(res, "resultType"), ""), "input_required")) break;
+        state = j_obj_take(res, "requestState");
+        const JVal *ask = j_obj_get(res, "inputRequests");
+        const char *why = !state && !ask ? "it wants something and does not say what" : NULL;
+        if (ask && (refused || ++asked > MCP_MAX_QUESTIONS)) why = "it goes on asking";
+        int64_t from = now_ms();
+        for (size_t i = 0; ask && ask->t == J_OBJ && i < ask->n && !why; i++) {
+            const char *what = j_as_str(j_obj_get(ask->items[i], "method"), "");
+            if (strcmp(what, "elicitation/create")) { why = "it asks for something that fdx does not have"; break; }
+            JVal *said = ask_person(s, j_obj_get(ask->items[i], "params"), cancel);
+            if (!strcmp(j_as_str(j_obj_get(said, "action"), ""), "cancel")) refused = 1;
+            if (!answers) answers = j_obj();
+            j_obj_set(answers, ask->keys[i], said);
+        }
+        if (ask) deadline += now_ms() - from;       /* a person has all the time */
+        else {                                      /* it is not ready yet */
+            for (int64_t until = now_ms() + wait; now_ms() < until && !(cancel && *cancel) && !s->stop; ) msleep(20);
+            if (wait < 5000) wait *= 2;
+        }
+        j_free(res);
+        res = NULL;
+        if (!why && ((cancel && *cancel) || s->stop)) why = "cancelled";
+        else if (!why && now_ms() >= deadline) why = "the call took longer than its time limit";
+        if (!why) continue;
+        snprintf(s->err, sizeof s->err, "%s", why);
+        rc = -1;
+        break;
+    }
+    j_free(answers);
+    j_free(state);
+    free(kept);
+    if (result && rc == 0) *result = res;
+    else j_free(res);
+    return rc;
+}
+
 static int mcp_request(McpServer *s, const char *method, JVal *params,
                        int timeout_ms, JVal **result) {
     return mcp_request_cancel(s, method, params, timeout_ms, NULL, result);
@@ -1366,18 +1476,17 @@ static int mcp_request(McpServer *s, const char *method, JVal *params,
 
 /* ---- discovery ------------------------------------------------------ */
 
+static void take_instructions(McpServer *s, const JVal *res) {
+    const char *say = j_as_str(j_obj_get(res, "instructions"), "");
+    free(s->instructions);
+    s->instructions = *say ? utf8_sanitize(say, strnlen(say, FDX_MCP_MAX_INSTRUCTIONS)) : NULL;
+}
+
 static int mcp_initialize(McpServer *s, int timeout_ms) {
     JVal *params = j_obj();
     j_obj_set(params, "protocolVersion", j_str("2025-06-18"));
-    JVal *can = j_obj(), *modes = j_obj();
-    j_obj_set(modes, "form", j_obj());
-    j_obj_set(modes, "url", j_obj());
-    j_obj_set(can, "elicitation", modes);
-    j_obj_set(params, "capabilities", can);
-    JVal *ci = j_obj();
-    j_obj_set(ci, "name", j_str("fdx"));
-    j_obj_set(ci, "version", j_str("2.0"));
-    j_obj_set(params, "clientInfo", ci);
+    j_obj_set(params, "capabilities", mcp_client_can());
+    j_obj_set(params, "clientInfo", mcp_client_info());
 
     JVal *res = NULL;
     if (mcp_request(s, "initialize", params, timeout_ms, &res) != 0) {
@@ -1389,9 +1498,7 @@ static int mcp_initialize(McpServer *s, int timeout_ms) {
     log_msg(LOG_INFO, "mcp: '%s': connected to %s (protocol %s)",
             s->cfg.name, name[0] ? name : "?", pv[0] ? pv : "?");
     if (s->http && pv[0]) mcp_http_set_version(s->http, pv);
-    const char *say = j_as_str(j_obj_get(res, "instructions"), "");
-    free(s->instructions);
-    s->instructions = *say ? utf8_sanitize(say, strnlen(say, FDX_MCP_MAX_INSTRUCTIONS)) : NULL;
+    take_instructions(s, res);
     j_free(res);
 
     JVal *note = j_obj();
@@ -1404,6 +1511,109 @@ static int mcp_initialize(McpServer *s, int timeout_ms) {
     s->initialized = 1;
     s->err[0] = 0;
     return 0;
+}
+
+/* Asks the server to tell when one of its lists changes. */
+static void subscribe(McpServer *s) {
+    if (!s->subscribe || !s->modern) return;
+    s->subscribed = 1;
+    JVal *msg = j_parse(s->subscribe, strlen(s->subscribe));
+    if (s->http) {
+        char *hs[2];
+        int n = mcp_modern_headers("subscriptions/listen", NULL, NULL, hs, 2);
+        mcp_http_subscribe(s->http, s->subscribe, hs, n);
+    } else mcp_send(s, msg, MCP_NOTE_TIMEOUT_MS, NULL);
+    j_free(msg);
+}
+
+/* A server that has answered server/discover, or named its revisions. */
+static int modern_begin(McpServer *s, const JVal *res) {
+    const char *name = j_as_str(j_obj_get(j_obj_get(j_obj_get(res, "_meta"), "io.modelcontextprotocol/serverInfo"), "name"), "");
+    log_msg(LOG_INFO, "mcp: '%s': connected to %s (protocol " MCP_MODERN ")", s->cfg.name, name[0] ? name : "?");
+    take_instructions(s, res);
+    static const struct { const char *of, *wants; } KINDS[] = {
+        { "tools", "toolsListChanged" }, { "prompts", "promptsListChanged" }, { "resources", "resourcesListChanged" } };
+    const JVal *can = j_obj_get(res, "capabilities");
+    JVal *wants = j_obj();
+    for (size_t i = 0; i < sizeof KINDS / sizeof *KINDS; i++)
+        if (j_as_bool(j_obj_get(j_obj_get(can, KINDS[i].of), "listChanged"), 0)) j_obj_set(wants, KINDS[i].wants, j_bool(1));
+    free(s->subscribe);
+    s->subscribe = NULL;
+    if (wants->n) {
+        JVal *msg = j_obj(), *params = j_obj();
+        j_obj_set(msg, "jsonrpc", j_str("2.0"));
+        j_obj_set(msg, "id", j_str("fdx-listen"));
+        j_obj_set(msg, "method", j_str("subscriptions/listen"));
+        j_obj_set(params, "notifications", wants);
+        mcp_modern_meta(params);
+        j_obj_set(msg, "params", params);
+        s->subscribe = j_dump(msg);
+        j_free(msg);
+    } else j_free(wants);
+    subscribe(s);
+    s->initialized = 1;
+    s->err[0] = 0;
+    return 0;
+}
+
+/* Is this a server of revision 2026-07-28? 0: it is, and connected; 1: it takes
+ * the handshake; -1: neither. */
+static int mcp_discover_server(McpServer *s, int timeout_ms) {
+    JVal *res = NULL;
+    int64_t from = now_ms();
+    s->modern = 1;
+    s->speaks = MCP_SPEAKS_NONE;
+    if (s->http) mcp_http_modern(s->http, MCP_MODERN, 1);
+    int rc = mcp_request(s, "server/discover", NULL, timeout_ms, &res);
+    s->probe_id = s->next_id;
+    if (rc == 0) s->speaks = mcp_speaks(j_obj_get(res, "supportedVersions"));
+    if (s->speaks == MCP_SPEAKS_MODERN || s->code == -32020 || s->code == -32021) {
+        rc = modern_begin(s, res);
+        j_free(res);
+        return rc;
+    }
+    int named = rc == 0 ? j_arr_len(j_obj_get(res, "supportedVersions")) > 0 : s->code == -32022;
+    j_free(res);
+    s->modern = 0;
+    if (named && s->speaks == MCP_SPEAKS_NONE) {
+        snprintf(s->err, sizeof s->err, "it speaks no revision of MCP that fdx knows");
+        return -1;
+    }
+    if (s->http) {
+        int st = mcp_http_status(s->http), away = !st && now_ms() - from < timeout_ms;
+        if (st == 401 || st == 403 || away) return -1;
+        mcp_http_modern(s->http, NULL, 0);
+        s->alive = 1;
+    } else if (rc != 0 && !s->code) {
+        if (s->alive) s->mute_when_asked = 1;
+        else if (!s->too_long) s->gone_when_asked = 1;
+        if (!s->alive) return -1;
+    }
+    return 1;
+}
+
+#define MCP_ASK_MS 3000             /* for an answer to the question which revision */
+
+/* The first words with a server that has just been started. */
+static int mcp_handshake(McpServer *s, int ask, int timeout_ms) {
+    int64_t deadline = now_ms() + timeout_ms;
+    s->modern = s->gone_when_asked = s->mute_when_asked = 0;
+    s->probe_id = 0;
+    s->speaks = MCP_SPEAKS_NONE;
+    if (ask > 0) {
+        int rc = mcp_discover_server(s, timeout_ms / 2 < MCP_ASK_MS ? timeout_ms / 2 : MCP_ASK_MS);
+        if (rc <= 0) return rc;
+    }
+    s->speaks = MCP_SPEAKS_NONE;
+    int64_t left = deadline - now_ms();
+    if (mcp_initialize(s, left > 100 ? (int)left : 100) == 0) return 0;
+    /* it was only slow to say so, or says it now */
+    left = deadline - now_ms();
+    if (ask > 0 && s->alive && left > 0 && s->speaks == MCP_SPEAKS_MODERN && mcp_discover_server(s, (int)left) == 0) {
+        s->mute_when_asked = 0;
+        return 0;
+    }
+    return -1;
 }
 
 static int mcp_add_tool(McpSet *m, McpServer *s, JVal *t) {
@@ -1423,6 +1633,12 @@ static int mcp_add_tool(McpSet *m, McpServer *s, JVal *t) {
     }
     if (mcp_find_tool(m, full)) {
         log_msg(LOG_WARN, "mcp: duplicate tool name, skipped: %s", full);
+        return 0;
+    }
+
+    const char *bad = s->modern && s->http ? mcp_mirrored_problem(j_obj_get(t, "inputSchema")) : NULL;
+    if (bad) {
+        log_msg(LOG_WARN, "mcp: '%s': tool %s is left out, its x-mcp-header is wrong: %s", s->cfg.name, tool, bad);
         return 0;
     }
 
@@ -1598,6 +1814,7 @@ static void listen_now(McpServer *s) {
         const char *method = j_as_str(j_obj_get(v, "method"), "");
         if (j_obj_get(v, "id") && method[0]) mcp_reply(s, j_obj_get(v, "id"), method, j_obj_get(v, "params"), NULL);
         else if (!j_obj_get(v, "id")) note_change(s, method);
+        else other_answer(s, v);
         j_free(v);
         free(line);
     }
@@ -1610,6 +1827,8 @@ void mcp_refresh(McpSet *m, int timeout_ms) {
         /* one that is at work is asked the next time */
         if (pthread_mutex_trylock(&s->io) != 0) continue;
         if (s->initialized && s->alive) listen_now(s);
+        /* twice a minute at most; mcp_http.c does it for a remote one */
+        if (s->alive && !s->http && s->subscribe && !s->subscribed && now_ms() - s->unsubscribed > 30000) subscribe(s);
         int which = s->changed & (m->print_mode ? MCP_TOOLS : MCP_ALL);
         if (which && s->initialized && s->alive) fetch_lists(m, s, which, timeout_ms);
         pthread_mutex_unlock(&s->io);
@@ -1690,7 +1909,7 @@ static int remote_connect(McpServer *s, int64_t deadline) {
     for (;;) {
         int64_t left = deadline - now_ms();
         if (left < 100) left = 100;
-        if (remote_start(s, sse, (int)left) == 0 && mcp_initialize(s, (int)left) == 0) {
+        if (remote_start(s, sse, (int)left) == 0 && mcp_handshake(s, !sse && mcp_negotiation() >= 0, (int)left) == 0) {
             if (s->rejected && !s->token) mcp_oauth_drop_token(&s->cfg, s->rejected);
             forget_rejected(s);
             mcp_oauth_told(&s->cfg, 0);
@@ -1708,7 +1927,7 @@ static int remote_connect(McpServer *s, int64_t deadline) {
             again = s->cfg.helper && !s->cfg.helper_off && (s->own_auth || s->helper_bad[0]);   /* it may print another key */
         } else if (older) snprintf(s->err, sizeof s->err, "%s", why);     /* of the address as configured */
         mcp_server_stop(s);
-        if (!sse && (st == 400 || st == 404 || st == 405)) {
+        if (!sse && !s->modern && (st == 400 || st == 404 || st == 405)) {
             snprintf(why, sizeof why, "%s", s->err);
             sse = older = 1;
             continue;
@@ -1726,10 +1945,35 @@ static int remote_connect(McpServer *s, int64_t deadline) {
 static int mcp_server_open(McpServer *s, int timeout_ms) {
     s->err[0] = 0;
     if (s->cfg.url) return remote_connect(s, now_ms() + timeout_ms);
-    if (mcp_server_start(s) != 0) return -1;
-    if (mcp_initialize(s, timeout_ms) == 0) return 0;
-    mcp_server_stop(s);
-    return -1;
+    int64_t deadline = now_ms() + timeout_ms;
+    char *what = xstrdup(s->cfg.command);
+    for (int i = 0; i < s->cfg.nargs; i++) {
+        char *more = xstrdupf("%s\n%s", what, s->cfg.args[i]);
+        free(what);
+        what = more;
+    }
+    int how = mcp_negotiation(), ask = how > 0 || (how == 0 && !mcp_older_known(what)), rc = -1;
+    for (int again = 1; again && rc != 0; ) {
+        again = 0;
+        if (mcp_server_start(s) != 0) {
+            log_msg(LOG_WARN, "mcp: '%s': could not start %s", s->cfg.name, s->cfg.command);
+            break;
+        }
+        int64_t left = deadline - now_ms();
+        rc = mcp_handshake(s, ask, left > 100 ? (int)left : 100);
+        if (rc == 0) {
+            if (s->mute_when_asked || (ask < 0 && how == 0)) mcp_older_note(what);
+            break;
+        }
+        mcp_server_stop(s);
+        s->rbuf.len = 0;
+        if (s->gone_when_asked && now_ms() < deadline && !s->stop) {    /* some end at a message they do not know */
+            again = 1;
+            ask = -1;
+        }
+    }
+    free(what);
+    return rc;
 }
 
 /* start + handshake + catalog for one server; 0 on success. Called with its
@@ -2133,8 +2377,8 @@ int mcp_discover(McpSet *m, int timeout_ms) {
     if (timeout_ms <= 0) timeout_ms = mcp_start_timeout(FDX_MCP_DEFAULT_TIMEOUT_MS);
     if (timeout_ms < 100) timeout_ms = 100;
 
-    /* all of them start at once: together they get the time of one */
-    int64_t deadline = now_ms() + timeout_ms;
+    /* all of them start at once: together they get the time of one, also when
+     * some are slow to say which protocol they speak */
     int remote_ms = mcp_start_timeout(FDX_MCP_PRINT_TIMEOUT_MS);
     int fresh[FDX_MCP_MAX_SERVERS] = { 0 };
 
@@ -2153,22 +2397,11 @@ int mcp_discover(McpSet *m, int timeout_ms) {
             connect_in_background(m, s, remote_ms);
             continue;
         }
-        fresh[i] = mcp_server_start(s) == 0;
-        if (!fresh[i])
-            log_msg(LOG_WARN, "mcp: '%s': could not start %s", s->cfg.name, s->cfg.command);
+        connect_in_background(m, s, timeout_ms);
+        fresh[i] = 1;
     }
-    for (int i = 0; i < m->n; i++) {
-        McpServer *s = &m->srv[i];
-        if (!fresh[i]) continue;
-        int64_t left = deadline - now_ms();
-        if (mcp_initialize(s, left < 100 ? 100 : (int)left) != 0) {
-            mcp_server_stop(s);
-            continue;
-        }
-        fetch_lists(m, s, MCP_ALL, timeout_ms);
-    }
-    for (int i = 0; i < m->n && m->print_mode; i++)
-        if (m->srv[i].has_th) {
+    for (int i = 0; i < m->n; i++)
+        if (m->srv[i].has_th && (fresh[i] || m->print_mode)) {
             pthread_join(m->srv[i].th, NULL);
             m->srv[i].has_th = 0;
         }
@@ -2271,7 +2504,7 @@ static int ask_server(McpSet *m, McpServer *s, const char *method, JVal *params,
     char why[sizeof s->err] = "";
     char *kept = j_dump(params);
     j_free(params);
-    for (int tries = 0, renewed = 0; tries < 2 && !(cancel && *cancel); tries++) {
+    for (int tries = 0, renewed = 0, other = 0; tries < 2 && !(cancel && *cancel); tries++) {
         if (!s->alive) {
             log_msg(LOG_WARN, "mcp: '%s' is gone, connecting again", server);
             mcp_server_stop(s);
@@ -2297,6 +2530,13 @@ static int ask_server(McpSet *m, McpServer *s, const char *method, JVal *params,
             }
             refused(s);
             if (helper && s->own_auth) s->needs_auth = 1;
+        }
+        /* it has another version of the tool, or of the protocol, than when it was asked */
+        if (rc != 0 && s->modern && (s->code == -32020 || s->code == -32022) && !other++) {
+            if (s->code == -32022) s->alive = 0;
+            else fetch_lists(m, s, MCP_TOOLS, 30000);
+            tries = -1;
+            continue;
         }
         /* only a call that the server has not taken is sent a second time */
         if (rc == 0 || !s->http || mcp_http_lost(s->http) != 1) break;
@@ -2770,6 +3010,7 @@ void mcp_set_free(McpSet *m) {
         cfg_clear(&s->cfg);
         mcp_server_clear_catalog(s);
         free(s->instructions);
+        free(s->subscribe);
         sb_free(&s->rbuf);
     }
     for (int i = 0; i < FDX_MCP_MAX_SERVERS; i++) pthread_mutex_destroy(&m->srv[i].io);
