@@ -1,0 +1,34 @@
+deploy-tools 1.2.0
+  Deploys and reviews
+  Source: deploy-tools@inline
+  Folder: /dev/deploy-tools
+
+Component inventory
+  Skills and commands (2)  deploy-tools:deploy, deploy-tools
+:status
+  Agents (1)  deploy-tools:reviewer
+  Hooks (1)
+    PostToolUse: "${CLAUDE_PLUGIN_ROOT}/format.sh"
+  MCP servers (1)
+    db: node ${CLAUDE_PLUGIN_ROOT}/server.js
+  Programs in bin/ (1)  deploy
+  Without effect in fdx: monitors
+done.
+$
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
