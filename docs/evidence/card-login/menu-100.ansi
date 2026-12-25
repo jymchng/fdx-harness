@@ -1,0 +1,34 @@
+
+[38;5;173m ▟██████▙[39m  [1mfdx [0m[90mv4.0[39m
+[38;5;173m █  ✻   █[39m  [90mstand-in · API Usage Billing[39m
+[38;5;173m ▜██████▛[39m  [90m/work[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  [38;5;147m❯[39m [38;5;147m/login[39m                      [38;5;147mSign in to your OnlyBash account with Google or GitHub (optional)[39m
+  [90m [39m [90m/logout[39m                     [90mSign out of your OnlyBash account on this computer[39m
+  [90m [39m [90m/changelog[39m                  [90mShow the project changelog[39m
+  [90m [39m [90m/mcp[39m                        [90mShow MCP servers, sign in, turn them on or off[39m
+  [90m [39m [90m/debug[39m                      [90mFind out what is wrong in this session, from its log (bundled)[39m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m❯ /log[7m [0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[39m
