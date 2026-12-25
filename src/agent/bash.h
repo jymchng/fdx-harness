@@ -17,6 +17,9 @@ typedef struct {
     volatile int *cancel;
     ToolRunner run;             /* what runs it, NULL: tool_exec() */
     void *run_ud;
+    volatile int *move;         /* as in ExecSpec */
+    int (*adopt)(void *ud, pid_t pid, int fd, const char *out, size_t n);
+    void *adopt_ud;
     char *ended_in;             /* out, malloc'd: the folder it ended in, NULL when it failed */
 } BashCall;
 ToolResult tool_bash(BashCall *b);

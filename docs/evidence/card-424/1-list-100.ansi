@@ -1,0 +1,34 @@
+Session-only plugins (--plugin-dir):
+
+  deploy-tools@inline
+    Version: 1.2.0
+    Scope: session
+    Folder: /dev/deploy-tools
+    Status: enabled
+    Without effect in fdx: monitors
+
+Skills-directory plugins (.claude/skills/*):
+
+  team@skills-dir
+    Version: 1.2.0
+    Scope: project
+    Folder: /work/.claude/skills/team
+    Status: not loaded: the project is not trusted (fdx trust grant)
+done.
+$
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

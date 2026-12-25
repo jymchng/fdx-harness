@@ -1,5 +1,7 @@
 /* fdx - tests/test_update.c: pure self-update helpers */
+#include "../src/sha256.h"
 #include "../src/update.h"
+#include "../src/util.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -83,9 +85,9 @@ int main(void) {
 
     /* SHA-256 known vectors; the second is the mismatch case for the first */
     char sha[65];
-    update_sha256_hex("", 0, sha);
+    sha256_hex("", 0, sha);
     CHECK(strcmp(sha, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855") == 0);
-    update_sha256_hex("abc", 3, sha);
+    sha256_hex("abc", 3, sha);
     CHECK(strcmp(sha, "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") == 0);
     CHECK(strcmp(sha, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855") != 0);
 

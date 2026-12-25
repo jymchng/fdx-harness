@@ -13,8 +13,9 @@
 #include "../ipc/json.h"
 
 #define FDX_MCP_MAX_SERVERS          16
-#define FDX_MCP_MAX_TOOLS           256
-#define FDX_MCP_MAX_TOOLS_PER_SERVER 64
+#define FDX_MCP_MAX_TOOLS          4096
+#define FDX_MCP_MAX_TOOLS_PER_SERVER 1024
+#define FDX_MCP_MAX_INSTRUCTIONS   16384     /* bytes kept of what a server says of itself */
 #define FDX_MCP_MAX_ARGS             32
 #define FDX_MCP_MAX_MSG              (1024 * 1024)
 #define FDX_MCP_MAX_NAME            128
@@ -47,6 +48,8 @@ typedef struct McpServerCfg {
     char command[512];
     char *args[FDX_MCP_MAX_ARGS]; int nargs;
     char *env[FDX_MCP_MAX_ARGS];  int nenv;
+    int  always_load;             /* alwaysLoad: 1 true, -1 false, 0 not given */
+    int  by_run;                  /* 1: from --mcp-config */
     int  disabled;
     int  by_user;                 /* 1: the person disabled it, no project file enables it */
     int  blocked;                 /* by allowedMcpServers or deniedMcpServers */
@@ -60,6 +63,10 @@ typedef struct McpServerCfg {
     int  rejected;                /* the same, and refused */
     int  ask;                     /* pending, and not hopeless: the question makes sense */
     int  off;                     /* pending, and switched off besides */
+    char *helper;                 /* owned: headersHelper, a command that prints headers */
+    char *helper_dir;             /* owned: where it runs */
+    int  helper_off;              /* it does not run: the folder has no trust of its own */
+    int  helper_shared;           /* from a file of the repository: it gets no key */
 } McpServerCfg;
 
 /* One discovered tool. `full` is the callable fdx name. */
@@ -69,6 +76,7 @@ typedef struct McpTool {
     char full[FDX_MCP_MAX_NAME + 1]; /* mcp__<server>__<tool> */
     char *description;            /* owned, never NULL */
     char *schema_json;            /* owned inputSchema JSON, may be NULL */
+    int  always_load;             /* _meta "anthropic/alwaysLoad": 1, -1, 0 = not given */
 } McpTool;
 
 /* One MCP resource (a "topic" in the @ picker). */
@@ -99,8 +107,15 @@ typedef struct McpServer {
     int  connecting;              /* its first connection is under way */
     pthread_t th; int has_th;     /* .. in this thread */
     char err[256];                /* why the last connection or call failed */
+    int  needs_auth;              /* it refused fdx, and `fdx mcp login` can help */
+    int  tell_auth;               /* .. which the person has not been told yet */
+    int  own_auth;                /* this connection has an Authorization of the entry or its helper */
+    char helper_bad[100];         /* why headersHelper gave none, or "" */
+    char *token;                  /* owned: .. or this one of a sign-in */
+    char *rejected;               /* owned: a token that it has refused */
     int  too_long;                /* dropped: a message above FDX_MCP_MAX_MSG */
     int  initialized;
+    char *instructions;           /* owned: what the server says of its use, or NULL */
     int  changed;                 /* MCP_TOOLS ..: the server said that this list is another now */
     long next_id;
     int  ntools;
@@ -187,8 +202,12 @@ int mcp_discover(McpSet *m, int timeout_ms);
 int  mcp_start_timeout(int otherwise);
 
 int  mcp_tool_count(const McpSet *m);
-/* [{name, server, tool, description, input_schema}, ...] (owned array). */
+/* [{name, server, tool, description, input_schema, upfront}, ...] (owned
+ * array). upfront: it is not for ToolSearch, but declared from the start. */
 JVal *mcp_tools_json(McpSet *m);
+/* [{name, instructions, connecting, problem}, ...] of the enabled servers
+ * (owned array), after at most wait_ms for those that still connect. */
+JVal *mcp_notes_json(McpSet *m, int wait_ms, volatile int *cancel);
 const McpTool *mcp_find_tool(const McpSet *m, const char *full_name);
 
 int  mcp_resource_count(const McpSet *m);
@@ -210,9 +229,14 @@ int mcp_get_prompt(McpSet *m, const char *server, const char *name,
                    const char *args_json, char **out, char *err, size_t errn);
 
 /* [{name, scope, type, command, disabled, pending, connecting, alive,
- * initialized, tools, resources, prompts, project, origin, where, problem}]
+ * initialized, needs_auth, helper_off, tools, resources, prompts, project,
+ * origin, where, problem}]
  * for the /mcp status view (owned array). No value of a variable or header. */
 JVal *mcp_status_json(McpSet *m);
+
+/* The servers that need a sign-in, "a, b", once for each until it has worked
+ * again; malloc'd, or NULL. */
+char *mcp_tell_auth(McpSet *m);
 
 /* Reconnect one configured server (stop, clear its catalog, start,
  * initialize, list tools/resources). 0 on success. Like mcp_set_disabled()
@@ -225,6 +249,12 @@ int mcp_reconnect(McpSet *m, const char *server, int timeout_ms,
 int mcp_set_disabled(McpSet *m, const char *server, int disabled, int timeout_ms,
                      char *err, size_t errn);
 
+/* The servers of plugins as they are now: `changed` gets the names of those that
+ * come, go or are different, "a, b". With apply they are stopped and started;
+ * the others go on. Returns the number of plugin servers, or -1 when one is
+ * busy with a call (err says which): then nothing was done. */
+int mcp_reload_plugins(McpSet *m, int apply, Sb *changed, char *err, size_t errn);
+
 /* Persist one server in disabledMcpServers inside
  * <project>/.fdx/settings.local.json. The file is merged (every other key is
  * kept) and replaced atomically. FDX_MCP_PERSIST=0 opts out.
@@ -235,6 +265,8 @@ int mcp_persist_disabled(const char *project_root, const char *server, int disab
 /* `fdx mcp add` and `remove`. scope: local, project or user; project: real
  * path. `path` gets the file. entry is taken. 0 = done, 1 = there is one with
  * this name already (add) or none (remove), -1 = err says why. */
+int mcp_config_cfg(const char *scope, const char *project, const char *name, McpServerCfg *c);   /* 0: c is owned */
+void mcp_cfg_free(McpServerCfg *c);
 int mcp_config_add(const char *scope, const char *project, const char *name, JVal *entry,
                    char *path, size_t pn, char *err, size_t errn);
 int mcp_config_has(const char *scope, const char *project, const char *name);

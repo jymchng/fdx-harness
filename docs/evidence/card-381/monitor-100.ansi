@@ -1,0 +1,30 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.162[0m
+[1m[36m █  ✻   █  [0m[90msession-c867dafa ✓ · stand-in[39m
+[1m[36m ▜██████▛  [0;2m[90m/tmp/demo/proj[0m
+
+[1m> [0mhello
+
+[1m[36m● [0mANSWER to hello
+[1m> [0mcall: Monitor {"command": "tail -n 0 -f app.log", "description": "errors in app.log"}
+[1m[36m⏺ [39mMonitoring `tail -n 0 -f app.log`[0;2m[32m  ✓[0m
+[2m[90m  ⎿ $ tail -n 0 -f app.log[0m
+[2m[90m    status: running in background[0m
+
+[1m[36m● [0mANSWER to also after your turn: do not wait or poll. TaskStop ends it.
+[1m[36m⏺ [39mMonitor: errors in app.log, 2 lines[0;2m[32m  ✓[0m
+[2m[90m  ⎿ proc-1, errors in app.log:[0m
+[2m[90m    ERROR 42[0m
+[2m[90m    ERROR 43[0m
+[2m[90m    … +1 lines (ctrl+o to expand)[0m
+
+[1m[36m● [0mANSWER to , errors in app.log:
+  ERROR 42
+  ERROR 43
+
+  </system-reminder>
+
+
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

@@ -11,7 +11,9 @@
 #include "mcp.h"
 #include "../managed.h"
 #include "mcp_http.h"
+#include "mcp_oauth.h"
 #include "weburl.h"
+#include "../pluginset.h"
 #include "../runopts.h"
 #include "../compat.h"
 #include "../config.h"
@@ -47,6 +49,10 @@ static void cfg_clear(McpServerCfg *c) {
     free(c->entry);
     free(c->sends);
     free(c->url);
+    free(c->helper);
+    free(c->helper_dir);
+    c->helper = c->helper_dir = NULL;
+    c->helper_off = c->helper_shared = 0;
     c->written = NULL;
     c->entry = c->sends = NULL;
     c->url = NULL;
@@ -102,6 +108,13 @@ static int var_withheld(const char *name) {
  * GitHub either, and one in a folder that nobody trusts nothing that looks
  * like a secret. */
 enum { EXPAND_ALL, EXPAND_REMOTE, EXPAND_UNASKED, EXPAND_UNTRUSTED };
+
+/* For a helper that comes with a repository, as documented: any name that looks
+ * like a credential, except those that name a setting of Git. */
+static int helper_withheld(const char *name) {
+    return strncmp(name, "GIT_CONFIG_KEY_", 15) &&
+           (var_withheld(name) || env_name_is_secret(name) || strcasestr(name, "KEY"));
+}
 
 static int may_expand(const char *name, int who) {
     if (who == EXPAND_ALL) return 1;
@@ -187,6 +200,22 @@ static void cfg_apply_remote(McpServerCfg *c, JVal *v, int who) {
     }
 }
 
+static int tri(const JVal *v) { return v && v->t == J_BOOL ? j_as_bool(v, 0) ? 1 : -1 : 0; }
+
+/* The "oauth" object of an entry: only what a sign-in understands. */
+static const char *oauth_problem(const JVal *v) {
+    const JVal *o = j_obj_get(v, "oauth"), *port = j_obj_get(o, "callbackPort"), *x;
+    if (!o) return NULL;
+    if (o->t != J_OBJ) return "'oauth' is not an object";
+    if (port && (port->t != J_NUM || j_as_long(port, 0) < 1 || j_as_long(port, 0) > 65535))
+        return "'oauth.callbackPort' is not a port";
+    static const char *const TEXTS[] = { "clientId", "authServerMetadataUrl", "scopes" };
+    for (int i = 0; i < 3; i++)
+        if ((x = j_obj_get(o, TEXTS[i])) && x->t != J_STR) return "a value in 'oauth' is not a text";
+    x = j_obj_get(o, "authServerMetadataUrl");
+    return x && strncmp(x->str, "https://", 8) ? "'oauth.authServerMetadataUrl' must begin with https://" : NULL;
+}
+
 static void cfg_apply(McpServerCfg *c, JVal *v, const char *scope, int who) {
     snprintf(c->scope, sizeof c->scope, "%s", scope ? scope : "");
     char *js = j_dump(v);
@@ -194,12 +223,17 @@ static void cfg_apply(McpServerCfg *c, JVal *v, const char *scope, int who) {
     free(js);
     c->disabled = j_as_bool(j_obj_get(v, "disabled"), 0) ||
                   !j_as_bool(j_obj_get(v, "enabled"), 1);
+    c->always_load = tri(j_obj_get(v, "alwaysLoad"));
+    c->by_run = scope && !strcmp(scope, "--mcp-config");
 
     const char *type = j_as_str(j_obj_get(v, "type"), "");
     const char *cmd = j_as_str(j_obj_get(v, "command"), "");
     if (!strcmp(type, "http") || !strcmp(type, "streamable-http") || !strcmp(type, "sse")) {
         snprintf(c->type, sizeof c->type, "%s", *type == 's' && type[1] == 's' ? "sse" : "http");
         cfg_apply_remote(c, v, who);
+        const char *bad = oauth_problem(v), *helper = j_as_str(j_obj_get(v, "headersHelper"), "");
+        if (bad && !c->problem[0]) cfg_refuse(c, bad);
+        if (*helper) c->helper = xstrdup(helper);
         return;
     }
     snprintf(c->type, sizeof c->type, "stdio");
@@ -409,6 +443,8 @@ char *mcp_command_text(const McpServerCfg *c, int all) {
             if (!remote) sb_addf(&b, "=%s", j_as_str(more->items[i], ""));
         }
     }
+    const char *helper = j_as_str(j_obj_get(v, "headersHelper"), "");
+    if (all && *helper && remote_entry(v)) sb_addf(&b, ". For its headers it runs the command: %s", helper);
     if (all && c->sends) sb_addf(&b, ". It gets the value of %s", c->sends);
     char *text = utf8_visible(b.s ? b.s : "");
     sb_free(&b);
@@ -635,6 +671,12 @@ static void load_servers(McpSet *m, const Settings *f, int nf, int at, const JVa
                 fresh = less;
             }
         }
+        if (fresh.helper) {
+            int here = project || !strcmp(f[at].scope, "local");
+            fresh.helper_off = here && m->untrusted;
+            fresh.helper_shared = project && strcmp(f[at].scope, "local");
+            fresh.helper_dir = here || f[at].scope[0] == '-' ? xstrdup(m->root ? m->root : ".") : NULL;
+        }
         McpServerCfg *c = cfg_find(m, name);
         if (c && fresh.entry && !fresh.approved && !fresh.unasked && !m->asking && !strcmp(c->scope, "user")) {
             log_msg(LOG_WARN, "mcp: the project's server '%s' has no yes; your own stays", name);
@@ -665,7 +707,7 @@ int mcp_config_load(McpSet *m, const char *project_root) {
     }
     /* the settings files in their order, .mcp.json after the person's own, and
      * what the command line gives */
-    enum { MAX_FILES = FDX_SETTINGS_FILES + 5 };
+    enum { MAX_FILES = FDX_SETTINGS_FILES + 7 };
     static const char *const SCOPE[] = { [HOOK_SRC_USER] = "user", [HOOK_SRC_PROJECT] = "project",
                                          [HOOK_SRC_LOCAL] = "local", [HOOK_SRC_EXPLICIT] = "local" };
     static const unsigned SOURCE[] = { [HOOK_SRC_USER] = SETTINGS_USER, [HOOK_SRC_PROJECT] = SETTINGS_PROJECT,
@@ -691,7 +733,14 @@ int mcp_config_load(McpSet *m, const char *project_root) {
     const ManagedSettings *org = managed_settings(0);
     files[named++] = (Settings){ .scope = "managed", .root = org->root, .managed = 1 };
     files[named] = (Settings){ .scope = "--mcp-config" };
-    const int nfiles = named + 1;
+    /* those of plugins; what a repository brings needs a yes for each one */
+    const int plugin = named + 1, nfiles = named + 3;
+    int only_session = run->bare && !j_as_bool(j_obj_get(run->doc, "strictMcp"), 0);
+    int with_plugins = only_session || !run->strict_mcp;
+    files[plugin] = (Settings){ .scope = "plugin" };
+    files[plugin + 1] = (Settings){ .scope = "plugin", .project = 1, .shared = 1 };
+    for (int i = 0; i < 2 && with_plugins; i++)
+        files[plugin + i].root = files[plugin + i].read = plugins_servers(project ? project_root : NULL, i, only_session);
     /* Of the project's shared files nothing counts when they are left out; of the
      * others what they forbid does. */
     for (int i = 0; i < nfiles; i++) {
@@ -713,6 +762,7 @@ int mcp_config_load(McpSet *m, const char *project_root) {
             load_servers(m, files, nfiles, i, j_obj_get(i == mine_at ? mine : files[i].root, "mcpServers"));
     if (!run->strict_mcp || org->mcp) load_servers(m, files, nfiles, at_org, j_obj_get(org->root, "managedMcpServers"));
     load_servers(m, files, nfiles, at_org, j_obj_get(org->mcp, "mcpServers"));
+    for (int i = plugin; i < nfiles; i++) load_servers(m, files, nfiles, i, files[i].root);
     /* The lists come after every mcpServers entry is known, in the same order. */
     ServerLists l = { 0, 0, 0 };
     for (int i = 0; i < named; i++) {
@@ -795,12 +845,148 @@ static char **build_envp(const McpServerCfg *cfg) {
     return envp;
 }
 
+static int scope_path(const char *scope, const char *project, char *path, size_t n);
+
+#define HELPER_MS 10000
+
+/* The address for a helper that gets no key: neither does it here. */
+static char *hidden_url(const McpServerCfg *c) {
+    Sb b; sb_init(&b);
+    sb_add(&b, "");
+    for (const char *p = j_as_str(j_obj_get(c->written, "url"), ""); *p; ) {
+        const char *end = p[0] == '$' && p[1] == '{' ? strchr(p, '}') : NULL;
+        size_t n = end ? strcspn(p + 2, ":}") : 0;
+        char *name = end ? xstrndup(p + 2, n) : NULL;
+        const char *v = name ? getenv(name) : NULL;
+        if (v && helper_withheld(name)) sb_add(&b, "REDACTED");
+        else if (v) sb_add(&b, v);
+        else if (end && !strncmp(p + 2 + n, ":-", 2)) sb_addn(&b, p + n + 4, (size_t)(end - p - 4) - n);
+        else sb_addn(&b, p, end ? (size_t)(end + 1 - p) : 1);
+        free(name);
+        p = end ? end + 1 : p + 1;
+    }
+    return b.s;
+}
+
+/* What headersHelper prints: an object of texts, or NULL with the reason in
+ * s->helper_bad. It has 10 s, as documented. */
+static JVal *run_helper(McpServer *s) {
+    const McpServerCfg *c = &s->cfg;
+    int out[2];
+    if (pipe(out) != 0) return NULL;
+    fcntl(out[0], F_SETFD, FD_CLOEXEC);
+    fcntl(out[1], F_SETFD, FD_CLOEXEC);
+    char dir[PATH_MAX], *url = c->helper_shared ? hidden_url(c) : xstrdup(c->url), **env, *cut;
+    if (c->helper_dir) snprintf(dir, sizeof dir, "%s", c->helper_dir);
+    else if (scope_path("user", NULL, dir, sizeof dir) == 0 && (cut = strrchr(dir, '/'))) *cut = 0;
+    int n = 0, k = 0;
+    while (environ[n]) n++;
+    env = xcalloc((size_t)n + 3, sizeof *env);
+    for (int i = 0; i < n; i++) {
+        char *name = xstrndup(environ[i], strcspn(environ[i], "="));
+        if (!(c->helper_shared && helper_withheld(name)) && strncmp(name, "CLAUDE_CODE_MCP_SERVER_", 23)) env[k++] = environ[i];
+        free(name);
+    }
+    char *who = xstrdupf("CLAUDE_CODE_MCP_SERVER_NAME=%s", c->name), *at = xstrdupf("CLAUDE_CODE_MCP_SERVER_URL=%s", url);
+    env[k++] = who;
+    env[k] = at;
+    char *argv[] = { "sh", "-c", c->helper, NULL };
+    pid_t pid = fork();
+    if (pid == 0) {
+        int null = open("/dev/null", O_RDONLY);
+        setpgid(0, 0);
+        dup2(null, STDIN_FILENO);
+        dup2(out[1], STDOUT_FILENO);
+        if (chdir(dir) != 0) _exit(126);
+        compat_execvpe("/bin/sh", argv, env);
+        _exit(127);
+    }
+    if (pid > 0) setpgid(pid, pid);
+    close(out[1]);
+    Sb text; sb_init(&text);
+    int64_t deadline = now_ms() + HELPER_MS;
+    int status = 0, ended = 0;
+    while (pid > 0 && now_ms() < deadline && !s->stop && text.len < 65536) {
+        struct pollfd p = { .fd = out[0], .events = POLLIN, .revents = 0 };
+        char buf[4096];
+        if (poll(&p, 1, 50) <= 0) continue;
+        ssize_t got = read(out[0], buf, sizeof buf);
+        if (got < 0 && errno == EINTR) continue;
+        if (got <= 0) break;
+        sb_addn(&text, buf, (size_t)got);
+    }
+    while (pid > 0 && !ended && now_ms() < deadline && !s->stop) {
+        ended = waitpid(pid, &status, WNOHANG) == pid;
+        if (!ended) msleep(5);
+    }
+    if (pid > 0) {
+        kill(-pid, SIGKILL);                /* and what it has left behind */
+        if (!ended) while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
+    }
+    close(out[0]);
+    JVal *v = ended && WIFEXITED(status) && WEXITSTATUS(status) == 0 && text.len ? j_parse(text.s, text.len) : NULL;
+    int ok = v && v->t == J_OBJ && v->n <= FDX_MCP_MAX_ARGS;
+    for (size_t i = 0; ok && i < v->n; i++) {
+        const char *name = v->keys[i], *val = v->items[i]->t == J_STR ? v->items[i]->str : "\n";
+        ok = *name && !name[strspn(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.")];
+        for (const char *p = val; *p; p++) if ((unsigned char)*p < 0x20 && *p != '\t') ok = 0;
+    }
+    if (!ok) {                              /* never what it printed: that can be a key */
+        j_free(v);
+        v = NULL;
+        if (!ended) snprintf(s->helper_bad, sizeof s->helper_bad, "headersHelper gave no answer within %d s", HELPER_MS / 1000);
+        else if (!WIFEXITED(status) || WEXITSTATUS(status))
+            snprintf(s->helper_bad, sizeof s->helper_bad, "headersHelper failed (exit %d)", WIFEXITED(status) ? WEXITSTATUS(status) : -1);
+        else snprintf(s->helper_bad, sizeof s->helper_bad, "headersHelper did not print a JSON object of headers");
+        log_msg(LOG_WARN, "mcp: '%s': %s", c->name, s->helper_bad);
+    }
+    if (text.s) memset(text.s, 0, text.len);
+    sb_free(&text);
+    free(who);
+    free(at);
+    free(env);
+    free(url);
+    return v;
+}
+
+static int is_header(const char *line, const char *name) {
+    size_t n = strlen(name);
+    return !strncasecmp(line, name, n) && line[n] == ':';
+}
+
+/* The headers for one connection: those of the entry, over them those of its
+ * helper, and without an Authorization there the token of a sign-in. */
+static int headers_now(McpServer *s, char **hs) {
+    const McpServerCfg *c = &s->cfg;
+    JVal *more = NULL;
+    int n = 0;
+    s->helper_bad[0] = 0;
+    if (c->helper && c->helper_off)
+        log_msg(LOG_WARN, "mcp: '%s': headersHelper not run: this folder has not been trusted itself", c->name);
+    else if (c->helper) more = run_helper(s);       /* without it the headers of the entry */
+    s->own_auth = 0;
+    for (size_t i = 0; more && i < more->n; i++) hs[n++] = xstrdupf("%s: %s", more->keys[i], more->items[i]->str);
+    for (int i = 0; i < c->nheaders; i++) {
+        int taken = 0;
+        for (size_t k = 0; more && k < more->n; k++) if (is_header(c->headers[i], more->keys[k])) taken = 1;
+        if (!taken) hs[n++] = xstrdup(c->headers[i]);
+    }
+    j_free(more);
+    for (int i = 0; i < n; i++) if (is_header(hs[i], "Authorization")) s->own_auth = 1;
+    free(s->token);
+    s->token = s->own_auth ? NULL : mcp_oauth_token(c, s->rejected, &s->stop);
+    if (s->token) hs[n++] = xstrdupf("Authorization: Bearer %s", s->token);
+    return n;
+}
+
 /* A remote server that nobody approved is not to reach into the network of
  * the person who runs fdx. */
 static int remote_start(McpServer *s, int sse, int timeout_ms) {
     const McpServerCfg *c = &s->cfg;
-    s->http = mcp_http_new(c->url, c->headers, c->nheaders, sse, c->project && !c->private_ok,
-                           FDX_MCP_MAX_MSG, &s->stop);
+    char *hs[FDX_MCP_MAX_ARGS * 2 + 1];
+    int n = headers_now(s, hs);
+    s->http = mcp_http_new(c->url, hs, n, sse, c->project && !c->private_ok, FDX_MCP_MAX_MSG, &s->stop);
+    while (n) free(hs[--n]);
     s->alive = 1;
     s->initialized = 0;
     s->next_id = 0;
@@ -1137,6 +1323,9 @@ static int mcp_initialize(McpServer *s, int timeout_ms) {
     log_msg(LOG_INFO, "mcp: '%s': connected to %s (protocol %s)",
             s->cfg.name, name[0] ? name : "?", pv[0] ? pv : "?");
     if (s->http && pv[0]) mcp_http_set_version(s->http, pv);
+    const char *say = j_as_str(j_obj_get(res, "instructions"), "");
+    free(s->instructions);
+    s->instructions = *say ? utf8_sanitize(say, strnlen(say, FDX_MCP_MAX_INSTRUCTIONS)) : NULL;
     j_free(res);
 
     JVal *note = j_obj();
@@ -1179,6 +1368,7 @@ static int mcp_add_tool(McpSet *m, McpServer *s, JVal *t) {
     mt->description = xstrdup(j_as_str(j_obj_get(t, "description"), ""));
     JVal *schema = j_obj_get(t, "inputSchema");
     if (schema) mt->schema_json = j_dump(schema);
+    mt->always_load = tri(j_obj_get(j_obj_get(t, "_meta"), "anthropic/alwaysLoad"));
     m->ntool++;
     return 1;
 }
@@ -1387,32 +1577,83 @@ static int transient(const McpServer *s) {
     return s->http && (st == 0 || st >= 500);
 }
 
+/* The server has refused fdx with 401 or 403. A key of the entry or of its
+ * helper is for the person to mend; everything else a sign-in may help. */
+static void refused(McpServer *s) {
+    int st = mcp_http_status(s->http);
+    const char *head = mcp_http_challenge(s->http);
+    char *error = mcp_oauth_challenge(head, "error"), *scope = mcp_oauth_challenge(head, "scope");
+    char name[64];
+    mcp_sanitize_name(s->cfg.name, name, sizeof name);
+    if (s->own_auth) {
+        snprintf(s->err, sizeof s->err, "HTTP %d: the server refused the Authorization header of its %s", st,
+                 s->cfg.helper ? "headersHelper or its entry" : "entry");
+    } else if (s->helper_bad[0]) {
+        snprintf(s->err, sizeof s->err, "HTTP %d, and its %s", st, s->helper_bad);
+    } else {
+        s->needs_auth = 1;
+        s->tell_auth = 1;
+        if (st == 403 && error && !strcmp(error, "insufficient_scope")) {
+            char *shown = utf8_visible(scope ? scope : "?");
+            snprintf(s->err, sizeof s->err, "needs additional permissions (scope: \"%.100s\"); "
+                     "/mcp login %.60s signs in again", shown, name);
+            free(shown);
+            if (scope && *scope) mcp_oauth_wants(&s->cfg, scope);
+        } else
+            snprintf(s->err, sizeof s->err, "needs you to sign in%s (HTTP %d): /mcp login %.60s, or `fdx mcp login %.60s`",
+                     s->token || s->rejected ? " again" : "", st, name, name);
+    }
+    log_msg(LOG_WARN, "mcp: '%s': %s", s->cfg.name, s->err);
+    free(error);
+    free(scope);
+}
+
+static void forget_rejected(McpServer *s) {
+    free(s->rejected);
+    s->rejected = NULL;
+}
+
 /* The handshake with a remote server, as documented for Claude Code: one that
- * knows only the older transport is found, and a server that is away for a
- * moment gets three more tries. */
+ * knows only the older transport is found, one that is away for a moment gets
+ * three more tries, and one that refuses the token of a sign-in a new token, or
+ * a try without any. */
 static int remote_connect(McpServer *s, int64_t deadline) {
-    int sse = !strcmp(s->cfg.type, "sse");
-    for (int tries = 0; ; tries++) {
+    int sse = !strcmp(s->cfg.type, "sse"), older = 0, tries = 0;
+    char why[sizeof s->err] = "";
+    s->needs_auth = 0;
+    for (;;) {
         int64_t left = deadline - now_ms();
         if (left < 100) left = 100;
-        if (remote_start(s, sse, (int)left) == 0 && mcp_initialize(s, (int)left) == 0) return 0;
-        int st = mcp_http_status(s->http), again = transient(s);
+        if (remote_start(s, sse, (int)left) == 0 && mcp_initialize(s, (int)left) == 0) {
+            if (s->rejected && !s->token) mcp_oauth_drop_token(&s->cfg, s->rejected);
+            forget_rejected(s);
+            mcp_oauth_told(&s->cfg, 0);
+            return 0;
+        }
+        int st = mcp_http_status(s->http), again = transient(s) && !older;
+        if (st == 401 && s->token && !s->rejected) {
+            s->rejected = s->token;
+            s->token = NULL;
+            mcp_server_stop(s);
+            continue;
+        }
+        if (st == 401 || st == 403) {
+            refused(s);
+            again = s->cfg.helper && !s->cfg.helper_off && (s->own_auth || s->helper_bad[0]);   /* it may print another key */
+        } else if (older) snprintf(s->err, sizeof s->err, "%s", why);     /* of the address as configured */
         mcp_server_stop(s);
         if (!sse && (st == 400 || st == 404 || st == 405)) {
-            char why[sizeof s->err];
             snprintf(why, sizeof why, "%s", s->err);
-            left = deadline - now_ms();
-            if (remote_start(s, 1, left < 100 ? 100 : (int)left) == 0 &&
-                mcp_initialize(s, left < 100 ? 100 : (int)left) == 0) return 0;
-            mcp_server_stop(s);
-            snprintf(s->err, sizeof s->err, "%s", why);     /* of the address as configured */
-            return -1;
+            sse = older = 1;
+            continue;
         }
         int64_t until = now_ms() + (250 << tries);
-        if (!again || tries == 3 || until >= deadline) return -1;
+        if (!again || tries++ == 3 || until >= deadline) break;
         while (now_ms() < until && !s->stop) msleep(20);
-        if (s->stop) return -1;
+        if (s->stop) break;
     }
+    forget_rejected(s);
+    return -1;
 }
 
 /* Start and handshake, without the catalogue; 0 on success. */
@@ -1460,6 +1701,80 @@ static int blocked(const McpServer *s, char *err, size_t errn) {
         snprintf(err, errn, "server '%s' is blocked by the settings (allowedMcpServers or deniedMcpServers)",
                  s->cfg.name);
     return -1;
+}
+
+static int same_cfg(const McpServerCfg *a, const McpServerCfg *b) {
+    if (strcmp(a->name, b->name) || strcmp(a->command, b->command) || a->nargs != b->nargs || a->nenv != b->nenv ||
+        a->nheaders != b->nheaders || !a->url != !b->url || (a->url && strcmp(a->url, b->url)) || a->blocked != b->blocked ||
+        a->off != b->off || (a->pending || a->rejected) != (b->pending || b->rejected)) return 0;
+    for (int i = 0; i < a->nargs; i++) if (strcmp(a->args[i], b->args[i])) return 0;
+    for (int i = 0; i < a->nenv; i++) if (strcmp(a->env[i], b->env[i])) return 0;
+    for (int i = 0; i < a->nheaders; i++) if (strcmp(a->headers[i], b->headers[i])) return 0;
+    return 1;
+}
+
+int mcp_reload_plugins(McpSet *m, int apply, Sb *changed, char *err, size_t errn) {
+    McpSet *now = mcp_set_new();
+    int stays[FDX_MCP_MAX_SERVERS] = { 0 }, comes[FDX_MCP_MAX_SERVERS] = { 0 }, n = 0, rc = 0;
+    now->untrusted = m->untrusted;
+    now->print_mode = m->print_mode;
+    mcp_config_load(now, m->root);
+    for (int i = 0; i < now->n; i++) {
+        if (strcmp(now->srv[i].cfg.scope, "plugin")) continue;
+        n++;
+        comes[i] = 1;
+        for (int k = 0; k < m->n; k++)
+            if (!strcmp(m->srv[k].cfg.scope, "plugin") && same_cfg(&m->srv[k].cfg, &now->srv[i].cfg)) { stays[k] = 1; comes[i] = 0; }
+        if (comes[i]) sb_addf(changed, "%s%s", changed->len ? ", " : "", now->srv[i].cfg.name);
+    }
+    int held[FDX_MCP_MAX_SERVERS] = { 0 };
+    for (int k = 0; k < m->n && rc == 0; k++) {
+        McpServer *s = &m->srv[k];
+        if (strcmp(s->cfg.scope, "plugin") || stays[k]) continue;
+        int again = 0;                       /* named above already */
+        for (int i = 0; i < now->n; i++) again |= comes[i] && !strcmp(now->srv[i].cfg.name, s->cfg.name);
+        if (!again) sb_addf(changed, "%s%s", changed->len ? ", " : "", s->cfg.name);
+        if (!apply) continue;
+        rc = mcp_server_claim(s, err, errn);
+        held[k] = rc == 0;
+    }
+    for (int k = 0; k < m->n; k++) {
+        if (!held[k]) continue;
+        McpServer *s = &m->srv[k];
+        if (rc == 0) {
+            pthread_mutex_lock(&m->mx);
+            mcp_server_stop(s);
+            mcp_server_clear_catalog(s);
+            cfg_clear(&s->cfg);
+            s->cfg.name[0] = 0;              /* the place is free */
+            s->cfg.disabled = 1;
+            s->err[0] = 0;
+            mcp_recount(m);
+            pthread_mutex_unlock(&m->mx);
+        }
+        pthread_mutex_unlock(&s->io);
+    }
+    for (int i = 0; apply && rc == 0 && i < now->n; i++) {
+        if (!comes[i]) continue;
+        int at = 0;
+        while (at < m->n && m->srv[at].cfg.name[0]) at++;
+        if (at == FDX_MCP_MAX_SERVERS) {
+            log_msg(LOG_WARN, "mcp: no room for '%s'", now->srv[i].cfg.name);
+            continue;
+        }
+        McpServer *s = &m->srv[at];
+        if (s->has_th) pthread_join(s->th, NULL);       /* it was stopped above */
+        s->has_th = 0;
+        pthread_mutex_lock(&m->mx);
+        s->cfg = now->srv[i].cfg;
+        memset(&now->srv[i].cfg, 0, sizeof s->cfg);
+        s->rbuf.len = 0;
+        if (at == m->n) m->n++;
+        pthread_mutex_unlock(&m->mx);
+    }
+    mcp_set_free(now);
+    if (apply && rc == 0) mcp_discover(m, 0);
+    return rc ? -1 : n;
 }
 
 int mcp_reconnect(McpSet *m, const char *server, int timeout_ms,
@@ -1711,6 +2026,22 @@ int mcp_config_add(const char *scope, const char *project, const char *name, JVa
     return change_config(scope, project, name, entry, path, pn, err, errn);
 }
 
+void mcp_cfg_free(McpServerCfg *c) { cfg_clear(c); }
+
+int mcp_config_cfg(const char *scope, const char *project, const char *name, McpServerCfg *c) {
+    char path[1200];
+    memset(c, 0, sizeof *c);
+    if (scope_path(scope, project, path, sizeof path) != 0) return -1;
+    JVal *root = read_settings(path);
+    const JVal *of = strcmp(scope, "local") ? root : j_obj_get(j_obj_get(root, "projects"), project);
+    JVal *v = j_obj_get(j_obj_get(of, "mcpServers"), name);
+    snprintf(c->name, sizeof c->name, "%s", name);
+    int found = v && v->t == J_OBJ;
+    if (found) cfg_apply(c, v, scope, EXPAND_REMOTE);
+    j_free(root);
+    return found ? 0 : -1;
+}
+
 int mcp_config_has(const char *scope, const char *project, const char *name) {
     char path[1200];
     if (scope_path(scope, project, path, sizeof path) != 0) return 0;
@@ -1870,17 +2201,32 @@ static int ask_server(McpSet *m, McpServer *s, const char *method, JVal *params,
     char why[sizeof s->err] = "";
     char *kept = j_dump(params);
     j_free(params);
-    for (int tries = 0; tries < 2 && !(cancel && *cancel); tries++) {
+    for (int tries = 0, renewed = 0; tries < 2 && !(cancel && *cancel); tries++) {
         if (!s->alive) {
             log_msg(LOG_WARN, "mcp: '%s' is gone, connecting again", server);
             mcp_server_stop(s);
             s->rbuf.len = 0;
-            mcp_server_open(s, timeout_ms ? timeout_ms : mcp_start_timeout(FDX_MCP_PRINT_TIMEOUT_MS));
+            rc = mcp_server_open(s, timeout_ms ? timeout_ms : mcp_start_timeout(FDX_MCP_PRINT_TIMEOUT_MS));
+            if (rc != 0 && s->needs_auth) break;        /* s->err says what to do */
         }
         params = j_parse(kept, strlen(kept));
         s->err[0] = 0;
         rc = mcp_request_cancel(s, method, params, timeout_ms ? timeout_ms : env_ms("MCP_TOOL_TIMEOUT", 100000000), cancel, &res);
         too_long = s->too_long;
+        int st = rc != 0 && s->http ? mcp_http_status(s->http) : 0;
+        if (st == 401 || st == 403) {
+            int helper = s->cfg.helper && !s->cfg.helper_off;
+            if (!renewed++ && (helper || (st == 401 && s->token))) {      /* once more, with new headers */
+                forget_rejected(s);
+                s->rejected = s->token;
+                s->token = NULL;
+                s->alive = 0;
+                tries = -1;
+                continue;
+            }
+            refused(s);
+            if (helper && s->own_auth) s->needs_auth = 1;
+        }
         /* only a call that the server has not taken is sent a second time */
         if (rc == 0 || !s->http || mcp_http_lost(s->http) != 1) break;
     }
@@ -2013,6 +2359,43 @@ char *mcp_preview_args(const char *args, size_t max) {
     return xstrdupf("%.*s… (%zu bytes)", (int)keep, args, n);
 }
 
+/* As documented: the person's word for the server counts before that of its
+ * author, whose "false" still holds for a server of --mcp-config. */
+static int loads_upfront(const McpServerCfg *c, const McpTool *t) {
+    if (c->always_load < 0) return 0;
+    if (c->always_load > 0) return !(t->always_load < 0 && c->by_run);
+    return t->always_load > 0;
+}
+
+JVal *mcp_notes_json(McpSet *m, int wait_ms, volatile int *cancel) {
+    JVal *arr = j_arr();
+    if (!m) return arr;
+    int64_t end = now_ms() + wait_ms;
+    for (;; usleep(50 * 1000)) {
+        int busy = 0;
+        pthread_mutex_lock(&m->mx);
+        for (int i = 0; i < m->n; i++) busy |= m->srv[i].connecting;
+        if (!busy || now_ms() >= end || (cancel && *cancel)) break;
+        pthread_mutex_unlock(&m->mx);
+    }
+    for (int i = 0; i < m->n; i++) {
+        const McpServer *s = &m->srv[i];
+        const McpServerCfg *c = &s->cfg;
+        if (c->disabled || c->blocked || c->pending || c->rejected) continue;
+        char name[64];
+        mcp_sanitize_name(c->name, name, sizeof name);
+        JVal *o = j_obj();
+        j_obj_set(o, "name", j_str(name));
+        j_obj_set(o, "connecting", j_bool(s->connecting));
+        j_obj_set(o, "instructions", j_str(s->alive && s->instructions ? s->instructions : ""));
+        const char *why = s->err[0] ? s->err : c->problem[0] ? c->problem : "it did not start, or it has ended";
+        j_obj_set(o, "problem", j_str(s->alive || s->connecting ? "" : why));
+        j_arr_add(arr, o);
+    }
+    pthread_mutex_unlock(&m->mx);
+    return arr;
+}
+
 JVal *mcp_tools_json(McpSet *m) {
     JVal *arr = j_arr();
     if (!m) return arr;
@@ -2024,6 +2407,7 @@ JVal *mcp_tools_json(McpSet *m) {
             j_obj_set(o, "name", j_str(t->full));
             j_obj_set(o, "server", j_str(t->server));
             j_obj_set(o, "tool", j_str(t->remote));
+            j_obj_set(o, "upfront", j_bool(loads_upfront(&m->srv[i].cfg, t)));
             j_obj_set(o, "description", j_str(t->description ? t->description : ""));
             if (t->schema_json) {
                 JVal *sc = j_parse(t->schema_json, strlen(t->schema_json));
@@ -2221,6 +2605,7 @@ JVal *mcp_status_json(McpSet *m) {
     pthread_mutex_lock(&m->mx);
     for (int i = 0; i < m->n; i++) {
         const McpServer *s = &m->srv[i];
+        if (!s->cfg.name[0]) continue;       /* a plugin took it with it */
         JVal *o = j_obj();
         char sname[64];
         mcp_sanitize_name(s->cfg.name, sname, sizeof sname);
@@ -2232,11 +2617,13 @@ JVal *mcp_status_json(McpSet *m) {
         j_obj_set(o, "type", j_str(s->cfg.type));
         j_obj_set(o, "project", j_bool(s->cfg.project));
         j_obj_set(o, "connecting", j_bool(s->connecting));
+        j_obj_set(o, "needs_auth", j_bool(s->needs_auth && !s->cfg.disabled));
+        j_obj_set(o, "helper_off", j_bool(s->cfg.helper_off));
         char *origin = s->cfg.url ? mcp_http_origin(s->cfg.url) : NULL;
         if (origin) j_obj_set(o, "origin", j_str(origin));
         free(origin);
         j_obj_set(o, "where", j_str(mcp_where(&s->cfg, 0)));
-        const char *err = s->alive ? "" : s->err, *set = s->cfg.problem;
+        const char *err = s->alive && !s->needs_auth ? "" : s->err, *set = s->cfg.problem;
         char *problem = xstrdupf("%s%s%s", set, *set && *err ? "; " : "", err);
         j_obj_set(o, "problem", j_str(s->cfg.blocked ? "blocked by allowedMcpServers or deniedMcpServers" : problem));
         free(problem);
@@ -2253,6 +2640,24 @@ JVal *mcp_status_json(McpSet *m) {
     }
     pthread_mutex_unlock(&m->mx);
     return arr;
+}
+
+char *mcp_tell_auth(McpSet *m) {
+    Sb b; sb_init(&b);
+    for (int i = 0; m && i < m->n; i++) {
+        McpServer *s = &m->srv[i];
+        if (pthread_mutex_trylock(&s->io) != 0) continue;       /* it connects now: the next time */
+        if (s->tell_auth && s->needs_auth && !mcp_oauth_told(&s->cfg, 1)) {
+            char name[64];
+            mcp_sanitize_name(s->cfg.name, name, sizeof name);
+            sb_addf(&b, "%s%s", b.len ? ", " : "", name);
+        }
+        s->tell_auth = 0;
+        pthread_mutex_unlock(&s->io);
+    }
+    if (b.len) return b.s;
+    sb_free(&b);
+    return NULL;
 }
 
 /* ---- lifecycle ------------------------------------------------------ */
@@ -2287,8 +2692,11 @@ void mcp_set_free(McpSet *m) {
         if (s->has_th) pthread_join(s->th, NULL);
         s->stop = 0;
         mcp_server_stop(s);
+        free(s->token);
+        free(s->rejected);
         cfg_clear(&s->cfg);
         mcp_server_clear_catalog(s);
+        free(s->instructions);
         sb_free(&s->rbuf);
     }
     for (int i = 0; i < FDX_MCP_MAX_SERVERS; i++) pthread_mutex_destroy(&m->srv[i].io);

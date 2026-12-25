@@ -23,6 +23,7 @@ typedef struct {
     const char *model;
     const char *permission_mode;
     const char *effort;
+    long compact_window;          /* --autocompact, tokens; 0 = not given */
     const char *output_format, *input_format;
     int max_turns;                /* 0 = no limit */
     const char *system, *system_file, *append, *append_file;
@@ -31,6 +32,8 @@ typedef struct {
     const char *setting_sources;
     const char *mcp_config[CLI_MAX_MCP];    /* files or JSON */
     int nmcp_config;
+    const char *plugin_dir[CLI_MAX_MCP];
+    int nplugin_dir;
     int strict_mcp, no_commands, bare;
     const char *tools;
     double max_budget;            /* USD, 0 = none */

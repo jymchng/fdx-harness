@@ -66,9 +66,6 @@ const char *ux_key_action_list(void);
 
 /* Multiline keyboard-shortcut reference shown by /keybindings. */
 const char *ux_keybinding_help(void);
-/* Parse a loop interval ("30s", "5m", "1h" or plain seconds) into
- * milliseconds. Returns 0 on success; rejects 0, bad units and > 24h. */
-int ux_interval_ms(const char *spec, long *out);
 /* Code-review findings rendered for the /review command. The list takes the
  * review.list response ({findings:[...],critical_open:N}); the detail takes
  * one finding object. Caller frees. */
@@ -97,6 +94,12 @@ char *ux_terminal_setup_text(const char *term);
 /* The todo checklist rendered for /todos: a box per item and a summary.
  * Takes the todo.list response ({"todos":[...]}). Caller frees. */
 char *ux_todo_list_text(JVal *resp);
+/* The tasks shown under the conversation: at most `max` places in the array
+ * `todos`, in its order. What is being done comes first into the choice, then
+ * what is open, then what was finished last. Returns how many. */
+size_t ux_todo_pick(const JVal *todos, size_t max, size_t *out);
+/* One task as a line: its mark, its text and what it still waits for. */
+char *ux_todo_line(const JVal *todos, size_t i);
 /* One row of the /insights report: a session log on disk. */
 typedef struct {
     char id[64];
@@ -137,8 +140,9 @@ const char *ux_perm_label(UxPermOption o);
  * exec dialogs add the project-allow and switch-to-auto choices, file edits
  * keep the three-option set. exec covers "run"/"test.run" approvals. */
 /* exec: 0 no command, 1 a command, 2 a command where auto mode is turned off */
-#define UX_PERM_ONLY_ONCE 4     /* the organization lets nobody else save a yes */
-#define UX_PERM_FOR_HOST 3      /* in place of exec: about a host that a command wants to reach */
+#define UX_PERM_ONLY_ONCE 3     /* in place of exec: a question that is asked each time, or whose yes the
+                                 * organization lets nobody save: yes or no */
+#define UX_PERM_FOR_HOST 4      /* and one about a host that a command wants to reach */
 int ux_perm_options(int exec, UxPermOption *out);
 /* True when this approval is an exec-class one (command/Bash). */
 int ux_perm_is_exec(const char *tool, const char *title);
@@ -745,6 +749,13 @@ size_t ux_theme_get(void);
 /* resolve a slot to an FG_* constant honoring the active theme and
  * terminal color availability (term_has_color is consulted in term.c) */
 int ux_color(UxColorSlot slot);
+
+/* The parts of the grid of /context. */
+enum { P_SYSTEM, P_TOOLS, P_MCP, P_MEMORY, P_SKILLS, P_MESSAGES, P_FREE, P_BUFFER, P_N };
+typedef struct { const char *glyph, *name, *key; int slot; } UxContextPart;    /* key: in agent.context_stats */
+extern const UxContextPart UX_CONTEXT_PARTS[P_N];
+/* The colour (UXC_*) of a glyph of the grid, -1 for any other character. */
+int ux_context_slot(const char *utf8);
 /* Semantic ink for the input panel: warning in shell mode, accent otherwise. */
 UxColorSlot ux_shell_ink(int shell_mode);
 /* Prefix a rule badge with a persistent "! shell" marker in shell mode. */
@@ -752,6 +763,8 @@ void ux_shell_badge(const char *base, int shell_mode, char *buf, size_t n);
 /* " · <cwd>" suffix for the shell badge (empty without a cwd). */
 void ux_shell_cwd_suffix(const char *cwd, char *buf, size_t n);
 /* Rough output-token count from streamed characters (4 chars per token). */
+/* 950, 12.3k, 500k, 1.2M */
+void ux_tokens_short(long tokens, char *buf, size_t n);
 long ux_estimate_tokens(size_t chars);
 /* "↓ 123 tokens" / "↓ 1.2k tokens". */
 void ux_token_counter(long tokens, char *buf, size_t n);

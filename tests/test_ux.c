@@ -194,6 +194,8 @@ static void test_permissions_and_modes(void) {
     CHECK(n == 3 && opts[0] == UX_PERM_YES && opts[1] == UX_PERM_YES_SESSION && opts[2] == UX_PERM_NO);
     n = ux_perm_options(1, opts);
     CHECK(n == 5 && opts[2] == UX_PERM_YES_PROJECT && opts[3] == UX_PERM_YES_AUTO && opts[4] == UX_PERM_NO);
+    n = ux_perm_options(3, opts);          /* a question that is asked each time */
+    CHECK(n == 2 && opts[0] == UX_PERM_YES && opts[1] == UX_PERM_NO);
     CHECK(ux_perm_is_exec("run", "Execute command"));
     CHECK(ux_perm_is_exec("test.run", "Run validation"));
     CHECK(ux_perm_is_exec("mcp__srv__tool", "MCP tool"));
@@ -1618,19 +1620,6 @@ static void test_emoji_shortcodes(void) {
     CHECK(ux_emoji_complete("nope", completed, sizeof completed) == -1);
 }
 
-/* /loop intervals parse from s/m/h suffixes or plain seconds */
-static void test_loop_interval(void) {
-    long ms = 0;
-    CHECK(ux_interval_ms("30s", &ms) == 0 && ms == 30000);
-    CHECK(ux_interval_ms("5m", &ms) == 0 && ms == 300000);
-    CHECK(ux_interval_ms("1h", &ms) == 0 && ms == 3600000);
-    CHECK(ux_interval_ms("90", &ms) == 0 && ms == 90000);
-    CHECK(ux_interval_ms("0", &ms) != 0);
-    CHECK(ux_interval_ms("5x", &ms) != 0);
-    CHECK(ux_interval_ms("25h", &ms) != 0);      /* capped at a day */
-    CHECK(ux_interval_ms("", &ms) != 0);
-    CHECK(ux_interval_ms(NULL, &ms) != 0);
-}
 /* /review renders the review log's findings */
 static void test_review_text(void) {
     char *r = ux_review_list_text(NULL);
@@ -1765,14 +1754,14 @@ static void test_terminal_setup_text(void) {
 /* /todos renders the checklist with a summary */
 static void test_todo_list_text(void) {
     char *t = ux_todo_list_text(NULL);
-    CHECK(t && strstr(t, "No todos"));
+    CHECK(t && strstr(t, "No tasks"));
     free(t);
     const char *js = "{\"todos\":[{\"content\":\"read code\",\"status\":\"completed\"},"
         "{\"content\":\"fix bug\",\"status\":\"in_progress\"},"
         "{\"content\":\"test\",\"status\":\"pending\"}]}";
     JVal *r = j_parse(js, strlen(js));
     t = ux_todo_list_text(r);
-    CHECK(t && strstr(t, "Todos (1/3 done, 1 in progress)"));
+    CHECK(t && strstr(t, "Tasks (1/3 done, 1 in progress)"));
     CHECK(t && strstr(t, "☑ read code") && strstr(t, "◐ fix bug") && strstr(t, "☐ test"));
     free(t);
     j_free(r);
@@ -1932,7 +1921,6 @@ int main(void) {
     test_hyperlinks();
     test_transient_activity();
     test_image_paths();
-    test_loop_interval();
     test_review_text();
     test_statusline_format();
     test_toast_list_text();

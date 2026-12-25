@@ -53,5 +53,5 @@ Advertised in `?`: `!` shell mode, `/` commands, `@` file paths,
 ## fdx
 
 fdx implements a superset of the editor motions (kill ring, word motions,
-undo, history search, transcript). Its hub uses Ctrl+G, where Claude uses
-Ctrl+G for `$EDITOR`; this is a deliberate fdx-specific binding.
+undo, history search, transcript). Ctrl+G opens
+`$EDITOR`, and the left arrow on an empty prompt the hub, as in Claude.

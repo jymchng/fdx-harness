@@ -6,7 +6,7 @@
 > reference notes of that time.
 
 Status as of this delivery (repo main). Every claim links to in-repo
-evidence: unit suites (`make test`, 57 suites), headless PTY smoke
+evidence: unit suites (`make test`, 64 suites), headless PTY smoke
 (`make smoke`), visual harness (`make visual-check`, 78 screens: 72 golden
 + 6 invariant), or golden frames (`tests/visual/golden/`).
 
@@ -137,9 +137,6 @@ evidence: unit suites (`make test`, 57 suites), headless PTY smoke
 
 ## Known deviations (documented, deliberate)
 
-- Ctrl+G = Agents Hub (fdx multi-session core) — CC uses it for the
-  external editor; the editor flow lives on Ctrl+X Ctrl+E ($VISUAL/$EDITOR,
-  fallback vi; terminal handed over and restored, draft kept on failure).
 - ANSI-16 theme palettes vs the reference's truecolor tokens; custom themes
   come from settings or from `~/.config/fdx/themes/*.json` and
   `<project>/.fdx/themes/*.json` (project wins on a name clash).
@@ -163,7 +160,7 @@ evidence: unit suites (`make test`, 57 suites), headless PTY smoke
 
 ```sh
 make            # clean C17 build (-Wall -Wextra -Wshadow)
-make test       # 57 suites
+make test # 64 suites
 make smoke      # headless PTY end-to-end
 make visual-check   # 78 screens (72 golden + 6 invariant)
 ```

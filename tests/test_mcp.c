@@ -4,6 +4,7 @@
  *   make tests/test_mcp && ./tests/test_mcp
  */
 #include "../src/agent/mcp.h"
+#include "../src/agent/mcp_oauth.h"
 #include "../src/runopts.h"
 #include "../src/log.h"
 #include "../src/util.h"
@@ -1336,6 +1337,49 @@ static void test_mcpjson_variables(void) {
     mcp_set_free(m);
 }
 
+static void test_oauth_parts(void) {
+    static const char HEAD[] = "Basic realm=\"scope=no\", Bearer error=\"insufficient_scope\", scope=\"a \\\"b\\\"\", "
+                               "resource_metadata=https://x.example/meta, empty=\"\"";
+    static const struct { const char *name, *want; } V[] = {
+        { "scope", "a \"b\"" }, { "error", "insufficient_scope" }, { "RESOURCE_metadata", "https://x.example/meta" },
+        { "empty", "" }, { "metadata", NULL } };
+    for (size_t i = 0; i < sizeof V / sizeof *V; i++) {
+        char *got = mcp_oauth_challenge(HEAD, V[i].name);
+        CHECK(V[i].want ? got && !strcmp(got, V[i].want) : !got);
+        free(got);
+    }
+    static const char *const BROKEN[] = { "", "Bearer", "=", "Bearer scope=\"a", "Bearer scope=\"a\\", ",,,", "a=\"" };
+    for (size_t i = 0; i < sizeof BROKEN / sizeof *BROKEN; i++) free(mcp_oauth_challenge(BROKEN[i], "none"));
+    CHECK(!mcp_oauth_challenge(NULL, "scope"));
+
+    CHECK(mcp_oauth_may_send("https://a.example/token"));
+    CHECK(mcp_oauth_may_send("http://localhost:1/t") && mcp_oauth_may_send("http://a.localhost/t"));
+    CHECK(mcp_oauth_may_send("http://127.0.0.1/t") && mcp_oauth_may_send("http://[::1]:9/t"));
+    CHECK(!mcp_oauth_may_send("http://a.example/t") && !mcp_oauth_may_send("http://192.168.1.50:8123/t"));
+    CHECK(!mcp_oauth_may_send("http://localhost.example/t") && !mcp_oauth_may_send("http://127.0.0.1@a.example/t"));
+    CHECK(!mcp_oauth_may_send("ftp://localhost/t") && !mcp_oauth_may_send(NULL));
+
+    CHECK(mcp_oauth_may_open("https://a.example/authorize?x=1") && mcp_oauth_may_open("http://127.0.0.1:1/a"));
+    CHECK(!mcp_oauth_may_open("http://a.example/authorize") && !mcp_oauth_may_open("javascript:alert(1)"));
+    CHECK(!mcp_oauth_may_open("https://a.example/\033]0;x\007") && !mcp_oauth_may_open("https://a.example/\302\233m"));
+    CHECK(!mcp_oauth_may_open("https://a.example/a b") && !mcp_oauth_may_open("https://a.example/\177"));
+
+    McpSignIn in = { .state = (char *)"st", .issuer = (char *)"https://as.example", .iss_promised = 1 };
+    static const struct { const char *answer; int want; } A[] = {
+        { "http://localhost:1/callback?code=c%2F1+2&state=st&iss=https%3A%2F%2Fas.example", 0 },
+        { "code=c&state=st&iss=https://as.example#x", 0 },
+        { "code=c&state=s&iss=https://as.example", 1 }, { "code=c&xstate=st", 1 }, { "nothing", 1 }, { "", 1 },
+        { "code=c&state=st", -1 }, { "code=c&state=st&iss=https://as.example/", -1 },
+        { "error=access_denied&state=st&iss=https://as.example", -1 }, { "state=st&iss=https://as.example&code=", -1 } };
+    for (size_t i = 0; i < sizeof A / sizeof *A; i++) {
+        char *code = NULL, err[400] = "";
+        CHECK(mcp_oauth_answer(&in, A[i].answer, &code, err, sizeof err) == A[i].want);
+        CHECK(A[i].want ? !code && err[0] : code && code[0] == 'c');
+        if (!i) CHECK(code && !strcmp(code, "c/1 2"));
+        free(code);
+    }
+}
+
 int main(void) {
     log_set_level(LOG_ERROR);
     static const char *const PROXIES[] = { "http_proxy", "https_proxy", "HTTPS_PROXY", "all_proxy", "ALL_PROXY" };
@@ -1374,6 +1418,7 @@ int main(void) {
     test_http_approval();
     test_read_resource();
     test_changed_lists();
+    test_oauth_parts();
     char cmd[600];
     snprintf(cmd, sizeof cmd, "rm -rf %s", ROOT);
     if (system(cmd) != 0) { /* best effort */ }

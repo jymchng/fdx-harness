@@ -154,6 +154,7 @@ void agent_free(Agent *a) {
         free(a->changes[i].diff_text);
     }
     free(a->changes);
+    steps_free(&a->steps);
     if (a->req) approval_free(a->req);
     for (size_t i = 0; i < a->nq; i++) free(a->queue[i]);
     free(a->queue);
@@ -363,6 +364,7 @@ void agent_changes_add(Agent *a, const char *path,
             if (!before && after) a->changes[i].status = 'A';
             else if (before && !after) a->changes[i].status = 'D';
             else a->changes[i].status = 'M';
+            a->changes[i].reverted = 0;
             a->changes[i].stats_done = 0;
             a->updated = time(NULL);
             return;

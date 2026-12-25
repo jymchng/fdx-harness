@@ -38,7 +38,7 @@ enum {
     O_INPUT_FORMAT, O_MAX_TURNS, O_ALLOWED, O_DISALLOWED, O_VERBOSE, O_ADD_DIR,
     O_SYSTEM, O_SYSTEM_FILE, O_APPEND, O_APPEND_FILE, O_SNAPSHOT, O_SETTINGS, O_SOURCES,
     O_MCP, O_STRICT_MCP, O_TOOLS, O_NO_COMMANDS, O_BARE,
-    O_BUDGET, O_SCHEMA, O_FALLBACK, O_PARTIAL, O_NO_SAVE, O_AGENT, O_AGENTS, O_WORKTREE, O_EFFORT, O_COUNT
+    O_BUDGET, O_SCHEMA, O_FALLBACK, O_PARTIAL, O_NO_SAVE, O_AGENT, O_AGENTS, O_WORKTREE, O_EFFORT, O_PLUGIN_DIR, O_AUTOCOMPACT, O_COUNT
 };
 
 typedef struct {
@@ -59,6 +59,7 @@ static const Option OPTIONS[] = {
     { O_NAME,             "--name",             "-n",                ARG_VALUE,    IN_ALL },
     { O_MODEL,            "--model",            NULL,                ARG_VALUE,    IN_ALL },
     { O_EFFORT,           "--effort",           NULL,                ARG_VALUE,    IN_ALL },
+    { O_AUTOCOMPACT,      "--autocompact",      NULL,                ARG_VALUE,    IN_ALL },
     { O_PERMISSION_MODE,  "--permission-mode",  NULL,                ARG_VALUE,    IN_ALL },
     { O_SKIP_PERMISSIONS, "--dangerously-skip-permissions", NULL,    ARG_NONE,     IN_ALL },
     { O_OUTPUT_FORMAT,    "--output-format",    NULL,                ARG_VALUE,    IN_PRINT },
@@ -87,6 +88,7 @@ static const Option OPTIONS[] = {
     { O_AGENT,             "--agent",             NULL,                ARG_VALUE,    IN_ALL },
     { O_WORKTREE,          "--worktree",          "-w",                ARG_OPTIONAL, IN_ALL },
     { O_AGENTS,            "--agents",            NULL,                ARG_VALUE,    IN_ALL },
+    { O_PLUGIN_DIR,        "--plugin-dir",        NULL,                ARG_VALUE,    IN_ALL },
     { O_FALLBACK,          "--fallback-model",    NULL,                ARG_VALUE,    IN_ALL },
 };
 #define N_OPTIONS (sizeof OPTIONS / sizeof *OPTIONS)
@@ -103,7 +105,7 @@ static const struct { const char *name; int limits; } NOT_YET[] = {
     { "--append-subagent-system-prompt-file", 0 },
     { "--exclude-dynamic-system-prompt-sections", 0 },
     { "--advisor", 0 }, { "--allow-account-switch", 0 },
-    { "--allow-dangerously-skip-permissions", 0 }, { "--autocompact", 0 },
+    { "--allow-dangerously-skip-permissions", 0 },
     { "--ax-screen-reader", 0 }, { "--betas", 0 }, { "--bg", 0 }, { "--background", 0 },
     { "--channels", 0 }, { "--chrome", 0 }, { "--cloud", 0 }, { "--correlation-id", 0 },
     { "--dangerously-load-development-channels", 0 }, { "--debug", 0 }, { "-d", 0 },
@@ -112,7 +114,7 @@ static const struct { const char *name; int limits; } NOT_YET[] = {
     { "--forward-subagent-text", 0 }, { "--from-pr", 0 },
     { "--ide", 0 }, { "--init", 0 }, { "--init-only", 0 }, { "--include-hook-events", 0 },
     { "--maintenance", 0 },
-    { "--metadata", 0 }, { "--plugin-dir", 0 }, { "--plugin-url", 0 },
+    { "--metadata", 0 }, { "--plugin-url", 0 },
     { "--prompt-suggestions", 0 }, { "--ref", 0 }, { "--remote", 0 },
     { "--remote-control", 0 }, { "--rc", 0 },
     { "--remote-control-session-name-prefix", 0 }, { "--replay-user-messages", 0 },
@@ -245,6 +247,13 @@ static int set_option(CliArgs *a, const Option *o, const char *v) {
                 return 2;
             }
             break;
+        case O_AUTOCOMPACT:
+            a->compact_window = config_window_parse(v, 1);
+            if (a->compact_window < COMPACT_WINDOW_MIN) {
+                fprintf(stderr, "fdx: --autocompact '%s': expected a size of 100k tokens or more, such as 200000, 500k or 1M\n", v);
+                return 2;
+            }
+            break;
         case O_BUDGET: {
             char *end = NULL;
             a->max_budget = strtod(v, &end);
@@ -254,6 +263,17 @@ static int set_option(CliArgs *a, const Option *o, const char *v) {
             }
             break;
         }
+        case O_PLUGIN_DIR:
+            if (a->nplugin_dir == CLI_MAX_MCP) {
+                fprintf(stderr, "fdx: --plugin-dir can be given at most %d times\n", CLI_MAX_MCP);
+                return 2;
+            }
+            if (str_ends_with(v, ".zip")) {
+                fprintf(stderr, "fdx: --plugin-dir: fdx reads folders only; unpack %s and name its folder\n", v);
+                return 2;
+            }
+            a->plugin_dir[a->nplugin_dir++] = v;
+            break;
         case O_MCP:
             if (a->nmcp_config == CLI_MAX_MCP) {
                 fprintf(stderr, "fdx: --mcp-config takes at most %d values\n", CLI_MAX_MCP);
@@ -563,6 +583,15 @@ int cli_run_options(const CliArgs *a) {
         else rc = 1;
     }
     if (!rc && a->nmcp_config) rc = mcp_values(doc, a);
+    if (!rc && a->nplugin_dir) {
+        JVal *list = j_arr();
+        for (int i = 0; i < a->nplugin_dir; i++) {
+            char real[PATH_MAX];
+            if (realpath(a->plugin_dir[i], real) && fs_is_dir(real)) j_arr_add(list, j_str(real));
+            else fprintf(stderr, "fdx: warning: --plugin-dir: '%s' is not a folder, it is left out\n", a->plugin_dir[i]);
+        }
+        j_obj_set(doc, "pluginDirs", list);
+    }
     if (!rc && a->setting_sources) {
         unsigned bits = 0;
         const char *p = a->setting_sources;
@@ -602,6 +631,7 @@ int cli_run_options(const CliArgs *a) {
     if (a->agent) j_obj_set(doc, "agent", j_str(a->agent));
     if (a->max_budget > 0) j_obj_set(doc, "maxBudgetUsd", j_num(a->max_budget));
     if (a->effort) j_obj_set(doc, "effort", j_str(a->effort));
+    if (a->compact_window) j_obj_set(doc, "compactWindow", j_num((double)a->compact_window));
     if (a->no_save) j_obj_set(doc, "noSave", j_bool(1));
     if (a->strict_mcp) j_obj_set(doc, "strictMcp", j_bool(1));
     if (a->no_commands) j_obj_set(doc, "noCommands", j_bool(1));
@@ -630,10 +660,14 @@ static const struct {
     { "session", "spawn", "--project= --task= --model= --permission-mode= --dangerously-skip-permissions --json", 0 },
     { "session", "logs", "-f --follow -n= --lines=", 0 },
     { "agents", NULL, "--json", 0 },
-    { "mcp", "add", "-s= --scope= -t= --transport= -e= --env= -H= --header= --", 0 },
-    { "mcp", "add-json", "-s= --scope=", 0 },
+    { "mcp", "add", "-s= --scope= -t= --transport= -e= --env= -H= --header= --client-id= --client-secret --callback-port= --", 0 },
+    { "mcp", "add-json", "-s= --scope= --client-secret", 0 },
+    { "mcp", "login", "--no-browser", 0 },
+    { "mcp", "logout", "", 0 },
     { "mcp", "remove", "-s= --scope=", 0 },
     { "mcp", NULL, "--json", 0 },
+    { "plugin", NULL, "--json --strict --keep-data -y --yes -s= --scope=", 0 },
+    { "plugins", NULL, "--json --strict --keep-data -y --yes -s= --scope=", 0 },
     { "auth", "set", "--key=", 0 },
     { "execution", "start", "", 3 },
     { "agent", "create", "--role= --task= --caps=", 0 },
@@ -644,13 +678,13 @@ static const struct {
 
 static const char *const COMMAND_WORDS[] = {
     "session", "runtime", "execution", "agent", "task", "approval", "review",
-    "integration", "workspace", "tool", "agents", "mcp", "auth", "trust",
+    "integration", "workspace", "tool", "agents", "mcp", "auth", "trust", "plugin", "plugins",
     "doctor", "update", NULL
 };
 
 static const char *const COMMANDS_NOT_YET[] = {
     "attach", "auto-mode", "daemon", "gateway", "import", "install", "kill", "logs",
-    "plugin", "plugins", "purge", "rc", "remote-control", "respawn", "rm",
+    "purge", "rc", "remote-control", "respawn", "rm",
     "self-hosted-agent-proxy", "self-hosted-runner", "setup-token", "stop",
     "ultrareview", NULL
 };

@@ -3,10 +3,10 @@
 ## Unit / integration suites
 
 ```sh
-make test          # all 57 suites
+make test # all 64 suites
 ```
 
-The suite list is the `TESTS` variable in the `Makefile` (57 entries).
+The suite list is the `TESTS` variable in the `Makefile` (64 entries).
 
 `make docs-check` verifies that the suite and visual-screen counts quoted in
 the docs match the `Makefile` and `tests/visual_capture.py`.
@@ -72,10 +72,14 @@ python3 tests/test_documented_settings.py [name…]  # keys and variables under 
 python3 tests/test_sandbox_run.py [name…]  # the sandbox in the real program: what runs where, who is asked, /sandbox (part of mock-check)
 python3 tests/pty_resume_anywhere.py [name…]  # --resume ID from another folder, a worktree, a folder that is gone (part of smoke)
 python3 tests/pty_mcp_json.py [name…]  # the project's .mcp.json: approval, change, refusal, -p, trust (part of smoke)
+python3 tests/pty_schedule.py [name…]   # CronCreate, /loop and /tasks in the terminal; one test waits for the next minute, with its windows closed (part of smoke)
 python3 tests/pty_daily_use.py [name…]  # a day of real use: crash, hang, 429, resume, late attach, idle stop (part of smoke)
 python3 tests/hooks_events.py [name…]  # every hook event in the real program: what it is told, what its answer does (part of smoke)
 python3 tests/test_run_options.py [name…]  # system prompt, settings, MCP, tools, --bare and --max-turns of one run (part of smoke)
 python3 tests/test_own_agents.py [name…]  # kinds of subagents: files, --agents, --agent, never more than the parent (part of smoke)
+python3 tests/test_plugin_parts.py [name…]  # plugins: each part of one in the real program, and what keeps it out
+python3 tests/test_plugin_store.py [name…]  # marketplaces and installed plugins, with local git repositories
+python3 tests/pty_plugins.py [name…]        # /plugin, /reload-plugins, and the question about plugins of Claude Code
 python3 tests/test_unknown_project.py [name…]  # fdx -p in a folder nobody decided about: what is used, what is not, after a no, with --bare (part of smoke)
 python3 tests/test_print_run.py [name…]  # fdx -p from outside: arguments, piped input, resume, signals, failures, lost output, MCP (part of smoke)
 FDX_PROVIDER=… FDX_MODEL=… ANTHROPIC_API_KEY=… python3 tests/real_model.py [name…]  # 30 tasks for fdx -p with a real model; by hand only, never in CI: it costs money

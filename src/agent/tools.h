@@ -3,6 +3,7 @@
 #define FDX_TOOLS_H
 
 #include <stddef.h>
+#include <sys/types.h>
 #include <stdint.h>
 
 typedef struct {
@@ -98,6 +99,12 @@ typedef struct {
     const char *spill;          /* a file to make for the whole output when it is longer, or NULL */
     size_t total;               /* out: bytes it wrote */
     int spilled;                /* out: the file is there */
+    volatile int *move;         /* when it is not 0, adopt takes the running command over, or NULL */
+    /* pid leads its process group, fd is the pipe with its output, out what it
+     * wrote so far. Returns its number, or -1 when it has no room: it goes on here. */
+    int (*adopt)(void *ud, pid_t pid, int fd, const char *out, size_t n);
+    void *adopt_ud;
+    int moved;                  /* out: that number + 1, 0: it ended here */
 } ExecSpec;
 ToolResult tool_exec(ExecSpec *x);
 /* In a child before exec: close everything above stderr. */

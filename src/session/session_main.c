@@ -11,6 +11,7 @@
 #endif
 #include "../agents.h"
 #include "../managed.h"
+#include "../pluginset.h"
 #include "session.h"
 #include "../agent/boxnet.h"
 #include "../agent/sandbox.h"
@@ -166,6 +167,10 @@ int main(int argc, char **argv) {
     fs_private_state();
     cfg.print_mode = print_mode;
     config_load_settings(&cfg, rpath, project_trust_level(rpath, print_mode));
+    plugins_hooks(&cfg.hooks, rpath);
+    char *bins = plugins_path(rpath);
+    shell_path_set(bins);
+    free(bins);
     const char *model = provider_claude_model(cfg.provider, cfg.claude_model);
     if (model) snprintf(cfg.default_model, sizeof cfg.default_model, "%s", model);
     if (cfg.project_held)

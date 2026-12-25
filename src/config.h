@@ -102,11 +102,14 @@ typedef struct {
     long long_above;               /* a longer prompt costs long_usd, 0 = no such price */
     double long_usd[RATE_COUNT];
 } ModelRate;
+#define FDX_STYLE_NAME_MAX 100       /* bytes of the name of an output style */
+
 typedef struct {                   /* one entry of the effort settings (agent/effort.h) */
     char model[96];                /* "" = every model */
     unsigned char level, cap;      /* EFFORT_*, 0 = not given */
     unsigned char source;          /* PERM_SRC_* */
     int file;                      /* entries of one file have the same number */
+    long window;                   /* autoCompactWindow, 0 = not given */
 } EffortSetting;
 
 #define FDX_MAX_VERBS 40
@@ -195,6 +198,10 @@ typedef struct Config {
 
     int  autocompact_off;             /* autoCompactEnabled: false */
     long autocompact_window;          /* autoCompactWindow, tokens; 0 = the model's */
+    long autocompact_fixed;           /* of the environment or --autocompact: before any setting */
+    int  autocompact_env;             /* it is of the environment */
+    char autocompact_model[96];       /* /autocompact in this session: for this model ... */
+    long autocompact_live;            /* ... this many, 0 = the model's */
     int  cleanup_days;                /* cleanupPeriodDays; 0 = not given: nothing is deleted */
     int  attribution_given;           /* ATTRIBUTION_*: these texts count, "" = none at all */
     int  attribution_old_off;         /* includeCoAuthoredBy: false */
@@ -285,6 +292,7 @@ typedef struct Config {
     /* what the project's own settings files may do (PROJECT_*), and how many
      * of their keys were left out because of it */
     char agent[257];                 /* "agent": what a session runs as, or "" */
+    char output_style[FDX_STYLE_NAME_MAX];   /* "outputStyle", or "" (styles.h) */
     int project_level;
     char project_sends[900];       /* PROJECT_PRINT: its variables that say where requests go, with the address */
     int claude_covered;            /* the trust covers what .claude/ allows, too (trust_hooks()) */
@@ -357,6 +365,13 @@ enum { PROJECT_UNTRUSTED = 0, PROJECT_PRINT, PROJECT_TRUSTED };
  * unless the user said no to it or the run is --bare. */
 int project_trust_level(const char *project, int print);
 
+/* The folders .fdx/KIND and .claude/KIND ("agents", "output-styles") from the
+ * project up to the root of its repository, the nearest first, each with what
+ * the user's trust says of it. The home folder is left out: what is there is
+ * the person's own. */
+void config_project_folders(const char *project, const char *kind, int level, int print,
+                            void (*each)(void *ud, const char *dir, int level), void *ud);
+
 /* The settings files, lowest precedence first: for each scope Claude Code's
  * file, then fdx's own, which therefore wins.
  *   user     ~/.claude/settings.json             ~/.config/fdx/settings.json
@@ -381,6 +396,9 @@ const char *config_local_root(const char *project_root, char *buf, size_t n);
  * its four files are left out. Says nothing about whether a file exists or
  * may be believed: that is settings_may() and hooks_trusted(). */
 int config_settings_files(const char *project_root, SettingsFile out[FDX_SETTINGS_FILES]);
+/* "enabledPlugins" of all files, id -> true or false, a later file over an
+ * earlier one. project_counts: 0 leaves out the files of the project. */
+JVal *config_enabled_plugins(const char *project_root, int project_counts);
 
 /* What the four files of a project bring along that takes the user's trust,
  * read without any other effect. Trust given by an fdx that ran no hooks of a
@@ -395,6 +413,8 @@ typedef struct {
     int status;                 /* status line commands */
     int skills;                 /* in .claude, that run commands or bring rules (skills.h) */
     int agents;                 /* in .claude: agents_claude_acting() */
+    int plugins;                /* in .claude/skills: plugins_of_project() */
+    int styles;                 /* output styles in .claude */
     char env_names[120];
     int waiting;                /* the project is trusted, but nobody was asked about these */
     char files[400];            /* ".claude/settings.json, .fdx/settings.json" */
@@ -441,9 +461,15 @@ int config_setting_save(const Config *c, int index, const char *path);
 /* Persists the chosen theme (atomic, preserves unknown keys). */
 /* The level saved for a model under modelSettings; level NULL removes it. */
 int config_effort_save(const char *path, const char *model, const char *level);
+/* The same for its autoCompactWindow; 0 removes it. */
+int config_window_save(const char *path, const char *model, long tokens);
+/* "200000", "500k", "1M"; with `thousands` 100 to 1000 are thousands. 0: no size. */
+long config_window_parse(const char *text, int thousands);
+#define COMPACT_WINDOW_MIN 100000
 int config_theme_save(const char *path, const char *theme);
 /* Persists (or clears, when tmpl is empty) the footer status-line template,
  * atomically and preserving unknown keys. */
+int config_style_save(const char *path, const char *name);      /* "outputStyle" */
 int config_statusline_save(const char *path, const char *tmpl);
 /* Read "statusLine" from the settings files; the last one that has it and may
  * run commands counts. 1 = *to has changed. config_load_settings() leaves it

@@ -24,27 +24,27 @@
  * multi-session). Order = menu order. */
 const UxCmd UX_COMMANDS[] = {
     { "/help",        "",          "Show help and available commands", 0 },
-    { "/keybindings", "",          "Show keyboard shortcuts", 0 },
+    { "/keybindings", "",          "Open keybindings.json in the editor", 0 },
     { "/clear",       "[name]",    "Start a new conversation; /resume opens this one again", 0 },
     { "/compact",     "[focus]",   "Compact the model history and keep a summary", 0 },
-    { "/context",     "",          "Show context usage breakdown", 0 },
+    { "/context",     "[all]",     "Show what fills the context window", 0 },
     { "/model",       "[name]",    "Show or switch the AI model", 0 },
     { "/config",      "[key=val]", "Show or change settings", 0 },
     { "/vim",         "[on|off]",  "Toggle vim editing mode", 0 },
     { "/status",      "",          "Show session and runtime status", 0 },
     { "/theme",       "[name]",    "Change the color theme", 0 },
     { "/permissions", "",          "Show permission rules and mode", 0 },
-    { "/mcp",         "[reconnect|enable|disable <server>]", "Show MCP servers and turn them on or off", 0 },
+    { "/mcp",         "[login|logout|reconnect|enable|disable <server>]", "Show MCP servers, sign in, turn them on or off", 0 },
     { "/trust",       "",          "Show, revoke and reset trusted folders", 0 },
     { "/background",  "",          "Move this session to the Agents Hub (it keeps running)", 0 },
     { "/agents",      "",          "Open the Agents Hub", 0 },
     { "/tasks",       "",          "Show the agent task board", 0 },
     { "/files",       "",          "List project files", 0 },
     { "/diff",        "",          "Review working-tree changes", 0 },
-    { "/undo",        "",          "Undo the last file change", 0 },
     { "/memory",      "",          "Show memory files and session notes", 0 },
-    { "/loop",        "<interval> <prompt>", "Repeat a prompt on an interval (/loop stop)", 0 },
+    { "/loop",        "[<interval>] [<prompt>]", "Repeat a prompt, on an interval or self-paced (/loop stop)", 0 },
     { "/findings",      "[id|waive <id>]", "List, show or waive code-review findings", 0 },
+    { "/output-style", "[style]", "List the output styles, or switch to one", 0 },
     { "/statusline",  "[description|clear]", "Set up the status line: say what it should show", 0 },
     { "/notifications", "",        "List the current session notifications", 0 },
     { "/bug",         "[description]", "Write a bug report with environment details", 0 },
@@ -60,14 +60,16 @@ const UxCmd UX_COMMANDS[] = {
     { "/insights",    "",          "Write an HTML report of recent sessions", 0 },
     { "/cd",          "[dir]",     "Change the project directory of this TUI", 0 },
     { "/recap",       "",          "Summarize the conversation so far", 0 },
+    { "/plugin",      "[install|marketplace|list ...]", "Install and manage plugins", 0 },
+    { "/reload-plugins", "[--force]", "Use the plugins as they are now in this session", 0 },
     { "/reload-skills", "",        "Re-scan SKILL.md files and rebuild the menu", 0 },
     { "/init",        "",          "Create a starter AGENTS.md memory file", 0 },
     { "/skills",      "",          "List available skills and their sources", 0 },
     { "/rename",      "<name>",    "Rename this session", 0 },
     { "/resume",      "[id|name]", "Open an earlier conversation, or the picker", 0 },
-    { "/rewind",      "",          "Restore conversation/code to a checkpoint", 0 },
+    { "/rewind",      "",          "Go back to a prompt: code, conversation, or a summary", 0 },
     { "/changelog",   "[N]",       "Show the project changelog", 0 },
-    { "/autocompact", "[on|off|N]", "Toggle automatic context compaction", 0 },
+    { "/autocompact", "[auto|500k]", "When to compact the context by itself", 0 },
     { "/effort",      "[level|auto|status]", "Set how much the model thinks", 0 },
     { "/copy",        "[N]",       "Copy the Nth latest reply to the clipboard", 0 },
     { "/goal",        "[text|clear]", "Set a goal the agent checks before stopping", 0 },
@@ -86,6 +88,24 @@ const UxCmd UX_COMMANDS[] = {
     { NULL, NULL, NULL, 0 }
 };
 
+/* ---------- /context ---------- */
+const UxContextPart UX_CONTEXT_PARTS[P_N] = {
+    [P_SYSTEM]   = { "■", "System prompt", "system_tokens", UXC_PERMISSION },
+    [P_TOOLS]    = { "▣", "Tools", "tools_tokens", UXC_MENTION },
+    [P_MCP]      = { "▤", "MCP tools", "mcp_tokens", UXC_PLAN },
+    [P_MEMORY]   = { "▥", "Instruction files", "memory_tokens", UXC_WARNING },
+    [P_SKILLS]   = { "▦", "Skills", "skills_tokens", UXC_SUCCESS },
+    [P_MESSAGES] = { "●", "Messages", "message_tokens", UXC_ACCENT },
+    [P_FREE]     = { "□", "Free", NULL, UXC_DIM },
+    [P_BUFFER]   = { "▨", "Kept free for compacting", NULL, UXC_DIM },
+};
+
+int ux_context_slot(const char *s) {
+    for (int i = 0; i < P_N; i++)
+        if (!strncmp(s, UX_CONTEXT_PARTS[i].glyph, strlen(UX_CONTEXT_PARTS[i].glyph))) return UX_CONTEXT_PARTS[i].slot;
+    return -1;
+}
+
 /* ---------- command aliases ---------- */
 /* Claude Code alias names that map onto an fdx command with the same
  * behavior. Aliases dispatch like their target but stay out of the menu. */
@@ -93,6 +113,7 @@ static const struct { const char *alias, *target; } COMMAND_ALIASES[] = {
     { "/reset",         "/clear" },
     { "/new",           "/clear" },
     { "/continue",      "/resume" },
+    { "/undo",          "/rewind" },
     { "/proactive",     "/loop" },
     { "/feedback",      "/bug" },
     { "/quit",          "/exit" },
@@ -103,6 +124,8 @@ static const struct { const char *alias, *target; } COMMAND_ALIASES[] = {
     { "/allowed-tools", "/permissions" },
     { "/list-agents",   "/agents" },
     { "/peers",         "/agents" },
+    { "/plugins",       "/plugin" },
+    { "/marketplace",   "/plugin" },
     { NULL, NULL }
 };
 
@@ -117,11 +140,12 @@ const char *ux_keybinding_help(void) {
              "Keybindings:\n"
              "  Enter send · Alt+Enter/Ctrl+J newline · Esc interrupt · Esc Esc clear draft\n"
              "  Ctrl+C interrupt/clear/exit · Ctrl+D exit · Ctrl+R history search\n"
-             "  Ctrl+O transcript · Ctrl+G Agents Hub · Ctrl+S stash · Ctrl+_ undo · Ctrl+V image\n"
-             "  Shift+Tab permission mode · Ctrl+X Ctrl+E external editor · ? help\n"
+             "  Ctrl+O transcript · Ctrl+G editor · ← on an empty prompt Agents Hub · Ctrl+S stash · Ctrl+_ undo · Ctrl+V image\n"
+             "  Shift+Tab permission mode · Ctrl+B run in the background · ? help\n"
+             "  Ctrl+Enter or Ctrl+X Ctrl+S send queued messages now · Ctrl+X Ctrl+K stop subagents\n"
              "  ↑/↓ history · Tab complete · @ mention · / commands · ! shell · # note\n"
              "  PgUp/PgDn scroll · Home/End jump · Ctrl+L redraw\n"
-             "  Override with settings.json \"keybindings\": actions %s",
+             "  Change them in keybindings.json; settings.json \"keybindings\" still moves %s",
              ux_key_action_list());
     return help;
 }
@@ -572,17 +596,13 @@ int ux_hub_hints(int width, int details, char *out, size_t n) {
 int ux_perm_options(int exec, UxPermOption *out) {
     int n = 0;
     out[n++] = UX_PERM_YES;
-    if (exec == UX_PERM_ONLY_ONCE) {
-        out[n++] = UX_PERM_NO;
-        return n;
-    }
     if (exec == UX_PERM_FOR_HOST) {     /* its yes is one for the session */
         out[n++] = UX_PERM_YES_PROJECT;
         out[n++] = UX_PERM_NO;
         return n;
     }
-    out[n++] = UX_PERM_YES_SESSION;
-    if (exec) {
+    if (exec != UX_PERM_ONLY_ONCE) out[n++] = UX_PERM_YES_SESSION;
+    if (exec == 1 || exec == 2) {
         out[n++] = UX_PERM_YES_PROJECT;
         if (exec == 1) out[n++] = UX_PERM_YES_AUTO;
     }
@@ -597,21 +617,6 @@ const char *ux_plan_label(UxPlanOption o) {
         case UX_PLAN_KEEP:         return "No, keep planning";
         default:                   return "?";
     }
-}
-
-int ux_interval_ms(const char *spec, long *out) {
-    if (!spec || !*spec || !out) return -1;
-    char *end = NULL;
-    long v = strtol(spec, &end, 10);
-    if (end == spec || v <= 0) return -1;
-    long mult = 1000;                     /* plain seconds */
-    if (*end == 's' || *end == 'S') { mult = 1000; end++; }
-    else if (*end == 'm' || *end == 'M') { mult = 60000; end++; }
-    else if (*end == 'h' || *end == 'H') { mult = 3600000; end++; }
-    if (*end) return -1;
-    if (v > 24L * 3600 * 1000 / mult) return -1;   /* cap at a day */
-    *out = v * mult;
-    return 0;
 }
 
 char *ux_review_list_text(JVal *resp) {
@@ -817,33 +822,67 @@ char *ux_terminal_setup_text(const char *term) {
     sb_add(&b, "\nfdx always accepts Alt+Enter and Ctrl+J for a newline, in every terminal.\n");
     return b.s;
 }
+static const char *todo_str(const JVal *it, const char *key) { return j_as_str(j_obj_get(it, key), ""); }
+
+static int todo_rank(const JVal *it) {
+    const char *status = todo_str(it, "status");
+    return !strcmp(status, "in_progress") ? 0 : !strcmp(status, "completed") ? 2 : 1;
+}
+
+size_t ux_todo_pick(const JVal *todos, size_t max, size_t *out) {
+    size_t n = j_arr_len(todos), got = 0;
+    char *in = xcalloc(n + 1, 1);
+    for (int rank = 0; rank < 3; rank++)
+        for (size_t k = 0; k < n && got < max; k++) {
+            size_t i = rank == 2 ? n - 1 - k : k;
+            if (todo_rank(j_arr_get(todos, i)) == rank) { in[i] = 1; got++; }
+        }
+    for (size_t i = 0, k = 0; i < n; i++) if (in[i]) out[k++] = i;
+    free(in);
+    return got;
+}
+
+char *ux_todo_line(const JVal *todos, size_t i) {
+    static const char *const MARK[] = { "◐", "☐", "☑" };
+    const JVal *it = j_arr_get(todos, i), *by = j_obj_get(it, "blockedBy");
+    int rank = todo_rank(it);
+    const char *doing = todo_str(it, "activeForm");
+    Sb b, wait;
+    sb_init(&b);
+    sb_init(&wait);
+    sb_addf(&b, "%s ", MARK[rank]);
+    if (*todo_str(it, "id")) sb_addf(&b, "#%s ", todo_str(it, "id"));
+    sb_add(&b, !rank && *doing ? doing : todo_str(it, "content"));
+    if (*todo_str(it, "owner")) sb_addf(&b, " (%s)", todo_str(it, "owner"));
+    for (size_t k = 0; rank != 2 && k < j_arr_len(by); k++) {
+        const char *id = j_as_str(j_arr_get(by, k), "");
+        for (size_t o = 0; o < j_arr_len(todos); o++) {
+            const JVal *on = j_arr_get(todos, o);
+            if (!strcmp(todo_str(on, "id"), id) && todo_rank(on) != 2) sb_addf(&wait, "%s#%s", wait.len ? ", " : "", id);
+        }
+    }
+    if (wait.len) sb_addf(&b, " · waits for %s", wait.s);
+    sb_free(&wait);
+    for (size_t k = 0; k < b.len; k++) if ((unsigned char)b.s[k] < ' ') b.s[k] = ' ';
+    return b.s;
+}
+
 char *ux_todo_list_text(JVal *resp) {
-    Sb b; sb_init(&b);
-    JVal *arr = resp ? j_obj_get(resp, "todos") : NULL;
-    size_t n = arr ? j_arr_len(arr) : 0;
-    if (n == 0) {
-        sb_add(&b, "No todos. The agent writes them with TodoWrite.");
-        return b.s;
-    }
-    size_t done = 0, active = 0;
+    const JVal *todos = resp ? j_obj_get(resp, "todos") : NULL;
+    size_t n = j_arr_len(todos), count[3] = { 0 };
+    if (!n) return xstrdup("No tasks. The agent writes them with its task tools.");
+    for (size_t i = 0; i < n; i++) count[todo_rank(j_arr_get(todos, i))]++;
+    Sb b;
+    sb_init(&b);
+    sb_addf(&b, "Tasks (%zu/%zu done", count[2], n);
+    if (count[0]) sb_addf(&b, ", %zu in progress", count[0]);
+    sb_add(&b, "):\n");
     for (size_t i = 0; i < n; i++) {
-        JVal *it = j_arr_get(arr, i);
-        const char *status = j_as_str(j_obj_get(it, "status"), "pending");
-        const char *content = j_as_str(j_obj_get(it, "content"), "");
-        if (!strcmp(status, "completed")) { done++; sb_addf(&b, "  ☑ %s\n", content); }
-        else if (!strcmp(status, "in_progress")) { active++; sb_addf(&b, "  ◐ %s\n", content); }
-        else sb_addf(&b, "  ☐ %s\n", content);
+        char *line = ux_todo_line(todos, i);
+        sb_addf(&b, "  %s\n", line);
+        free(line);
     }
-    Sb head; sb_init(&head);
-    sb_addf(&head, "Todos (%zu/%zu done", done, n);
-    if (active) sb_addf(&head, ", %zu in progress", active);
-    sb_add(&head, "):\n");
-    char *h = head.s;
-    Sb out; sb_init(&out);
-    sb_add(&out, h);
-    sb_add(&out, b.s);
-    sb_free(&head); sb_free(&b);
-    return out.s;
+    return b.s;
 }
 static void html_escape(Sb *b, const char *s) {
     for (const char *p = s ? s : ""; *p; p++) {
@@ -2796,6 +2835,13 @@ int ux_autocompact_parse(const char *arg, int current, int *pct) {
 
 }
 
+
+void ux_tokens_short(long t, char *buf, size_t n) {
+    long unit = t < 1000 ? 1 : t < 1000000 ? 1000 : 1000000, tenth = t % unit * 10 / unit;
+    const char *name = unit == 1 ? "" : unit == 1000 ? "k" : "M";
+    if (unit == 1 || !tenth || t / unit >= 100) snprintf(buf, n, "%ld%s", t / unit, name);
+    else snprintf(buf, n, "%ld.%ld%s", t / unit, tenth, name);
+}
 
 long ux_estimate_tokens(size_t chars) {
     return (long)((chars + 3) / 4);

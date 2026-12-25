@@ -8,6 +8,7 @@
 #endif
 #include "render.h"
 #include "app.h"
+#include "plugin_panel.h"
 #include "agent/mcp_http.h"
 #include "term.h"
 #include "conversation.h"
@@ -16,6 +17,7 @@
 #include "trust.h"
 #include "version.h"
 
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -230,6 +232,33 @@ static void draw_welcome(App *ap, int y0, int rows) {
 }
 
 /* working status row: spinner + verb + elapsed + interrupt hint */
+/* The task list under the conversation (Ctrl+T): a line that counts and up to
+ * five tasks. 0 rows when it is closed, empty, or the window is too low. */
+#define TASKS_SHOWN 5
+static int task_rows(App *ap) {
+    size_t n = ap->cur ? j_arr_len(ap->cur->todos) : 0;
+    if (!ap->tasks_open || ap->state != ST_CONVERSATION || !n || term_h() < 16) return 0;
+    return 1 + (int)(n < TASKS_SHOWN ? n : TASKS_SHOWN);
+}
+
+static void draw_task_rows(App *ap, int y) {
+    const JVal *todos = ap->cur->todos;
+    size_t pick[TASKS_SHOWN], n = ux_todo_pick(todos, TASKS_SHOWN, pick), all = j_arr_len(todos), done = 0;
+    for (size_t i = 0; i < all; i++)
+        done += !strcmp(j_as_str(j_obj_get(j_arr_get(todos, i), "status"), ""), "completed");
+    char head[120];
+    snprintf(head, sizeof head, all > n ? "Tasks · %zu of %zu done · /todos shows all · ctrl+t hides"
+                                        : "Tasks · %zu of %zu done · ctrl+t hides", done, all);
+    put_text(2, y++, head, FG_GRAY, AT_DIM, term_w() - 3);
+    for (size_t i = 0; i < n; i++) {
+        const char *status = j_as_str(j_obj_get(j_arr_get(todos, pick[i]), "status"), "");
+        int over = !strcmp(status, "completed"), now = !strcmp(status, "in_progress");
+        char *line = ux_todo_line(todos, pick[i]);
+        put_text(2, y++, line, over ? FG_GRAY : now ? ux_color(UXC_ACCENT) : FG_DEFAULT, over ? AT_DIM : 0, term_w() - 3);
+        free(line);
+    }
+}
+
 static void draw_status_row(App *ap, int y) {
     int W = term_w();
     char line[256];
@@ -527,6 +556,7 @@ static const char *popup_group(int kind) {
         case POPUP_AUTOCOMPACT: return "window";
         case POPUP_EFFORT:   return "effort";
         case POPUP_SANDBOX:  return "sandbox";
+        case POPUP_STYLE:    return "output style";
         default:             return NULL;
     }
 }
@@ -578,7 +608,8 @@ static int draw_popup(App *ap, int y_bottom) {
     int W = term_w();
     ap->popup_hit_n = 0;
     int note_y = y_bottom - 1;
-    if (ap->popup.kind == POPUP_EFFORT) y_bottom--;     /* all its rows and the line below */
+    if (ap->popup.kind == POPUP_EFFORT || ap->popup.kind == POPUP_STYLE ||
+        (ap->popup.kind == POPUP_SETTINGS && ap->popup.notice[0])) y_bottom--;     /* all its rows and the line below */
     int avail = y_bottom - 1;              /* never overwrite the top row */
     if (avail < 2) return 0;
     /* the reference's slash menu is a fixed 5-row window; other pickers get
@@ -939,7 +970,7 @@ int ui_input_rows(App *ap) {
     return rows;
 }
 
-/* ---- help overlay ("?" / Ctrl+G?) ---- */
+/* ---- help overlay ("?") ---- */
 static void draw_help(App *ap, int y0, int rows) {
     int W = term_w();
     sb_clear(&ap->pane_copy);
@@ -953,8 +984,12 @@ static void draw_help(App *ap, int y0, int rows) {
         { "Ctrl+D",          "exit (press twice)" },
         { "Ctrl+O",          "transcript viewer (full detail)" },
         { "Ctrl+R",          "search prompt history" },
-        { "Ctrl+T",          "task board" },
-        { "Ctrl+G",          "Agents Hub" },
+        { "Ctrl+T",          "show / hide the task list" },
+        { "Ctrl+G",          "write the prompt in your editor" },
+        { "←",               "Agents Hub (empty prompt)" },
+        { "Ctrl+B",          "send what runs to the background" },
+        { "Ctrl+Enter",      "send queued messages now (Ctrl+X Ctrl+S)" },
+        { "Ctrl+X Ctrl+K",   "stop the subagents (press twice)" },
         { "Ctrl+L",          "redraw screen" },
         { "Ctrl+S",          "stash / restore the prompt" },
         { "Ctrl+U/K/W",      "kill to start / end / whitespace" },
@@ -991,7 +1026,8 @@ static void draw_help(App *ap, int y0, int rows) {
         { "Alt+T",       "trusted directories (also /trust)" },
         { "Alt+D",       "detach (the session keeps running)" },
         { "Ctrl+C",      "quit the TUI (press twice)" },
-        { "Esc/Ctrl+G",  "back to the conversation" },
+        { "Ctrl+G",      "write the task in your editor" },
+        { "Esc",         "back to the conversation" },
         { "?",           "this help" },
     };
     int hub = ap->state == ST_AGENTS_HUB || ap->help_return == ST_AGENTS_HUB;
@@ -1140,7 +1176,8 @@ static void draw_footer(App *ap, int y0) {
         } else if (ap->state == ST_RESUME)
             hints = "type to filter · ↑↓ select · enter resume · ctrl+r rename · ctrl+d archive · tab agents hub · esc cancel";
         else if (ap->state == ST_REWIND)
-            hints = "↑↓ checkpoint · tab code on/off · enter rewind · esc cancel";
+            hints = ap->rewind_open ? "↑↓ or number select · enter confirm · esc back"
+                                    : "↑↓ select · enter choose · esc cancel";
         else if (ap->state == ST_TEAM)
             hints = "↑↓ agent · enter expand · V view · S stop · M message · R resume · A ack · esc back";
         else if (ap->state == ST_SUBAGENT)
@@ -1161,7 +1198,10 @@ static void draw_footer(App *ap, int y0) {
             hints = "↑↓ scroll · { } prompts · ? help · Q close";
         else if (ap->state == ST_HELP)
             hints = "? or esc close";
-        else if (ap->state == ST_MCP_ASK || ap->state == ST_IMPORT_ASK)
+        else if (ap->state == ST_PLUGINS)
+            hints = plugin_panel_hints(ap->plugins);
+        else if (ap->state == ST_MCP_ASK || ap->state == ST_IMPORT_ASK ||
+                 ap->state == ST_PLUGIN_ASK)
             hints = "↑↓ select · enter confirm · esc ask me later";
         else if (ap->state == ST_TREE_ASK)
             hints = "↑↓ select · enter confirm · esc keep";
@@ -1696,7 +1736,8 @@ static void draw_tasks(App *ap, int y0, int rows) {
         }
         char rt[24], status[40];
         task_runtime(runtime, rt, sizeof rt);
-        if (running) snprintf(status, sizeof status, "running %s", rt);
+        if (j_as_bool(j_obj_get(p, "waiting"), 0)) snprintf(status, sizeof status, "scheduled");
+        else if (running) snprintf(status, sizeof status, "running %s", rt);
         else snprintf(status, sizeof status, "done");
         if (ap->tasks_hit_n < 64) {
             ap->tasks_hit_y[ap->tasks_hit_n] = y;
@@ -1705,7 +1746,7 @@ static void draw_tasks(App *ap, int y0, int rows) {
         }
         put_text(0, y, sel ? "› " : "  ", ux_color(UXC_ACCENT), sel ? AT_BOLD : 0, W);
         char rowbuf[700];
-        snprintf(rowbuf, sizeof rowbuf, "proc-%s  %-12s  %s  %s", pid, status,
+        snprintf(rowbuf, sizeof rowbuf, "%s%s  %-12s  %s  %s", isdigit((unsigned char)*pid) ? "proc-" : "", pid, status,
                  agent[0] ? agent : "-", cmd);
         if (sel) sb_add(&ap->pane_copy, rowbuf);
         put_text(2, y, rowbuf, running ? FG_DEFAULT : FG_GRAY, sel ? AT_REV : 0, W - 2);
@@ -2278,49 +2319,103 @@ static void draw_resume(App *ap, int y0, int rows) {
     }
 }
 
+/* The chosen prompt, what going back does to files, and the actions. */
+static void draw_rewind_actions(App *ap, int y0, int rows) {
+    int W = term_w(), y = y0, end = y0 + rows;
+    RewindItem *it = &ap->rewind_v[ap->rewind_sel];
+    char *cut = ellipsize(it->label, W - 6 > 0 ? W - 6 : 1);
+    put_text(2, y, ">", FG_GRAY, 0, W);
+    put_text(4, y++, cut, FG_DEFAULT, AT_BOLD, W - 4);
+    free(cut);
+    /* first what is left alone, then the files that would change */
+    size_t n = j_arr_len(ap->rewind_files), room = 0, shown = 0;
+    if (rows > ap->rewind_nact + 5) room = (size_t)(rows - ap->rewind_nact - 5);
+    if (!it->turn) put_text(4, y++, "No code restore: there is no checkpoint of the files here", FG_GRAY, AT_DIM, W - 4);
+    else if (!n) put_text(4, y++, "No file changed since", FG_GRAY, AT_DIM, W - 4);
+    for (int pass = 0; pass < 2; pass++) {
+        size_t of = 0;
+        for (size_t i = 0; i < n; i++) {
+            const JVal *f = j_arr_get(ap->rewind_files, i);
+            int restore = !strcmp(j_as_str(j_obj_get(f, "state"), ""), "restore");
+            if (restore != pass) continue;
+            if (shown >= room) continue;
+            if (!of++) put_text(4, y++, pass ? "Restoring code changes:" : "Left alone:", FG_GRAY, AT_DIM, W - 4);
+            char *line = app_rewind_file(ap, f);
+            cut = ellipsize(line, W - 8 > 0 ? W - 8 : 1);
+            put_text(6, y++, cut, pass ? FG_DEFAULT : ux_color(UXC_WARNING), 0, W - 6);
+            free(cut);
+            free(line);
+            shown++;
+        }
+    }
+    if (shown < n) {
+        char more[48];
+        snprintf(more, sizeof more, "and %zu more file%s", n - shown, n - shown == 1 ? "" : "s");
+        put_text(6, y++, more, FG_GRAY, AT_DIM, W - 6);
+    }
+    if (rows > ap->rewind_nact + 4) y++;
+    for (int i = 0; i < ap->rewind_nact && y < end; i++, y++) {
+        int act = ap->rewind_act[i], sel = i == ap->rewind_at;
+        char line[80];
+        snprintf(line, sizeof line, "%d. %s", i + 1, app_rewind_action(act));
+        put_text(2, y, sel ? "❯" : " ", ux_color(UXC_ACCENT), 0, W);
+        put_text(4, y, line, FG_DEFAULT, sel ? AT_BOLD : 0, W - 4);
+        if (act != RW_SUM_LATER && act != RW_SUM_EARLIER) continue;
+        int x = 4 + str_disp_width(line) + 2;
+        const char *typed = ap->rewind_ed.buf.s;
+        if (!sel || !typed[0]) {
+            put_text(x, y, "add context (optional)", FG_GRAY, AT_DIM, W - x);
+        } else {
+            size_t from = 0;                /* the end of a long text is what is typed */
+            while (typed[from] && str_disp_width(typed + from) > W - x - 2)
+                do from++; while (((unsigned char)typed[from] & 0xC0) == 0x80);
+            put_text(x, y, typed + from, FG_DEFAULT, 0, W - x);
+        }
+        if (sel) {
+            char *head = xstrndup(typed, ap->rewind_ed.cur);
+            int cx = x + str_disp_width(head);
+            if (cx >= W - 1) cx = W - 1;
+            put_cell(cx, y, typed[0] ? ' ' : 'a', FG_DEFAULT, AT_REV);
+            free(head);
+        }
+    }
+    if (ap->rewind_note[0] && y < end) {
+        cut = ellipsize(ap->rewind_note, W);
+        put_text(0, end - 1, cut, ux_color(UXC_ERROR), 0, W);
+        free(cut);
+    }
+}
+
+/* The prompts, each with what its turn did to files below it. */
 static void draw_rewind(App *ap, int y0, int rows) {
     int W = term_w();
-    if (rows < 1) return;
-    if (ap->rewind_n == 0) {
-        put_text(2, y0, "No checkpoints in this conversation.", FG_GRAY, AT_DIM, W - 2);
+    if (rows < 1 || ap->rewind_n == 0) return;
+    if (ap->rewind_open) {
+        draw_rewind_actions(ap, y0, rows);
         return;
     }
-    int listrows = rows > 3 ? rows - 2 : rows;
-    int cap = listrows;
+    int each = rows >= 8 ? 2 : 1, cap = (rows - (rows > 3 ? 1 : 0)) / each;
     if (cap < 1) cap = 1;
-    int first = ap->rewind_sel >= cap ? ap->rewind_sel - cap + 1 : 0;
-    int y = y0;
-    for (int r = 0; r < cap && y < y0 + listrows; r++) {
-        int idx = first + r;
-        if (idx >= (int)ap->rewind_n) break;
+    int first = ap->rewind_sel >= cap ? ap->rewind_sel - cap + 1 : 0, y = y0;
+    for (int idx = first; idx < (int)ap->rewind_n && idx < first + cap; idx++, y += each) {
         RewindItem *it = &ap->rewind_v[idx];
         int sel = idx == ap->rewind_sel;
-        put_text(0, y, sel ? "  ❯ " : "    ",
-                 sel ? ux_color(UXC_ACCENT) : FG_GRAY, 0, W);
+        put_text(0, y, sel ? "  ❯ " : "    ", sel ? ux_color(UXC_ACCENT) : FG_GRAY, 0, W);
         char *cut = ellipsize(it->label, W - 6 > 0 ? W - 6 : 1);
         put_text(4, y, cut, FG_DEFAULT, sel ? AT_BOLD : 0, W - 4);
         free(cut);
-        y++;
+        if (each == 1) continue;
+        char sub[64];
+        if (!it->msg_id) snprintf(sub, sizeof sub, "the conversation before /clear");
+        else if (!it->turn) snprintf(sub, sizeof sub, "No code restore");
+        else if (!it->files) snprintf(sub, sizeof sub, "No code changes");
+        else snprintf(sub, sizeof sub, "%d file%s changed", it->files, it->files == 1 ? "" : "s");
+        put_text(4, y + 1, sub, FG_GRAY, AT_DIM, W - 4);
     }
-    if (first + cap < (int)ap->rewind_n && y0 + listrows > y0) {
+    if (first + cap < (int)ap->rewind_n && rows > 3) {
         char badge[48];
         snprintf(badge, sizeof badge, "↓ %d more", (int)ap->rewind_n - first - cap);
-        put_right(y0 + listrows - 1, badge, FG_GRAY, AT_DIM);
-    }
-    if (rows <= 3) return;
-    int fy = y0 + rows - 2;
-    char line[256];
-    snprintf(line, sizeof line,
-             "Restore: %s  ·  tab toggles  ·  enter rewind  ·  esc cancel",
-             ap->rewind_code ? "conversation + code" : "conversation only");
-    put_text(0, fy, line, FG_GRAY, AT_DIM, W);
-    if (ap->rewind_note[0]) {
-        char *cut = ellipsize(ap->rewind_note, W);
-        put_text(0, fy + 1, cut, ux_color(UXC_ERROR), 0, W);
-        free(cut);
-    } else {
-        put_text(0, fy + 1, "The selected prompt is put back in the input.",
-                 FG_GRAY, AT_DIM, W);
+        put_right(y0 + rows - 1, badge, FG_GRAY, AT_DIM);
     }
 }
 
@@ -2689,7 +2784,8 @@ static void draw_approval(App *ap, int y0, int rows) {
 
     int is_exec = t && ux_perm_is_exec(t->appr_tool, t->appr_title), is_host = t && !strcmp(t->appr_kind, "network");
     UxPermOption opts[UX_PERM_OPTION_COUNT];
-    int nopts = ux_perm_options(ap->cfg.managed_rules_only ? UX_PERM_ONLY_ONCE : is_host ? UX_PERM_FOR_HOST : is_exec && t->appr_no_auto ? 2 : is_exec, opts);
+    int nopts = ux_perm_options(ap->cfg.managed_rules_only || !strcmp(t->appr_tool ? t->appr_tool : "", "EnterPlanMode") ? UX_PERM_ONLY_ONCE
+                                : is_host ? UX_PERM_FOR_HOST : is_exec && t->appr_no_auto ? 2 : is_exec, opts);
     for (int i = 0; i < 8; i++) ap->appr_opt_y[i] = -1;
     for (int i = 0; i < nopts && y < ymax - 2; i++) {
         ap->appr_opt_y[i] = y;
@@ -3083,6 +3179,35 @@ static void draw_mcp_ask(App *ap, int y0, int rows) {
     free(name);
 }
 
+/* Plugins that Claude Code installed and that nobody has said yes or no to */
+static void draw_plugin_ask(App *ap, int y0, int rows) {
+    int maxw = term_w() - 4, y = y0 + 1, end = y0 + rows - 7;
+    put_text(2, y++, "Plugins of Claude Code", FG_DEFAULT, AT_BOLD, maxw);
+    y++;
+    y = put_wrapped(2, y, "Claude Code has these plugins installed. Hooks, servers and programs of a plugin run with your rights:",
+                    FG_DEFAULT, 0, maxw);
+    y++;
+    for (const char *p = ap->plugin_ask ? ap->plugin_ask : ""; *p && y < end;) {
+        size_t n = strcspn(p, "\n");
+        char *line = xstrndup(p, n);
+        put_text(4, y++, line, ux_color(UXC_ACCENT), 0, maxw - 2);
+        free(line);
+        p += n + (p[n] != 0);
+        if (y == end - 1 && *p && strchr(p, '\n') != p + strlen(p) - 1) {
+            put_text(4, y++, "… and more: fdx plugin list", ux_color(UXC_WARNING), AT_BOLD, maxw - 2);
+            break;
+        }
+    }
+    y = put_wrapped(2, y + 1, "fdx changes nothing in ~/.claude. A yes holds for these files as they are now. /plugin changes it later.",
+                    FG_GRAY, AT_DIM, maxw) + 1;
+    static const char *const OPTIONS[] = { "Do not use them in fdx", "Use these plugins in fdx, too" };
+    for (int i = 0; i < 2; i++, y++) {
+        int sel = ap->plugin_ask_sel == i;
+        put_text(2, y, sel ? "❯ " : "  ", ux_color(UXC_ACCENT), 0, maxw);
+        put_text(4, y, OPTIONS[i], FG_DEFAULT, sel ? AT_BOLD : 0, maxw - 2);
+    }
+}
+
 /* At the end of a session in a worktree */
 static void draw_tree_ask(App *ap, int y0, int rows) {
     int maxw = term_w() - 4, y = y0 + 1;
@@ -3159,6 +3284,7 @@ void ui_render(App *ap) {
     int footer = 1 + status;
     int input_rows = ui_input_rows(ap);
     int working = session_working(ap) && ap->state == ST_CONVERSATION;
+    int tasks = task_rows(ap);
     int status_rows = working ? 1 : 0;
     int header = (ap->state == ST_CONVERSATION && ap->cur && ap->cur->conv.n > 0)
                  ? 0 : ui_header_rows(ap);
@@ -3188,10 +3314,11 @@ void ui_render(App *ap) {
 
     if (ap->state == ST_CONVERSATION) {
         if (ap->cur && ap->cur->conv.n == 0)
-            draw_welcome(ap, header, conv_rows - status_rows);
+            draw_welcome(ap, header, conv_rows - status_rows - tasks);
         else
-            draw_conversation(ap, header, conv_rows - status_rows);
-        if (working) draw_status_row(ap, header + conv_rows - status_rows);
+            draw_conversation(ap, header, conv_rows - status_rows - tasks);
+        if (working) draw_status_row(ap, header + conv_rows - status_rows - tasks);
+        if (tasks) draw_task_rows(ap, header + conv_rows - tasks);
         /* menu overlays the conversation; the input stays anchored between
          * its two rules (measured: Claude Code never moves the input) */
         draw_popup(ap, header + conv_rows);
@@ -3204,6 +3331,10 @@ void ui_render(App *ap) {
         draw_import_ask(ap, header, conv_rows);
     } else if (ap->state == ST_MCP_ASK) {
         draw_mcp_ask(ap, header, conv_rows);
+    } else if (ap->state == ST_PLUGIN_ASK) {
+        draw_plugin_ask(ap, header, conv_rows);
+    } else if (ap->state == ST_PLUGINS) {
+        plugin_panel_draw(ap->plugins, header, conv_rows);
     } else if (ap->state == ST_TREE_ASK) {
         draw_tree_ask(ap, header, conv_rows);
     } else if (ap->state == ST_TRUST_MANAGER) {

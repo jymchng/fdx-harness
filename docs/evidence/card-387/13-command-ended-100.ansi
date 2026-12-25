@@ -1,0 +1,30 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.170[0m
+[1m[36m █  ✻   █  [0m[90msession-521e6ea9 ✓ · standin-1[39m
+[1m[36m ▜██████▛  [0;2m[90m/data/workspace/wt/tmp-fdx-387/cap2/p[0m
+
+[1m> [0mrun: sleep 8; echo built
+[1m[36m⏺ [39mRan `sleep 8; echo built`[0;2m[32m  ✓ 3s[0m
+
+● The command said: The user moved this command to the background. It goes on as proc-1, without a
+  time limit, and you are told when it ends: do not wait or poll. BashOutput reads its output,
+  KillShell stops it. Do not s
+[2m[90m· Worked for 3s · done 05:12[0m
+[1m[36m⏺ [39mBackground command `sleep 8; echo built` ended, exit 0[0;2m[32m  ✓[0m
+[2m[90m  ⎿ proc-1, `sleep 8; echo built`: this command has ended with exit code 0. BashOutput shows it...[0m
+[2m[90m    … +1 lines (ctrl+o to expand)[0m
+
+[1m[36m● [0mHello from the stand-in. You said:
+
+
+
+
+
+
+
+
+
+
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏵⏵⏵ bypass permissions on (shift+tab to cycle)[0m

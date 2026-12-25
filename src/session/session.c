@@ -9,6 +9,8 @@
 #include "session.h"
 #include "../runopts.h"
 #include "../agents.h"
+#include "../pluginset.h"
+#include "../styles.h"
 #include "../agent/agent_hooks.h"
 #include "../skills.h"
 #include "../agent/provider_http.h"
@@ -83,6 +85,22 @@ static JVal *session_mcp_tools(void *ud) {
         j_arr_add(arr, o);
     }
     return arr;
+}
+
+static JVal *session_mcp_notes(void *ud, int wait_ms, volatile int *cancel) {
+    FdxSession *s = ud;
+    return mcp_notes_json(s->mcp, wait_ms, cancel);
+}
+
+static char *session_mcp_loaded(void *ud, const char *names) {
+    FdxSession *s = ud;
+    char path[1300], *text = NULL;
+    size_t n = 0;
+    run_tools_path(s->project, s->id, path, sizeof path);
+    if (!names) return fs_read_file(path, &text, &n) == 0 ? text : NULL;
+    if (!run_options()->no_save && fs_write_file(path, names, strlen(names)) != 0)
+        log_msg(LOG_WARN, "the names of the loaded tools were not saved in %s", path);
+    return NULL;
 }
 
 const char *sess_state_str(SessState s) {
@@ -409,10 +427,22 @@ static void sess_spawn_initial_task(FdxSession *s) {
     sess_publish(s, "agent.user_message", pl);
 }
 
+/* Is somebody there who sees what the session does, or did they send it to the
+ * background to go on without them? */
+int sess_attended(FdxSession *s) {
+    pthread_mutex_lock(&s->mx);
+    int yes = s->background || s->controller_cid >= 0;
+    if (s->leaving) { pthread_mutex_unlock(&s->mx); return 0; }      /* /clear: the person is in another one */
+    for (size_t i = 0; i < s->ncli && !yes; i++) yes = s->clients[i].subscribed;
+    pthread_mutex_unlock(&s->mx);
+    return yes;
+}
+
 /* A session whose work is finished does not keep its process for ever: after
  * [sessions] idle_stop_minutes without anybody attached it stops, and attaching or
  * resuming starts it again with its conversation. Work, a question to the
- * person, a background command or a mission always keeps it. */
+ * person, a background command or a mission always keeps it, a scheduled prompt
+ * only in a session that was sent to the background: elsewhere it waits. */
 static int sess_has_work(FdxSession *s) {
     int busy = s->state != SS_READY && s->state != SS_FAILED;
     if (s->agent) {
@@ -422,6 +452,7 @@ static int sess_has_work(FdxSession *s) {
     }
     if (mgr_working_count(&s->mgr) > 0) busy = 1;       /* subagents, too */
     if (s->eng && s->eng->pm && pm_running_count(s->eng->pm) > 0) busy = 1;
+    if (s->eng && s->eng->sched && sched_enabled() && s->background && sched_count(s->eng->sched)) busy = 1;
     return busy;
 }
 
@@ -461,6 +492,18 @@ static int sess_print_run_gone(FdxSession *s, int64_t now) {
     pthread_mutex_unlock(&s->mx);
     if (served) s->print_gone = now + 5000;
     return s->print_gone && now > s->print_gone;
+}
+
+/* The files that the commands of the servers name cannot be written in the
+ * sandbox from now on. */
+static void keep_server_files(const McpSet *m, const char *project_root) {
+    for (int i = 0; i < m->n; i++) {
+        const McpServerCfg *c = &m->srv[i].cfg;
+        if (c->helper) sandbox_keep(c->helper_dir ? c->helper_dir : project_root, c->helper);
+        if (strcmp(c->type, "stdio")) continue;
+        sandbox_keep(project_root, c->command);
+        for (int k = 0; k < c->nargs; k++) sandbox_keep(project_root, c->args[k]);
+    }
 }
 
 int sess_run(FdxSession *s) {
@@ -504,6 +547,9 @@ int sess_run(FdxSession *s) {
     mgr_set_mode(&s->mgr, start_mode(&s->cfg));     /* a saved conversation has its own, see below */
 
     /* ---- execution engine (Phase 3) ---- */
+    char *why = NULL;
+    styles_use(s->cfg.output_style, s->project, s->cfg.project_level, s->print_mode, &why);
+    if (why) log_msg(LOG_WARN, "%s", why);
     s->eng = xcalloc(1, sizeof *s->eng);
     {
         char eerr[256];
@@ -525,6 +571,9 @@ int sess_run(FdxSession *s) {
                               "unfinished tasks are re-assignable");
         if (sess_choose_agent(s, restored) != 0) return 5;
         if (!restored) engine_terms_save(s->eng);    /* the mode, for the next start */
+        if (why && !restored && !s->print_mode) agent_hook_note(s->agent, "Choosing the output style", why, 0);
+        free(why);
+        why = NULL;
         /* replay support across restarts (PRD 7.5): seed the in-memory
          * event log from the persistent event stream */
         if (s->eng->ep) {
@@ -569,6 +618,7 @@ int sess_run(FdxSession *s) {
     s->mcp->print_mode = s->print_mode;
     /* a server is a command to start: not from a directory nobody trusted */
     mcp_config_load(s->mcp, s->cfg.project_level >= PROJECT_PRINT ? s->project : NULL);
+    keep_server_files(s->mcp, s->project);
     {
         /* as documented: a run without a person waits longer for a slow server,
          * and starts one that has exited again when it is needed */
@@ -578,6 +628,8 @@ int sess_run(FdxSession *s) {
                 s->mcp->n, mtools);
     }
     engine_set_mcp(s->eng, session_mcp_call, session_mcp_tools, s);
+    s->eng->mcp_notes = session_mcp_notes;
+    s->eng->mcp_loaded = session_mcp_loaded;
 
     /* metadata (PRD 21.3 atomic write) */
     FdxSessionMeta meta;
@@ -636,6 +688,8 @@ int sess_run(FdxSession *s) {
             pm_pump(s->eng->pm);
         }
         agent_hooks_tick(&s->mgr);
+        sagent_monitors(s);
+        sagent_scheduled(s);
         sess_sync_state(s);
         /* Crash durability for the flat backend: snapshot at turn
          * boundaries, and every few seconds while an agent works (below). */
@@ -652,6 +706,15 @@ int sess_run(FdxSession *s) {
         }
         if (now - last_meta > 4000) {
             last_meta = now;
+            char *closed = s->print_mode || !ipc_server_client_count(s->srv) ? NULL : mcp_tell_auth(s->mcp);
+            if (closed) {
+                char *text = xstrdupf("These MCP servers need you to sign in: %s. /mcp login <server> does it.", closed);
+                JVal *pl = j_obj();
+                j_obj_set(pl, "text", j_str(text));
+                sess_publish(s, "agent.report", pl);
+                free(text);
+                free(closed);
+            }
             pthread_mutex_lock(&s->agent->mx);
             s->agent->updated = time(NULL);
             pthread_mutex_unlock(&s->agent->mx);
@@ -725,10 +788,70 @@ void sess_free(FdxSession *s) {
     evlog_free(&s->evlog);
     mgr_free(&s->mgr);
     free(s->clients);
-    free(s->ckpt);
     free(s->first_prompt);
     if (s->lock_fd >= 0) session_lock_release(s->lock_fd);
     runtime_dir_destroy(&s->rt);
     pthread_mutex_destroy(&s->mx);
     memset(s, 0, sizeof *s);
+}
+
+/* ---- /reload-plugins ---- */
+
+JVal *sess_reload_plugins(FdxSession *s, int force) {
+    JVal *r = j_obj();
+    const char *project = s->cfg.project_level >= PROJECT_PRINT ? s->project : NULL;
+    Sb changed;
+    sb_init(&changed);
+    char err[300] = "";
+    int servers = mcp_reload_plugins(s->mcp, 0, &changed, err, sizeof err);
+    int costs = changed.len && s->agent && s->agent->conv.n > 0;     /* the cached start of the conversation has the tools */
+    if (costs && !force) {
+        j_obj_set(r, "mcp", j_str(changed.s));
+        sb_free(&changed);
+        return r;
+    }
+    if (changed.len) {
+        sb_clear(&changed);
+        servers = mcp_reload_plugins(s->mcp, 1, &changed, err, sizeof err);
+        keep_server_files(s->mcp, project);
+    }
+    sb_free(&changed);
+    if (servers < 0) {
+        j_obj_set(r, "error", j_str(err));
+        return r;
+    }
+    HookSet *now = xcalloc(1, sizeof *now);
+    hooks_init(now);
+    plugins_hooks(now, project);
+    hooks_swap_plugins(&s->cfg.hooks, now);
+    char *bins = plugins_path(project);
+    shell_path_set(bins);
+    free(bins);
+
+    PluginSet set;
+    plugins_discover(&set, project);
+    size_t on = 0, skills = 0, errors = 0;
+    for (size_t i = 0; i < set.n; i++) {
+        const PluginEntry *e = &set.v[i];
+        errors += e->p.errors.len != 0;
+        if (!e->on) continue;
+        on++;
+        SkillSet all;
+        skills_init(&all);
+        skills_of_plugin(&all, e);
+        skills += all.n;
+        skills_free(&all);
+    }
+    plugins_free(&set);
+    AgentSet agents;
+    agents_discover(&agents, s->project, s->cfg.project_level, s->print_mode, NULL);
+    j_obj_set(r, "plugins", j_num((double)on));
+    j_obj_set(r, "skills", j_num((double)skills));
+    j_obj_set(r, "agents", j_num((double)agents.n));
+    j_obj_set(r, "hooks", j_num((double)now->n));
+    j_obj_set(r, "servers", j_num(servers));
+    j_obj_set(r, "errors", j_num((double)errors));
+    agents_free(&agents);
+    free(now);
+    return r;
 }

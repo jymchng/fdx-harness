@@ -6,6 +6,7 @@
 #endif
 #include "../src/agent/boxnet.h"
 #include "../src/agent/sandbox.h"
+#include "../src/engine/engine.h"
 #include "../src/permissions.h"
 #include "../src/trust.h"
 
@@ -50,7 +51,7 @@ static int there(const char *dir, const char *name) {
 static int in_box(const char *cmd) {
     const char *const av[] = { "/bin/bash", "-c", cmd, NULL };
     ExecSpec x = { .argv = av, .cwd = proj, .timeout_ms = 20000, .keep = 4000 };
-    SandboxUse u = { cfg, proj, NULL, NULL };
+    SandboxUse u = { cfg, proj, NULL, NULL, NULL };
     ToolResult t = sandbox_exec(&u, &x, NULL);
     free(said);
     said = xstrdupf("%s%s", t.out ? t.out : "", t.code < 0 && t.err ? t.err : "");
@@ -355,6 +356,90 @@ static void test_ways_out(void) {
     sh("rm '%s/.claude' && mv '%s/real' '%s/.claude'", proj, proj, proj);
 }
 
+/* What hooks, the status line and servers start outside is not written by a command. */
+static void test_started_outside(void) {
+    PUT("x", "%s/tools/lint.sh", proj);
+    PUT("x", "%s/tools/two words.py", proj);
+    PUT("x", "%s/tools/other.sh", proj);
+    PUT("x", "%s/line.sh", proj);
+    PUT("x", "%s/key.sh", proj);
+    PUT("x", "%s/srv/server.js", proj);
+    PUT("x", "%s/real/run.js", proj);
+    sh("mkdir -p '%s/bin' && ln -s ../real/run.js '%s/bin/run'", proj, proj);
+    settings("{\"sandbox\":{\"enabled\":true,\"enableWeakerNestedSandbox\":true},\"apiKeyHelper\":\"sh ./key.sh\","
+             "\"statusLine\":{\"type\":\"command\",\"command\":\"FOO=1 $CLAUDE_PROJECT_DIR/line.sh | cat\"},"
+             "\"hooks\":{\"Stop\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"\\\"$CLAUDE_PROJECT_DIR\\\"/tools/lint.sh --fix\"},"
+             "{\"type\":\"command\",\"command\":\"bash -c 'cd . && bin/run'\"},"
+             "{\"type\":\"command\",\"command\":\"python3\",\"args\":[\"tools/two words.py\"]}]}]}}", "{}", PROJECT_TRUSTED);
+    sandbox_keep(proj, "--entry=srv/server.js");
+    static const char *const NO[] = {
+        "echo y > tools/lint.sh", "mv tools t", "rm tools/lint.sh", "echo y > 'tools/two words.py'", "echo y > line.sh",
+        "echo y > key.sh", "echo y > srv/server.js", "mv srv s", "echo y > real/run.js", "echo y > new && mv -f new bin/run" };
+    for (size_t i = 0; i < sizeof NO / sizeof *NO; i++)
+        if (in_box(NO[i]) == 0) { fails++; printf("FAIL it ran: %s\n", NO[i]); }
+    CHECK(in_box("echo y > tools/other.sh && echo y > tools/new && cat tools/lint.sh") == 0);
+    /* the folder of a plugin of this session */
+    PUT("{}", "%s/plug/hooks/hooks.json", proj);
+    PUT("x", "%s/plug/run.sh", proj);
+    PUT("x", "%s/bin/program", proj);
+    char dirs[900];
+    snprintf(dirs, sizeof dirs, "%s/plug", proj);
+    setenv("CLAUDE_CODE_PLUGIN_DIRS", dirs, 1);
+    CHECK(in_box("echo y > plug/run.sh") != 0 && in_box("echo y > plug/hooks/hooks.json") != 0 && in_box("mv plug p") != 0);
+    snprintf(dirs, sizeof dirs, "/none:%s", proj);          /* the project is one */
+    setenv("CLAUDE_CODE_PLUGIN_DIRS", dirs, 1);
+    CHECK(in_box("echo y > bin/program") != 0 && in_box("echo y > tools/other.sh") == 0);
+    unsetenv("CLAUDE_CODE_PLUGIN_DIRS");
+    settings("{\"sandbox\":{\"enabled\":true,\"enableWeakerNestedSandbox\":true}}", "{}", PROJECT_TRUSTED);
+    CHECK(in_box("echo y > tools/lint.sh") == 0 && in_box("echo y > srv/server.js") != 0);
+}
+
+static int adopt(void *pm, pid_t pid, int fd, const char *out, size_t n) { return pm_adopt(pm, "it", "lead", pid, fd, out, n); }
+
+/* All that an agent is told until `last` and shortly after it. */
+static char *told(ProcMgr *pm, const char *last) {
+    Sb all; sb_init(&all);
+    for (int i = 0, after = 0; i < 1000 && after < 10; i++) {
+        char *shown = NULL;
+        pm_pump(pm);
+        char *t = pm_watch_take(pm, "lead", 0, &shown);
+        if (t) sb_add(&all, t);
+        free(t); free(shown);
+        after += strstr(all.s, last) != NULL;
+        msleep(20);
+    }
+    return all.s;
+}
+
+/* The Monitor tool, and a command that moves to the background, stay in it. */
+static void test_goes_on(void) {
+    ProcMgr *pm = pm_new();
+    char err[500] = "", cmd[1400];
+    snprintf(cmd, sizeof cmd, "cat '%s/.ssh/id_x'; echo x > '%s/out1'; echo seen; exit 3", home, home);
+    CHECK(sandbox_start(cfg, pm, proj, proj, cmd, "lead", "the watch", 20000, NULL, err, sizeof err) > 0);
+    char *t = told(pm, "exit code 3");
+    CHECK(strstr(t, "the watch:") && strstr(t, "seen\n") && strstr(t, "exit code 3") && !strstr(t, "PRIVATE") && !there(home, "out1"));
+    free(t);
+    /* it closed its output, so only its end tells that it is over: once */
+    volatile int move = 1;
+    snprintf(cmd, sizeof cmd, "exec >&- 2>&-; sleep 0.5; echo x > '%s/out2'; echo x > .claude/settings.json; touch moved; exit 5", home);
+    const char *const av[] = { "/bin/bash", "-c", cmd, NULL };
+    ExecSpec x = { .argv = av, .cwd = proj, .timeout_ms = 20000, .keep = 4000, .move = &move, .adopt = adopt, .adopt_ud = pm };
+    SandboxUse u = { cfg, proj, NULL, pm, NULL };
+    char *file = path_join(proj, ".claude/settings.json"), *was = NULL, *is = NULL;
+    size_t n;
+    CHECK(fs_read_file(file, &was, &n) == 0);
+    ToolResult r = sandbox_exec(&u, &x, NULL);
+    CHECK(r.ok && x.moved > 0 && pm_running_count(pm) == 1 && !there(proj, "moved"));
+    tr_free(&r);
+    t = told(pm, "exit code 5");
+    char *first = strstr(t, "this command has ended with exit code 5");
+    CHECK(first && !strstr(first + 1, "has ended") && there(proj, "moved") && !there(home, "out2"));
+    CHECK(fs_read_file(file, &is, &n) == 0 && was && is && !strcmp(was, is));
+    free(t); free(file); free(was); free(is);
+    pm_free(pm);
+}
+
 int main(int argc, char **argv) {
     int step = boxnet_main(argc, argv);
     if (step >= 0) return step;
@@ -416,6 +501,8 @@ int main(int argc, char **argv) {
         test_reads();
         test_ways_out();
         test_network();
+        test_goes_on();
+        test_started_outside();
     }
     free(said);
     free(cfg);

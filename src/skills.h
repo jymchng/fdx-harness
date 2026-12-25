@@ -10,6 +10,7 @@
 
 #include <stddef.h>
 #include "frontmatter.h"
+#include "pluginset.h"
 
 /* Injected body cap: keeps one skill from flooding the context. A longer
  * body is truncated at a UTF-8 boundary and the render adds a notice. */
@@ -17,7 +18,7 @@
 /* Menu description cap (the "/" popup renders one line per command). */
 #define SKILL_MAX_DESC 256
 /* Command-name cap (without the leading '/'). */
-#define SKILL_MAX_NAME 64
+#define SKILL_MAX_NAME 128         /* also with the name of a plugin in front */
 
 /* The activity row of a skill in use starts with this; its detail is the text. */
 #define SKILL_ROW "Loaded skill "
@@ -42,6 +43,7 @@ typedef struct {
     char *path;        /* SKILL.md path */
     char *dir;         /* skill directory (supporting files live here) */
     SkillSource source;
+    char *plugin_root, *plugin_data;   /* folders of the plugin it is from, or NULL */
     int claude;        /* from the .claude of a project */
     char *listing;     /* description and when_to_use, for the model */
     int no_model;      /* disable-model-invocation */
@@ -68,6 +70,9 @@ void skills_free(SkillSet *s);
  * Returns the number of
  * skills loaded (s->n). */
 size_t skills_discover(SkillSet *s, const char *project_root);
+
+/* What one plugin brings, as /plugin:name. */
+void skills_of_plugin(SkillSet *s, const PluginEntry *e);
 
 /* How many skills in .claude of this project run commands or bring rules that
  * allow something: they wait for the user's trust as its settings do. */

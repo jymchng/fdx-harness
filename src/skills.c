@@ -95,6 +95,8 @@ static void skill_fields_free(Skill *sk) {
     free(sk->model);
     free(sk->agent);
     free(sk->problems);
+    free(sk->plugin_root);
+    free(sk->plugin_data);
     fm_list_free(&sk->allowed);
     fm_list_free(&sk->disallowed);
     fm_list_free(&sk->paths);
@@ -164,12 +166,9 @@ static char *field_problems(const Fm *fm, const Skill *sk, int command_file) {
     return out;
 }
 
-static void load_skill(SkillSet *s, const char *dir, const char *path,
-                       const char *fallback_name, SkillSource src) {
-    char *data = NULL;
-    size_t len = 0;
-    if (fs_read_file(path, &data, &len) != 0 || !data) { free(data); return; }
-
+/* the text of a SKILL.md or a command file; takes `data` over */
+static void load_text(SkillSet *s, const char *dir, const char *path, char *data, size_t len,
+                      const char *fallback_name, SkillSource src) {
     Fm fm;
     const char *b;
     size_t blen;
@@ -239,6 +238,14 @@ static void load_skill(SkillSet *s, const char *dir, const char *path,
 
     fm_free(&fm);
     free(data);
+}
+
+static void load_skill(SkillSet *s, const char *dir, const char *path,
+                       const char *fallback_name, SkillSource src) {
+    char *data = NULL;
+    size_t len = 0;
+    if (fs_read_file(path, &data, &len) != 0 || !data) { free(data); return; }
+    load_text(s, dir, path, data, len, fallback_name, src);
 }
 
 static void discover_dir(SkillSet *s, const char *base, SkillSource src) {
@@ -315,9 +322,77 @@ static const struct { SkillSource src; const char *dir; int commands; } PLACES[]
     { SKILL_SRC_PROJECT, ".claude/commands",     1 },
 };
 
+/* a command that the manifest itself describes */
+static void inline_command(SkillSet *s, const Plugin *p, const char *name, const JVal *c) {
+    const char *source = j_as_str(j_obj_get(c, "source"), NULL), *text = j_as_str(j_obj_get(c, "content"), "");
+    size_t before = s->n;
+    if (source) load_skill(s, p->root, source, name, SKILL_SRC_USER);
+    else load_text(s, p->root, p->root, xstrdup(text), strlen(text), name, SKILL_SRC_USER);
+    if (s->n == before) return;
+    Skill *sk = &s->v[before];
+    const char *desc = j_as_str(j_obj_get(c, "description"), NULL), *hint = j_as_str(j_obj_get(c, "argumentHint"), NULL);
+    const char *model = j_as_str(j_obj_get(c, "model"), NULL);
+    if (desc) {
+        free(sk->desc);
+        free(sk->listing);
+        sk->desc = cap_desc(fm_one_line(desc));
+        sk->listing = fm_one_line(desc);
+    }
+    if (hint) { free(sk->arg_hint); sk->arg_hint = fm_one_line(hint); }
+    if (model && strcasecmp(model, "inherit")) { free(sk->model); sk->model = xstrdup(model); }
+    const JVal *tools = j_obj_get(c, "allowedTools");
+    if (!tools || tools->t != J_ARR) return;
+    fm_list_free(&sk->allowed);
+    for (size_t i = 0; i < tools->n; i++) {
+        if (tools->items[i]->t != J_STR) continue;
+        sk->allowed.v = xrealloc(sk->allowed.v, (sk->allowed.n + 1) * sizeof *sk->allowed.v);
+        sk->allowed.v[sk->allowed.n++] = xstrdup(tools->items[i]->str);
+    }
+}
+
+void skills_of_plugin(SkillSet *s, const PluginEntry *e) {
+    SkillSet own = { 0 };
+    const Plugin *p = &e->p;
+    for (size_t i = 0; i < p->skills.n; i++) {
+        char *file = path_join(p->skills.v[i], "SKILL.md");
+        if (fs_exists(file)) load_skill(&own, p->skills.v[i], file, NULL, SKILL_SRC_USER);
+        free(file);
+        discover_dir(&own, p->skills.v[i], SKILL_SRC_USER);
+    }
+    for (size_t i = 0; i < p->commands.n; i++) {
+        const char *at = p->commands.v[i], *base = path_base(at);
+        if (fs_is_dir(at)) { discover_commands_dir(&own, at, "", SKILL_SRC_USER); continue; }
+        char *name = xstrndup(base, strlen(base) - 3);         /* .md */
+        load_skill(&own, p->root, at, name, SKILL_SRC_USER);
+        free(name);
+    }
+    for (size_t i = 0; i < p->inline_commands->n; i++)
+        inline_command(&own, p, p->inline_commands->keys[i], p->inline_commands->items[i]);
+    for (size_t i = 0; i < own.n; i++) {
+        Skill *sk = &own.v[i];
+        char *name = xstrdupf("%s:%s", p->name, sk->name);
+        if (!valid_name(name) || !plugin_has(p, sk->path)) {    /* a link that leads out of it */
+            free(name);
+            skill_fields_free(sk);
+            continue;
+        }
+        free(sk->name);
+        sk->name = name;
+        sk->plugin_root = xstrdup(p->root);
+        sk->plugin_data = xstrdup(e->data);
+        skills_push(s, *sk);
+    }
+    free(own.v);
+}
+
 size_t skills_discover(SkillSet *s, const char *project_root) {
     const RunOptions *run = run_options();
-    if (!s || run->no_commands || run->bare || managed_locks(managed_settings(0), "skills")) return 0;
+    if (!s || run->no_commands) return 0;
+    PluginSet plugins;
+    plugins_discover(&plugins, project_root);
+    for (size_t i = 0; i < plugins.n; i++) if (plugins.v[i].on) skills_of_plugin(s, &plugins.v[i]);
+    plugins_free(&plugins);
+    if (run->bare || managed_locks(managed_settings(0), "skills")) return s->n;
     char *home = fs_home_dir();
     const char *moved = getenv("CLAUDE_CONFIG_DIR");
     for (size_t i = 0; i < sizeof PLACES / sizeof PLACES[0]; i++) {
@@ -502,6 +577,8 @@ char *skills_expand_vars(const Skill *sk, const SkillVars *vars, const char *tex
         { "${CLAUDE_SKILL_DIR}", sk ? sk->dir : NULL },
         { "${CLAUDE_PROJECT_DIR}", vars ? vars->project_dir : NULL },
         { "${CLAUDE_SESSION_ID}", vars ? vars->session_id : NULL },
+        { "${CLAUDE_PLUGIN_ROOT}", sk ? sk->plugin_root : NULL },
+        { "${CLAUDE_PLUGIN_DATA}", sk ? sk->plugin_data : NULL },
         { "${CLAUDE_EFFORT}", sk && sk->effort ? effort_name(sk->effort) : vars ? vars->effort : NULL },
     };
     Sb out; sb_init(&out);
@@ -509,6 +586,7 @@ char *skills_expand_vars(const Skill *sk, const SkillVars *vars, const char *tex
         size_t i = 0, n = sizeof V / sizeof V[0];
         while (i < n && !(V[i].value && !strncmp(p, V[i].name, strlen(V[i].name)))) i++;
         if (i == n) { sb_addch(&out, *p++); continue; }
+        if (sk && V[i].value == sk->plugin_data) fs_mkdir_p(sk->plugin_data);
         sb_add(&out, V[i].value);
         p += strlen(V[i].name);
     }

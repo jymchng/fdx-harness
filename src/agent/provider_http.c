@@ -30,7 +30,9 @@
 #include "compact.h"
 #include "media.h"
 #include "sysprompt.h"
+#include "tasks.h"
 #include "tool_schema.h"
+#include "tool_search.h"
 #include "json_schema.h"
 #include "effort.h"
 #include "../runopts.h"
@@ -70,6 +72,7 @@
  * jitter, capped so a hostile Retry-After cannot park the agent for minutes.
  * 429 and the retryable 5xx statuses mean "try again"; 4xx means "stop". */
 #define HTTP_MAX_ATTEMPTS      3
+#define TOOL_SEARCH_WAIT_MS 30000            /* for a server that still connects */
 #define HTTP_RETRY_BASE_MS     250
 #define HTTP_RETRY_MAX_MS      30000
 #define HTTP_RETRY_SLICE_MS    50
@@ -95,6 +98,7 @@ typedef struct {
     unsigned system_dirs;         /* workdirs_version() it was built with */
     int system_old;               /* compacted or cleared since */
     unsigned system_version;   /* of the texts of the command line in it */
+    int system_coding;         /* sysprompt_coding() it was built with */
     int subagent;
     JVal *tools;         /* tool declarations for this dialect */
     unsigned long next_call; /* ids for calls the endpoint sent without one */
@@ -108,6 +112,12 @@ typedef struct {
     UsageSum used;           /* of all requests of this agent */
     long system_tokens;
     long tools_tokens;
+    JVal *deferred;          /* MCP tools the model knows by name (tool_search.h), or NULL */
+    JVal *loaded;            /* the names it has loaded, the oldest first, or NULL */
+    char *mcp_told;          /* what this history says of MCP tools and servers, or NULL */
+    int mcp_waits;           /* a server was still connecting */
+    int searches;            /* tool search was on in this conversation */
+    char *left_told;         /* tools the person was told that they are left out */
     int compactions;
     size_t last_dropped;
     int last_shortened;
@@ -776,6 +786,9 @@ static char *filter_lines(const char *text, const char *needle) {
     return b.s;
 }
 
+static char *search_tools(AgentOps *ops, const JVal *in, int *fail);
+static int not_loaded(const HttpCtx *h, const char *name);
+
 /* Execute one model-requested call. Everything goes through ops->tool(), so
  * the engine's capability and approval gates decide. *out is always set and
  * *fail is 1 when the call failed or was denied. Returns -2 on cancel. */
@@ -788,6 +801,10 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
         *fail = 1;
         *out = xstrdup("the tool arguments are not a valid JSON object (the reply "
                        "may have been cut off); nothing was executed");
+        return 0;
+    }
+    if (!strcmp(name, TOOL_SEARCH)) {
+        *out = search_tools(ops, in, fail);
         return 0;
     }
     if (!run_tool_offered(name)) {        /* it was not declared either */
@@ -828,6 +845,11 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
             rc = ops->tool(ops->ud, "run", cmd, tmo > 0 ? tbuf : NULL, outside,
                            out, &outlen, fail);
         }
+    } else if (!strcasecmp(name, "Monitor")) {
+        char tbuf[32];
+        snprintf(tbuf, sizeof tbuf, "%ld", j_as_long(j_obj_get(in, "timeout_ms"), 0));
+        rc = ops->tool(ops->ud, "terminal.watch", j_as_str(j_obj_get(in, "command"), ""),
+                       j_as_str(j_obj_get(in, "description"), ""), tbuf, out, &outlen, fail);
     } else if (!strcasecmp(name, "BashOutput")) {
         char sid[32];
         shell_id_arg(sid, sizeof sid,
@@ -852,17 +874,21 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
         free(args);
     } else if (!strcasecmp(name, "Skill") || !strcasecmp(name, "AskUserQuestion") ||
                !strcasecmp(name, "ExitPlanMode") || !strcasecmp(name, "EnterWorktree") ||
-               !strcasecmp(name, "ExitWorktree")) {
-        static const char *const OWN[] = { "Skill", "AskUserQuestion", "ExitPlanMode", "EnterWorktree", "ExitWorktree" };
-        int i = 0;
-        while (strcasecmp(name, OWN[i])) i++;
+               !strcasecmp(name, "ExitWorktree") || !strncasecmp(name, "Cron", 4) ||
+               !strcasecmp(name, "EnterPlanMode") || !strcasecmp(name, "ScheduleWakeup") ||
+               tasks_tool(name)) {
+        static const char *const OWN[] = { "Skill", "AskUserQuestion", "ExitPlanMode", "EnterWorktree", "ExitWorktree",
+                                           "CronCreate", "CronList", "CronDelete", "ScheduleWakeup",
+                                           "EnterPlanMode", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate" };
+        size_t i = 0;
+        while (i < sizeof OWN / sizeof *OWN - 1 && strcasecmp(name, OWN[i])) i++;
         char *args = j_dump(in);
         rc = ops->tool(ops->ud, OWN[i], args, NULL, NULL, out, &outlen, fail);
         free(args);
     } else if (!strcasecmp(name, "TaskStop")) {
         const char *who = j_as_str(j_obj_get(in, "agent"),
                                    j_as_str(j_obj_get(in, "task_id"), ""));
-        rc = ops->tool(ops->ud, "stop_agent", who, NULL, NULL, out, &outlen, fail);
+        rc = ops->tool(ops->ud, strncmp(who, "proc-", 5) ? "stop_agent" : "terminal.stop", who, NULL, NULL, out, &outlen, fail);
     } else if (!strcasecmp(name, "Write")) {
         rc = ops->tool(ops->ud, "write", path, j_as_str(j_obj_get(in, "content"), ""),
                        NULL, out, &outlen, fail);
@@ -949,6 +975,13 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
                        NULL, NULL, out, &outlen, fail);
     } else if (!strncmp(name, "mcp__", 5) || !strcmp(name, "ListMcpResourcesTool") ||
                !strcmp(name, "ReadMcpResourceTool")) {
+        if (not_loaded(ops->prov_ctx, name)) {
+            free(path);
+            *fail = 1;
+            *out = xstrdupf("%.200s is not loaded. Load it with ToolSearch (query \"select:%.200s\"), then call it.",
+                            name, name);
+            return 0;
+        }
         char *args = j_dump(in);
         rc = ops->tool(ops->ud, name, args, NULL, NULL, out, &outlen, fail);
         free(args);
@@ -1343,6 +1376,31 @@ static void tell_ultra(HttpCtx *h, AgentOps *ops) {
                                      "before you answer.\n", 1);
 }
 
+/* What the model knows of the MCP servers and of the tools it can load: with
+ * the first prompt, and again when it is another text. */
+static void tell_mcp(HttpCtx *h, AgentOps *ops, int start) {
+    JVal *servers = ops->mcp_notes ? ops->mcp_notes(ops->ud, 0) : NULL;
+    char *now = tool_search_note(h->deferred, h->searches ? servers : NULL);
+    if (!h->searches) {     /* the instructions of a server count in any case */
+        for (size_t i = 0; i < j_arr_len(servers); i++) {
+            j_obj_set(j_arr_get(servers, i), "problem", j_str(""));
+            j_obj_set(j_arr_get(servers, i), "connecting", j_bool(0));
+        }
+        free(now);
+        now = tool_search_note(NULL, servers);
+    }
+    j_free(servers);
+    if (!strcmp(now, h->mcp_told ? h->mcp_told : "")) { free(now); return; }
+    char *text = !*now ? xstrdup("No MCP server is connected any more; the earlier list is out of date.\n")
+        : xstrdupf("%s%s", h->mcp_told ? "The MCP servers changed; this replaces the earlier list.\n" : "", now);
+    add_note(h, text, start);
+    free(text);
+    pthread_mutex_lock(&h->hx);
+    free(h->mcp_told);
+    h->mcp_told = now;
+    pthread_mutex_unlock(&h->hx);
+}
+
 /* Tell the model which skills there are: with the first prompt, and again when
  * the list is another one. */
 static void tell_skills(HttpCtx *h, AgentOps *ops, int start) {
@@ -1361,6 +1419,37 @@ static void tell_skills(HttpCtx *h, AgentOps *ops, int start) {
     free(h->skills_told);
     h->skills_told = now;
     pthread_mutex_unlock(&h->hx);
+}
+
+/* The last output style this history names, or NULL. hx is held. */
+static const char *style_told(const HttpCtx *h) {
+    static const char HEAD[] = "<system-reminder>\n" SYSPROMPT_STYLE_MARK;
+    for (size_t i = h->msgs->n; i-- > 0;) {
+        const JVal *m = h->msgs->items[i], *content = j_obj_get(m, "content");
+        if (!content || strcmp(j_as_str(j_obj_get(m, "role"), ""), "user") != 0) continue;
+        size_t blocks = content->t == J_ARR ? content->n : 1;
+        while (blocks-- > 0) {
+            const char *text = content->t == J_STR ? content->str
+                             : content->t == J_ARR ? j_as_str(j_obj_get(content->items[blocks], "text"), "") : "";
+            const char *at = strstr(text, HEAD);
+            if (at) return at + strlen("<system-reminder>\n");
+        }
+    }
+    return NULL;
+}
+
+/* Tell the model the output style, when the history does not say it yet: with
+ * the first prompt, after a switch, and when a compaction, a rewind or a
+ * restart took the note away. */
+static void tell_style(HttpCtx *h) {
+    if (h->subagent) return;
+    char *note = sysprompt_style_note(h->system_coding);
+    pthread_mutex_lock(&h->hx);
+    const char *told = style_told(h);
+    int known = told ? !strncmp(told, note, strlen(note)) : sysprompt_style_default();
+    pthread_mutex_unlock(&h->hx);
+    if (!known) add_note(h, note, 1);
+    free(note);
 }
 
 /* Tell the model that it is in plan mode, and once when that is over. `exited`:
@@ -1909,6 +1998,9 @@ static JVal *compact_request(HttpCtx *h, const JVal *old, const char *focus) {
     return req;
 }
 
+/* in front of a summary that follows the messages it does not cover */
+#define LATER_SUMMARY "[Summary of the part of our conversation that came next; its messages are gone]\n"
+
 static int plain_user_msg(const JVal *m) {
     if (!m || m->t != J_OBJ) return 0;
     if (strcmp(j_as_str(j_obj_get(m, "role"), ""), "user")) return 0;
@@ -1919,10 +2011,12 @@ static int plain_user_msg(const JVal *m) {
 /* Ask the model for a summary of the oldest part of the history and, only on
  * success, replace the history with that summary plus the newest complete
  * turns. A failed, cancelled or empty summary leaves h->msgs untouched.
+ * at: a conversation message; what is before it is summarized, or (later) it
+ * and all that follows, 0 = the oldest part.
  * Returns 0 when the operation ran (see `out` for the outcome), -1 when the
  * provider has no history to compact. */
-static int compact_with_summary(HttpCtx *h, const char *focus, JVal *out,
-                                AgentOps *ops) {
+static int compact_with_summary(HttpCtx *h, const char *focus, int at, int later,
+                                JVal *out, AgentOps *ops) {
     pthread_mutex_lock(&h->hx);
     if (h->compacting) {
         pthread_mutex_unlock(&h->hx);
@@ -1930,7 +2024,11 @@ static int compact_with_summary(HttpCtx *h, const char *focus, JVal *out,
         j_obj_set(out, "error", j_str("a compaction is already running"));
         return 0;
     }
-    if (!h->msgs || h->msgs->n < 3) {
+    size_t at_index = 0;
+    int marked = 0;
+    for (size_t i = 0; at && i < h->nmarks && !marked; i++)
+        if (h->marks[i].id >= at) { at_index = h->marks[i].at; marked = 1; }
+    if (!h->msgs || (at ? !marked || (!later && !at_index) : h->msgs->n < 3)) {
         pthread_mutex_unlock(&h->hx);
         j_obj_set(out, "compacted", j_bool(0));
         j_obj_set(out, "error", j_str("nothing to compact yet"));
@@ -1947,21 +2045,21 @@ static int compact_with_summary(HttpCtx *h, const char *focus, JVal *out,
     long keep = window > 0 ? window / 4 : before / 4;
     if (keep < 1000) keep = 1000;
     if (keep > 32000) keep = 32000;
-    size_t cut = compact_cut_index(snap, keep);
+    size_t cut = at ? at_index : compact_cut_index(snap, keep), last = later ? snap->n : cut;
     /* below the keep budget nothing would be dropped: cut at the second
      * plain user message so at least the opening turn is summarized */
-    if (cut == 0) {
+    if (cut == 0 && !at) {
         for (size_t i = 1; i < snap->n; i++)
-            if (plain_user_msg(snap->items[i])) { cut = i; break; }
+            if (plain_user_msg(snap->items[i])) { cut = last = i; break; }
     }
 
     JVal *old = j_arr();
-    for (size_t i = 0; i < cut; i++) j_arr_add(old, prompt_cache_clone(snap->items[i]));
+    for (size_t i = later ? cut : 0; i < last; i++) j_arr_add(old, prompt_cache_clone(snap->items[i]));
     thinking_strip(old);            /* this request offers no tools: another prefix */
 
     char *summary = NULL;
     char err[256] = "";
-    if (cut == 0) {
+    if (last == 0) {
         snprintf(err, sizeof err, "nothing to compact yet");
     } else {
         const char *turn_model = h->turn_model;
@@ -2038,7 +2136,7 @@ static int compact_with_summary(HttpCtx *h, const char *focus, JVal *out,
             while (st.text.len && isspace((unsigned char)st.text.s[st.text.len - 1]))
                 st.text.s[--st.text.len] = 0;
             if (!st.text.len) snprintf(err, sizeof err, "the model returned an empty summary");
-            else summary = xstrdup(st.text.s);
+            else summary = xstrdupf("%s%s", later ? LATER_SUMMARY : "", st.text.s);
         }
         stream_free(&st);
         sb_free(&cap.text);
@@ -2057,24 +2155,29 @@ static int compact_with_summary(HttpCtx *h, const char *focus, JVal *out,
             snprintf(err, sizeof err, "history changed during compaction");
         } else {
             JVal *nh = j_arr();
+            for (size_t i = 0; later && i < cut; i++)
+                j_arr_add(nh, prompt_cache_clone(snap->items[i]));
             j_arr_add(nh, message("user", j_str(summary)));
-            for (size_t i = cut; i < snap->n; i++)
+            for (size_t i = last; i < snap->n; i++)
                 j_arr_add(nh, prompt_cache_clone(snap->items[i]));
             thinking_strip(nh);
             j_free(h->msgs);
             h->msgs = nh;
-            from = marks_compacted(h, cut);
+            if (!later) from = marks_compacted(h, cut);
+            else while (h->nmarks && h->marks[h->nmarks - 1].at >= cut) h->nmarks--;
             h->hist_gen++;
             h->compactions++;
             h->system_old = 1;
             if (!h->subagent) run_prompt_renew();
             free(h->skills_told);      /* it may have been in what is gone */
             h->skills_told = NULL;
+            free(h->mcp_told);
+            h->mcp_told = NULL;
             if (h->plan_told != PLAN_OFF) h->plan_told = -1;     /* the summary may name it */
-            h->last_dropped = cut;
+            h->last_dropped = later ? last - cut : cut;
             h->last_shortened = 0;
             h->last_input_tokens = 0;  /* stale: the next prompt is smaller */
-            dropped = cut;
+            dropped = h->last_dropped;
             summarized = 1;
             after = sys + tools + compact_estimate_messages(h->msgs);
         }
@@ -2099,10 +2202,10 @@ static int compact_with_summary(HttpCtx *h, const char *focus, JVal *out,
     return 0;
 }
 
-/* autoCompactWindow, or the window of the model when that is smaller. */
+/* The auto-compact window that is set, or the window of the model when that is smaller. */
 static long autocompact_window(const Config *c) {
-    return c->autocompact_window && c->autocompact_window < c->context_window ? c->autocompact_window
-                                                                              : c->context_window;
+    long set = compact_window_of(c, c->default_model);
+    return set && set < c->context_window ? set : c->context_window;
 }
 
 /* Auto-compact before a request when the history has reached the configured
@@ -2120,7 +2223,7 @@ static void maybe_autocompact(HttpCtx *h, AgentOps *ops) {
     if (ops->before_compact && ops->before_compact(ops->ud, &instructions)) return;
 
     JVal *stats = j_obj();
-    compact_with_summary(h, instructions, stats, ops);
+    compact_with_summary(h, instructions, 0, 0, stats, ops);
     free(instructions);
     if (j_as_bool(j_obj_get(stats, "compacted"), 0)) {
         if (ops->compacted)
@@ -2146,21 +2249,202 @@ static void maybe_autocompact(HttpCtx *h, AgentOps *ops) {
     j_free(stats);
 }
 
+static void refresh_tools(HttpCtx *h, AgentOps *ops, int within);
+
+static int servers_wait(AgentOps *ops) {
+    JVal *servers = ops->mcp_notes ? ops->mcp_notes(ops->ud, 0) : NULL;
+    int waits = 0;
+    for (size_t i = 0; i < j_arr_len(servers); i++)
+        waits |= j_as_bool(j_obj_get(j_arr_get(servers, i), "connecting"), 0);
+    j_free(servers);
+    return waits;
+}
+
+static int has_name(const JVal *names, const char *name) {
+    for (size_t i = 0; i < j_arr_len(names); i++)
+        if (!strcmp(j_as_str(j_arr_get(names, i), ""), name)) return 1;
+    return 0;
+}
+
+/* a copy of an MCP tool as it is declared: its description cut */
+static JVal *cut_tool(const JVal *tool, int loaded) {
+    JVal *o = prompt_cache_clone(tool);
+    char *text = tool_search_cut(j_as_str(j_obj_get(tool, "description"), ""), tool_search_limit(loaded));
+    j_obj_set(o, "description", j_str(text));
+    free(text);
+    return o;
+}
+
+/* Tools that a request cannot have: never without a word to the person. */
+static void tell_left(HttpCtx *h, AgentOps *ops, const JVal *left) {
+    char *names = j_dump(left);
+    if (j_arr_len(left) && strcmp(names, h->left_told ? h->left_told : "") && ops->say) {
+        char *line = xstrdupf("%zu MCP tool%s" TOOLS_LEFT_OUT,
+                              j_arr_len(left), j_arr_len(left) == 1 ? " is" : "s are");
+        Sb b;
+        sb_init(&b);
+        for (size_t i = 0; i < j_arr_len(left); i++)
+            sb_addf(&b, "%s%s", i ? "\n" : "", j_as_str(j_arr_get(left, i), ""));
+        ops->say(ops->ud, line, b.s, 1);
+        sb_free(&b);
+        free(line);
+    }
+    free(h->left_told);
+    h->left_told = names;
+}
+
+/* The MCP tools of a request: those that are there from the start, ToolSearch,
+ * then what the model has loaded, in that order, so that a tool that is loaded
+ * changes the request only at the end of the declarations. */
+static void declare_mcp(HttpCtx *h, AgentOps *ops, JVal *arr, const JVal *mcp) {
+    int anthropic = h->dialect == PROV_DIALECT_ANTHROPIC;
+    int can = !ops->no_tool_search && run_tool_offered(TOOL_SEARCH) &&
+              (!ops->offered || ops->offered(ops->ud, TOOL_SEARCH));
+    JVal *up = j_arr(), *later = j_arr(), *left = j_arr();
+    long tokens = 0;
+    for (size_t i = 0; i < j_arr_len(mcp); i++) {
+        const JVal *t = j_arr_get(mcp, i);
+        int mine = strncmp(j_as_str(j_obj_get(t, "name"), ""), "mcp__", 5) || j_as_bool(j_obj_get(t, "upfront"), 0);
+        j_arr_add(mine ? up : later, prompt_cache_clone(t));
+        if (!mine) tokens += compact_estimate_value(t);
+    }
+    h->searches = can && tool_search_wanted(tokens, h->cfg.context_window, h->searches);
+    if (!h->loaded) {
+        char *kept = ops->mcp_loaded ? ops->mcp_loaded(ops->ud, NULL) : NULL;
+        h->loaded = kept ? j_parse(kept, strlen(kept)) : NULL;
+        if (!h->loaded || h->loaded->t != J_ARR) { j_free(h->loaded); h->loaded = j_arr(); }
+        free(kept);
+    }
+    JVal *now = j_arr();
+    for (size_t i = 0; i < up->n; i++) j_arr_add(now, cut_tool(up->items[i], 0));
+    for (size_t i = 0; !h->searches && i < later->n; i++) j_arr_add(now, cut_tool(later->items[i], 0));
+    tool_schema_add_mcp(arr, now, anthropic, left);
+    j_free(now);
+    if (h->searches && (later->n || h->mcp_waits)) {
+        now = j_arr();
+        j_arr_add(now, tool_search_decl());
+        tool_schema_add_mcp(arr, now, anthropic, left);
+        j_free(now);
+        size_t used = j_arr_len(arr), room = tool_schema_room(anthropic), there = 0;
+        room = room > used ? room - used : 0;
+        for (size_t i = 0; i < h->loaded->n; i++)
+            for (size_t k = 0; k < later->n; k++)
+                there += !strcmp(jstr(later->items[k], "name", ""), j_as_str(h->loaded->items[i], ""));
+        now = j_arr();
+        for (size_t i = 0; i < h->loaded->n; ) {
+            const JVal *t = NULL;
+            for (size_t k = 0; k < later->n && !t; k++)
+                if (!strcmp(jstr(later->items[k], "name", ""), j_as_str(h->loaded->items[i], ""))) t = later->items[k];
+            if (t && there > room) {        /* the one loaded first makes room; it can be loaded again */
+                there--;
+                j_free(h->loaded->items[i]);
+                memmove(h->loaded->items + i, h->loaded->items + i + 1, (--h->loaded->n - i) * sizeof *h->loaded->items);
+                continue;
+            }
+            if (t) j_arr_add(now, cut_tool(t, 1));      /* else its server is away */
+            i++;
+        }
+        tool_schema_add_mcp(arr, now, anthropic, left);
+        j_free(now);
+    }
+    pthread_mutex_lock(&h->hx);
+    j_free(h->deferred);
+    h->deferred = h->searches ? later : NULL;
+    pthread_mutex_unlock(&h->hx);
+    if (!h->searches) j_free(later);
+    j_free(up);
+    tell_left(h, ops, left);
+    j_free(left);
+}
+
+static int not_loaded(const HttpCtx *h, const char *name) {
+    if (!h || has_name(h->loaded, name)) return 0;
+    for (size_t i = 0; i < j_arr_len(h->deferred); i++)
+        if (!strcmp(j_as_str(j_obj_get(j_arr_get(h->deferred, i), "name"), ""), name)) return 1;
+    return 0;
+}
+
+/* The tool ToolSearch: its tools are in the next request. */
+static char *search_tools(AgentOps *ops, const JVal *in, int *fail) {
+    HttpCtx *h = ops->prov_ctx;
+    const char *query = j_as_str(j_obj_get(in, "query"), "");
+    long max = j_as_long(j_obj_get(in, "max_results"), 5);
+    if (!has_text(query)) { *fail = 1; return xstrdup("ToolSearch: missing required argument 'query'"); }
+    JVal *missing = j_arr(), *found = tool_search_find(h->deferred, query, max < 1 ? 1 : max > 50 ? 50 : (int)max, missing);
+    JVal *servers = NULL;
+    if ((!found->n || missing->n) && h->mcp_waits && ops->mcp_notes) {      /* a server that is on its way */
+        ops->op(ops->ud, "Waiting for an MCP server");
+        servers = ops->mcp_notes(ops->ud, TOOL_SEARCH_WAIT_MS);
+        refresh_tools(h, ops, 1);
+        j_free(found);
+        j_free(missing);
+        missing = j_arr();
+        found = tool_search_find(h->deferred, query, max < 1 ? 1 : max > 50 ? 50 : (int)max, missing);
+    }
+    Sb b, row;
+    sb_init(&b);
+    sb_init(&row);
+    for (size_t i = 0; i < found->n; i++) {
+        const char *name = j_as_str(found->items[i], "");
+        if (!has_name(h->loaded, name)) j_arr_add(h->loaded, j_str(name));
+        sb_addf(&b, "%s%s", i ? ", " : "Loaded; they can be called from now on: ", name);
+        sb_addf(&row, "%s%s", i ? "\n" : "", name);
+    }
+    if (found->n) {
+        char *names = j_dump(h->loaded), *line;
+        if (ops->mcp_loaded) free(ops->mcp_loaded(ops->ud, names));
+        free(names);
+        refresh_tools(h, ops, 1);
+        line = found->n == 1 ? xstrdupf("Loaded the tool %.100s", j_as_str(found->items[0], ""))
+                             : xstrdupf("Loaded %zu tools", found->n);
+        if (ops->say) ops->say(ops->ud, line, found->n > 1 ? row.s : NULL, 0);
+        free(line);
+    } else {
+        sb_add(&b, "No tool matches.");
+    }
+    for (size_t i = 0; i < missing->n; i++)
+        sb_addf(&b, "%s%.200s", i ? ", " : "\nNo tool has this name: ", j_as_str(missing->items[i], ""));
+    if (!found->n || missing->n) {
+        if (!servers && ops->mcp_notes) servers = ops->mcp_notes(ops->ud, 0);
+        for (size_t i = 0; i < j_arr_len(servers); i++) {
+            const JVal *s = j_arr_get(servers, i);
+            const char *why = j_as_str(j_obj_get(s, "problem"), "");
+            if (*why) sb_addf(&b, "\nThe MCP server %s is not available: %.200s",
+                              j_as_str(j_obj_get(s, "name"), ""), why);
+        }
+    }
+    j_free(servers);
+    j_free(found);
+    j_free(missing);
+    sb_free(&row);
+    return b.s;
+}
+
 /* fdx's own tools, then the MCP tools the session has right now: a server can
  * be reconnected, disabled or enabled between prompts. The declarations are
  * replaced only when they really changed, because any change to them makes the
- * provider's prompt cache useless. Never called in the middle of a prompt. */
-static void refresh_tools(HttpCtx *h, AgentOps *ops) {
+ * provider's prompt cache useless. within: in the middle of a prompt, only
+ * after ToolSearch or when a server has connected; the thinking of a turn that
+ * goes on has to stay. */
+static void refresh_tools(HttpCtx *h, AgentOps *ops, int within) {
     int anthropic = h->dialect == PROV_DIALECT_ANTHROPIC;
     JVal *ntools = tool_schema_build_only(anthropic, h->cfg.print_mode || h->cfg.perm_deny_prompts,
                                           ops->only_tools);
+    h->mcp_waits = servers_wait(ops);       /* before its tools: none is missed */
     JVal *mcp = ops->mcp_tools ? ops->mcp_tools(ops->ud) : NULL;
-    if (mcp) tool_schema_add_mcp(ntools, mcp, anthropic);
-    if (ops->offered) tool_schema_keep(ntools, anthropic, ops->offered, ops->ud);
+    if (ops->offered) {
+        tool_schema_keep(ntools, anthropic, ops->offered, ops->ud);
+        for (size_t i = mcp ? mcp->n : 0; i-- > 0; )
+            if (!ops->offered(ops->ud, jstr(mcp->items[i], "name", ""))) {
+                j_free(mcp->items[i]);
+                memmove(mcp->items + i, mcp->items + i + 1, (--mcp->n - i) * sizeof *mcp->items);
+            }
+    }
     JVal *kinds = ops->agent_kinds ? ops->agent_kinds(ops->ud) : NULL;
     if (kinds) tool_schema_set_agents(ntools, kinds, anthropic);
     j_free(kinds);
     if (!h->subagent) tool_schema_add_output(ntools, run_options()->schema, anthropic);
+    declare_mcp(h, ops, ntools, mcp);       /* last: what is loaded later goes behind it */
     j_free(mcp);
     char *now = j_dump(ntools);
     pthread_mutex_lock(&h->hx);
@@ -2171,7 +2455,7 @@ static void refresh_tools(HttpCtx *h, AgentOps *ops) {
         j_free(h->tools);
         h->tools = ntools;
         h->tools_tokens = compact_estimate_value(ntools);
-        if (before) thinking_strip(h->msgs);        /* see forget_thinking() */
+        if (before && !within) thinking_strip(h->msgs);     /* see forget_thinking() */
     }
     pthread_mutex_unlock(&h->hx);
     free(before);
@@ -2184,8 +2468,10 @@ static void refresh_tools(HttpCtx *h, AgentOps *ops) {
 static void refresh_system(HttpCtx *h, const AgentOps *ops, const char *root) {
     unsigned version = h->subagent ? 0 : run_prompt_version();
     unsigned dirs = workdirs_version() + (ops->box_version ? ops->box_version() : 0);     /* both only grow */
+    /* a style that leaves out a part of it: only where nothing is cached yet */
+    int coding = h->subagent ? h->system_coding : sysprompt_coding(ops->agent_prompt);
     if (h->system && !strcmp(h->system_root, root) && h->system_version == version && h->system_dirs == dirs &&
-        !h->system_old) return;
+        !h->system_old && (h->system_coding == coding || h->msgs->n)) return;
     char *nsys = ops->system ? xstrdup(ops->system)
                              : sysprompt_build_agent(&h->cfg, root, !h->subagent, ops->agent_prompt, ops->no_memory);
     Sb notes;
@@ -2209,6 +2495,7 @@ static void refresh_system(HttpCtx *h, const AgentOps *ops, const char *root) {
     h->system_root = nroot;
     h->system_version = version;
     h->system_dirs = dirs;
+    h->system_coding = coding;
     h->system_old = 0;
     h->system_tokens = compact_estimate_text(nsys, strlen(nsys));
     pthread_mutex_unlock(&h->hx);
@@ -2365,7 +2652,7 @@ static int http_run(AgentOps *ops, const char *prompt) {
     h->structured = NULL;
     pthread_mutex_unlock(&h->hx);
     refresh_system(h, ops, root);
-    refresh_tools(h, ops);
+    refresh_tools(h, ops, 0);
     int id = ops->prompt_msg ? ops->prompt_msg(ops->ud) : 0;
     pthread_mutex_lock(&h->hx);
     mark_next(h, h->msgs->n, id);
@@ -2376,6 +2663,8 @@ static int http_run(AgentOps *ops, const char *prompt) {
     tell_ultra(h, ops);
     refresh_system(h, ops, root);
     tell_skills(h, ops, 1);
+    tell_mcp(h, ops, 1);
+    tell_style(h);
     tell_plan(h, ops, 1, 0);
 
     const JVal *schema = h->subagent ? NULL : run_options()->schema;
@@ -2582,6 +2871,10 @@ static int http_run(AgentOps *ops, const char *prompt) {
         /* at the limit a waiting message begins a turn of its own */
         if (!ops->max_turns || ops->turns < ops->max_turns) take_messages(h, ops);
         tell_skills(h, ops, 0);
+        if (h->mcp_waits) {         /* a server may have connected meanwhile */
+            refresh_tools(h, ops, 1);
+            tell_mcp(h, ops, 0);
+        }
         tell_plan(h, ops, 0, exited);
         ops->brk(ops->ud);
     }
@@ -2647,6 +2940,85 @@ void provider_context_stats(Provider *p, JVal *out) {
     pthread_mutex_unlock(&h->hx);
 }
 
+/* Tokens under a name: added to the entry of that name, or a new one. */
+static void add_named(JVal *list, const char *name, long tokens) {
+    for (size_t i = 0; i < j_arr_len(list); i++) {
+        JVal *o = j_arr_get(list, i);
+        if (strcmp(j_as_str(j_obj_get(o, "name"), ""), name)) continue;
+        j_obj_set(o, "tokens", j_num((double)(tokens + j_as_long(j_obj_get(o, "tokens"), 0))));
+        return;
+    }
+    JVal *o = j_obj();
+    j_obj_set(o, "name", j_str(name));
+    j_obj_set(o, "tokens", j_num((double)tokens));
+    j_arr_add(list, o);
+}
+
+/* The tool that made the call `id`, looked for in front of entry `at`. */
+static const char *call_name(const JVal *msgs, size_t at, const char *id) {
+    for (size_t i = at; i > 0; i--) {
+        const JVal *m = j_arr_get(msgs, i - 1), *calls = j_obj_get(m, "tool_calls"), *parts = j_obj_get(m, "content");
+        for (size_t k = 0; k < j_arr_len(calls); k++) {
+            const JVal *c = j_arr_get(calls, k);
+            if (!strcmp(j_as_str(j_obj_get(c, "id"), ""), id))
+                return j_as_str(j_obj_get(j_obj_get(c, "function"), "name"), "?");
+        }
+        for (size_t k = 0; parts && parts->t == J_ARR && k < j_arr_len(parts); k++) {
+            const JVal *c = j_arr_get(parts, k);
+            if (!strcmp(j_as_str(j_obj_get(c, "type"), ""), "tool_use") &&
+                !strcmp(j_as_str(j_obj_get(c, "id"), ""), id))
+                return j_as_str(j_obj_get(c, "name"), "?");
+        }
+    }
+    return "?";
+}
+
+void provider_context_detail(Provider *p, JVal *out) {
+    HttpCtx *h = http_ctx(p);
+    if (!h || !out) return;
+    JVal *tools = j_arr(), *results = j_arr();
+    long mcp = 0;
+    pthread_mutex_lock(&h->hx);
+    for (size_t i = 0; i < j_arr_len(h->tools); i++) {
+        const JVal *t = j_arr_get(h->tools, i), *f = j_obj_get(t, "function");
+        const char *name = j_as_str(j_obj_get(f ? f : t, "name"), "?");
+        long n = compact_estimate_value(t);
+        if (!strncmp(name, "mcp__", 5)) mcp += n;
+        add_named(tools, name, n);
+    }
+    for (size_t i = 0; i < j_arr_len(h->msgs); i++) {
+        const JVal *m = j_arr_get(h->msgs, i), *parts = j_obj_get(m, "content");
+        if (!strcmp(j_as_str(j_obj_get(m, "role"), ""), "tool"))
+            add_named(results, call_name(h->msgs, i, j_as_str(j_obj_get(m, "tool_call_id"), "")),
+                      compact_estimate_value(parts));
+        for (size_t k = 0; parts && parts->t == J_ARR && k < j_arr_len(parts); k++) {
+            const JVal *c = j_arr_get(parts, k);
+            if (strcmp(j_as_str(j_obj_get(c, "type"), ""), "tool_result")) continue;
+            add_named(results, call_name(h->msgs, i, j_as_str(j_obj_get(c, "tool_use_id"), "")),
+                      compact_estimate_value(j_obj_get(c, "content")));
+        }
+    }
+    JVal *names = j_arr();
+    for (size_t i = 0; i < j_arr_len(h->deferred); i++)
+        if (not_loaded(h, jstr(h->deferred->items[i], "name", "")))
+            add_named(names, jstr(h->deferred->items[i], "name", ""), compact_estimate_value(h->deferred->items[i]));
+    j_obj_set(out, "deferred", names);
+    j_obj_set(out, "mcp_tokens", j_num((double)mcp));
+    j_obj_set(out, "skills_tokens", j_num((double)(h->skills_told ? compact_estimate_text(h->skills_told, strlen(h->skills_told)) : 0)));
+    pthread_mutex_unlock(&h->hx);
+    j_obj_set(out, "tools", tools);
+    j_obj_set(out, "results", results);
+}
+
+void provider_set_compact_window(Provider *p, const char *model, long tokens) {
+    HttpCtx *h = http_ctx(p);
+    if (!h) return;
+    pthread_mutex_lock(&h->hx);
+    snprintf(h->cfg.autocompact_model, sizeof h->cfg.autocompact_model, "%s", model);
+    h->cfg.autocompact_live = tokens;
+    pthread_mutex_unlock(&h->hx);
+}
+
 int provider_effort(Provider *p, EffortTerms *t) {
     HttpCtx *h = http_ctx(p);
     memset(t, 0, sizeof *t);
@@ -2684,7 +3056,21 @@ JVal *provider_usage(Provider *p) {
 int provider_compact(Provider *p, const char *focus, JVal *out) {
     HttpCtx *h = http_ctx(p);
     if (!h) return -1;
-    return compact_with_summary(h, focus, out, NULL);
+    return compact_with_summary(h, focus, 0, 0, out, NULL);
+}
+
+int provider_summarize(Provider *p, const char *focus, int at, int later, JVal *out) {
+    HttpCtx *h = http_ctx(p);
+    if (!h) return -1;
+    return compact_with_summary(h, focus, at, at && later, out, NULL);
+}
+
+void provider_mark_last(Provider *p, int id) {
+    HttpCtx *h = http_ctx(p);
+    if (!h) return;
+    pthread_mutex_lock(&h->hx);
+    if (h->msgs && h->msgs->n) mark_next(h, h->msgs->n - 1, id);
+    pthread_mutex_unlock(&h->hx);
 }
 
 int provider_reset(Provider *p) {
@@ -2696,6 +3082,8 @@ int provider_reset(Provider *p) {
     h->hist_gen++;
     free(h->skills_told);
     h->skills_told = NULL;
+    free(h->mcp_told);
+    h->mcp_told = NULL;
     h->plan_told = PLAN_OFF;
     h->nmarks = 0;
     h->compactions = 0;
@@ -2738,6 +3126,10 @@ static void http_free(Provider *p) {
         free(h->system);
         free(h->system_root);
         free(h->skills_told);
+        free(h->mcp_told);
+        free(h->left_told);
+        j_free(h->deferred);
+        j_free(h->loaded);
         free(h->structured);
         free(h->marks);
         auth_headers_free(&h->auth);

@@ -1,0 +1,30 @@
+ ▟██████▙  fdx 4.0.162
+ █  ✻   █  session-c867dafa ✓ · stand-in
+ ▜██████▛  /tmp/demo/proj
+
+> hello
+
+● ANSWER to hello
+> call: Monitor {"command": "tail -n 0 -f app.log", "description": "errors in app.log"}
+⏺ Monitoring `tail -n 0 -f app.log`  ✓
+  ⎿ $ tail -n 0 -f app.log
+    status: running in background
+
+● ANSWER to also after your turn: do not wait or poll. TaskStop ends it.
+⏺ Monitor: errors in app.log, 2 lines  ✓
+  ⎿ proc-1, errors in app.log:
+    ERROR 42
+    ERROR 43
+    … +1 lines (ctrl+o to expand)
+
+● ANSWER to , errors in app.log:
+  ERROR 42
+  ERROR 43
+
+  </system-reminder>
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

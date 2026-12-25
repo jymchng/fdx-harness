@@ -1,0 +1,36 @@
+✻ fdx / Rewind                                 4 checkpoints
+  ❯ and now the tests
+    put: login.h int login(int tries)
+    put: login.c int login(void) { return 0; }
+    remember the login
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+Restore: conversation + code  ·  tab toggles  ·  enter rewin
+The selected prompt is put back in the input.
+
+  ↑↓ checkpoint · tab code on/off · enter rewind · esc ca...
