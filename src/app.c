@@ -1164,8 +1164,6 @@ static int run_mcp_prompt(App *ap, const char *cmd, const char *arg) {
     return found;
 }
 
-#define IMAGES_MESSAGE_MAX 7000000
-
 /* What goes to the model for text and its attachments: prompt gets the pasted
  * texts (PRD 14.1), the result is the list of the attachments. *images: the
  * pictures that are only named. */
@@ -3652,7 +3650,7 @@ static void cmd_help(App *ap) {
     sb_add(&b, "\nInput:  ! shell mode   @ file mention   # note   [paste chip]\n");
     sb_add(&b, "Keys:   Ctrl+C interrupt/clear/exit · Esc interrupt · Esc Esc clear draft\n");
     sb_add(&b, "        Ctrl+R history search · Ctrl+O transcript · ? shortcuts\n");
-    sb_add(&b, "        Shift+Tab mode · ← hub · PgUp/PgDn scroll\n");
+    sb_add(&b, "        Shift+Tab mode · ← agents · PgUp/PgDn scroll\n");
     sb_add(&b, "Sessions are independent processes: they keep running when you exit.");
     sys_msg(ap, b.s);
     sb_free(&b);
@@ -6988,7 +6986,7 @@ static void *create_thread_main(void *arg) {
     if (rc != 0) {
         if (rc == SMGR_ERR_LIMIT)
             snprintf(ap->create_err, sizeof ap->create_err,
-                     "Session limit reached — stop one first (hub: ctrl+x twice).");
+                     "Session limit reached — stop one first (agents view: ctrl+x twice).");
         else
             snprintf(ap->create_err, sizeof ap->create_err, "%s", smgr_strerror(rc));
     }
@@ -10306,7 +10304,7 @@ static void dispatch_key(App *ap, Key *k) {
             int is_question = t && !strcmp(t->appr_kind, "question");
             int is_exec = t && ux_perm_is_exec(t->appr_tool, t->appr_title), is_host = t && !strcmp(t->appr_kind, "network");
             UxPermOption opts[UX_PERM_OPTION_COUNT];
-            int nopts = is_plan ? 3 : ux_perm_options(ap->cfg.managed_rules_only || (t && t->appr_tool && !strcmp(t->appr_tool, "EnterPlanMode"))
+            int nopts = is_plan ? 3 : ux_perm_options(ap->cfg.managed_rules_only || (t && t->appr_once) || (t && t->appr_tool && !strcmp(t->appr_tool, "EnterPlanMode"))
                                                           ? UX_PERM_ONLY_ONCE : is_host ? UX_PERM_FOR_HOST
                                                           : is_exec && t->appr_no_auto ? 2 : is_exec, opts);
             /* Tab opens/closes the comment field (Claude Code approval UX) */
@@ -10834,6 +10832,7 @@ int app_run(App *ap) {
         statusbar_tick(ap);
 
         approval_follow(ap);
+        if (ap->appr_fresh) approval_drop_early_keys(ap);      /* before the drawing: a quick answer counts */
         if (ap->dirty) {
             if (ap->state == ST_CONVERSATION && ap->cur && ap->cur->attached && !ap->cur->effort_known) {
                 TuiEffort asked;
@@ -10842,7 +10841,6 @@ int app_run(App *ap) {
             ui_render(ap);
             ap->dirty = 0;
         }
-        if (ap->appr_fresh) approval_drop_early_keys(ap);
 
         Key k;
         int has = term_read_key(&k, 50);

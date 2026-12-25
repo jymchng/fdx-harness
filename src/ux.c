@@ -36,8 +36,8 @@ const UxCmd UX_COMMANDS[] = {
     { "/permissions", "",          "Show permission rules and mode", 0 },
     { "/mcp",         "[login|logout|reconnect|enable|disable <server>]", "Show MCP servers, sign in, turn them on or off", 0 },
     { "/trust",       "",          "Show, revoke and reset trusted folders", 0 },
-    { "/background",  "",          "Move this session to the Agents Hub (it keeps running)", 0 },
-    { "/agents",      "",          "Open the Agents Hub", 0 },
+    { "/background",  "",          "Move this session to the background (it keeps running)", 0 },
+    { "/agents",      "",          "Open the agents view: all sessions", 0 },
     { "/tasks",       "",          "Show the agent task board", 0 },
     { "/files",       "",          "List project files", 0 },
     { "/diff",        "",          "Review working-tree changes", 0 },
@@ -145,7 +145,7 @@ const char *ux_keybinding_help(void) {
              "Keybindings:\n"
              "  Enter send · Alt+Enter/Ctrl+J newline · Esc interrupt · Esc Esc clear draft\n"
              "  Ctrl+C interrupt/clear/exit · Ctrl+D exit · Ctrl+R history search\n"
-             "  Ctrl+O transcript · Ctrl+G editor · ← on an empty prompt Agents Hub · Ctrl+S stash · Ctrl+_ undo · Ctrl+V image\n"
+             "  Ctrl+O transcript · Ctrl+G editor · ← on an empty prompt agents view · Ctrl+S stash · Ctrl+_ undo · Ctrl+V image\n"
              "  Shift+Tab permission mode · Ctrl+B run in the background · ? help\n"
              "  Ctrl+Enter or Ctrl+X Ctrl+S send queued messages now · Ctrl+X Ctrl+K stop subagents\n"
              "  ↑/↓ history · Tab complete · @ mention · / commands · ! shell · # note\n"
@@ -2997,6 +2997,26 @@ char *ux_questions_text(const char *json) {
     }
     j_free(in);
     return b.s;
+}
+
+char *ux_answers_text(const JVal *in) {
+    const char *reply = j_as_str(j_obj_get(in, "response"), "");
+    if (*reply) return xstrdupf("The user responded: %s", reply);
+    const JVal *all = j_obj_get(in, "answers");
+    Sb b; sb_init(&b);
+    for (size_t i = 0; all && all->t == J_OBJ && i < all->n; i++) {
+        const JVal *v = all->items[i];
+        size_t before = b.len;
+        sb_addf(&b, "%s%s: ", b.len ? "\n" : "", all->keys[i]);
+        size_t at = b.len;
+        if (v->t == J_STR) sb_add(&b, j_as_str(v, ""));
+        for (size_t k = 0; v->t == J_ARR && k < v->n; k++)
+            sb_addf(&b, "%s%s", k ? ", " : "", j_as_str(v->items[k], ""));
+        if (b.len == at) { b.len = before; if (b.s) b.s[before] = 0; }
+    }
+    if (b.len) return b.s;
+    sb_free(&b);
+    return NULL;
 }
 
 int ux_goal_clears(const char *arg) {

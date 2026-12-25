@@ -1,5 +1,5 @@
 
- ▟██████▙  fdx v4.0.179
+ ▟██████▙  fdx vX.Y.Z
  █  ✻   █  Simulated model · no provider
  ▜██████▛  /tmp/fdx_vis_TMP
 
@@ -19,6 +19,6 @@
 
 
 ────────────────────────────────────────────────────────────────────────────────
-❯ Try "how does this project work?"
+❯ Try "how does src/main.c work?"
 ────────────────────────────────────────────────────────────────────────────────
   ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts · ← for agents

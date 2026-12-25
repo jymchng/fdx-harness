@@ -86,6 +86,18 @@ Every merge is a release of its own; the number in brackets is the pull request.
   the last change at once. (#357)
 
 ### Added
+- `fdx -p --permission-prompt-tool mcp__<server>__<tool>`: an MCP tool answers what
+  a person would be asked. It allows, denies with a message or changes the input,
+  and answers `AskUserQuestion` and plans. `--permission-prompts none` denies
+  instead and tells the model not to try again. `stream-json` has a
+  `permission_denied` line for each call that was not allowed.
+- `stream-json` of `fdx -p` tells of a tool call when it begins, of what subagents do
+  and of `SessionStart` hooks. `--include-hook-events` adds the other hooks,
+  `--forward-subagent-text` what subagents say and think, `--replay-user-messages`
+  the messages of stdin. Those may have pictures.
+- An MCP tool that its server marks with `anthropic/requiresUserInteraction` asks a
+  person on every call, whatever rules, hooks and modes allow; in `fdx -p` it is
+  denied.
 - `--worktree "#12"`, or the address of a pull or merge request, starts at that
   change. Hooks for `WorktreeCreate` and `WorktreeRemove` make worktrees without
   git. fdx removes old worktrees of subagents and background sessions that hold
@@ -180,6 +192,9 @@ Every merge is a release of its own; the number in brackets is the pull request.
   tool search is off.
 
 ### Fixed
+- `fdx -p --input-format stream-json` answers a subagent that asks for a permission
+  between two messages; it waited for the next message. `permission_denials` has the
+  id and the whole input of every call.
 - Conversations in a folder with an apostrophe in its name, or with a very long
   path, are saved.
 - The model learns that it can start a session on another machine over SSH

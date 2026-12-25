@@ -1,20 +1,20 @@
-✻ fdx / New Session
 
-  ╭──────────────────────────────────────────────────────╮
-  │ ✻ Welcome to fdx!                                    │
-  │                                                      │
-  │ /help commands · /status session                     │
-  │ cwd: /tmp/fdx_vis_TMP                                │
-  │                                                      │
-  │ Tips for getting started                             │
-  │ · Describe the task for the agent                    │
-  │ · @file mentions a project file                      │
-  │ · !cmd runs a shell command                          │
-  ╰──────────────────────────────────────────────────────╯
+fdx vX.Y.Z
+New sessions: Simulated model · /tmp/fdx_vis_TMP
+nothing running
 
-  ╭──────────────────────────────────────────────────────╮
-  │ ❯ what should the agent do?                          │
-  ╰──────────────────────────────────────────────────────╯
+  Needs input
+  Sessions that have a question or need your decision land
+  here
 
+  Working
+  Sessions at work, even after you exit
 
-  ↵ create · esc back · ? for shortcuts
+  A different way to work with fdx: hand off a bigger task
+  than you would chat through, and fdx organizes it in the
+  sections above so you know when it needs you.
+
+────────────────────────────────────────────────────────────
+❯ describe a task for a new session
+────────────────────────────────────────────────────────────
+  ? for shortcuts

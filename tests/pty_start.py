@@ -28,8 +28,11 @@ def leave(a):
 
 def test_start_is_a_conversation(w):
     del w.env["FDX_START_VIEW"]
+    os.mkdir(os.path.join(w.proj, "src"))
+    for name in ("shop.py", "zoo.py", "a b.py", "bread.txt"):
+        open(os.path.join(w.proj, "src", name), "w").close()
     a = w.app()
-    a.see('Try "')
+    a.see('Try "how does src/shop.py work?"')
     assert "fdx v" in a.text() and "a new session" not in a.text(), a.text()
     a.say("hello")
     a.see("ANSWER to hello")

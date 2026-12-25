@@ -1,5 +1,5 @@
 
- ▟██████▙  fdx v4.0.179
+ ▟██████▙  fdx vX.Y.Z
  █  ✻   █  Simulated model · no provider
  ▜██████▛  /tmp/fdx_vis_TMP
 

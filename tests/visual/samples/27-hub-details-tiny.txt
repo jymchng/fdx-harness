@@ -1,15 +1,15 @@
-
-fdx v4.0.179
-New sessions: Simulated model
-/tmp/fdx_vis_TMP
-1 completed
-
+fdx vX.Y.Z
   Completed
 ❯ ∙ hello         I'll keep plann…  Ns
 
 
 
-
+Details · session-XXXXXXXX
+  proj /tmp/fdx_vis_TMP
+  task hello
+  stat done · proc READY
+  agents · 1
+❯ lead-1 lead Completed
 ────────────────────────────────────────
 ❯ describe a task for a new session
 ────────────────────────────────────────

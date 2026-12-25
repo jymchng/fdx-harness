@@ -647,6 +647,7 @@ def render_main():
         send(app, "\x15", 0.3)
         send(app, "add a comment to @src/main.c\r", 0.6)
         assert wait_for(app, "Do you want to proceed?", 30.0), "approval for edit"
+        settle(app)                                     # an answer typed ahead does not count
         send(app, "\r", 2.0)
         assert wait_for(app, "Update(src/main.c)", 30.0), "edit done"
         assert wait_idle(app), "idle after edit"
