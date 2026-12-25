@@ -1,0 +1,36 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.164[0m
+[1m[36m █  ✻   █  [0m[90msession-164bab96 ✓ · stand-in[39m
+[1m[36m ▜██████▛  [0;2m[90m/home/user/proj[0m
+
+[1m> [0mhello
+
+[1m[36m● [0mANSWER to hello
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[90m    [39mSandbox, auto-allow              [2m[90msandbox · commands in it run without a question[0m
+[90m    [39mSandbox, regular permissions     [2m[90msandbox · commands in it follow rules and mode[0m
+[36m  ❯ [1m[39mNo sandbox (now)[0m                 sandbox · commands run with your own access
+[90m    [39mStrict sandbox mode: off         [2m[90msandbox · the agent may ask to run a command outside it[0m
+[90m    [39mStatus                           [2m[90msandbox · what is in force[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab/enter accept · esc close[0m

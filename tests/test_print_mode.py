@@ -500,7 +500,7 @@ def test_restrictions():
     box = {"enabled": True}
     w = World({"sandbox": box, "availableModels": ["a"], "theme": "mono"})
     r = w.run()
-    check(r.returncode == 0 and "sandbox" not in r.stderr.split("no effect")[1] and "availableModels (" in r.stderr and
+    check(r.returncode == 0 and "sandbox.enabled" not in r.stderr and "availableModels (" in r.stderr and
           "settings.json)" in r.stderr and "theme" not in r.stderr, repr(r))
     w.close()
 
@@ -833,11 +833,16 @@ def test_worktree_of_an_agent():
     w.close()
 
 
-for test_name, test in list(globals().items()):
-    if test_name.startswith("test_") and (not ONLY or test_name[5:] in ONLY):
-        before = failed
-        test()
-        print(("ok   " if failed == before else "FAIL ") + test_name[5:], flush=True)
-if failed:
-    sys.exit(1)
-print("PRINT MODE TEST PASSED")
+def main():
+    for test_name, test in list(globals().items()):
+        if test_name.startswith("test_") and (not ONLY or test_name[5:] in ONLY):
+            before = failed
+            test()
+            print(("ok   " if failed == before else "FAIL ") + test_name[5:], flush=True)
+    if failed:
+        sys.exit(1)
+    print("PRINT MODE TEST PASSED")
+
+
+if __name__ == "__main__":
+    main()

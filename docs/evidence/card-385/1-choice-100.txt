@@ -1,0 +1,36 @@
+ ▟██████▙  fdx 4.0.164
+ █  ✻   █  session-164bab96 ✓ · stand-in
+ ▜██████▛  /home/user/proj
+
+> hello
+
+● ANSWER to hello
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    Sandbox, auto-allow              sandbox · commands in it run without a question
+    Sandbox, regular permissions     sandbox · commands in it follow rules and mode
+  ❯ No sandbox (now)                 sandbox · commands run with your own access
+    Strict sandbox mode: off         sandbox · the agent may ask to run a command outside it
+    Status                           sandbox · what is in force
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab/enter accept · esc close

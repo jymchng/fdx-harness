@@ -1,0 +1,36 @@
+ ▟██████▙  fdx 4.0.164
+ █  ✻   █  session-e52a42ec ✓ · stand-in
+ ▜██████▛  /home/user/proj
+
+> hello
+
+● ANSWER to hello
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+    Sandbox, auto-allow     sandbox · commands in it run w…
+    Sandbox, regular perm…  sandbox · commands in it follo…
+  ❯ No sandbox (now)        sandbox · commands run with …
+                            our own access
+    Strict sandbox mode: …  sandbox · the agent may ask to…
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab...

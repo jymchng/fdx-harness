@@ -1,0 +1,36 @@
+ ▟██████▙  fdx 4.0.164
+ █  ✻   █  session-e52a42ec ✓ · stand-in
+ ▜██████▛  /home/user/proj
+
+> hello
+
+● ANSWER to hello
+· ✓ Sandbox enabled with regular bash permissions
+  Sandbox: on, with regular permissions; no network; weaker:
+  commands see all processes (enableWeakerNestedSandbox)
+  Saved in
+  /home/user/proj/.fdx/settings.local.
+  json
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

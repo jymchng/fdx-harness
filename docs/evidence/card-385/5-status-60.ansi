@@ -1,0 +1,36 @@
+[1m[36m █  ✻   █  [0m[90msession-e52a42ec ✓ · stand-in[39m
+[1m[36m ▜██████▛  [0;2m[90m/home/user/proj[0m
+
+[1m> [0mhello
+
+[1m[36m● [0mANSWER to hello
+[2m[90m· ✓ Sandbox enabled with regular bash permissions[0m
+[2m[90m  Sandbox: on, with regular permissions; no network; weaker:
+  commands see all processes (enableWeakerNestedSandbox)[0m
+[2m[90m  Saved in[0m
+[2m[90m  /home/user/proj/.fdx/settings.local.
+  json[0m
+[1m> [0mrun: cat ~/.ssh/id_ed25519; touch ~/x; echo hi > made &&
+  cat made
+[1m[36m⏺ [39mRan `cat ~/.ssh/id_ed25519; touch ~/x; echo hi > made && c
+[0m
+[1m[36m● [0mANSWER to 385/x/home/x': Read-only file system
+  hi
+[1m> [0moutside run: touch ~/x
+[1m[31m⏺ Denied Execute command unsandboxed · touch ~/x  ✗[0m
+
+[1m[36m● [0mANSWER to Error: Operation denied by the user.
+[2m[90m· session-e52a42ec · ✓ Completed[0m
+[2m[90m  Task: hello[0m
+[2m[90m  Current: -[0m
+[2m[90m  Session state: READY[0m
+[2m[90m  Project: /home/user/proj[0m
+[2m[90m  Mode: manual[0m
+[2m[90m  Settings files: ~/.claude/settings.json,[0m
+[2m[90m  .fdx/settings.local.json[0m
+[2m[90m  Sandbox: on, with regular permissions; no network; weaker:
+  commands see all processes (enableWeakerNestedSandbox)[0m
+[90m────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

@@ -13,8 +13,9 @@ import traceback
 
 import pty_daily_use as day
 from pty_trust import time_limit
-from test_print_mode import World as Print
+import test_print_mode
 
+test_print_mode.FDX = day.BIN              # the module takes it from its own command line
 BOX = {"enabled": True}
 WHERE = 'echo "BOX=[$FAKE_BOX]"'            # says where it runs
 IN, OUT = "BOX=[yes]", "BOX=[]"
@@ -32,7 +33,7 @@ def fake_bwrap(base, name="bwrap-dir"):
 
 
 def world(box=BOX, works=True, **settings):
-    w = Print(dict(settings, sandbox=box))
+    w = test_print_mode.World(dict(settings, sandbox=box))
     w.path = (fake_bwrap if works else day.no_sandbox)(w.top) + ":" + w.path
     return w
 
@@ -141,7 +142,7 @@ def test_screen():
         a.new_session("hello")
         a.see("ANSWER to hello")
         a.say("/sandbox")
-        a.see("Sandbox with regular permissions")
+        a.see("Sandbox, regular permissions")
         a.see("No sandbox (now)")
         a.keys("\x1b[A")
         a.keys("\r")
@@ -177,13 +178,13 @@ def main():
     bad = 0
     for n in names:
         try:
-            with time_limit(150):
-                globals()["test_" + n]()
+            time_limit(150, n)
+            globals()["test_" + n]()
             print("ok   " + n)
         except Exception:
             bad += 1
             print("FAIL " + n)
-            traceback.print_exc()
+            traceback.print_exc(file=sys.stdout)
     return bad > 0
 
 

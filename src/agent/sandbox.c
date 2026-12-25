@@ -435,9 +435,9 @@ static int box_items(const Config *c, const BoxSettings *b, const char *root, co
         if (it->reach == AT_OPEN && around != AT_HIDE) continue;
         /* the folders on the way are mounts too: else one of them is moved away and made anew */
         if ((it->reach == AT_READ || it->reach == AT_HIDE || it->reach == AT_MISSING) && around == AT_WRITE) {
-            size_t from = strlen(up->path);
+            size_t top = strlen(up->path);          /* add() may move what up points at */
             char *way = xstrdup(it->path);
-            for (char *p = way + from + 1; from && (p = strchr(p, '/')); p++) {
+            for (char *p = way + top + 1; top && (p = strchr(p, '/')); p++) {
                 *p = 0;
                 if (fs_is_dir(way) && !listed(out, way)) add(out, way, AT_WRITE, 1, 0);
                 *p = '/';
@@ -948,10 +948,11 @@ int sandbox_excluded(const Config *c, const char *command) {
         const ShellCmd *s = &l.c[i];
         if (!s->nw || s->w[0].dyn) { out = 0; break; }
         for (int k = 0; STAY[k]; k++) if (!strcmp(s->w[0].s, STAY[k])) out = 0;
+        int writes = 0;
         if (!strcmp(s->w[0].s, "git"))          /* a whole tree of files, wherever its path leads */
             for (size_t k = 1; k < s->nw; k++) {
-                const char *sub = s->w[1].s, *w = s->w[k].s;
-                int writes = !strcmp(sub, "clone") || !strcmp(sub, "init") || !strcmp(sub, "worktree") || !strcmp(sub, "bundle");
+                const char *w = s->w[k].s;
+                writes |= !strcmp(w, "clone") || !strcmp(w, "init") || !strcmp(w, "worktree") || !strcmp(w, "bundle");
                 if (writes && (w[0] == '/' || w[0] == '~' || strstr(w, ".."))) out = 0;
             }
         int hit = 0;

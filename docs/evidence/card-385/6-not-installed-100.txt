@@ -1,0 +1,36 @@
+ ▟██████▙  fdx 4.0.164
+ █  ✻   █  session-075898b2 ✓ · stand-in
+ ▜██████▛  /home/user/proj
+
+> hello
+
+● ANSWER to hello
+✗ Sandbox not running, commands run without it: bubblewrap is not installed (apt install bubblewrap)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ✗ Sandbox not running, commands run without it: bubblewrap is not installed (apt install bubbl...
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

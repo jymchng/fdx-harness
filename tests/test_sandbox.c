@@ -6,6 +6,7 @@
 #endif
 #include "../src/agent/sandbox.h"
 #include "../src/permissions.h"
+#include "../src/trust.h"
 
 #include <arpa/inet.h>
 #include <fcntl.h>
@@ -191,7 +192,7 @@ static void test_files(void) {
 }
 
 static void test_reads(void) {
-    char cmd[1200];
+    char cmd[2000];
     snprintf(cmd, sizeof cmd, "cat %s/.ssh/id_x", home);
     CHECK(in_box(cmd) != 0 && !strstr(said, "PRIVATE"));
     snprintf(cmd, sizeof cmd, "cat %s/.ssh/known_hosts %s/.ssh/id_x.pub", home, home);
@@ -275,7 +276,7 @@ int main(void) {
     fs_mkdir_p(proj);
     fs_mkdir_p(added);
     setenv("HOME", home, 1);
-    static const char *const GONE[] = { "CLAUDE_CONFIG_DIR", "FDX_SETTINGS", "FDX_AUTH_FILE", "XDG_CONFIG_HOME", "GIT_DIR" };
+    static const char *const GONE[] = { "CLAUDE_CONFIG_DIR", "FDX_SETTINGS", "FDX_AUTH_FILE", "FDX_TRUST_FILE", "XDG_CONFIG_HOME", "GIT_DIR" };
     for (size_t i = 0; i < sizeof GONE / sizeof *GONE; i++) unsetenv(GONE[i]);
     cfg = xmalloc(sizeof *cfg);
     PUT("PRIVATE", "%s/.ssh/id_x", home);
@@ -296,6 +297,7 @@ int main(void) {
     PUT("x", "%s/may/not/but/x", base);
     sh("cd '%s' && git init -q && git config user.name n && git config user.email e", proj);
 
+    CHECK(trust_set(proj, 1) == 0);        /* .claude counts like .fdx */
     test_settings();
     test_excluded();
     test_missing();

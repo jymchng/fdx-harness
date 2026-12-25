@@ -4111,7 +4111,7 @@ static void app_open_sandbox_popup(App *ap) {
     const char *no = c->sandbox_enabled ? sandbox_problem(c) : NULL;
     int now = !c->sandbox_enabled ? 2 : c->box.auto_allow ? 0 : 1;
     char **items = xmalloc(6 * sizeof *items), **descs = xmalloc(6 * sizeof *descs);
-    static const char *const ROW[] = { "Sandbox with auto-allow", "Sandbox with regular permissions", "No sandbox" };
+    static const char *const ROW[] = { "Sandbox, auto-allow", "Sandbox, regular permissions", "No sandbox" };
     static const char *const SAY[] = { "commands in it run without a question", "commands in it follow rules and mode",
                                        "commands run with your own access" };
     for (int i = 0; i < 3; i++) {
