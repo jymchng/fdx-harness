@@ -4466,8 +4466,11 @@ static void persist_approval_rule(App *ap, TuiSession *t) {
     config_perm_add(&ap->cfg.perm_allow, rule, PERM_SRC_RUNTIME);
     char path[1024];
     perm_scope_path(ap, "local", path, sizeof path);
-    if (config_perm_settings_add(path, "allow", rule) == 0)
-        sys_msg(ap, xstrdupf("Saved permission rule %s to %s", rule, path_tilde(path)));
+    if (config_perm_settings_add(path, "allow", rule) == 0) {
+        char *seen = plain_sight(rule, 1);
+        sys_msg(ap, xstrdupf("Saved permission rule %s to %s", seen, path_tilde(path)));
+        free(seen);
+    }
 }
 
 /* Resolve one approval with the chosen option. The scope matters: the
@@ -7008,7 +7011,8 @@ static int attach_image(App *ap, Editor *e, const char *path) {
     const char *type;
     const char *project = ap->cur ? ap->cur->project : ap->root;
     Config *rules = app_rules_of(ap, project);
-    if (perm_read_denied(rules, project, path)) snprintf(err, sizeof err, "a permission rule denies reading it");
+    if (perm_path_secret(project, path)) snprintf(err, sizeof err, "it holds keys or passwords");
+    else if (perm_read_denied(rules, project, path)) snprintf(err, sizeof err, "a permission rule denies reading it");
     else free(media_load_image(path, &type, err, sizeof err));
     free(rules);
     if (err[0]) {

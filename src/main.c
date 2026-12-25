@@ -463,15 +463,24 @@ static int cmd_approval(SessionManager *m, int argc, char **argv) {
         if (engine_rpc(c, "approval.list", pl, &resp) == 0) {
             JVal *arr = j_obj_get(resp, "approvals");
             size_t n = j_arr_len(arr);
-            printf("%-10s %-14s %-10s %-24s %s\n", "ID", "STATE", "RISK", "AGENT", "TARGET");
+            printf("%-10s %-14s %-10s %-24s %s\n", "ID", "STATE", "RISK", "AGENT", "WHAT");
             for (size_t i = 0; i < n; i++) {
                 JVal *a = j_arr_get(arr, i);
-                printf("%-10s %-14s %-10ld %-24s %s\n",
+                /* as in the question: nothing acts on the terminal or looks like another row */
+                char *what = xstrdupf("%s: %s", j_as_str(j_obj_get(a, "action"), ""), j_as_str(j_obj_get(a, "target"), ""));
+                char *seen = plain_sight(what, 1);
+                printf("%-10s %-14s %-10ld %-24s ",
                        j_as_str(j_obj_get(a, "approval_id"), "?"),
                        j_as_str(j_obj_get(a, "state"), "?"),
                        j_as_long(j_obj_get(a, "risk"), 0),
-                       j_as_str(j_obj_get(a, "agent"), "?"),
-                       j_as_str(j_obj_get(a, "target"), ""));
+                       j_as_str(j_obj_get(a, "agent"), "?"));
+                for (const char *at = seen; *at; at++) {
+                    putchar(*at);
+                    if (*at == '\n') printf("%62s", "");
+                }
+                putchar('\n');
+                free(seen);
+                free(what);
             }
             printf("\n%zu approval request%s\n", n, n == 1 ? "" : "s");
             j_free(resp);
@@ -1061,7 +1070,13 @@ static int sign_in(App *ap) {
         else if (ap->signin_sel == 1) {
             char *args[] = { "auth", "login", "codex", NULL };
             term_suspend();
-            if (auth_cli(3, args) == 0) chosen = "chatgpt";
+            if (auth_cli(3, args) != 0) {       /* the reason, before the screen covers it */
+                printf("\nPress Enter to go back.");
+                fflush(stdout);
+                char ch;
+                ssize_t r;
+                while ((r = read(0, &ch, 1)) > 0 ? ch != '\n' : r < 0 && errno == EINTR) { }
+            } else chosen = "chatgpt";
             term_resume();
         } else {
             ap->signin_step = 1;
@@ -1192,6 +1207,7 @@ static void mcp_prompt(App *ap) {
         ap->mcp_ask_where = where;
         ap->mcp_ask_others = others.len ? utf8_visible(others.s) : NULL;
         ap->mcp_ask_sel = 0;
+        ap->appr_plan_off = 0;
         int options = ap->mcp_ask_others ? 3 : 2;
         if (choice < 0) {
             msleep(300);            /* keys typed ahead are no answer, as for trust */
@@ -1206,6 +1222,8 @@ static void mcp_prompt(App *ap) {
             else if (k.code == K_DOWN || k.code == K_TAB) ap->mcp_ask_sel = (ap->mcp_ask_sel + 1) % options;
             else if (k.code == K_ESC || k.code == CTRL_KEY('c')) stop = 1;
             else if (k.code == K_ENTER) choice = ap->mcp_ask_sel;
+            else if (k.code == K_PGDN) ap->appr_plan_off += 5;
+            else if (k.code == K_PGUP) ap->appr_plan_off = ap->appr_plan_off > 5 ? ap->appr_plan_off - 5 : 0;
         }
         if (choice == 2) all = 1;   /* as they are now: a later change asks again, and so does
                                      * a server on this machine or in the private network */

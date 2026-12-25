@@ -932,7 +932,7 @@ def test_account(w):
         p = Login(w, "login")
         good = s.code(p.url)
         rc, out = p.end("nonsense\nhttp://127.0.0.1:1/callback?code=x&state=y\n" + good + "\n")
-        assert rc == 0 and "refused: The code has expired, was used or belongs to another sign-in.\nPaste code" in out and "\x1b" not in out, out
+        assert rc == 0 and "refused: The code has expired<001B>[31m.\nPaste code" in out and "\x1b" not in out, out
         assert "This address is not of this sign-in" in out and account_of(w), out
         before = account_of(w)
         # what the browser could not open can be pasted, and a no ends it without a change
@@ -975,10 +975,14 @@ def test_account_in_session(w):
         t.say("/status")
         t.see("Account: not signed in (optional)")
         assert not s.log and "/login" not in t.text(), s.log
+        t.keys("\x1b")                          # /status is a dialog
+        t.gone("Account:")
         t.say("/login")
         t.see("Login successful. Signed in as Ada")
         t.say("/status")
         t.see("(ada@example.com), GitHub account, until")
+        t.keys("\x1b")
+        t.gone("Account:")
         old = account_of(w)
         assert not [x for x in s.log if "renew" in x], s.log
         t.say("/exit")

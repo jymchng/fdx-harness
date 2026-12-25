@@ -634,7 +634,7 @@ static int moved_inside(const ShellCmd *c, size_t k, const char *root, const cha
         if (!*s) continue;
         if (s[0] == '~') return 0;
         char *full = path_join(dir, s);
-        int ok = perm_path_inside(root, full) &&
+        int ok = perm_path_inside(root, full) && !(write && perm_path_secret(root, full)) &&
                  !(write && (perm_path_protected(root, full) || glob_hides_dotfile(&c->w[k])));
         free(full);
         if (!ok) return 0;
@@ -731,41 +731,36 @@ Approval *approval_new(const char *tool, const char *title, const char *target,
     return a;
 }
 
-/* The approval card shows what will change, not just where: a create/write
- * lists the content, an edit shows the removed and added lines. Bounded so a
- * huge write cannot flood the card or the event stream. */
-#define PREVIEW_MAX_LINES 12
-#define PREVIEW_MAX_BYTES 2048
+/* The first `max` bytes of a text that a question shows. What is left out is
+ * said in the first line: it is read before the answer. */
+char *perm_preview_cut(const char *text, size_t max) {
+    size_t n = strlen(text), keep = max, lines = 0;
+    if (n <= max) return xstrdup(text);
+    while (keep > 0 && ((unsigned char)text[keep] & 0xC0) == 0x80) keep--;
+    for (const char *p = text + keep; *p; p++) lines += *p == '\n' || !p[1];
+    return xstrdupf("NOT SHOWN: the last %zu bytes, %zu line%s. Only the beginning is here.\n%.*s\n", n - keep, lines,
+                    lines == 1 ? "" : "s", (int)keep, text);
+}
 
+/* The approval card shows what will change, not just where: a create/write
+ * lists the content, an edit the removed and added lines. */
 char *perm_approval_preview(const char *old_text, const char *new_text) {
     Sb s; sb_init(&s);
-    int lines = 0, truncated = 0;
     const char *parts[2] = { old_text, new_text };
-    const char markers[2] = { '-', '+' };
-    int first = old_text ? 0 : 1;
-    for (int part = first; part < 2 && !truncated; part++) {
-        const char *text = parts[part];
-        if (!text) continue;
-        const char *at = text;
-        while (*at) {
-            const char *nl = strchr(at, '\n');
-            size_t len = nl ? (size_t)(nl - at) : strlen(at);
-            if (lines >= PREVIEW_MAX_LINES || s.len + len > PREVIEW_MAX_BYTES) {
-                truncated = 1;
-                break;
-            }
-            if (old_text) sb_addf(&s, "%c ", markers[part]);
-            else sb_addf(&s, "%3d ", lines + 1);
+    int line = 0;
+    for (int part = old_text ? 0 : 1; part < 2; part++) {
+        for (const char *at = parts[part] ? parts[part] : ""; *at; ) {
+            size_t len = strcspn(at, "\n");
+            if (old_text) sb_addf(&s, "%c ", part ? '+' : '-');
+            else sb_addf(&s, "%3d ", ++line);
             sb_addn(&s, at, len);
             sb_addch(&s, '\n');
-            lines++;
-            if (!nl) break;
-            at = nl + 1;
+            at += len + (at[len] == '\n');
         }
     }
-    if (truncated) sb_addf(&s, "… preview truncated\n");
-    if (s.len == 0) { sb_free(&s); return NULL; }
-    return s.s;
+    char *shown = s.len ? perm_preview_cut(s.s, PERM_PREVIEW_MAX) : NULL;
+    sb_free(&s);
+    return shown;
 }
 
 Approval *approval_new_plan(const char *plan) {
@@ -1604,7 +1599,7 @@ static int options_known(const ShellCmd *c, size_t k) {
  * or looks like an option. */
 static int operand_plain(const ShellWord *w, const char *root, const char *dir) {
     char *full = w->s[0] == '/' ? xstrdup(w->s) : path_join(dir ? dir : root, w->s);
-    int ok = !perm_path_protected(root, full);
+    int ok = !perm_path_protected(root, full) && !perm_path_secret(root, full);
     if (ok && (w->dyn & SW_GLOB)) {
         Sb pat; sb_init(&pat);
         const char *base = w->s[0] == '/' ? "" : dir ? dir : root;
@@ -1625,7 +1620,7 @@ static int operand_plain(const ShellWord *w, const char *root, const char *dir) 
             if (g.gl_pathc > 5000) ok = 0;
             for (size_t i = 0; i < g.gl_pathc && ok; i++) {
                 const char *m = g.gl_pathv[i];
-                ok = perm_path_inside(root, m) && !perm_path_protected(root, m) &&
+                ok = perm_path_inside(root, m) && !perm_path_protected(root, m) && !perm_path_secret(root, m) &&
                      strlen(m) > from && m[from] != '-';
             }
             globfree(&g);
@@ -1693,7 +1688,11 @@ static int runs_unasked(const Config *cfg, const ShellCmd *c, const char *root, 
             if (folder) return 0;
         }
     }
-    return !(has_read_rules(cfg) && reads_unnamed_files(c, k));
+    if (!reads_unnamed_files(c, k)) return 1;
+    int secrets = perm_secrets_below(root, dir ? dir : root);
+    for (size_t i = k + 1; i < c->nw && !secrets; i++)
+        if (c->w[i].s[0] && c->w[i].s[0] != '-') secrets = perm_secrets_below(dir ? dir : root, c->w[i].s);
+    return !secrets && !has_read_rules(cfg);
 }
 
 static int only_reads(const Config *cfg, const char *root, const char *command, int git) {
@@ -1706,7 +1705,7 @@ static int only_reads(const Config *cfg, const char *root, const char *command, 
     int ok = !l.opaque && l.n && redirections_inside(&l, root, dir != NULL);
     for (size_t i = 0; i < l.nr && ok; i++)
         ok = l.r[i].write ? !strncmp(l.r[i].s, "/dev/", 5)       /* null, stdout, stderr */
-                          : !perm_path_protected(root, l.r[i].s);
+                          : !perm_path_protected(root, l.r[i].s) && !perm_path_secret(root, l.r[i].s);
     for (size_t i = dir ? 1 : 0; i < l.n && ok; i++) {
         const ShellCmd *c = &l.c[i];
         /* a last `cd` moves nothing that follows */
@@ -1793,55 +1792,76 @@ int perm_is_settings_file(const char *root, const char *path) {
     return hit;
 }
 
-typedef struct { char *real; dev_t dev; ino_t ino; int there; } Closed;
-static _Thread_local Closed g_closed[24];
-static _Thread_local size_t g_nclosed;
-static _Thread_local int64_t g_closed_at;
+const char *const PERM_SECRETS[] = {
+    ".ssh", ".aws", ".config/gcloud", ".azure", ".okta", ".vault-token", ".terraform.d/credentials.tfrc.json",
+    ".terraformrc", ".gnupg", ".claude/.credentials.json", NULL };
 
-static void closed_add(const char *path) {
+/* what is in it: settings of fdx, secrets of other programs, keys of fdx */
+enum { HOLDS_SETTINGS, HOLDS_SECRETS, HOLDS_KEYS };
+typedef struct { char *real; dev_t dev; ino_t ino; int there, holds; } Closed;
+/* all of this under g_closed_mx */
+static pthread_mutex_t g_closed_mx = PTHREAD_MUTEX_INITIALIZER;
+static Closed g_closed[32];
+static size_t g_nclosed;
+static int64_t g_closed_at;
+static char *g_closed_home, *g_dir, *g_dir_real;    /* the folder of the file that was asked about last */
+
+static void closed_add(const char *path, int holds) {
     struct stat st;
     if (!path || !*path || g_nclosed == sizeof g_closed / sizeof *g_closed) return;
     Closed *c = &g_closed[g_nclosed++];
-    *c = (Closed){ .real = path_canonical(path) };
+    *c = (Closed){ .real = path_canonical(path), .holds = holds };
     if (stat(path, &st) == 0) { c->dev = st.st_dev; c->ino = st.st_ino; c->there = 1; }
 }
 
 /* A search asks for every file: the list is made anew each second. */
 static void closed_list(void) {
-    static const char *const OWN[] = { ".fdx/auth.json", ".fdx/auth", ".fdx/auth/credentials.json", ".config/fdx/auth", ".config/fdx/auth.json",
-        ".config/fdx/settings.json", ".config/fdx/settings.local.json", ".config/fdx/config.toml", ".config/fdx/profiles.json",
+    static const char *const KEYS[] = { ".fdx/auth.json", ".fdx/auth", ".fdx/auth/credentials.json", ".config/fdx/auth",
+        ".config/fdx/auth/credentials.json", ".config/fdx/auth.json" };
+    static const char *const OWN[] = { ".config/fdx/settings.json", ".config/fdx/settings.local.json", ".config/fdx/config.toml", ".config/fdx/profiles.json",
         ".config/fdx/shell-profiles.json", ".config/fdx/trust.json", ".config/fdx/mcp-approvals.json" };
     static const char *const NAMED[] = { "FDX_AUTH_FILE", "FDX_SETTINGS", "FDX_CONFIG", "FDX_TRUST_FILE" };
-    _Static_assert(sizeof OWN / sizeof *OWN + sizeof NAMED / sizeof *NAMED <= sizeof g_closed / sizeof *g_closed, "one would be open");
-    if (g_nclosed && now_ms() - g_closed_at < 1000) return;
-    while (g_nclosed) free(g_closed[--g_nclosed].real);
+    _Static_assert(sizeof KEYS / sizeof *KEYS + sizeof OWN / sizeof *OWN + sizeof NAMED / sizeof *NAMED + 10 <= sizeof g_closed / sizeof *g_closed, "one would be open");
     char *home = fs_home_dir();
-    for (size_t i = 0; home && *home && i < sizeof OWN / sizeof *OWN; i++) {
-        char *own = path_join(home, OWN[i]);
-        closed_add(own);
-        free(own);
+    if (g_nclosed && now_ms() - g_closed_at < 1000 && !strcmp(home ? home : "", g_closed_home)) { free(home); return; }
+    while (g_nclosed) free(g_closed[--g_nclosed].real);
+    free(g_dir);
+    free(g_dir_real);
+    g_dir = g_dir_real = NULL;
+    free(g_closed_home);
+    g_closed_home = xstrdup(home ? home : "");
+    size_t keys = sizeof KEYS / sizeof *KEYS, own = keys + sizeof OWN / sizeof *OWN;
+    for (size_t i = 0; home && *home && (i < own || PERM_SECRETS[i - own]); i++) {
+        char *path = path_join(home, i < keys ? KEYS[i] : i < own ? OWN[i - keys] : PERM_SECRETS[i - own]);
+        closed_add(path, i < keys ? HOLDS_KEYS : i < own ? HOLDS_SETTINGS : HOLDS_SECRETS);
+        free(path);
     }
     free(home);
-    for (size_t i = 0; i < sizeof NAMED / sizeof *NAMED; i++) closed_add(getenv(NAMED[i]));
+    for (size_t i = 0; i < sizeof NAMED / sizeof *NAMED; i++) closed_add(getenv(NAMED[i]), i ? HOLDS_SETTINGS : HOLDS_KEYS);
     g_closed_at = now_ms();
 }
 
-/* Is it one of these, in one, or a copy that is just being written (".tmp...")?
- * By what the files are and not only by name: a
- * hard link or another spelling is the same file. */
+/* Is it this one, in it, or a copy that is just being written (".tmp...")? */
+static int names_closed(const Closed *c, const char *real) {
+    size_t n = c->real ? strlen(c->real) : 0;
+    return n && (path_is_within(c->real, real) || (!strncmp(real, c->real, n) && !strncmp(real + n, ".tmp", 4)));
+}
+
+/* By what the files are and not only by name: a hard link or another spelling
+ * is the same file. Secrets of other programs are not among these: outside the
+ * project, a rule or a yes opens them. */
 static int leads_into_closed(const char *real) {
     struct stat st;
     closed_list();
-    for (size_t i = 0; i < g_nclosed; i++) {
-        const char *own = g_closed[i].real;
-        if (own && (path_is_within(own, real) || (!strncmp(real, own, strlen(own)) && !strncmp(real + strlen(own), ".tmp", 4)))) return 1;
-    }
+    for (size_t i = 0; i < g_nclosed; i++)
+        if (g_closed[i].holds != HOLDS_SECRETS && names_closed(&g_closed[i], real)) return 1;
     char *at = xstrdup(real);
     int hit = 0;
     while (!hit && *at) {
         if (stat(at, &st) == 0)
             for (size_t i = 0; i < g_nclosed; i++)
-                hit |= g_closed[i].there && st.st_dev == g_closed[i].dev && st.st_ino == g_closed[i].ino;
+                hit |= g_closed[i].holds != HOLDS_SECRETS && g_closed[i].there &&
+                       st.st_dev == g_closed[i].dev && st.st_ino == g_closed[i].ino;
         char *slash = strrchr(at, '/');
         if (!slash) break;
         *slash = 0;
@@ -1860,7 +1880,69 @@ int perm_path_closed(const char *root, const char *path, int *device) {
         hit = 1;
         if (device) *device = 1;
     }
-    if (!hit) hit = leads_into_closed(real);
+    if (!hit) {
+        pthread_mutex_lock(&g_closed_mx);
+        hit = leads_into_closed(real);
+        pthread_mutex_unlock(&g_closed_mx);
+    }
+    free(real);
+    free(full);
+    return hit;
+}
+
+/* The real path of a file. A search asks for one file after the other of the
+ * same folder, whose own path is looked up once. */
+static char *real_of(const char *full) {
+    struct stat st;
+    const char *base = strrchr(full, '/');
+    if (!base || base == full || !base[1] || !strcmp(base, "/.") || !strcmp(base, "/..") ||
+        (lstat(full, &st) == 0 && S_ISLNK(st.st_mode))) return path_canonical(full);
+    size_t n = (size_t)(base - full);
+    if (!g_dir || strlen(g_dir) != n || strncmp(g_dir, full, n)) {
+        free(g_dir);
+        free(g_dir_real);
+        g_dir = xstrndup(full, n);
+        g_dir_real = path_canonical(g_dir);
+    }
+    return g_dir_real ? path_join(g_dir_real, base + 1) : NULL;
+}
+
+int perm_path_secret(const char *root, const char *path) {
+    if (!path || !*path) return 0;
+    pthread_mutex_lock(&g_closed_mx);
+    closed_list();
+    char *full = path[0] == '/' ? xstrdup(path) : path_join(root ? root : ".", path), *real = real_of(full), *top = NULL;
+    struct stat st;
+    int file = stat(full, &st) == 0 && !S_ISDIR(st.st_mode), hit = 0;
+    for (size_t i = 0; real && i < g_nclosed && hit < HOLDS_KEYS; i++) {
+        const Closed *c = &g_closed[i];
+        if (c->holds <= hit) continue;
+        if (!names_closed(c, real) && !(file && c->there && st.st_dev == c->dev && st.st_ino == c->ino)) continue;
+        if (c->holds == HOLDS_SECRETS) {
+            /* what of ~/.ssh is no secret, and a project in such a folder */
+            const char *base = path_base(real);
+            size_t n = strlen(base);
+            if (!strcmp(base, "known_hosts") || !strcmp(base, "allowed_signers") || (n > 4 && !strcmp(base + n - 4, ".pub"))) continue;
+            if (!top) top = path_canonical(root && *root ? root : ".");
+            if (top && c->real && path_is_within(c->real, top)) continue;
+        }
+        hit = c->holds;
+    }
+    pthread_mutex_unlock(&g_closed_mx);
+    free(top);
+    free(real);
+    free(full);
+    return hit;
+}
+
+int perm_secrets_below(const char *root, const char *path) {
+    pthread_mutex_lock(&g_closed_mx);
+    closed_list();
+    char *full = path[0] == '/' ? xstrdup(path) : path_join(root ? root : ".", path), *real = path_canonical(full);
+    int hit = 0;
+    for (size_t i = 0; real && i < g_nclosed && !hit; i++)
+        hit = g_closed[i].holds != HOLDS_SETTINGS && g_closed[i].there && g_closed[i].real && path_is_within(real, g_closed[i].real);
+    pthread_mutex_unlock(&g_closed_mx);
     free(real);
     free(full);
     return hit;

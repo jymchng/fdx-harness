@@ -1,0 +1,32 @@
+[38;5;147m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m [1m[38;5;147mWrite file[0m
+ deploy.sh
+[90m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m   1 echo row00
+   2 echo row01
+   3 echo row02
+   4 echo row03
+   5 echo row04
+   6 echo row05
+   7 echo row06
+   8 echo row07
+   9 echo row08
+  10 echo row09
+  11 echo row10
+  12 echo row11
+  13 echo row12
+  14 echo row13
+  15 echo row14
+  16 echo row15
+  17 echo row16
+  18 echo row17
+  19 echo row18
+ [33m… 41 more lines not shown here · PgUp/PgDn[39m
+[90m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m
+ Do you want to proceed?
+ [38;5;147m❯ 1. Yes[39m
+   2. Yes, and don't ask again this session
+   3. No
+
+ [90mEsc to cancel · Tab to amend[39m

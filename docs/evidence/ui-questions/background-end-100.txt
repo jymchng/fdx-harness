@@ -1,0 +1,32 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Bash command (in the background)
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+↳word word word
+ make step12  # a longer line to see where it breaks: word word word word word word word word word
+↳word word word
+ make step13  # a longer line to see where it breaks: word word word word word word word word word
+↳word word word
+ make step14  # a longer line to see where it breaks: word word word word word word word word word
+↳word word word
+ make step15  # a longer line to see where it breaks: word word word word word word word word word
+↳word word word
+ make step16  # a longer line to see where it breaks: word word word word word word word word word
+↳word word word
+ make step17  # a longer line to see where it breaks: word word word word word word word word word
+↳word word word
+ make step18  # a longer line to see where it breaks: word word word word word word word word word
+↳word word word
+ make step19  # a longer line to see where it breaks: word word word word word word word word word
+↳word word word
+ echo the-end
+ … 29 more lines not shown here · PgUp/PgDn
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again this session
+   3. Yes, and don't ask again in this project
+   4. Yes, and switch to auto mode
+   5. No
+
+ Esc to cancel · Tab to amend

@@ -6,6 +6,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "../permissions.h"
 #include "engine.h"
 #include "goal.h"
 #include "../agent/classifier.h"
@@ -1145,7 +1146,7 @@ static int tool_requires(const char *tool, unsigned *cap, PermClass *cls) {
 struct hide_ctx { const Config *cfg; const char *root; };
 static int hide_denied(void *ud, const char *rel) {
     struct hide_ctx *h = ud;
-    return perm_read_denied(h->cfg, h->root, rel);
+    return perm_path_secret(h->root, rel) || perm_read_denied(h->cfg, h->root, rel);
 }
 
 int engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
@@ -1212,7 +1213,7 @@ int engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
     SandboxUse use = { e->cfg, root, NULL, NULL, NULL };
     int boxed = sandbox_covers(tool) && sandbox_active(e->cfg) && !sandbox_excluded(e->cfg, p);
     if (boxed) tools_set_runner(sandbox_exec, &use);
-    tools_set_hidden(e->cfg->perm_deny.n ? hide_denied : NULL, &hide);
+    tools_set_hidden(hide_denied, &hide);
     if (!strncmp(tool, "mcp__", 5)) {
         if (!e->mcp_call) tr = tr_err("MCP is not available in this session");
         else {

@@ -81,6 +81,14 @@ int perm_read_denied(const Config *cfg, const char *root, const char *path);
  * answers: the keys, credentials and settings of fdx, also under another name,
  * and with device set, /proc and /dev. */
 int perm_path_closed(const char *root, const char *path, int *device);
+/* Files with keys and passwords, in the project or not (the project may be the
+ * home folder), also through a link: 2 = those of fdx, which no tool opens;
+ * 1 = of other programs, only after a yes or by a rule; else 0. */
+int perm_path_secret(const char *root, const char *path);
+/* 1 when such files lie below this folder. */
+int perm_secrets_below(const char *root, const char *path);
+/* In the home folder, with NULL at the end; ~/.ssh has public files too. */
+extern const char *const PERM_SECRETS[];
 const char *perm_decision_name(PermDecision d);
 
 /* destructive-command detection */
@@ -164,6 +172,8 @@ Approval *approval_new(const char *tool, const char *title, const char *target,
                        const char *reason, const char *preview, int destructive);
 Approval *approval_new_plan(const char *plan);
 /* Bounded, line-oriented preview of a pending write (old_text NULL) or edit. */
+#define PERM_PREVIEW_MAX (32 * 1024)
+char *perm_preview_cut(const char *text, size_t max);
 char *perm_approval_preview(const char *old_text, const char *new_text);
 void approval_free(Approval *a);
 

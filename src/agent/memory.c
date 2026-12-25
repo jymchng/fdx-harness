@@ -525,6 +525,7 @@ static int load_file(Load *l, const char *path, MemoryType type, const char *hom
     int agents = !strcmp(path_base(parent ? parent : path), "AGENTS.md");
     if (!free_place && !inside && !m->outside_ok)
         return left_out(l, path, type, parent, outside_why(m, agents), 1, 0);
+    if (perm_path_secret(m->root, real)) return left_out(l, path, type, parent, "it holds keys or passwords", 0, 1);
     if (l->cfg && (perm_read_denied(l->cfg, m->root, path) || perm_read_denied(l->cfg, m->root, real)))
         return left_out(l, path, type, parent, "a Read deny rule covers it", 0, 1);
     if (l->cfg && l->cfg->perm_block_reads && !path_is_within(m->root, real) && !workdirs_has(real))

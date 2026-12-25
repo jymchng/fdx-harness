@@ -311,6 +311,10 @@ Every merge is a release of its own; the number in brackets is the pull request.
 ### Fixed
 - A damaged or unreadable file with credentials is reported and never written over.
   Before, the next stored key replaced it, and all others were lost.
+- Files with keys and passwords stay closed when the project is your home folder or
+  you add it: no tool opens those of fdx, and those of other programs, such as
+  `~/.aws` or `~/.vault-token`, need a yes or a rule. Searches, instruction
+  files and copies for subagents leave them out.
 - A stored key or token with more than 2047 characters is no longer cut off.
 - Commands in the sandbox cannot read a key that is stored while they run, and a
   project's settings cannot set an `FDX_AUTH_...` variable.
@@ -356,6 +360,10 @@ Every merge is a release of its own; the number in brackets is the pull request.
   1024 now. (#357)
 
 ### Security
+- Questions for approval show more exactly what they are about, and all of it can
+  be read: new files, subagents, the rules of a project's skill, the command of a
+  project's MCP server. `↳` marks a row that only the width of the window broke.
+  `fdx approval list` prints the whole operation.
 - `deny` and `ask` rules such as `Bash(rm *)` missed the command behind `doas`,
   `watch`, `ionice`, `flock`, `eval` and `find -exec`, and behind options with a
   value of their own (`sudo -u bob rm`, `xargs -n 1 rm`, `env -u X rm`). They

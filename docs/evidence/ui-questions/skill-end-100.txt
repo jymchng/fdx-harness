@@ -1,0 +1,32 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Use skill
+   Bash(make rule09)
+   Bash(make rule10)
+   Bash(make rule11)
+   Bash(make rule12)
+   Bash(make rule13)
+   Bash(make rule14)
+   Bash(make rule15)
+   Bash(make rule16)
+   Bash(make rule17)
+   Bash(make rule18)
+   Bash(make rule19)
+   Bash(make rule20)
+   Bash(make rule21)
+   Bash(make rule22)
+   Bash(make rule23)
+   Bash(make rule24)
+   Bash(make rule25)
+   Bash(make rule26)
+   Bash(make rule27)
+   Bash(make rule28)
+   Bash(make rule29)
+ … 13 more lines not shown here · PgUp/PgDn
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again this session
+   3. No
+
+ Esc to cancel · Tab to amend

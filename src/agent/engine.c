@@ -142,6 +142,7 @@ typedef struct {
     char *far_full;    /* that path, absolute */
     char *far_real;    /* where it leads */
     int outside;       /* out of the project: needs a rule or a yes */
+    int secret;        /* in the project, but it holds passwords: the same */
 } EngCtx;
 
 /* Where a command runs: there is no sandbox, in it, out of it by
@@ -1818,7 +1819,6 @@ static ToolResult notebook_tool(const char *root, const char *p, const char *arg
 
 /* What an edit will do, as the diff of the file: numbers, the three lines
  * around, and only what differs as removed or added. */
-#define EDIT_PREVIEW_MAX (32 * 1024)
 static char *edit_preview(const char *root, const char *rel, const char *old, const char *new, int all) {
     char *abs = NULL, *data = NULL;
     size_t len = 0, n = strlen(old);
@@ -1850,7 +1850,6 @@ static char *edit_preview(const char *root, const char *rel, const char *old, co
     const char *p = strstr(uni, "\n@@");
     for (p = p ? p + 1 : ""; *p; ) {
         size_t l = strcspn(p, "\n");
-        if (s.len + l > EDIT_PREVIEW_MAX) { sb_add(&s, "… preview truncated\n"); break; }
         if (*p == '@') {
             const char *plus = memchr(p, '+', l);
             was = atol(p + strcspn(p, "-") + 1);
@@ -1867,7 +1866,9 @@ static char *edit_preview(const char *root, const char *rel, const char *old, co
     }
     free(uni);
     if (!s.len && strcmp(old, new)) sb_add(&s, "Only the end of a line changes.\n");
-    return s.s;
+    char *shown = s.s ? perm_preview_cut(s.s, PERM_PREVIEW_MAX) : NULL;
+    sb_free(&s);
+    return shown;
 }
 
 /* The approval card: which cell, what happens to it, and the new source. */
@@ -1879,7 +1880,7 @@ static char *notebook_preview(const char *args_json) {
     int insert = !strcmp(mode, "insert");
     Sb b; sb_init(&b);
     sb_addf(&b, "%s cell", mode);
-    if (id[0]) sb_addf(&b, "%s %.80s", insert ? " after" : "", id);
+    if (id[0]) sb_addf(&b, "%s %s", insert ? " after" : "", id);
     else if (at >= 0) sb_addf(&b, " %s%ld", insert ? "at " : "", at);
     sb_addch(&b, '\n');
     if (strcmp(mode, "delete")) {
@@ -2540,10 +2541,10 @@ static int skill_agreed(EngCtx *c, const Skill *sk, const char *args, char **fee
     int ok = mgr_always_allows(c->mgr, key);
     if (!ok) {
         Sb why; sb_init(&why);
-        sb_add(&why, "This skill comes with the project. While it is used, these run without a question:");
-        for (size_t i = 0; i < sk->allowed.n; i++) sb_addf(&why, "%s %s", i ? "," : "", sk->allowed.v[i]);
+        sb_add(&why, "This skill comes with the project. While it is used, these run without a question:\n");
+        for (size_t i = 0; i < sk->allowed.n; i++) sb_addf(&why, "  %s\n", sk->allowed.v[i]);
         /* in auto mode, too, the person answers: these rules would go past the classifier */
-        ok = request_approval(c, "Skill", "Use skill", sk->name, why.s, NULL, 0, 0, key, feedback);
+        ok = request_approval(c, "Skill", "Use skill", sk->name, "", why.s, 0, 0, key, feedback);
         sb_free(&why);
     }
     free(key);
@@ -2783,6 +2784,8 @@ static void skills_note_path(EngCtx *c, const char *tool, const char *p) {
 static int eng_hidden(void *ud, const char *rel) {
     EngCtx *c = ud;
     if (c->outside && perm_path_closed(a_root(c), rel, NULL)) return 1;
+    int secret = perm_path_secret(a_root(c), rel);
+    if (secret > 1 || (secret && !c->secret && decide(c, "read", rel, NULL) != PERM_ALLOW)) return 1;
     if (perm_read_denied(c->cfg, a_root(c), rel)) return 1;
     return c->rules && c->rules->deny.n && decide(c, "read", rel, NULL) == PERM_DENY;
 }
@@ -2843,13 +2846,31 @@ static int rule_refused(EngCtx *c, const char *name, const char *title, const ch
                         xstrdup("Operation denied by a permission rule."), out, outlen, fail);
 }
 
+/* The arguments of the call that the question does not show as what it is about,
+ * one on each line. */
+static char *other_arguments(EngCtx *c, const char *shown, const char *also) {
+    Sb s; sb_init(&s);
+    for (size_t i = 0; c->call_in && c->call_in->t == J_OBJ && i < c->call_in->n; i++) {
+        const char *key = c->call_in->keys[i];
+        if (!strcmp(key, shown) || !strcmp(key, also)) continue;
+        const JVal *v = c->call_in->items[i];
+        char *text = v->t == J_STR ? xstrdup(j_as_str(v, "")) : j_dump(v);
+        char *name = utf8_visible(key), *value = utf8_visible(text ? text : "");
+        sb_addf(&s, "%s: %s\n", name, value);
+        free(value);
+        free(name);
+        free(text);
+    }
+    return s.s;
+}
+
 /* An ask rule for a tool that has no gate of its own: 1 when the call may go on. */
 static int rule_asks(EngCtx *c, const char *name, const char *title, const char *p,
-                     char **feedback) {
+                     const char *preview, char **feedback) {
     int ok = request_approval(c, name, title, p ? p : "",
                               c->hook_says != HOOK_ASK ? "A permission rule asks before this tool runs."
                               : c->hook_why ? c->hook_why : "A hook asks for your confirmation.",
-                              NULL, 0, 1, NULL, feedback);
+                              preview, 0, 1, NULL, feedback);
     c->ran_from = now_ms();
     return ok;
 }
@@ -3337,8 +3358,12 @@ static char *far_check(EngCtx *c, const char *name, PermClass cls, const char *p
     tools_set_results(c->results);
     const char *root = a_root(c);
     ToolsPlace at = tools_place(root, c->far_path, &c->far_full, &c->far_real);
+    int secret = at == TOOLS_INSIDE || at == TOOLS_SPELLED ? perm_path_secret(root, c->far_path) : 0;
+    char *shut = secret > 1 ? xstrdupf("%.300s holds keys of fdx. The file tools do not open it, and no rule or answer changes that.",
+                                       c->far_path) : NULL;
+    c->secret = secret == 1;
     if (at == TOOLS_INSIDE) { free(c->far_path); c->far_path = NULL; }
-    if (at == TOOLS_INSIDE || at == TOOLS_SPELLED) return NULL;
+    if (at == TOOLS_INSIDE || at == TOOLS_SPELLED) return shut;
     c->outside = 1;
     *type = "rule";
     char *input = c->ops.input ? j_dump((JVal *)c->ops.input) : NULL;
@@ -3390,7 +3415,7 @@ static void far_done(EngCtx *c) {
     free(c->far_full);
     free(c->far_real);
     c->far_path = c->far_full = c->far_real = NULL;
-    c->outside = 0;
+    c->outside = c->secret = 0;
 }
 
 /* one call of a tool */
@@ -3437,7 +3462,8 @@ static int eng_tool_once(EngCtx *c, const char *name, const char *p, const char 
     }
     const char *far_type = "other";
     char *closed = far_check(c, name, cls, p, q, &pd, &far_type);
-    if (closed) return call_refused(c, name, title, p, " (outside the project)", far_type, closed, out, outlen, fail);
+    if (closed) return call_refused(c, name, title, p, c->outside ? " (outside the project)" : " (holds keys)", far_type, closed,
+                                    out, outlen, fail);
     /* a PreToolUse hook that asks is like an ask rule */
     if (c->hook_says == HOOK_ASK && pd != PERM_DENY) pd = PERM_ASK;
     /* the line with the cd that has happened is for the rules */
@@ -3457,7 +3483,7 @@ static int eng_tool_once(EngCtx *c, const char *name, const char *p, const char 
     if (todo || skill || question || plan || task || enter_plan || cron) {
         if (pd == PERM_DENY) return rule_refused(c, name, title, p, out, outlen, fail);
         char *feedback = NULL;
-        if (pd == PERM_ASK && (todo || skill || task || cron) && !rule_asks(c, name, title, p, &feedback))
+        if (pd == PERM_ASK && (todo || skill || task || cron) && !rule_asks(c, name, title, p, NULL, &feedback))
             return user_refused(c, name, title, p, pd, feedback, out, outlen, fail);
         free(feedback);
         if (todo) return eng_todo_tool(c, p, out, outlen, fail);
@@ -3530,7 +3556,8 @@ static int eng_tool_once(EngCtx *c, const char *name, const char *p, const char 
     const char *target = p;
     if ((!strcmp(name, "fs.move") || !strcmp(name, "fs.copy")) && q && *q) {
         PermDecision to = call_decision(c, name, q);
-        PermDecision from = eng_hidden(c, p) ? PERM_DENY : pd;
+        /* a folder with keys in it would take them to a place where they are open */
+        PermDecision from = eng_hidden(c, p) || perm_path_secret(a_root(c), q) || perm_secrets_below(a_root(c), p) ? PERM_DENY : pd;
         if (from == PERM_DENY || to == PERM_DENY) pd = PERM_DENY;
         else if (from == PERM_ASK || to == PERM_ASK) pd = PERM_ASK;
         else if (from != to) pd = PERM_NONE;
@@ -3562,21 +3589,24 @@ static int eng_tool_once(EngCtx *c, const char *name, const char *p, const char 
     if (!strcmp(name, "spawn_agent") || !strcmp(name, "wait_agent") || !strcmp(name, "stop_agent") ||
         !strcmp(name, "send_message") || !strcmp(name, "list_agents")) {
         char *feedback = NULL, *blocked = NULL;
+        char *more = !strcmp(name, "send_message") ? xstrdup(q ? q : "")
+                   : !strcmp(name, "spawn_agent") ? other_arguments(c, "prompt", "task") : NULL;
         if ((!strcmp(name, "spawn_agent") || (!strcmp(name, "send_message") && pd != PERM_ALLOW)) && !c->answer && c->hook_says != HOOK_ALLOW && pd != PERM_ASK &&
             agent_mode_is(a, AGM_AUTO)) {
             AutoSays says = auto_check(c, name, title, p, q, r, &blocked, out, outlen, fail);
-            if (a->cancel) { free(blocked); return -2; }
-            if (says == AUTO_NO || says == AUTO_NOT) return 0;
+            if (a->cancel) { free(blocked); free(more); return -2; }
+            if (says == AUTO_NO || says == AUTO_NOT) { free(more); return 0; }
             if (says == AUTO_ASK) {
-                int ok = request_approval(c, name, title, p ? p : "", blocked, NULL, 0, 1, NULL, &feedback);
+                int ok = request_approval(c, name, title, p ? p : "", blocked, more, 0, 1, NULL, &feedback);
                 c->ran_from = now_ms();
                 free(blocked);
-                if (!ok) return user_refused(c, name, title, p, pd, feedback, out, outlen, fail);
+                if (!ok) { free(more); return user_refused(c, name, title, p, pd, feedback, out, outlen, fail); }
                 autolog_passed(a->mgr->eng->autolog);
             }
         }
-        if (pd == PERM_ASK && !rule_asks(c, name, title, p, &feedback))
-            return user_refused(c, name, title, p, pd, feedback, out, outlen, fail);
+        int no = pd == PERM_ASK && !rule_asks(c, name, title, p, more, &feedback);
+        free(more);
+        if (no) return user_refused(c, name, title, p, pd, feedback, out, outlen, fail);
         free(feedback);
         return eng_subagent_tool(c, name, p, q, r, out, outlen, fail);
     }
@@ -3593,7 +3623,7 @@ static int eng_tool_once(EngCtx *c, const char *name, const char *p, const char 
     /* the model chooses the address, and a server gets it */
     int resource = !strcmp(name, "ReadMcpResourceTool");
     if (cls == PC_EXEC || cls == PC_WRITE || is_web || (resource && agent_mode_is(a, AGM_AUTO)) ||
-        pd == PERM_ASK || pd == PERM_ALLOW || c->outside || !perm_allows(c->cfg, cls)) {
+        pd == PERM_ASK || pd == PERM_ALLOW || c->outside || c->secret || !perm_allows(c->cfg, cls)) {
         /* autonomous-with-guardrails applies inside a worker's OWN isolated
          * workspace only (PRD 6.3 example: "Write: automatic within
          * workspace"; local git ops on its own branch). The primary agent
@@ -3616,6 +3646,7 @@ static int eng_tool_once(EngCtx *c, const char *name, const char *p, const char 
         int starts = !strcmp(name, "terminal.start");
         if (starts) title = "Execute command";
         char *remember_key = c->outside ? xstrdupf("%s outside:%s", cls == PC_WRITE ? "edit" : "read", c->far_real)
+                           : c->secret ? xstrdupf("%s secret:%s", cls == PC_WRITE ? "edit" : "read", p)
                                          : perm_remember_key(starts ? "run" : name, p);
         int allowed = (own_file && !destructive) ||
                       allowlisted ||
@@ -3641,7 +3672,7 @@ static int eng_tool_once(EngCtx *c, const char *name, const char *p, const char 
         /* its kind accepts edits: the client only knows the mode of the session */
         if (pd == PERM_NONE && !destructive && a->own_mode == AGM_ACCEPT_EDITS && a->mode == AGM_ACCEPT_EDITS &&
             perm_accept_edits(name, target, a_root(c))) allowed = 1;
-        if (c->outside && pd != PERM_ALLOW) allowed = 0;        /* no default and no mode is about files elsewhere */
+        if ((c->outside || c->secret) && pd != PERM_ALLOW) allowed = 0;        /* no default and no mode is about files elsewhere */
         if (pd == PERM_ASK || guarded) allowed = 0;
         int always_ok = mgr_always_allows(c->mgr, remember_key);
         if (pd == PERM_ASK) always_ok = 0;   /* ask always prompts */
@@ -3650,7 +3681,7 @@ static int eng_tool_once(EngCtx *c, const char *name, const char *p, const char 
         /* Auto mode: what nobody has said yes to and does more than read, or
          * change a file of the project, goes to the classifier. It also sees
          * what the settings would run without a question. */
-        int automatic = agent_mode_is(a, AGM_AUTO) && !c->answer && pd != PERM_ASK && !guarded && !destructive &&
+        int automatic = agent_mode_is(a, AGM_AUTO) && !c->answer && pd != PERM_ASK && !guarded && !destructive && !c->secret &&
                         !leaves_box && !always_ok && c->by_host != 2;      /* 2: a program allowed just this */
         const char *about = c->outside ? c->far_full : p;     /* the rules look at links themselves */
         if (automatic && ((own_file && !c->outside) || c->note || (cls == PC_READ && !is_web && !resource && !c->outside) ||
@@ -3667,7 +3698,7 @@ static int eng_tool_once(EngCtx *c, const char *name, const char *p, const char 
             if (says == AUTO_ASK) { pd = PERM_ASK; allowed = 0; too_often = 1; }
         }
         if (!allowed && !always_ok) {
-            char mcp_title[192];
+            char mcp_title[512];
             if (is_mcp_tool(name)) {
                 const char *srv = name + 5;
                 const char *sep = strstr(srv, "__");
@@ -3710,6 +3741,7 @@ static int eng_tool_once(EngCtx *c, const char *name, const char *p, const char 
                         !strcmp(name, "create") ? "create" :
                         !strcmp(name, "delete") ? "delete" : "modify",
                         cls == PC_READ ? "" : "the file ", target);
+                if (c->secret) sb_add(&reason, " It holds keys or passwords.");
                 if (c->outside) {
                     sb_add(&reason, " It is outside the project.");
                     if (strcmp(c->far_full, c->far_real)) sb_addf(&reason, " The path leads to %s.", c->far_real);
@@ -3719,8 +3751,8 @@ static int eng_tool_once(EngCtx *c, const char *name, const char *p, const char 
             /* Show the pending change itself, like the reference: content
              * for a create/write, removed and added lines for an edit. */
             char *preview = NULL;
-            if (is_mcp_tool(name)) {
-                preview = mcp_preview_args(p, 512);
+            if (!strcmp(name, "glob") && q && *q) {
+                preview = xstrdupf("in %s", q);
             } else if (cls == PC_WRITE) {
                 if (!strcmp(name, "write") || !strcmp(name, "create") ||
                     !strcmp(name, "fs.write") || !strcmp(name, "fs.create"))
@@ -3840,7 +3872,7 @@ static int eng_tool_once(EngCtx *c, const char *name, const char *p, const char 
     ToolResult tr = { 0 };
     SandboxUse box = { c->cfg, root, NULL, NULL, box_asker(c) };
     if (place == BOX_IN) tools_set_runner(sandbox_exec, &box);
-    tools_set_hidden(c->cfg->perm_deny.n || (c->rules && c->rules->deny.n) || c->outside ? eng_hidden : NULL, c);
+    tools_set_hidden(eng_hidden, c);
     char *kept = c->note && is_write
         ? automem_refuse(&c->notes, c->note, preview_is_content_tool(name) ? q : r, preview_is_content_tool(name)) : NULL;
     if (kept) { tr = tr_err("%s", kept); free(kept); }
@@ -5221,7 +5253,8 @@ static char *attach_mentions(EngCtx *c, char *prompt) {
             size_t rl = strlen(a_root(c));
             const char *rel = !strncmp(abs, a_root(c), rl) && abs[rl] == '/' ? abs + rl + 1 : abs;
             PermDecision pd = decide(c, "read", rel, NULL);
-            if (eng_hidden(c, rel) || pd == PERM_DENY) snprintf(err, sizeof err, "a permission rule denies reading it");
+            if (perm_path_secret(a_root(c), rel)) snprintf(err, sizeof err, "it holds keys or passwords");
+            else if (eng_hidden(c, rel) || pd == PERM_DENY) snprintf(err, sizeof err, "a permission rule denies reading it");
             else if (pd == PERM_ASK) snprintf(err, sizeof err, "a permission rule asks first; open it with Read");
             else if (!config_supports_images(c->cfg)) snprintf(err, sizeof err, "the model in use takes no pictures");
             else b64 = media_load_image(abs, &type, err, sizeof err);
