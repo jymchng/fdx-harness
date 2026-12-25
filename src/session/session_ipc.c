@@ -61,7 +61,7 @@ static int role_allows(ClientRole role, const char *method) {
         NULL
     };
     static const char *controller_ok[] = {
-        "schedule.loop", "schedule.stop_loops", "session.background",
+        "schedule.loop", "schedule.stop_loops", "schedule.stop_wakeup", "session.background",
         "agent.send_message", "agent.interrupt", "agent.approve", "agent.reject",
         "agent.revert_change", "agent.rewind", "agent.rewind_points", "agent.clear_history", "agent.compact", "session.cancel",
         "session.rename", "session.copy_terms", "session.adopt_terms", "session.leave",
@@ -108,8 +108,9 @@ static void scheduled_rows(FdxSession *s, JVal *arr) {
         sched_when((time_t)j_as_long(j_obj_get(t, "next"), 0), now, when, sizeof when);
         JVal *o = j_obj();
         char *id = xstrdupf("cron-%s", j_as_str(j_obj_get(t, "id"), ""));
-        char *cmd = xstrdupf("%s · next run %s · %.300s", j_as_str(j_obj_get(t, "schedule"), ""), when,
-                             j_as_str(j_obj_get(t, "prompt"), ""));
+        char *cmd = xstrdupf("%s · next run %s · %.300s", j_as_bool(j_obj_get(t, "self_paced"), 0) ? "self-paced"
+                             : j_as_str(j_obj_get(t, "schedule"), ""), when,
+                             sched_prompt_shown(j_as_str(j_obj_get(t, "prompt"), "")));
         time_t made = (time_t)j_as_long(j_obj_get(t, "created"), 0);
         j_obj_set(o, "proc_id", j_str(id));
         j_obj_set(o, "command", j_str(cmd));
@@ -1493,10 +1494,13 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
     } else if (!strcmp(method, "schedule.loop")) {
         char cron[64], id[9], err[256] = "";
         time_t now = time(NULL);
-        long every = sched_interval_cron(j_as_long(j_obj_get(pl, "seconds"), 0), now, cron, sizeof cron);
+        long every = j_as_long(j_obj_get(pl, "seconds"), 0);
+        const char *prompt = j_as_str(j_obj_get(pl, "prompt"), "");
+        if (every > 0) every = sched_interval_cron(every, now, cron, sizeof cron);
+        else cron[0] = 0;                      /* the model paces it */
         if (!sched_enabled()) snprintf(err, sizeof err, "CLAUDE_CODE_DISABLE_CRON is set");
-        if (err[0] || sched_add(s->eng->sched, cron, j_as_str(j_obj_get(pl, "prompt"), ""), 1, 1, now, id,
-                                err, sizeof err) != 0) {
+        if (err[0] || (every > 0 ? sched_add(s->eng->sched, cron, prompt, 1, 1, now, id, err, sizeof err)
+                                 : sched_pace(s->eng->sched, prompt, now, id, err, sizeof err)) != 0) {
             ok = 0;
             j_free(resp);
             resp = NULL;
@@ -1507,6 +1511,9 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             j_obj_set(resp, "schedule", j_str(cron));
             j_obj_set(resp, "seconds", j_num((double)every));
         }
+
+    } else if (!strcmp(method, "schedule.stop_wakeup")) {
+        j_obj_set(resp, "stopped", j_num(sagent_stop_wakeup(s)));
 
     } else if (!strcmp(method, "schedule.stop_loops")) {
         int n = sched_stop_loops(s->eng->sched);

@@ -1,0 +1,30 @@
+✻ fdx / Permission Required
+ Terminal process
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ tail -n 0 -f app.log
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ The agent wants to run this command in the project
+ │ directory.
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again (session)
+   3. No, tell fdx what to do differently (esc)
+ Tab to add a comment
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                            notices paused
+                            ! session-4a280f42 needs input
+
+  Esc to cancel · Tab to amend · Enter to confirm

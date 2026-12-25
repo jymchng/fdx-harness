@@ -9,6 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 static int fails;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
@@ -84,6 +85,7 @@ static long next_of(Sched *s, const char *id) {
 }
 
 static void test_runs(void) {
+    int paced;
     time_t now = at("2026-12-24 10:07:30");
     char id[9], got[9], err[256];
     Sched *s = sched_new();
@@ -91,8 +93,8 @@ static void test_runs(void) {
         CHECK(sched_add(s, "0 * * * *", "hourly", 1, 0, now, id, err, sizeof err) == 0);
         time_t due = next_of(s, id);
         CHECK(due >= at("2026-12-24 11:00:00") && due <= at("2026-12-24 11:30:00"));
-        CHECK(sched_take_due(s, due - 1, got) == NULL);
-        char *p = sched_take_due(s, due, got);
+        CHECK(sched_take_due(s, due - 1, got, &paced) == NULL);
+        char *p = sched_take_due(s, due, got, &paced);
         CHECK(p && !strcmp(p, "hourly") && !strcmp(got, id));
         free(p);
         CHECK(next_of(s, id) == due + 3600);            /* as late as before */
@@ -105,7 +107,7 @@ static void test_runs(void) {
     /* once, on the minute, and gone */
     CHECK(sched_add(s, "3 15 * * *", "tea", 0, 0, now, id, err, sizeof err) == 0);
     CHECK(next_of(s, id) == at("2026-12-24 15:03:00"));
-    char *p = sched_take_due(s, at("2026-12-24 15:03:00"), got);
+    char *p = sched_take_due(s, at("2026-12-24 15:03:00"), got, &paced);
     CHECK(p && !strcmp(p, "tea") && sched_count(s) == 0);
     free(p);
     /* every five minutes: before the prompt cache is gone. What was missed in
@@ -113,11 +115,11 @@ static void test_runs(void) {
     CHECK(sched_add(s, "*/5 * * * *", "poll", 1, 1, now, id, err, sizeof err) == 0);
     CHECK(next_of(s, id) == at("2026-12-24 10:10:00"));
     now = at("2026-12-24 12:00:07");
-    free(sched_take_due(s, now, got));
-    CHECK(next_of(s, id) == now + 285 && sched_take_due(s, now, got) == NULL);
+    free(sched_take_due(s, now, got, &paced));
+    CHECK(next_of(s, id) == now + 285 && sched_take_due(s, now, got, &paced) == NULL);
     /* after 30 days once more, then never */
     now += 31L * 86400;
-    p = sched_take_due(s, now, got);
+    p = sched_take_due(s, now, got, &paced);
     CHECK(p != NULL && sched_count(s) == 0);
     free(p);
     /* no room */
@@ -155,6 +157,93 @@ static void test_restore(void) {
     j_free(l);
     sched_free(t);
     sched_free(s);
+}
+
+static void test_self_paced(void) {
+    time_t now = at("2026-12-24 10:07:30"), when;
+    char id[9], old[9], got[9], err[256];
+    int paced;
+    Sched *s = sched_new();
+    CHECK(sched_wakeup(s, 60, 0, now, &when, err, sizeof err) != 0 && strstr(err, "no self-paced loop"));
+    CHECK(sched_iteration_over(s, now, 1) == 0 && !sched_cancel_wakeup(s));
+    /* a second one takes the place of the first */
+    CHECK(sched_pace(s, "first", now, old, err, sizeof err) == 0 && sched_pace(s, "watch", now, id, err, sizeof err) == 0);
+    CHECK(sched_count(s) == 1 && next_of(s, old) == -1);
+    char *p = sched_take_due(s, now, got, &paced);
+    CHECK(p && !strcmp(p, "watch") && paced && !strcmp(got, id));
+    free(p);
+    /* while the iteration runs nothing is due, and nothing waits */
+    CHECK(sched_take_due(s, now + 9999, got, &paced) == NULL && !sched_cancel_wakeup(s) && next_of(s, id) == -1);
+    /* one minute to one hour */
+    CHECK(sched_wakeup(s, 5, 0, now, &when, err, sizeof err) == 0 && when == now + 60);
+    CHECK(sched_wakeup(s, 86400, 0, now, &when, err, sizeof err) == 0 && when == now + 3600);
+    CHECK(sched_iteration_over(s, now, 0) == 0);
+    JVal *l = sched_list(s);
+    CHECK(!strcmp(j_as_str(j_obj_get(j_arr_get(l, 0), "schedule"), ""), "7 11 24 12 *"));
+    /* a session that was away when it was due does not make up for it */
+    Sched *t = sched_new();
+    sched_restore(t, l, now + 3601);
+    CHECK(sched_count(t) == 0);
+    sched_restore(t, l, now + 60);
+    CHECK(sched_count(t) == 1 && next_of(t, id) == now + 3600 && sched_cancel_wakeup(t) && sched_count(t) == 0);
+    sched_free(t);
+    j_free(l);
+    /* nothing scheduled: the end, or one more chance from the second on */
+    now += 3600;
+    free(sched_take_due(s, now, got, &paced));
+    CHECK(sched_iteration_over(s, now, 1) == 2 && next_of(s, id) == now + 1200);
+    now += 1200;
+    free(sched_take_due(s, now, got, &paced));
+    CHECK(sched_iteration_over(s, now, 1) == 1 && sched_count(s) == 0);
+    CHECK(sched_pace(s, "", now, id, err, sizeof err) == 0);
+    free(sched_take_due(s, now, got, &paced));
+    CHECK(sched_iteration_over(s, now, 1) == 1 && sched_count(s) == 0);
+    /* stop, and the end after 30 days */
+    CHECK(sched_pace(s, "x", now, id, err, sizeof err) == 0);
+    CHECK(sched_wakeup(s, 0, 1, now, &when, err, sizeof err) == 0 && !when && sched_count(s) == 0);
+    CHECK(sched_pace(s, "x", now, id, err, sizeof err) == 0);
+    CHECK(sched_wakeup(s, 60, 0, now + 30L * 86400, &when, err, sizeof err) != 0 && strstr(err, "30 days") && sched_count(s) == 0);
+    sched_free(s);
+}
+
+static void write_loop_md(const char *base, const char *text, size_t n) {
+    char *dir = path_join(base, ".claude"), *f = path_join(dir, "loop.md");
+    CHECK(fs_mkdir_p(dir) == 0 && fs_write_file(f, text, n) == 0);
+    free(dir);
+    free(f);
+}
+
+static void test_default_prompt(void) {
+    char base[] = "/tmp/fdx_sched_XXXXXX";
+    CHECK(mkdtemp(base) != NULL);
+    char *home = path_join(base, "home"), *proj = path_join(base, "proj");
+    const char *from = "";
+    char *p = sched_default_prompt(proj, home, &from);
+    CHECK(!from && strstr(p, "pull request"));
+    free(p);
+    write_loop_md(home, "of the home", 11);
+    write_loop_md(proj, " \n", 2);                     /* empty: as if it were not there */
+    p = sched_default_prompt(proj, home, &from);
+    CHECK(from && !strcmp(from, "~/.claude/loop.md") && !strcmp(p, "of the home"));
+    free(p);
+    char *big = xmalloc(30001);
+    memset(big, 'a', 30000);
+    memcpy(big + 24999, "\xc3\xa9", 2);                /* across the limit */
+    write_loop_md(proj, big, 30000);
+    p = sched_default_prompt(proj, home, &from);
+    CHECK(from && !strcmp(from, ".claude/loop.md") && strlen(p) == 24999);
+    free(p);
+    p = sched_default_prompt(NULL, home, &from);        /* the project is not trusted */
+    CHECK(!strcmp(p, "of the home"));
+    free(p);
+    free(big);
+    static const char *const MADE[] = { "home/.claude/loop.md", "proj/.claude/loop.md" };
+    static const char *const DIRS[] = { "home/.claude", "home", "proj/.claude", "proj" };
+    for (size_t i = 0; i < 2; i++) { char *f = path_join(base, MADE[i]); unlink(f); free(f); }
+    for (size_t i = 0; i < 4; i++) { char *d = path_join(base, DIRS[i]); rmdir(d); free(d); }
+    rmdir(base);
+    free(home);
+    free(proj);
 }
 
 static void test_loop_args(void) {
@@ -196,6 +285,8 @@ int main(void) {
     test_clock_change();
     test_runs();
     test_restore();
+    test_self_paced();
+    test_default_prompt();
     test_loop_args();
     if (fails) { fprintf(stderr, "test_schedule: %d failure(s)\n", fails); return 1; }
     printf("test_schedule: OK\n");

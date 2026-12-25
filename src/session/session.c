@@ -673,6 +673,7 @@ int sess_run(FdxSession *s) {
             pm_pump(s->eng->pm);
         }
         agent_hooks_tick(&s->mgr);
+        sagent_monitors(s);
         sagent_scheduled(s);
         sess_sync_state(s);
         /* Crash durability for the flat backend: snapshot at turn
