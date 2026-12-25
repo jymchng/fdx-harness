@@ -5997,6 +5997,28 @@ static void arrow_only(Key *k) {
     else if (k->code == K_SHIFTDOWN) k->code = K_DOWN;
 }
 
+/* A list that follows what is typed: the cursor keys belong to the text. */
+static int popup_over_prompt(const Popup *p) {
+    return p->kind == POPUP_COMMANDS || p->kind == POPUP_FILES || p->kind == POPUP_EMOJI || p->kind == POPUP_SHELL;
+}
+
+static void popup_move(App *ap, int by) {
+    Popup *p = &ap->popup;
+    int to = p->sel + by, last = (int)p->n - 1;
+    p->sel = to > last ? last : to;
+    if (p->sel < 0) p->sel = 0;
+    if (p->kind == POPUP_THEME && p->theme_mode == 1) {
+        p->theme_role = p->sel;
+        app_build_theme_popup(ap);
+    } else if (p->kind == POPUP_THEME && p->theme_mode == 0) {
+        int selected_theme = app_selected_theme_index(p);
+        if (selected_theme >= 0) ux_theme_set((size_t)selected_theme);
+        p->theme_preview = 1;
+    }
+    if (p->kind == POPUP_PROFILES) app_profiles_update_notice(ap);
+    ap->dirty = 1;
+}
+
 static void dispatch_conversation(App *ap, Key *k) {
     if (!ap->cur) { ap->state = ST_AGENTS_HUB; return; }
     if (ap->popup.kind != POPUP_NONE || ap->search_active) arrow_only(k);
@@ -6095,50 +6117,21 @@ static void dispatch_conversation(App *ap, Key *k) {
         }
         switch (k->code) {
             case K_UP:
-                if (ap->popup.sel > 0) ap->popup.sel--;
-                if (ap->popup.kind == POPUP_THEME) {
-                    if (ap->popup.theme_mode == 1) {
-                        ap->popup.theme_role = ap->popup.sel;
-                        app_build_theme_popup(ap);
-                    } else if (ap->popup.theme_mode == 0) {
-                        int selected_theme = app_selected_theme_index(&ap->popup);
-                        if (selected_theme >= 0) ux_theme_set((size_t)selected_theme);
-                        ap->popup.theme_preview = 1;
-                        ap->dirty = 1;
-                    }
-                }
-                if (ap->popup.kind == POPUP_PROFILES) app_profiles_update_notice(ap);
+                popup_move(ap, -1);
                 return;
             case K_DOWN:
-                if (ap->popup.sel < (int)ap->popup.n - 1) ap->popup.sel++;
-                if (ap->popup.kind == POPUP_THEME) {
-                    if (ap->popup.theme_mode == 1) {
-                        ap->popup.theme_role = ap->popup.sel;
-                        app_build_theme_popup(ap);
-                    } else if (ap->popup.theme_mode == 0) {
-                        int selected_theme = app_selected_theme_index(&ap->popup);
-                        if (selected_theme >= 0) ux_theme_set((size_t)selected_theme);
-                        ap->popup.theme_preview = 1;
-                        ap->dirty = 1;
-                    }
-                }
-                if (ap->popup.kind == POPUP_PROFILES) app_profiles_update_notice(ap);
+                popup_move(ap, 1);
                 return;
-            case K_PGUP:
-                if (ap->popup.kind == POPUP_JOB_OUTPUT) {
-                    ap->popup.sel = ap->popup.sel > 15 ? ap->popup.sel - 15 : 0;
-                    return;
-                }
-                break;
-            case K_PGDN:
-                if (ap->popup.kind == POPUP_JOB_OUTPUT) {
-                    int last = (int)ap->popup.n - 1;
-                    ap->popup.sel = ap->popup.sel + 15 < last ? ap->popup.sel + 15 : last;
-                    return;
-                }
-                break;
+            case K_PGUP: case K_PGDN: case K_HOME: case K_END: {
+                if (popup_over_prompt(&ap->popup)) break;       /* the text is what they move in */
+                int page = ap->popup.kind == POPUP_JOB_OUTPUT ? 15 : 8;
+                popup_move(ap, k->code == K_PGUP ? -page : k->code == K_PGDN ? page
+                             : k->code == K_HOME ? -(int)ap->popup.n : (int)ap->popup.n);
+                return;
+            }
             case K_LEFT:
                 if ((ap->popup.kind == POPUP_AUTOCOMPACT || ap->popup.kind == POPUP_EFFORT) && ap->popup.sel > 0) { ap->popup.sel--; ap->dirty = 1; return; }
+                if (ap->popup.kind == POPUP_MODEL && ap->cur) { app_step_effort(ap, -1); return; }
                 if (ap->popup.kind == POPUP_SETTINGS) { app_settings_adjust(ap, -1); return; }
                 if (ap->popup.kind == POPUP_THEME && ap->popup.theme_mode == 1) {
                     int role = ap->popup.theme_role;
@@ -6149,6 +6142,7 @@ static void dispatch_conversation(App *ap, Key *k) {
                 break;
             case K_RIGHT:
                 if ((ap->popup.kind == POPUP_AUTOCOMPACT || ap->popup.kind == POPUP_EFFORT) && ap->popup.sel < (int)ap->popup.n - 1) { ap->popup.sel++; ap->dirty = 1; return; }
+                if (ap->popup.kind == POPUP_MODEL && ap->cur) { app_step_effort(ap, 1); return; }
                 if (ap->popup.kind == POPUP_SETTINGS) { app_settings_adjust(ap, 1); return; }
                 if (ap->popup.kind == POPUP_THEME && ap->popup.theme_mode == 1) {
                     int role = ap->popup.theme_role;
@@ -6481,8 +6475,13 @@ static void dispatch_conversation(App *ap, Key *k) {
     }
 
     switch (k->code) {
-        case K_PGUP: ap->cur->conv.scroll_off += rows + 20; return;
-        case K_PGDN: ap->cur->conv.scroll_off -= rows + 20; if (ap->cur->conv.scroll_off < 0) ap->cur->conv.scroll_off = 0; return;
+        case K_PGUP: case K_PGDN: {             /* half of what is shown, cp: all of it */
+            int by = (term_h() - rows - 4) / (k->cp ? 1 : 2);
+            if (by < 1) by = 1;
+            ap->cur->conv.scroll_off += k->code == K_PGUP ? by : -by;
+            if (ap->cur->conv.scroll_off < 0) ap->cur->conv.scroll_off = 0;
+            return;
+        }
         case K_HOME: ap->cur->conv.scroll_off = 1000000; return;
         case K_END: ap->cur->conv.scroll_off = 0; return;
         case CTRL_KEY('o'):
@@ -8018,7 +8017,10 @@ static int hub_command(App *ap, const char *text) {
 static unsigned key_contexts(const App *ap, int *typing) {
     const Popup *p = &ap->popup;
     *typing = 0;
-    if (ux_selection_active(&ap->sel)) return 0;            /* it has its own keys */
+    if (ux_selection_active(&ap->sel)) {        /* letters are its commands, or a text it asks for */
+        *typing = 1;
+        return ap->sel_replace_active || ap->sel_pattern_active ? 0 : KC_SCROLL | KC_SELECTION;
+    }
     switch (ap->state) {
         case ST_CONVERSATION:
             if (!ap->cur) return 0;
@@ -8151,6 +8153,26 @@ static void dispatch(App *ap, Key *k) {
         case KA_BACKGROUND: background_now(ap); break;
     }
     ap->dirty = 1;
+}
+
+/* /diff: through the files, or through the text of the open one. */
+static void diff_move(App *ap, const TuiSession *t, int key, int full) {
+    int page = term_h() - 8, n = (int)t->nch;
+    if (!full && ap->diff_open) page /= 2;
+    if (page < 1) page = 1;
+    int by = key == K_UP ? -1 : key == K_DOWN ? 1 : key == K_PGUP ? -page : key == K_PGDN ? page
+           : key == K_HOME ? -1000000 : 1000000;
+    int *at = ap->diff_open ? &ap->diff_off : &ap->diff_sel;
+    *at += by;
+    if (ap->diff_open) {                        /* the last line is as far as it goes */
+        n = 0;
+        for (const char *p = ap->diff_sel < (int)t->nch ? t->changes[ap->diff_sel].diff_text : NULL; p && *p; n++) {
+            p = strchr(p, '\n');
+            if (p) p++;
+        }
+    }
+    if (*at >= n) *at = n - 1;
+    if (*at < 0) *at = 0;
 }
 
 static void dispatch_key(App *ap, Key *k) {
@@ -8388,6 +8410,10 @@ static void dispatch_key(App *ap, Key *k) {
             ux_selection_move(&ap->sel, ap->sel_text.s, -1, UX_SEL_LINE);
         } else if (k->code == K_DOWN || ch == 'j') {
             ux_selection_move(&ap->sel, ap->sel_text.s, 1, UX_SEL_LINE);
+        } else if (k->code == K_HOME || k->code == K_END) {
+            size_t from = ap->sel.head, to = from;
+            ux_line_range(ap->sel_text.s, from, &from, &to);
+            ux_selection_head(&ap->sel, k->code == K_HOME ? from : to);
         } else if (ch == 'w') {
             ux_selection_move(&ap->sel, ap->sel_text.s, 1, UX_SEL_WORD);
         } else if (ch == 'b') {
@@ -10099,14 +10125,8 @@ static void dispatch_key(App *ap, Key *k) {
                     }
                     ap->diff_ask = 0;
                     break;
-                case K_UP:
-                    if (ap->diff_open) { ap->diff_off -= 10; if (ap->diff_off < 0) ap->diff_off = 0; }
-                    else if (ap->diff_sel > 0) ap->diff_sel--;
-                    break;
-                case K_DOWN:
-                    if (ap->diff_open) ap->diff_off += 10;
-                    else if (ap->diff_sel < (int)t->nch - 1) ap->diff_sel++;
-                    break;
+                case K_UP: case K_DOWN: diff_move(ap, t, k->code, 0); break;
+                case K_PGUP: case K_PGDN: case K_HOME: case K_END: diff_move(ap, t, k->code, k->cp != 0); break;
                 case K_ENTER:
                     if (!ap->diff_open) tui_refresh_changes(t, ap->diff_sel); /* fetch diff text */
                     ap->diff_open = !ap->diff_open;
@@ -10118,6 +10138,12 @@ static void dispatch_key(App *ap, Key *k) {
                 case K_CHAR: {
                     if (k->cp == 'a' || k->cp == 'A') {
                         if (ap->diff_sel < (int)t->nch) t->changes[ap->diff_sel].accepted = 1;
+                    } else if (k->cp == 'j' || k->cp == 'k') {
+                        diff_move(ap, t, k->cp == 'j' ? K_DOWN : K_UP, 0);
+                    } else if (ap->diff_open && (k->cp == ' ' || k->cp == 'b')) {
+                        diff_move(ap, t, k->cp == ' ' ? K_PGDN : K_PGUP, 1);
+                    } else if (ap->diff_open && (k->cp == 'g' || k->cp == 'G')) {
+                        diff_move(ap, t, k->cp == 'g' ? K_HOME : K_END, 0);
                     } else if (k->cp == 'r' || k->cp == 'R') {
                         if (ap->diff_sel < (int)t->nch && !t->changes[ap->diff_sel].reverted)
                             ap->diff_ask = 1;

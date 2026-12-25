@@ -14,6 +14,7 @@ keybindings.json.
   file                keybindings.json counts at once: actions, null, chords, commands;
                       the old names of settings.json too; not that of a project
   keybindings_command /keybindings makes the file and opens it
+  views               text selected by key, the ends of a list, pages of the conversation
 """
 import io
 import json
@@ -268,6 +269,31 @@ def test_keybindings_command(w):
         assert json.load(f)["bindings"][0]["context"] == "Chat"
     a.say("/keybindings")
     a.see("Opened")
+
+
+def test_views(w):
+    a = start(w)
+    # selecting: Shift and the arrows, copied with Ctrl+Shift+C
+    a.keys("\x1bv\x1b[1;2B\x1b[1;2F\x1b[99;6u")
+    a.see("selection")
+    a.keys("/theme\r")
+    a.see("Theme")
+    first = a.text()
+    a.keys("\x1b[F")
+    a.until("another part of the list", lambda: a.text() != first)
+    a.keys("\x1b[H")
+    a.until("the top again", lambda: a.text() == first)
+    a.keys("\x1b")
+    a.gone("Theme")
+    # half of what is shown, and with a binding all of it
+    bind(w, "Scroll", {"meta+u": "scroll:fullPageUp"})
+    a.say("run: seq -f 'row %03g' 1 9; echo done")
+    a.see("ANSWER to")
+    a.gone("esc to interrupt")
+    a.keys("\x1b[5~")
+    a.keys("\x1b[F")
+    a.keys("\x1bu")
+    a.see("hello")
 
 
 if __name__ == "__main__":

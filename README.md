@@ -445,7 +445,7 @@ Add an entry to `CATALOG` in `src/agent/provider_registry.c` (provider id, label
 | `Alt+P` | Model picker |
 | `Alt+B/F/D` | Word left / right / delete |
 | `↑`/`↓` | Move cursor, then input history |
-| `PgUp`/`PgDn`/`Home`/`End` | Scroll conversation |
+| `PgUp`/`PgDn`/`Home`/`End` | Scroll the conversation by half a screen, to its start, to its end |
 | `/` `@` `!` `#` `?` | Commands / file mention (`@picture.png` attaches the picture) / shell mode / note / help |
 | `Ctrl+V` | Paste a picture from the clipboard (needs `wl-clipboard` or `xclip` on Linux) |
 

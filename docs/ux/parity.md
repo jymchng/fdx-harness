@@ -365,7 +365,7 @@ A `#` at the start of a message is fdx's own: a note for the session.
 | `/`, `!`, `@`, `:`, `?` at the start | same | goldens 11, 12, 14, 30 |
 | Transcript: `?`, `{`, `}`, `[`, `v`, `q` | same | `src/app.c` |
 | Vim mode | partly | motions, counts, `d`, `c`, `y`, text objects, registers, `.`, visual mode; not compared key by key (`src/input.c:818`, `test_input`) |
-| `keybindings.json` | partly | contexts, chords, `null`, `command:<name>`, read again when it changes, warnings in the log; `test_keymap`, `tests/pty_keys.py` file. Actions for things fdx does not have (fast mode, voice, panes, the footer, plugins, text selection) are named in the log and leave the key as it is |
+| `keybindings.json` | partly | contexts, chords, `null`, `command:<name>`, read again when it changes, warnings in the log; `test_keymap`, `tests/pty_keys.py` file. Actions for things fdx does not have (fast mode, voice, panes, the footer, the diff panel) are named in the log and leave the key as it is. In the model picker letters filter, so Ctrl+S and not `s` is for this session only. No cursor in the conversation without a selection: Alt+V begins one |
 | Voice | not for fdx | |
 
 ## Settings
