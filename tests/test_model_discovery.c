@@ -468,7 +468,7 @@ static void test_popup_rows(void) {
     /* those without a key stand behind the ones that can be used */
     int keyless = 0, mixed = 0;
     for (size_t i = 1; i < n; i++) {
-        if (strstr(descs[i], "no API key")) keyless = 1;
+        if (strstr(descs[i], "no API key") || strstr(descs[i], "not signed in")) keyless = 1;
         else if (keyless) mixed = 1;
         CHECK(!strstr(descs[i], "Messages API") && !strstr(descs[i], "OpenAI-compatible"));
     }

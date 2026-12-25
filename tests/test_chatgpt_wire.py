@@ -185,9 +185,9 @@ def test_reasoning(w):
 
 
 def test_long_answer_cut(w):
-    Server.script = [text("half") + [done("incomplete", incomplete_details={"reason": "max_output_tokens"})], text(" rest") + [done()]]
-    assert "half" in w.fdx("-p", "x")[0]
-    assert len(asked()) == 2, len(asked())
+    Server.script = [text("half") + [done("incomplete", incomplete_details={"reason": "max_output_tokens"})]]
+    out = w.fdx("-p", "x")[0]
+    assert "half" in out and "cut off at the output limit" in out and len(asked()) == 1, out
 
 
 def test_beside(w):
@@ -292,6 +292,10 @@ def test_first_start(w):
     a.keys("\x1b")
     a.see("Kept model")
     # /compact goes there too
+    for i in range(3):
+        Server.script = [text("answer number %d" % i) + [done()]]
+        a.say("and question %d?" % i)
+        a.see("answer number %d" % i, 30)
     Server.script = [text("SUMMARY of the plum") + [done()]]
     n = len(asked())
     a.say("/compact")
