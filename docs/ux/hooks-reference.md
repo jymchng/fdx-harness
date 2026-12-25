@@ -256,7 +256,10 @@ and `setMode`, holds for the session and cannot switch to `bypassPermissions`.
 A settings file in a repository somebody sent you is a program. Hooks of a
 project run once you trust its directory (`/trust`, `fdx trust grant`). The question
 names how many it has, and the files. Until then they are listed in `/hooks`, do not
-run, and the session says so once. This holds for `fdx -p`, too.
+run, and the session says so once. `fdx -p` cannot ask: as documented for Claude Code
+it runs them also in a directory that you never trusted, and names their number on
+stderr. It does not after a no to the folder, with `--bare`, with `disableAllHooks` or
+with `"trustProjectHooks": false` in your own settings.
 
 Trust that was given before fdx said that it covers hooks does not cover them. In
 such a project the TUI asks once, about the hooks and about what `.claude/` loosens
@@ -267,7 +270,8 @@ documented for Claude Code it uses them, unless you said no, and names their num
 files on stderr. With
 `"trustProjectHooks"` in your own settings there is no question about hooks.
 
-In `~/.config/fdx/trust.json`, `trusted` lists the directories as before; `hooks` and
+In `~/.config/fdx/trust.json`, `trusted` lists the directories as before, `refused`
+those you said no to; `hooks` and
 `hooksOff` list those with an answer about hooks, `claude` and `claudeOff` those with one
 about what `.claude/` loosens. An answer covers only what its question named: after a yes
 to hooks alone, allow rules that come to `.claude/` later are asked about once. After a no
@@ -276,8 +280,6 @@ changes the file it drops the other lists, so the question comes again.
 
 ## Known differences from Claude Code
 
-- `fdx -p` in a directory that you never trusted does not run its hooks. Claude Code
-  runs them.
 - `prompt` and `agent` hooks use the model of the session when they name none: fdx has
   no smaller model for work in the background.
 - MCP tools are there for the first `SessionStart`, too.

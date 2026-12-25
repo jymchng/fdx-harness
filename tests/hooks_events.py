@@ -846,13 +846,15 @@ def test_claude_settings_file(w):
 
 
 def test_untrusted_project(w):
+    """After a no; test_unknown_project.py has a folder that nobody decided about."""
     h = Hooks(w, os.path.join(w.proj, ".claude", "settings.json"))
     h.settings["trustProjectHooks"] = True
     for event in ("SessionStart", "UserPromptSubmit", "PreToolUse", "Stop", "SessionEnd"):
         h.add(event)
     w.env["FDX_TRUST_FILE"] = os.path.join(w.base, "trusted-nothing")
+    subprocess.run([day.BIN, "trust", "revoke", w.proj], env=w.env, check=True, capture_output=True)
     r = ask(w, "run: echo hi", *BASH)
-    assert "5 hooks of this project do not run" in r.stderr, r.stderr
+    assert "you said no to this folder" in r.stderr, r.stderr
     time.sleep(0.5)
     assert not os.path.exists(h.log), open(h.log).read()
 

@@ -340,16 +340,19 @@ size_t skills_discover(SkillSet *s, const char *project_root) {
     return s->n;
 }
 
-int skills_claude_acting(const char *project_root) {
+static int acting(const char *project_root, int all) {
     SkillSet s;
     skills_init(&s);
     skills_discover(&s, project_root);
     int n = 0;
     for (size_t i = 0; i < s.n; i++)
-        n += s.v[i].claude && (s.v[i].allowed.n || (s.v[i].body && strstr(s.v[i].body, "!`")));
+        n += (all ? s.v[i].source == SKILL_SRC_PROJECT : s.v[i].claude) && (s.v[i].allowed.n || (s.v[i].body && strstr(s.v[i].body, "!`")));
     skills_free(&s);
     return n;
 }
+
+int skills_claude_acting(const char *project_root) { return acting(project_root, 0); }
+int skills_project_acting(const char *project_root) { return acting(project_root, 1); }
 
 const Skill *skills_find(const SkillSet *s, const char *name) {
     if (!s || !name) return NULL;

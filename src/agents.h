@@ -9,7 +9,8 @@
  *   ~/.claude/agents),
  *   Explore, Plan and general-purpose.
  * The seven roles of fdx (planner ... reviewer) come after them.
- * A project that is not trusted comes last: it takes no name of the person's own
+ * With print (`fdx -p`) that order holds unless the person said no to the folder,
+ * as documented; otherwise a project that is not trusted comes last: it takes no name of the person's own
  * agents, of a built-in one or of a role.
  * See docs/ux/subagents.md. */
 #ifndef FDX_AGENTS_H
@@ -54,7 +55,10 @@ typedef struct {
 
 /* Read all definitions for a project. level: PROJECT_*, what the project may
  * say (config.h). problems (or NULL): one line for each file that was skipped. */
-void agents_discover(AgentSet *s, const char *project, int level, Sb *problems);
+void agents_discover(AgentSet *s, const char *project, int level, int print, Sb *problems);
+/* How many of the project's agents take a name of the person's own or of a
+ * built-in one, in an `fdx -p` with this level. */
+int agents_replacing(const char *project, int level);
 void agents_free(AgentSet *s);
 /* How many agents in the project's .claude/ need the person's trust, for a
  * permission mode or a name that is taken: for the question about it. */
@@ -95,6 +99,6 @@ int agentdef_kinds(const AgentDef *d, FmList *out);
 void agents_mentioned(const char *text, FmList *names);
 
 /* Make the names known to the check of Agent(NAME) rules. */
-void agents_announce(const char *project, int level);
+void agents_announce(const char *project, int level, int print);
 
 #endif

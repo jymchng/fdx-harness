@@ -150,6 +150,15 @@ int trust_is_trusted(const char *project) {
     return found;
 }
 
+int trust_refused(const char *project) {
+    char want[PATH_MAX];
+    if (canonical(project, want, sizeof want) != 0) return 0;
+    JVal *root = load();
+    int found = listed(root, "refused", want) && !listed(root, "trusted", want);
+    j_free(root);
+    return found;
+}
+
 static int answer_to(const char *project, const char *on, const char *off) {
     char want[PATH_MAX];
     if (canonical(project, want, sizeof want) != 0) return TRUST_HOOKS_NOT_ASKED;
@@ -177,6 +186,7 @@ static int change(const char *project, int trusted, int what, int on) {
     if (!root) return -1;
     char *before = j_dump(root);
     put(root, "trusted", want, trusted);
+    put(root, "refused", want, !trusted);
     if (what & TRUST_HOOKS) {
         put(root, "hooks", want, trusted && on);
         put(root, "hooksOff", want, trusted && !on);
@@ -263,6 +273,7 @@ int trust_cli(int argc, char **argv) {
         int trusted = trust_is_trusted(dir);
         printf("%s %s\n", trusted ? "trusted" : "untrusted", dir);
         const char *off = trust_kept_off(dir);
+        if (trust_refused(dir)) printf("you said no to it, so `fdx -p` uses nothing of it; `fdx trust grant` changes that\n");
         if (trusted && off) printf("you keep off: %s; `fdx trust grant` changes that\n", off);
         return trusted ? 0 : 1;
     }

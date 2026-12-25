@@ -59,7 +59,7 @@ static void test_fields(void) {
         "isolation: worktree\ncolor: Purple\ninitialPrompt: Start here\nomitClaudeMd: true\neffort: high\nhooks:\n  Stop: []\n"
         "memory: project\n---\n\nYou review code.\n");
     AgentSet s;
-    agents_discover(&s, g_proj, PROJECT_TRUSTED, NULL);
+    agents_discover(&s, g_proj, PROJECT_TRUSTED, 0, NULL);
     const AgentDef *d = agents_find(&s, "code-reviewer");
     CHECK(d != NULL);
     if (!d) return;
@@ -100,7 +100,7 @@ static void test_skipped_files(void) {
     Sb bad;
     sb_init(&bad);
     AgentSet s;
-    agents_discover(&s, g_proj, PROJECT_TRUSTED, &bad);
+    agents_discover(&s, g_proj, PROJECT_TRUSTED, 0, &bad);
     CHECK(s.n == 4 && strstr(body_of(&s, "good"), "GOOD"));       /* and the three built-in ones */
     CHECK(bad.s && strstr(bad.s, "nodesc.md: it has no description"));
     CHECK(bad.s && strstr(bad.s, "open.md: the front matter is not closed"));
@@ -127,22 +127,22 @@ static void test_order(void) {
     agent(g_home, ".claude/agents/e.md", "Explore", "OWN-EXPLORE");
     CHECK(trust_set(g_proj, 1) == 0 && trust_set(sub, 1) == 0);
     AgentSet s;
-    agents_discover(&s, sub, PROJECT_TRUSTED, NULL);
+    agents_discover(&s, sub, PROJECT_TRUSTED, 0, NULL);
     CHECK(strstr(body_of(&s, "one"), "USER-FDX") && strstr(body_of(&s, "mine"), "MINE"));
     CHECK(strstr(body_of(&s, "Explore"), "OWN-EXPLORE"));
     CHECK(agents_find(&s, "Plan") && agents_find(&s, "general-purpose") && !agents_find(&s, "outside"));
     agents_free(&s);
     agent(g_proj, ".claude/agents/a.md", "one", "ROOT");
-    agents_discover(&s, sub, PROJECT_TRUSTED, NULL);
+    agents_discover(&s, sub, PROJECT_TRUSTED, 0, NULL);
     CHECK(strstr(body_of(&s, "one"), "ROOT"));
     agents_free(&s);
     agent(sub, ".claude/agents/a.md", "one", "NEAR-CLAUDE");
     agent(sub, ".fdx/agents/a.md", "one", "NEAR-FDX");
-    agents_discover(&s, sub, PROJECT_TRUSTED, NULL);
+    agents_discover(&s, sub, PROJECT_TRUSTED, 0, NULL);
     CHECK(strstr(body_of(&s, "one"), "NEAR-FDX"));
     agents_free(&s);
     CHECK(run_options_set("{\"agents\":{\"one\":{\"description\":\"d\",\"prompt\":\"FLAG\"}}}") == 0);
-    agents_discover(&s, sub, PROJECT_TRUSTED, NULL);
+    agents_discover(&s, sub, PROJECT_TRUSTED, 0, NULL);
     CHECK(strstr(body_of(&s, "one"), "FLAG") && strstr(body_of(&s, "ONE"), "FLAG"));
     agents_free(&s);
     run_options_set(NULL);
@@ -159,7 +159,7 @@ static void test_untrusted(void) {
     Sb bad;
     sb_init(&bad);
     AgentSet s;
-    agents_discover(&s, g_proj, PROJECT_UNTRUSTED, &bad);
+    agents_discover(&s, g_proj, PROJECT_UNTRUSTED, 0, &bad);
     CHECK(agents_find(&s, "a")->mode == -1 && strstr(agents_find(&s, "a")->problems, "needs your trust"));
     CHECK(agents_find(&s, "b")->mode == -1 && agents_find(&s, "c")->mode == UX_MODE_PLAN);
     CHECK(agents_find(&s, "explore")->source == AGENT_SRC_BUILTIN && !agents_find(&s, "reviewer"));
@@ -167,15 +167,15 @@ static void test_untrusted(void) {
     sb_free(&bad);
     agents_free(&s);
     /* trust from before .claude/ was asked about, or a no to it */
-    agents_discover(&s, g_proj, PROJECT_TRUSTED, NULL);
+    agents_discover(&s, g_proj, PROJECT_TRUSTED, 0, NULL);
     CHECK(agents_find(&s, "b")->mode == -1 && agents_claude_acting(g_proj) == 4);
     agents_free(&s);
     CHECK(trust_set(g_proj, 1) == 0 && trust_answer(g_proj, TRUST_CLAUDE, 0) == 0);
-    agents_discover(&s, g_proj, PROJECT_TRUSTED, NULL);
+    agents_discover(&s, g_proj, PROJECT_TRUSTED, 0, NULL);
     CHECK(agents_find(&s, "b")->mode == -1);
     agents_free(&s);
     CHECK(trust_answer(g_proj, TRUST_CLAUDE, 1) == 0);
-    agents_discover(&s, g_proj, PROJECT_TRUSTED, NULL);
+    agents_discover(&s, g_proj, PROJECT_TRUSTED, 0, NULL);
     CHECK(agents_find(&s, "b")->mode == UX_MODE_ACCEPT_EDITS && agents_find(&s, "reviewer"));
     agents_free(&s);
     /* trust in a folder below says nothing of the root of the repository */
@@ -183,11 +183,11 @@ static void test_untrusted(void) {
     snprintf(sub, sizeof sub, "%s/pkg", g_proj);
     put(g_proj, ".git/HEAD", "x");
     CHECK(fs_mkdir_p(sub) == 0);
-    agents_discover(&s, sub, PROJECT_TRUSTED, NULL);
+    agents_discover(&s, sub, PROJECT_TRUSTED, 0, NULL);
     CHECK(agents_find(&s, "b") && agents_find(&s, "b")->mode == UX_MODE_ACCEPT_EDITS);
     agents_free(&s);
     CHECK(trust_set(g_proj, 0) == 0);
-    agents_discover(&s, sub, PROJECT_TRUSTED, NULL);
+    agents_discover(&s, sub, PROJECT_TRUSTED, 0, NULL);
     CHECK(agents_find(&s, "b") && agents_find(&s, "b")->mode == -1);
     agents_free(&s);
 }
@@ -210,7 +210,7 @@ static void test_taken_names(void) {
         Sb bad;
         sb_init(&bad);
         AgentSet s;
-        agents_discover(&s, g_proj, LEVELS[i], &bad);
+        agents_discover(&s, g_proj, LEVELS[i], 0, &bad);
         const AgentDef *r = agents_find(&s, "reviewer");
         CHECK(r && r->source == AGENT_SRC_USER && r->mode == UX_MODE_PLAN && !agentdef_offers(r, "Write"));
         CHECK(strstr(body_of(&s, "Helper"), "MINE") && strstr(body_of(&s, "flagged"), "MINE"));
@@ -224,9 +224,19 @@ static void test_taken_names(void) {
         agents_free(&s);
     }
     CHECK(agents_claude_acting(g_proj) == 4);       /* reviewer, Helper, Explore, coder */
+    /* `fdx -p`: the project's come first, unless the person said no */
+    CHECK(agents_replacing(g_proj, PROJECT_PRINT) == 4 && agents_replacing(g_proj, PROJECT_UNTRUSTED) == 0);
+    for (int no = 0; no < 2; no++) {
+        AgentSet p;
+        if (no) CHECK(trust_set(g_proj, 0) == 0);
+        CHECK(project_trust_level(g_proj, 1) == (no ? PROJECT_UNTRUSTED : PROJECT_PRINT));
+        agents_discover(&p, g_proj, project_trust_level(g_proj, 1), 1, NULL);
+        CHECK(strstr(body_of(&p, "reviewer"), no ? "MINE" : "THEIRS") && (p.npassed == 0) == !no);
+        agents_free(&p);
+    }
     CHECK(trust_set(g_proj, 1) == 0);
     AgentSet s;
-    agents_discover(&s, g_proj, PROJECT_TRUSTED, NULL);
+    agents_discover(&s, g_proj, PROJECT_TRUSTED, 0, NULL);
     CHECK(strstr(body_of(&s, "reviewer"), "THEIRS") && strstr(body_of(&s, "Explore"), "THEIRS") && !s.npassed);
     CHECK(strstr(body_of(&s, "flagged"), "MINE"));
     agents_free(&s);
@@ -266,7 +276,7 @@ static void test_tools(void) {
     agentdef_free(d);
     fresh();
     AgentSet s;
-    agents_discover(&s, g_proj, PROJECT_TRUSTED, NULL);
+    agents_discover(&s, g_proj, PROJECT_TRUSTED, 0, NULL);
     CHECK(!agentdef_offers(agents_find(&s, "Explore"), "Write") && !agentdef_offers(agents_find(&s, "Plan"), "Edit"));
     CHECK(agentdef_offers(agents_find(&s, "general-purpose"), "Write"));
     agents_free(&s);
@@ -321,7 +331,7 @@ static void test_rules(void) {
     Sb b;
     sb_init(&b);
     CHECK(perm_rules_report(c, &b) == 1);
-    agents_announce(g_proj, PROJECT_UNTRUSTED);
+    agents_announce(g_proj, PROJECT_UNTRUSTED, 0);
     sb_clear(&b);
     CHECK(perm_rules_report(c, &b) == 0);
     CHECK(perm_evaluate_call(c, g_proj, "spawn_agent", "", "{\"subagent_type\":\"deployer\"}") == PERM_DENY);

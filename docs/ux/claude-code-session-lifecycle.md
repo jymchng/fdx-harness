@@ -59,6 +59,8 @@ detach/stop distinctions explicit; the Agents Hub is the natural place.
   (each change is reverted to its pre-change content). Code restore is
   available for checkpoints of the running session process; the conversation
   restore survives restarts because the truncated history is persisted.
+- **Copies:** `/branch`, `/fork` and `--fork-session`; see
+  [below](#copies-of-a-conversation).
 - **Rename:** `/rename <name>` now goes through `session.rename`, so the
   title persists in the session metadata and the picker instead of only in
   the TUI's local copy.
@@ -91,3 +93,28 @@ detach/stop distinctions explicit; the Agents Hub is the natural place.
   detaches. Both paths restore the terminal and print
   `Resume this session with: fdx --resume <id>`; an ended session stays
   resumable from its saved history.
+
+## Copies of a conversation
+
+| | `/branch [name]` | `/fork [prompt]` | `--fork-session` with `-c` or `-r` |
+| --- | --- | --- | --- |
+| you are | in the copy | where you were | in the copy |
+| the copy | waits for you | starts with the prompt, or waits for one: attach it, or press Space on its row in the Agents Hub | waits, or starts with the prompt of the command line |
+| its name | the given one, else the title or the first prompt, and `(branch)` | the title of the conversation, else the prompt, and `(fork)` | the title and `(fork)` |
+| model, effort, permission mode | as in the original | as in the original | the mode, but not plan mode; the rest as for a new session |
+| "don't ask again", folders of `/add-dir` | carried over | carried over | not carried over |
+| deny and ask rules added meanwhile | carried over | carried over | those of the settings |
+
+A second copy with the same name gets a number. Each copy has an id and a file
+of its own: nothing said in it reaches the original, or the other way round.
+
+A copy can be made in the middle of a turn. It gets what was said until then.
+The turn itself, its commands, its subagents and an open question stay with the
+original, which goes on working in the Agents Hub. Claude Code differs here:
+after `/branch` the work in the background shows its output in the branch.
+Checkpoints stay behind as well: `/rewind` in the copy can take back the
+conversation, but not file changes the original made. After a compaction the
+copy has the summary, too. A `/goal` stays with the original.
+
+A copy works in the same folder as the original. Claude Code tells a fork to
+make a git worktree of its own first; fdx only says `edits this folder`.
