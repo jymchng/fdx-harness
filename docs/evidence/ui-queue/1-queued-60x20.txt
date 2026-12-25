@@ -1,0 +1,20 @@
+❯ SLOW
+
+● This is a deliberately slow stream used to capture
+  animation frames and to test interruption. This is a
+  deliberately slow stream used to capture animation frames
+  and to test interruption. This is a deliberately slow
+
+❯ and then hello
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+❯ and one more
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+✶ Cogitating… (4s · ↓ 54 tokens)
+  ⎿  Tip: Type @ to name a file of the project
+                                          ◐ auto · /effort
+────────────────────────────────────────────────────────────
+❯ Press up to edit queued messages
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · esc to interrupt …

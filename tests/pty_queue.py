@@ -280,9 +280,10 @@ def test_race(w):
     for n in range(40):
         c.ask("agent.send_message", text="turn %d" % n)
         mine = ["m%d-%d." % (n, k) for k in range(3)]
+        queued += 1
         for m in mine:
             c.ask("agent.send_message", text=m)
-        time.sleep((n % 10) * 0.002)
+        time.sleep((n % 10) * 0.015)
         got = c.queued("take-%d" % n)
         assert c.queued("take-%d" % n) == got, "the same request must have the same answer"
         taken += got
@@ -299,6 +300,7 @@ def test_race(w):
             edited, read, shown = taken.count(m), last.count(m), rows.count(m)
             assert edited + read == 1 and shown == read, (m, edited, read, shown)
             sent += read
+        assert taken.count("turn %d" % n) + sum(t == "turn %d" % n for t in last.split("\n")) == 1, n
     print("     %d of %d taken back, %d read" % (len(taken), queued, sent))
     assert taken and sent, (len(taken), sent)
     c.close()

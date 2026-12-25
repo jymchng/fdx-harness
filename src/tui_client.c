@@ -435,14 +435,16 @@ static Msg *mirror_row(TuiSession *t, int id) {
 /* `id`: of the row in the session; 0 from an older one, which tells only of
  * its latest row. */
 /* A message that a client sent: this one shows it since it sent it, but what
- * the agent has said since then may stand below it. 1 = it is there. */
+ * the agent has said since then may stand below it. One that has its notice
+ * already is another message with the same text. 1 = it is there. */
 static int echo_of(TuiSession *t, const char *text, int queued) {
     Conv *c = &t->conv;
     int near = 1;
     for (size_t i = c->n; i > 0; i--) {
         Msg *m = c->msgs[i - 1];
         if (i + 3 <= c->n || m->type == MSG_AGENT || m->type == MSG_ACTIVITY) near = 0;
-        if (m->type != MSG_USER || (m->mirrored && !near) || strcmp(m->text ? m->text : "", text)) continue;
+        int waits = i < c->n && c->msgs[i]->type == MSG_SYSTEM && !strcmp(c->msgs[i]->text, FDX_QUEUED_NOTE);
+        if (m->type != MSG_USER || (m->mirrored && (!near || waits)) || strcmp(m->text ? m->text : "", text)) continue;
         m->mirrored = 1;
         if (queued && t->queue_known && !near) {
             memmove(c->msgs + i - 1, c->msgs + i, (c->n - i) * sizeof *c->msgs);
