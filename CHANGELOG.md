@@ -31,6 +31,9 @@ Every merge is a release of its own; the number in brackets is the pull request.
 - Tool search: the model gets the names of the MCP tools and loads the
   definitions it needs, with every provider. `ENABLE_TOOL_SEARCH` and
   `alwaysLoad` count as documented. (#357)
+- The model is told when a command in the background ends, during a turn or with a
+  turn of its own, also one that Ctrl+B moved there or that you stopped in
+  `/tasks`.
 - `~/.claude/keybindings.json` changes keys, and `/keybindings` opens it.
 
 ### Changed

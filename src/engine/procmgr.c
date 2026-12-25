@@ -54,6 +54,8 @@ typedef struct BgProc {
     time_t started;
     time_t ended;              /* when it stopped, 0 while running */
     Watch *watch;              /* its lines go to the model */
+    int tell_end;              /* the model is to hear that it ended */
+    int stopped;               /* by pm_stop() */
 } BgProc;
 
 struct ProcMgr {
@@ -164,17 +166,20 @@ static BgProc *pm_slot(ProcMgr *m, const char *cmd, const char *agent, char *err
         else pm_reap_one(p);
     }
     if (m->n >= PM_MAX_PROCS) {
-        /* drop the oldest finished proc */
+        /* drop the oldest finished proc, one whose end nobody heard of last */
         int freed = 0;
-        for (int i = 0; i < m->n && !freed; i++)
-            if (!m->p[i].running && (!m->p[i].watch || m->p[i].watch->told)) {
+        for (int k = 0; k < 2 * m->n && !freed; k++) {
+            int i = k % m->n;
+            if (!m->p[i].running && (!m->p[i].watch || m->p[i].watch->told) && (k >= m->n || !m->p[i].tell_end)) {
                 pm_close_fds(&m->p[i]);
                 sb_free(&m->p[i].out);
                 watch_free(&m->p[i]);
                 memmove(m->p + i, m->p + i + 1, (size_t)(m->n - i - 1) * sizeof(BgProc));
                 m->n--;
                 freed = 1;
+                break;
             }
+        }
         if (!freed) {
             snprintf(err, errn, "too many background processes (limit %d)", PM_MAX_PROCS);
             return NULL;
@@ -262,6 +267,18 @@ int pm_watch(ProcMgr *m, const char *cwd, const char *cmd, const char *agent, co
     return id;
 }
 
+static char *one_line(const char *text, size_t n) {
+    char *t = xstrncut(text, n);
+    for (char *c = t; *c; c++) if ((unsigned char)*c < ' ') *c = ' ';
+    return t;
+}
+
+void pm_tell_end(ProcMgr *m, int id, int on) {
+    pthread_mutex_lock(&m->mx);
+    for (int i = 0; i < m->n; i++) if (m->p[i].id == id) m->p[i].tell_end = on;
+    pthread_mutex_unlock(&m->mx);
+}
+
 char *pm_watch_take(ProcMgr *m, const char *agent, int settled, char **shown) {
     Sb b, s;
     sb_init(&b);
@@ -271,7 +288,21 @@ char *pm_watch_take(ProcMgr *m, const char *agent, int settled, char **shown) {
     for (int i = 0; i < m->n; i++) {
         BgProc *p = &m->p[i];
         Watch *w = p->watch;
-        if (!w || w->told || strcmp(p->agent, agent)) continue;
+        if (strcmp(p->agent, agent)) continue;
+        if (p->tell_end && !p->running && (p->fd_out < 0 || time(NULL) > p->ended + 1)) {
+            char *cmd = one_line(p->cmd, sizeof p->cmd), *cut = one_line(p->cmd, 60);
+            const char *more = strlen(cut) < strlen(cmd) ? "…" : "";
+            sb_addf(&b, "%sproc-%d, `%s`: ", b.len ? "\n" : "", p->id, cmd);
+            if (p->stopped) sb_add(&b, "the user stopped this command.");
+            else sb_addf(&b, "this command has ended with exit code %d.", p->exit_code);
+            sb_add(&b, p->out.len ? " BashOutput shows its output.\n" : " It wrote nothing.\n");
+            sb_addf(&s, "%sBackground command `%s%s` ", s.len ? " · " : "", cut, more);
+            if (p->stopped) sb_add(&s, "was stopped");
+            else sb_addf(&s, "ended, exit %d", p->exit_code);
+            free(cmd); free(cut);
+            p->tell_end = 0;
+        }
+        if (!w || w->told) continue;
         if (!w->ended && ((!w->n && !w->held) || (settled && now - w->since < WATCH_SETTLE_MS))) continue;
         sb_addf(&b, "%sproc-%d, %s:\n%s", b.len ? "\n" : "", p->id, w->desc, w->lines.s);
         if (w->held) sb_addf(&b, "[%d more lines came at once and are left out; BashOutput shows the end of the output]\n", w->held);
@@ -317,6 +348,7 @@ int pm_adopt(ProcMgr *m, const char *cmd, const char *agent, pid_t pid, int fd,
         p->running = 1;
         sb_init(&p->out);
         if (n) sb_addn(&p->out, out, n);
+        p->tell_end = 1;
         m->n++;
         log_msg(LOG_INFO, "command moved to bg proc %d (agent %s)", id, p->agent);
     }
@@ -328,7 +360,6 @@ void pm_pump(ProcMgr *m) {
     pthread_mutex_lock(&m->mx);
     for (int i = 0; i < m->n; i++) {
         BgProc *p = &m->p[i];
-        if (p->fd_out < 0 && (!p->watch || p->watch->ended)) continue;
         char buf[4096];
         while (p->fd_out >= 0) {
             ssize_t rn = read(p->fd_out, buf, sizeof buf);
@@ -435,6 +466,7 @@ int pm_stop(ProcMgr *m, int id) {
         p->ended = time(NULL);
         pm_close_fds(p);
         p->pid = -1;
+        p->stopped = 1;
         if (p->watch) p->watch->ended = p->watch->told = 1;      /* who stopped it knows */
         rc = 0;
     }
