@@ -122,6 +122,13 @@ int ac_respond(struct Engine *e, const char *id, const char *action, const char 
     return 0;
 }
 
+void ac_settle(ApprovalCenter *c, int agent_id, ApprovalState st) {
+    pthread_mutex_lock(&c->mx);
+    for (size_t i = 0; i < c->n; i++)
+        if (c->r[i].agent_id == agent_id && c->r[i].state == AR_PENDING) c->r[i].state = st;
+    pthread_mutex_unlock(&c->mx);
+}
+
 void ac_expire(struct Engine *e, time_t now) {
     ApprovalCenter *c = &e->ac;
     pthread_mutex_lock(&c->mx);
