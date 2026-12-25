@@ -7,7 +7,9 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "../agent/sandbox.h"
 #include "session.h"
+#include "../agent/automem.h"
 #include "../agent/memory.h"
 #include "../agent/provider_http.h"
 #include "../storage.h"
@@ -68,9 +70,9 @@ static int role_allows(ClientRole role, const char *method) {
         "session.set_model",
         "agent.run_skill", "agent.background", "agent.send_now",
         "session.set_mode",
-        "session.add_rule",
+        "session.add_rule", "session.reload_sandbox",
         "session.add_dir", "session.remove_dir",
-        "session.set_autocompact", "session.set_effort", "session.set_style",
+        "session.set_autocompact", "session.set_effort", "session.set_style", "session.set_automemory",
         "session.set_theme",
         "terminal.stop",
         "session.detach", "context.add_file", "context.add_attachment",
@@ -80,7 +82,7 @@ static int role_allows(ClientRole role, const char *method) {
         "agent.stop",
         "task.create", "task.assign", "task.cancel", "task.priority",
         "tool.execute",
-        "mcp.reconnect", "mcp.disable", "mcp.enable",
+        "mcp.reconnect", "mcp.disable", "mcp.enable", "plugins.reload",
         "approval.respond",
         "execution.start", "execution.interrupt", "execution.resume",
         "context.publish",
@@ -92,9 +94,11 @@ static int role_allows(ClientRole role, const char *method) {
     if (role == ROLE_CONTROLLER)
         for (int i = 0; controller_ok[i]; i++)
             if (!strcmp(controller_ok[i], method)) return 1;
-    /* a rule only restricts, so it needs no lease: the session may be open elsewhere */
+    /* a rule only restricts, so it needs no lease: the session may be open elsewhere;
+     * the sandbox is read from the files, whoever says when */
     if (role == ROLE_ADMIN &&
-        (!strcmp(method, "system.shutdown") || !strcmp(method, "session.add_rule"))) return 1;
+        (!strcmp(method, "system.shutdown") || !strcmp(method, "session.add_rule") ||
+         !strcmp(method, "session.reload_sandbox"))) return 1;
     return 0;
 }
 
@@ -225,6 +229,17 @@ static JVal *runtime_rules(const PermRuleSet *set) {
     for (int i = 0; i < set->n; i++)
         if (set->v[i].source == PERM_SRC_RUNTIME) j_arr_add(arr, j_str(set->v[i].text));
     return arr;
+}
+
+/* The task list, as an array. */
+static JVal *todos_payload(FdxSession *s) {
+    JVal *arr = NULL;
+    if (s->eng) {
+        pthread_mutex_lock(&s->eng->todos_mx);
+        if (s->eng->todos_json) arr = j_parse(s->eng->todos_json, strlen(s->eng->todos_json));
+        pthread_mutex_unlock(&s->eng->todos_mx);
+    }
+    return arr ? arr : j_arr();
 }
 
 static void terms_fill(FdxSession *s, JVal *o) {
@@ -406,8 +421,53 @@ static JVal *memory_sizes(FdxSession *s) {
         free(shown);
     }
     memory_free(m);
+    sb_clear(&text);
+    automem_prompt(&s->cfg, s->agent && s->agent->root ? s->agent->root : s->mgr.root, &text);
+    if (text.len) {
+        JVal *o = j_obj();
+        j_obj_set(o, "name", j_str("auto memory"));
+        j_obj_set(o, "tokens", j_num((double)(text.len / 4)));
+        j_arr_add(arr, o);
+    }
     sb_free(&text);
     return arr;
+}
+
+/* For /memory: {files: [paths that are loaded], auto: {on, why, warning, dir,
+ * notes: [paths]}}. */
+static void memory_places(FdxSession *s, JVal *out) {
+    const char *root = s->agent && s->agent->root ? s->agent->root : s->mgr.root;
+    JVal *files = j_arr(), *notes = j_arr(), *o = j_obj();
+    Sb text;
+    sb_init(&text);
+    Memory *m = memory_open(&s->cfg, root, &text);
+    for (size_t i = 0; i < m->n; i++) if (!m->v[i].why) j_arr_add(files, j_str(m->v[i].path));
+    memory_free(m);
+    sb_free(&text);
+    AutoMem am;
+    char why[200];
+    int on = automem_place(&s->cfg, root, &am, why, sizeof why);
+    const char *dirs[2] = { am.dir, am.other };
+    for (int d = 0; on && d < 2; d++) {
+        size_t n = 0;
+        char **names = dirs[d][0] ? fs_list_dir(dirs[d], &n) : NULL;
+        for (size_t i = 0; names && i < n && i < 200; i++) {
+            char *path = path_join(dirs[d], names[i]), *note = automem_file(&am, path, 0);
+            if (note) j_arr_add(notes, j_str(path));
+            free(note);
+            free(path);
+        }
+        if (names) fs_free_list(names, n);
+    }
+    char *warning = on ? automem_warning(&am) : NULL;
+    j_obj_set(o, "on", j_bool(on));
+    j_obj_set(o, "why", j_str(why));
+    j_obj_set(o, "warning", j_str(warning ? warning : ""));
+    j_obj_set(o, "dir", j_str(am.dir));
+    j_obj_set(o, "notes", notes);
+    free(warning);
+    j_obj_set(out, "files", files);
+    j_obj_set(out, "auto", o);
 }
 
 void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
@@ -454,6 +514,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
     JVal *resp = j_obj();
 
     if (!strcmp(method, "system.hello")) {
+        j_obj_set(resp, "todos", todos_payload(s));
         const char *want = j_as_str(j_obj_get(pl, "role"), "observer");
         pthread_mutex_lock(&s->mx);
         if (!strcmp(want, "controller") && s->controller_cid < 0) {
@@ -716,6 +777,11 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         }
         j_obj_set(resp, "text", j_str(text));
         free(text);
+        memory_places(s, resp);
+
+    } else if (!strcmp(method, "session.set_automemory")) {
+        automem_turn(j_as_bool(j_obj_get(pl, "on"), 0));
+        memory_places(s, resp);
 
     } else if (!strcmp(method, "agent.context_stats")) {
         if (a && a->prov) {
@@ -837,6 +903,17 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             ok = 0; j_free(resp); resp = NULL;
             respond_error(cl, rid, "bad_request", "expected a deny or ask rule");
         }
+    } else if (!strcmp(method, "session.reload_sandbox")) {
+        Config *now = xmalloc(sizeof *now);
+        config_load(now, NULL);
+        now->print_mode = s->print_mode;
+        config_load_settings(now, s->project, s->cfg.project_level);
+        sandbox_reload(now);
+        Sb b; sb_init(&b);
+        sandbox_report(now, &b);
+        j_obj_set(resp, "sandbox", j_str(b.s));
+        sb_free(&b);
+        free(now);
     } else if (!strcmp(method, "session.add_dir") || !strcmp(method, "session.remove_dir")) {
         int add = !strcmp(method, "session.add_dir");
         const char *path = j_as_str(j_obj_get(pl, "path"), "");
@@ -1354,6 +1431,10 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         j_free(resp);
         resp = mcp_status_json(s->mcp);
 
+    } else if (!strcmp(method, "plugins.reload")) {
+        j_free(resp);
+        resp = sess_reload_plugins(s, j_as_bool(j_obj_get(pl, "force"), 0));
+
     } else if (!strcmp(method, "mcp.reconnect") || !strcmp(method, "mcp.disable") ||
                !strcmp(method, "mcp.enable")) {
         const char *server = j_as_str(j_obj_get(pl, "server"), "");
@@ -1460,15 +1541,8 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
 
     } else if (!strcmp(method, "todo.list")) {
         j_free(resp);
-        pthread_mutex_lock(&s->eng->todos_mx);
-        JVal *arr = NULL;
-        if (s->eng->todos_json)
-            arr = j_parse(s->eng->todos_json, strlen(s->eng->todos_json));
-        pthread_mutex_unlock(&s->eng->todos_mx);
-        if (!arr) arr = j_arr();
-        JVal *o = j_obj();
-        j_obj_set(o, "todos", arr);
-        resp = o;
+        resp = j_obj();
+        j_obj_set(resp, "todos", todos_payload(s));
 
     } else if (!strcmp(method, "schedule.list")) {
         j_obj_set(resp, "tasks", sched_list(s->eng->sched));

@@ -40,6 +40,9 @@ char *tools_find_program(const char *root, const char *name);
 /* The folder of this session's long results (NULL: none), which Read and Grep
  * may look at although it is outside the project; for this thread. */
 void tools_set_results(const char *dir);
+/* The call that runs is about this note of the auto memory (a real path that
+ * automem_file() gave) and nothing else; NULL: it is an ordinary one. */
+void tools_set_note(const char *file);
 int tools_validate_read(const char *root, const char *rel, char **abs_out);
 
 ToolResult tool_list_dir(const char *root, const char *rel);
@@ -92,6 +95,9 @@ typedef struct {
     const char *cwd;
     int64_t timeout_ms;
     volatile int *cancel;
+    int close_fds;              /* nothing that fdx has open goes along */
+    int pass_fd;                /* with close_fds: but this, as number 3; 0 or -1 = none */
+    const int *hold;            /* while it is not 0 (atomic) the time does not run, or NULL */
     size_t keep;                /* bytes of its output that come back */
     const char *spill;          /* a file to make for the whole output when it is longer, or NULL */
     size_t total;               /* out: bytes it wrote */
@@ -104,6 +110,12 @@ typedef struct {
     int moved;                  /* out: that number + 1, 0: it ended here */
 } ExecSpec;
 ToolResult tool_exec(ExecSpec *x);
+/* In a child before exec: close everything above stderr. */
+void tools_close_fds(int pass_fd);
+/* Another way to run a command; file: one it writes to for fdx, or NULL. While
+ * one is set, tool_run_command() of this thread goes through it. */
+typedef ToolResult (*ToolRunner)(void *ud, ExecSpec *x, const char *file);
+void tools_set_runner(ToolRunner run, void *ud);
 ToolResult tool_run_command(const char *cwd, const char *cmd, int timeout_s,
                             volatile int *cancel, int *exit_code);
 ToolResult tool_git(const char *root, const char *sub); /* "status" | "diff" | "log" */

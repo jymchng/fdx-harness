@@ -46,7 +46,7 @@ matter that is not closed, a name twice in one folder.
 | `name`, `description` | required |
 | `tools` | what it may use; without the field everything. `mcp__server__*` works; `Bash(git *)` stands for all of Bash. Without `Agent` it starts no subagents |
 | `disallowedTools` | what it may not use; counts before `tools`. `mcp__server` is the whole server |
-| `model` | a model of the session's provider or an alias; `inherit` or nothing: that of the agent that starts it |
+| `model` | a model of the session's provider or an alias. `inherit`: that of the agent that starts it. Nothing: `CLAUDE_CODE_SUBAGENT_MODEL` if it is set, except for Explore and Plan, else also that of the agent that starts it. A short name such as `opus` keeps the version of an Opus that starts it |
 | `permissionMode` | see below |
 | `effort` | `low`, `medium`, `high`, `xhigh` or `max` instead of the session's |
 | `maxTurns` | answers of the model; at the limit it ends, and what it has said is returned as a part |
@@ -78,7 +78,7 @@ refused; an empty list is an agent without tools.
   built-in kind: yours counts, and fdx says so when it is started. In `fdx -p` they
   can, unless you said no to the folder. Folders
   above a trusted one need trust of their own for that.
-- `AskUserQuestion` is never there, `ExitPlanMode` only with
+- `AskUserQuestion` and `EnterPlanMode` are never there, `ExitPlanMode` only with
   `permissionMode: plan`, `Agent` not at the deepest level.
 - As in Claude Code, the `tools` list of an agent does not limit what the kinds
   it starts may use. Leave out `Agent`, or deny a kind.

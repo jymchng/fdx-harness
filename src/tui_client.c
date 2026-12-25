@@ -50,6 +50,7 @@ void tui_free(TuiSession *t) {
     free(t->goal);
     free(t->dirs);
     free(t->tree);
+    j_free(t->todos);
     ux_plan_history_free(&t->plan_hist);
     for (size_t i = 0; i < t->nch; i++) {
         free(t->changes[i].path);
@@ -117,6 +118,7 @@ static void approval_show(TuiSession *t, JVal *pl) {
     t->plan_diff = 0;
     t->appr_destructive = j_as_bool(j_obj_get(pl, "destructive"), 0);
     t->appr_by_rule = j_as_bool(j_obj_get(pl, "by_rule"), 0);
+    t->appr_unsandboxed = j_as_bool(j_obj_get(pl, "unsandboxed"), 0);
     t->appr_no_bypass = j_as_bool(j_obj_get(pl, "no_bypass"), 0);
     t->appr_no_auto = j_as_bool(j_obj_get(pl, "no_auto"), 0);
     t->appr_pending = 1;
@@ -296,6 +298,8 @@ int tui_attach(TuiSession *t, const char *socket_path, char *err, size_t errn) {
     const char *hello_model = j_as_str(j_obj_get(hello, "model"), NULL);
     mirror_dirs(t, j_obj_get(hello, "added_dirs"));
     mirror_tree(t, j_as_str(j_obj_get(hello, "tree"), ""));
+    j_free(t->todos);
+    t->todos = j_obj_take(hello, "todos");
     if (hello_model && hello_model[0]) snprintf(t->model, sizeof t->model, "%s", hello_model);
     long hello_window = j_as_long(j_obj_get(hello, "context_window"), 0);
     if (hello_window > 0) {
@@ -541,9 +545,14 @@ int tui_pump(TuiSession *t, int timeout_ms) {
         } else if (!strcmp(ev, "session.tree_changed")) {
             mirror_tree(t, j_as_str(j_obj_get(pl, "tree"), ""));
             changed = 1;
+        } else if (!strcmp(ev, "todo.updated")) {
+            j_free(t->todos);
+            t->todos = j_obj_take(pl, "todos");
+            changed = 1;
         } else if (!strcmp(ev, "session.mode_changed")) {
-            snprintf(t->mode, sizeof t->mode, "%s",
-                     j_as_str(j_obj_get(pl, "mode"), "default"));
+            const char *mode = j_as_str(j_obj_get(pl, "mode"), "default");
+            if (strcmp(t->mode, mode)) t->mode_moved = 1;
+            snprintf(t->mode, sizeof t->mode, "%s", mode);
             changed = 1;
         } else if (t->run_calls && !strcmp(ev, "agent.spawned")) {
             const char *said = j_as_str(j_obj_get(pl, "passed_over"), "");
@@ -767,18 +776,27 @@ void tui_use_dirs(const TuiSession *t) {
     free(now);
 }
 
+/* list NULL: the sandbox instead */
 static int add_rule(FdxIpcClient *c, const char *list, const char *rule) {
     JVal *pl = j_obj();
-    j_obj_set(pl, "list", j_str(list));
-    j_obj_set(pl, "rule", j_str(rule));
+    if (list) j_obj_set(pl, "list", j_str(list));
+    if (list) j_obj_set(pl, "rule", j_str(rule));
     int ok = 0;
     JVal *resp = NULL;
-    int rc = ipc_client_request(c, "session.add_rule", pl, 1500, &ok, &resp);
+    int rc = ipc_client_request(c, list ? "session.add_rule" : "session.reload_sandbox", pl, list ? 1500 : 15000, &ok, &resp);
     j_free(resp);
     return (rc == 0 && ok) ? 0 : -1;
 }
 
+static int tell_rules(TuiSession *t, const char *socket_path, const char *list, const char *rule);
+
 int tui_add_rule(TuiSession *t, const char *socket_path, const char *list, const char *rule) {
+    return tell_rules(t, socket_path, list, rule);
+}
+
+int tui_reload_sandbox(TuiSession *t, const char *socket_path) { return tell_rules(t, socket_path, NULL, NULL); }
+
+static int tell_rules(TuiSession *t, const char *socket_path, const char *list, const char *rule) {
     if (t->cl && t->attached && t->is_controller) return add_rule(t->cl, list, rule);
     /* Not ours: an administrator may restrict a session that another client
      * controls. One of fdx 4.0.136 or older takes a rule from its controller
@@ -1065,6 +1083,17 @@ static int effort_request(TuiSession *t, const char *level, int turn_thinking, T
     }
     j_free(resp);
     return rc == 0 && ok ? 0 : -1;
+}
+
+JVal *tui_memory(TuiSession *t, int on) {
+    if (!t || !t->cl || !t->attached) return NULL;
+    JVal *pl = j_obj(), *resp = NULL;
+    if (on >= 0) j_obj_set(pl, "on", j_bool(on));
+    int ok = 0;
+    if (ipc_client_request(t->cl, on >= 0 ? "session.set_automemory" : "agent.memory", pl, 3000, &ok, &resp) == 0 && ok)
+        return resp;
+    j_free(resp);
+    return NULL;
 }
 
 int tui_style(TuiSession *t, const char *style, char *now, size_t n) {

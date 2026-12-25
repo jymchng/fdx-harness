@@ -174,44 +174,6 @@ int update_checksum_for(const char *sums, const char *asset, char *hex, size_t n
     return -1;
 }
 
-/* ----------------------------------------------------------------- sha-256 */
-
-void update_sha256_hex(const void *data, size_t len, char *out) {
-    Sha256 s;
-    sha256_init(&s);
-    sha256_update(&s, data, len);
-    unsigned char digest[32];
-    sha256_final(&s, digest);
-    static const char hex[] = "0123456789abcdef";
-    for (int i = 0; i < 32; i++) {
-        out[i * 2] = hex[digest[i] >> 4];
-        out[i * 2 + 1] = hex[digest[i] & 15];
-    }
-    out[64] = 0;
-}
-
-int update_sha256_file(const char *path, char *out) {
-    FILE *f = path ? fopen(path, "rb") : NULL;
-    if (!f) return -1;
-    Sha256 s;
-    sha256_init(&s);
-    unsigned char buf[65536];
-    size_t n;
-    while ((n = fread(buf, 1, sizeof buf, f)) > 0) sha256_update(&s, buf, n);
-    int err = ferror(f);
-    fclose(f);
-    if (err) return -1;
-    unsigned char digest[32];
-    sha256_final(&s, digest);
-    static const char hex[] = "0123456789abcdef";
-    for (int i = 0; i < 32; i++) {
-        out[i * 2] = hex[digest[i] >> 4];
-        out[i * 2 + 1] = hex[digest[i] & 15];
-    }
-    out[64] = 0;
-    return 0;
-}
-
 /* ---------------------------------------------------------------- command */
 
 static void quote(const char *in, char *out, size_t n) {
@@ -468,7 +430,7 @@ int update_cli(int argc, char **argv, const char *current_version, const char *a
         goto done;
     }
     char actual[65];
-    if (update_sha256_file(asset_path, actual) != 0) { fprintf(stderr, "fdx update: cannot hash download\n"); goto done; }
+    if (sha256_file(asset_path, actual) != 0) { fprintf(stderr, "fdx update: cannot hash download\n"); goto done; }
     if (strcasecmp(expected, actual) != 0) {
         fprintf(stderr, "fdx update: checksum mismatch for %s\n", rel.asset);
         goto done;

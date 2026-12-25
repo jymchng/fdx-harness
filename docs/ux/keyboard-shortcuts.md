@@ -23,7 +23,7 @@ minor difference · **Adapted** = fdx-architecture variant ·
 | Ctrl+R | reverse search history (browser: Up/Ctrl+R older, Down newer, Ctrl+S scope everywhere/session/project) | inline search: re-filter from newest, Up/Ctrl+R older, Down newer, Enter/Tab use, Esc restore, Ctrl+S cycles the same scope labels | Equivalent |
 | Ctrl+V / Alt+V | paste clipboard image → `[Image #N]` chip | the same with `wl-paste`, `xclip` or `osascript`; without them it names the package. Alt+V starts a selection | Equivalent |
 | Ctrl+B, Ctrl+X Ctrl+B | background running tasks (tmux users press twice) | the running command or the wait for a subagent goes to the background, the turn goes on; `/tasks`, then `b`, shows the command | Exact |
-| Ctrl+T | toggle task checklist in status area | opens the board of agents; the checklist is `/todos` | Adapted |
+| Ctrl+T | toggle task checklist in status area | the same: up to five tasks under the conversation, kept open for the next start; `/todos` shows all, `/tasks` is the board of agents | Exact |
 | Ctrl+S | stash/restore prompt (incl. mode + pastes) | stash text | Equivalent |
 | Ctrl+Z | suspend process (Unix) | same | Exact |
 | Ctrl+G / Ctrl+X Ctrl+E | open prompt in `$EDITOR` | the draft in `$VISUAL`/`$EDITOR` (fallback `vi`); in the hub the task for a new session | Exact |

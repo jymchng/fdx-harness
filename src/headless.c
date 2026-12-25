@@ -17,7 +17,9 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "agent/sandbox.h"
 #include "agents.h"
+#include "pluginset.h"
 #include "headless.h"
 #include "runopts.h"
 #include "session/manager.h"
@@ -174,12 +176,24 @@ static int approval_rule_decision(Run *r) {
     const char *tool = t->appr_tool ? t->appr_tool : "";
     const char *target = t->appr_target ? t->appr_target : "";
 
+    if (!strcmp(tool, PERM_NETWORK_TOOL)) {
+        /* as in the settings, only a rule with a domain opens the sandbox */
+        char *host = perm_network_host(target), *url = xstrdupf("http://%s/", host);
+        int says = perm_rules_hit((const char *const *)r->deny, r->ndeny, r->project, "web.fetch", url) ? 0 : 2;
+        for (size_t i = 0; i < r->nallow && says == 2; i++)
+            if (strstr(r->allow[i], "(domain:") &&
+                perm_rules_allow((const char *const *)&r->allow[i], 1, r->project, "web.fetch", url)) says = 1;
+        free(host);
+        free(url);
+        return says;
+    }
     /* an explicit deny always wins */
     if (perm_rules_hit((const char *const *)r->deny, r->ndeny, r->project, tool, target)) return 0;
-    if (t->appr_by_rule) return 2;            /* nobody is there to be asked */
-    if (perm_writes_protected(tool, target, r->project)) return -1;    /* only bypass mode */
+    if (t->appr_by_rule && !t->appr_unsandboxed) return 2;            /* nobody is there to be asked */
+    if (perm_writes_protected(tool, target, r->project)) return t->appr_unsandboxed ? 2 : -1;    /* only bypass mode */
     if (perm_rules_allow((const char *const *)r->allow, r->nallow, r->project, tool, target))
         return 1;
+    if (t->appr_unsandboxed) return 2;        /* no mode answers that */
     return -1;   /* no explicit rule: fall back to the permission mode */
 }
 
@@ -1200,7 +1214,7 @@ int headless_main(const char *project, const char *prompt_arg,
         Sb has; sb_init(&has);
         if (level == PROJECT_PRINT) {   /* nobody has said yes to these */
             ProjectHooks runs = ph;
-            runs.n = runs.allow = runs.dirs = runs.mode = runs.other = runs.status = runs.agents = runs.styles = 0;
+            runs.n = runs.allow = runs.dirs = runs.mode = runs.other = runs.status = runs.agents = runs.plugins = runs.styles = 0;
             runs.skills = skills_project_acting(proj);
             if (!hooks_trusted(&eff.hooks, HOOK_SRC_PROJECT)) runs.helper = 0;
             else runs.n = eff.hooks.disabled ? ph.helper : ph.n;
@@ -1216,6 +1230,29 @@ int headless_main(const char *project, const char *prompt_arg,
                                 "your key go: %s\n", eff.project_sends);
         }
         config_project_has(&ph, &has);
+        if (level == PROJECT_PRINT && ph.plugins)
+            fprintf(stderr, "fdx: warning: %d plugin%s of this project %s not loaded: it is not trusted; see `fdx trust grant`\n",
+                    ph.plugins, ph.plugins == 1 ? "" : "s", ph.plugins == 1 ? "is" : "are");
+        PluginSet plugins;
+        Sb theirs;
+        sb_init(&theirs);
+        plugins_discover(&plugins, proj);
+        for (size_t i = 0; i < plugins.n; i++) {
+            const PluginEntry *e = &plugins.v[i];
+            if (e->from == PLUGIN_SESSION && e->p.errors.len)
+                fprintf(stderr, "fdx: warning: plugin %s: %.*s%s\n", e->id, (int)strcspn(e->p.errors.s, "\n"), e->p.errors.s,
+                        e->on ? "" : " (not loaded)");
+            if (e->ask) {
+                char *seen = utf8_visible(e->id);
+                sb_addf(&theirs, "%s%s", theirs.len ? ", " : "", seen);
+                free(seen);
+            }
+        }
+        if (theirs.len)
+            fprintf(stderr, "fdx: not used, installed in Claude Code: %s; start fdx to decide, or `fdx plugin enable <name>`\n",
+                    theirs.s);
+        sb_free(&theirs);
+        plugins_free(&plugins);
         if (!has.len) ph.waiting = 0;
         if (refused)
             fprintf(stderr, "fdx: you said no to this folder, so nothing that its files bring along is used, only what "
@@ -1259,13 +1296,16 @@ int headless_main(const char *project, const char *prompt_arg,
             fprintf(stderr, "fdx: warning: settings that restrict something and have no effect in fdx:\n%s",
                     bad.s);
         sb_free(&bad);
-        if (config_start_refused(&eff)) {
-            fprintf(stderr, "fdx: %s\n", config_start_refused(&eff));
+        if (sandbox_start_refused(&eff)) {
+            fprintf(stderr, "fdx: %s\n", sandbox_start_refused(&eff));
             free(prompt);
             rules_free(r.allow, r.nallow);
             rules_free(r.deny, r.ndeny);
             return 1;
         }
+        Sb box; sb_init(&box);
+        if (sandbox_start_note(&eff, &box)) fprintf(stderr, "fdx: warning: %s\n", box.s);
+        sb_free(&box);
         if (!opts->resume_id && !opts->continue_latest) warn_setting_agent(proj, eff.agent);
         {
             StyleSet styles;
@@ -1410,8 +1450,9 @@ ProjectHooks project_brings(const char *project_root) {
     if (trusted && asked) return ph;
     ph.skills = skills_claude_acting(project_root);
     ph.agents = agents_claude_acting(project_root);
+    ph.plugins = plugins_of_project(project_root);
     ph.styles = styles_in_claude(project_root);
-    if (!ph.skills && !ph.agents && !ph.styles) return ph;
+    if (!ph.skills && !ph.agents && !ph.plugins && !ph.styles) return ph;
     ph.waiting |= trusted;
     size_t at = strlen(ph.files);
     snprintf(ph.files + at, sizeof ph.files - at, "%s.claude/", at ? ", " : "");

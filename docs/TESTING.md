@@ -3,10 +3,10 @@
 ## Unit / integration suites
 
 ```sh
-make test          # all 60 suites
+make test          # all 65 suites
 ```
 
-The suite list is the `TESTS` variable in the `Makefile` (60 entries).
+The suite list is the `TESTS` variable in the `Makefile` (65 entries).
 
 `make docs-check` verifies that the suite and visual-screen counts quoted in
 the docs match the `Makefile` and `tests/visual_capture.py`.
@@ -36,6 +36,8 @@ the docs match the `Makefile` and `tests/visual_capture.py`.
 | test_stress | bounded queues under load |
 | test_tools_exec | command tool: 4 MB throughput, 256 KB cap + truncation line, background children, timeout/cancel, exit codes, fd leaks; search outside the cwd |
 | test_media | what `Read` makes of pictures, PDF files (stand-ins for `pdftoppm` and `pdfinfo`), notebooks and other binary files; which answers of a provider mean that a model takes no pictures |
+| test_boxnet | the proxy of the sandbox with real programs and a web server on this machine: names and addresses in every spelling, the lists, redirects, private and loopback addresses, questions, the person's and the company's proxy. No network |
+| test_sandbox | the sandbox for commands with real commands in it: writes, hidden files, network, sockets, ways out, settings, `excludedCommands`. Without a working bubblewrap that part is skipped with a message; `FDX_NEED_SANDBOX=1` makes it a failure (CI). In the real program, with a stand-in for bubblewrap: `tests/test_sandbox_run.py` |
 | test_hooks | the hook runner: settings, matchers, exit codes, JSON answers, hooks that hang, trust. Each event in the real program: `tests/hooks_events.py` |
 | test_taskboard / test_workspace / test_toolreg / test_approvals / test_orchestrator / test_subagents / test_engine_ipc | execution engine (subagents: spawn/wait, delegation depth, capability inheritance) |
 | test_permissions_engine | allow/ask/deny rules applied to real tool calls through the engine |
@@ -66,13 +68,18 @@ make smoke      # PTY-driven UI flow with on-screen assertions, then @ picker, !
 python3 tests/pty_hub_typing.py [name…]  # typed text is never lost or a shortcut; cut and simulated answers say so (part of smoke)
 python3 tests/pty_command_line.py [name…]  # fdx "do this", -c/-r with a prompt, names, forks, models; no option is ignored (part of smoke)
 python3 tests/test_documented_settings.py [name…]  # keys and variables under Claude Code's names: address, token, headers, apiKeyHelper, proxy, screen, cleanup (part of mock-check)
+python3 tests/test_sandbox_run.py [name…]  # the sandbox in the real program: what runs where, who is asked, /sandbox (part of mock-check)
 python3 tests/pty_resume_anywhere.py [name…]  # --resume ID from another folder, a worktree, a folder that is gone (part of smoke)
 python3 tests/pty_mcp_json.py [name…]  # the project's .mcp.json: approval, change, refusal, -p, trust (part of smoke)
 python3 tests/pty_schedule.py [name…]   # CronCreate, /loop and /tasks in the terminal; one test waits for the next minute, with its windows closed (part of smoke)
+python3 tests/pty_automem.py [name…]    # auto memory: saved, recalled, over the limit, /memory, off (part of smoke)
 python3 tests/pty_daily_use.py [name…]  # a day of real use: crash, hang, 429, resume, late attach, idle stop (part of smoke)
 python3 tests/hooks_events.py [name…]  # every hook event in the real program: what it is told, what its answer does (part of smoke)
 python3 tests/test_run_options.py [name…]  # system prompt, settings, MCP, tools, --bare and --max-turns of one run (part of smoke)
 python3 tests/test_own_agents.py [name…]  # kinds of subagents: files, --agents, --agent, never more than the parent (part of smoke)
+python3 tests/test_plugin_parts.py [name…]  # plugins: each part of one in the real program, and what keeps it out
+python3 tests/test_plugin_store.py [name…]  # marketplaces and installed plugins, with local git repositories
+python3 tests/pty_plugins.py [name…]        # /plugin, /reload-plugins, and the question about plugins of Claude Code
 python3 tests/test_unknown_project.py [name…]  # fdx -p in a folder nobody decided about: what is used, what is not, after a no, with --bare (part of smoke)
 python3 tests/test_print_run.py [name…]  # fdx -p from outside: arguments, piped input, resume, signals, failures, lost output, MCP (part of smoke)
 FDX_PROVIDER=… FDX_MODEL=… ANTHROPIC_API_KEY=… python3 tests/real_model.py [name…]  # 30 tasks for fdx -p with a real model; by hand only, never in CI: it costs money
