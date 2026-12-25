@@ -76,7 +76,7 @@
   after your yes. `Decline` says no, Esc cancels. With `-p` nobody can answer, so it
   is cancelled; the hooks `Elicitation` and `ElicitationResult` can answer.
 - **Long calls.** A call of the main conversation that takes more than two minutes
-  goes on in the background: `/tasks`, then `b`, shows it, and the model gets the
+  goes on in the background: `/tasks` shows it, and the model gets the
   result when it is there. `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS` sets the time, `0`
   turns it off. A local server may be silent for 30 minutes. `"timeout"` in the entry
   of a server (ms, at least 1000) is the most that one of its calls may take.

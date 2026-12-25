@@ -108,9 +108,16 @@ def test_background_command(w):
     assert time.time() - began < 6 and not os.path.exists(made), a.text()
     told = tool_texts()[-1]
     assert "moved this command to the background" in told and "proc-" in told and "begun" in told, told
-    a.say("/tasks")
-    a.keys("b")
+    a.see("1 shell · ↓ to manage")
+    a.keys("\x1b[B")
+    a.see("❯ 1 shell")
+    a.keys("\r")
+    a.see("Shell details")              # the only one: at once
     a.see("sleep 7")
+    a.see("begun")
+    a.keys("\x1b[D")
+    a.see("Running")
+    a.see("x to stop")
     a.until("the command going on to its end", lambda: os.path.exists(made))
     # its end begins a turn of its own, once
     a.until("the end at the model", lambda: any("has ended with exit code 0" in t for t in user_texts(day.Model.requests[-1])), 15)
@@ -151,8 +158,11 @@ def test_send_now(w):
     assert "moved this command to the background" in tool_texts()[-1], tool_texts()
     assert "Interrupted" not in a.text() and len(day.Model.requests) > before, a.text()
     a.say("/tasks")
-    a.keys("b")
     a.see("sleep 50")
+    a.keys("x")
+    a.see("stopped")
+    a.keys("\x1b")
+    a.gone("to manage")
 
 
 def test_send_now_writing(w):

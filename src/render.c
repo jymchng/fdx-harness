@@ -1232,11 +1232,19 @@ static void draw_agent_rows(App *ap, int y) {
 /* What the mode line says of them: before "esc to interrupt", like Claude Code. */
 static void agents_hint(App *ap, char *line, size_t size) {
     UxAgentRow r[FOOT_AGENTS_MAX];
-    char hint[80] = "";
+    char hint[160] = "";
     int done;
     size_t n = app_agent_rows(ap, r, &done);
     if (ap->popup.kind != POPUP_NONE || ap->search_active || ap->esc_arm) return;
-    if (n && !agents_fit(n)) snprintf(hint, sizeof hint, " · %zu subagent%s · /tasks", n, n == 1 ? "" : "s");
+    char what[120], runs[96];
+    int bg = app_background(ap, runs, sizeof runs), rows = agents_fit(n);
+    if (n && !rows) snprintf(what, sizeof what, "%zu subagent%s%s%s", n, n == 1 ? "" : "s", bg ? " · " : "", runs);
+    else snprintf(what, sizeof what, "%s", runs);
+    if (!rows && what[0] && ap->foot_on) {
+        snprintf(line, size, "  ❯ %s · enter to view tasks · esc back", what);
+        return;
+    }
+    if (what[0] && !(rows && ap->foot_on)) snprintf(hint, sizeof hint, " · %s · ↓ to manage", what);
     else if (n && ap->foot_on) {
         int over = 0;
         for (size_t i = 0; i < n; i++)
@@ -3512,6 +3520,9 @@ static int draw_panel_dialog(App *ap) {
     dlg_air(&d);
     const char *esc = p->page || (p->search && p->ed.buf.len) ? "Esc to go back" : "Esc to close";
     char *keys = p->typing ? xstrdup("Enter to submit · Esc to cancel")
+               : p->kind == PANEL_BACKGROUND
+                   ? xstrdup(p->page ? "← to go back · Esc to close · x to stop" : p->sel < 0 ? "a for the board of agents · Esc to close"
+                             : "↑/↓ to navigate · Enter to view · x to stop · a for the board of agents · Esc to close")
                : p->kind == PANEL_HELP ? xstrdupf("←/→ to switch tabs · %s%s", p->search ? "Type to search · " : "", esc)
                : xstrdupf("%s%s%s%s", p->sel >= 0 ? "↑/↓ to navigate · Enter to select · " : "", p->search ? "Type to search · " : "",
                           p->ntabs ? "←/→ to switch tabs · " : "", esc);

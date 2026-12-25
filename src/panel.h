@@ -6,7 +6,7 @@
 #include <stdint.h>
 #include "input.h"
 
-enum { PANEL_HELP = 1, PANEL_PERMISSIONS, PANEL_MCP };
+enum { PANEL_HELP = 1, PANEL_PERMISSIONS, PANEL_MCP, PANEL_BACKGROUND };
 enum { TONE_PLAIN, TONE_GREY, TONE_GOOD, TONE_WARN, TONE_BAD };
 /* PR_FIXED is a choice that no search hides; PR_HEAD and PR_LINE are only read */
 enum { PR_CHOICE, PR_FIXED, PR_HEAD, PR_LINE };
@@ -14,6 +14,7 @@ enum { PR_CHOICE, PR_FIXED, PR_HEAD, PR_LINE };
 typedef struct {
     char *text, *note;       /* the note stands behind it, in the colour of `tone` */
     int kind, tone, id;
+    char key[48];            /* the owner's, where rows come and go */
 } PanelRow;
 
 typedef enum { PANEL_STAYS, PANEL_TAB, PANEL_ENTER, PANEL_BACK } PanelDid;

@@ -734,6 +734,7 @@ JVal *pm_list_json(ProcMgr *m) {
         if (p->watch) j_obj_set(o, "monitor", j_str(p->watch->desc));
         if (p->call) j_obj_set(o, "mcp", j_bool(1));
         j_obj_set(o, "running", j_bool(p->running));
+        if (p->stopped) j_obj_set(o, "stopped", j_bool(1));
         j_obj_set(o, "exit_code", j_num(p->exit_code));
         j_obj_set(o, "output_bytes", j_num((double)p->out.len));
         j_obj_set(o, "started_at", j_num((double)p->started));
