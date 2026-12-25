@@ -395,6 +395,9 @@ def host(w):
     rc, lines, read, asked, err = turn(bash("touch one"), {"behavior": "allow"})
     check(rc == 0 and made("one") and len(asked) == 1 and asked[0]["tool_name"] == "Bash" and
           asked[0]["input"]["command"] == "touch one" and asked[0]["tool_use_id"].startswith("c"), "allow", rc, asked, read, err)
+    odd = "touch 'a   b'\n\ttouch odd\u202e\u200b\r\x1b[2J  # " + "x" * 3000 + " end"
+    rc, lines, read, asked, err = turn(bash(odd), {"behavior": "deny", "message": "no"})
+    check(len(asked) == 1 and asked[0]["input"]["command"] == odd, "every character of a command", asked)
     rc, lines, read, asked, err = turn(bash("touch two"), {"behavior": "deny", "message": "Not on a Friday"})
     no = lines[-1]["permission_denials"]
     check(rc == 0 and not made("two") and "Not on a Friday" in read and "by the user" not in read, "deny", rc, read, err)

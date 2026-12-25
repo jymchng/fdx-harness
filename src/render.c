@@ -2639,29 +2639,6 @@ static DlgRow *dlg_row(Dlg *d, int x, const char *text, int fg, int attr, int gi
 static void dlg_fill(Dlg *d, uint32_t cp, int fg, int give) { dlg_row(d, 0, "", fg, 0, give)->fill = cp; }
 static void dlg_air(Dlg *d) { dlg_row(d, 0, "", FG_DEFAULT, 0, DLG_AIR); }
 
-/* What a dialog shows is what will be used: a character that would not be seen,
- * or that acts on the terminal or the writing direction, stands as <XXXX>.
- * With all, for commands and paths, also a tab, a mark on another letter and
- * a blank that is not a space. */
-static char *plain_sight(const char *text, int all) {
-    char *clean = utf8_sanitize(text, strlen(text));
-    size_t len = strlen(clean), i = 0;
-    Sb b; sb_init(&b);
-    while (i < len) {
-        size_t from = i;
-        int w;
-        uint32_t cp = utf8_next(clean, len, &i, &w);
-        int blank = cp == 0xA0 || cp == 0x1680 || (cp >= 0x2000 && cp <= 0x200A) || cp == 0x202F || cp == 0x205F ||
-                    cp == 0x2800 || cp == 0x3000;
-        if (cp == '\n') sb_addch(&b, '\n');
-        else if (cp == '\t' && !all) sb_add(&b, "    ");
-        else if (utf8_invisible(cp) || (all && (w == 0 || blank))) sb_addf(&b, "<%04X>", cp);
-        else sb_addn(&b, clean + from, i - from);
-    }
-    free(clean);
-    return b.s ? b.s : xstrdup("");
-}
-
 /* One line of text on as many rows as it needs. Nothing is left out: every
  * blank of a command is seen, as that is what will run. Breaks after a blank. */
 static void dlg_wrap(Dlg *d, int x, const char *lead, const char *rest, const char *text, int fg, int attr, int give) {
@@ -3199,12 +3176,12 @@ static void ask_open(Dlg *d, const char *title) {
     dlg_air(d);
 }
 
-static void ask_close(App *ap, Dlg *d, const char *const *options, int n, int sel, const char *keys) {
+static void ask_close(App *ap, Dlg *d, const char *const *options, int n, int sel, const char *keys, int *off) {
     dlg_air(d);
     for (int i = 0; i < n; i++) dlg_option(d, 1, i, 0, sel == i, options[i]);
     dlg_air(d);
     dlg_text(d, 1, keys, FG_GRAY, AT_DIM, DLG_KEYS);
-    dlg_draw(ap, d, NULL);
+    dlg_draw(ap, d, off);
     for (int i = 0; i < 8; i++) ap->appr_opt_y[i] = -1;
 }
 
@@ -3256,7 +3233,7 @@ static void draw_trust(App *ap) {
         [TRUST_ASK_FOLDER] = { "No, exit", "Yes, I trust this folder" },
         [TRUST_ASK_HOOKS] = { "No, keep them off", "Yes, use them" },
     };
-    ask_close(ap, &d, OPTIONS[ap->trust_ask], 2, ap->trust_sel, "Enter to confirm · Esc to cancel");
+    ask_close(ap, &d, OPTIONS[ap->trust_ask], 2, ap->trust_sel, "Enter to confirm · Esc to cancel", NULL);
 }
 
 /* The question about the key of the environment, and which login to use */
@@ -3340,7 +3317,7 @@ static void draw_import_ask(App *ap) {
     dlg_air(&d);
     dlg_text(&d, 1, "Yes sends their text to the model, now and later.", FG_DEFAULT, 0, DLG_KEEP);
     static const char *const OPTIONS[2] = { "No, leave such files out", "Yes, load them for this project" };
-    ask_close(ap, &d, OPTIONS, 2, ap->import_sel, "Enter to confirm · Esc to ask me later");
+    ask_close(ap, &d, OPTIONS, 2, ap->import_sel, "Enter to confirm · Esc to ask me later", NULL);
 }
 
 /* A server that the project brings and that needs the person's yes */
@@ -3368,16 +3345,17 @@ static void draw_mcp_ask(App *ap) {
         free(origin);
     }
     dlg_air(&d);
-    char *text = mcp_command_text(c, 1);
+    char *said = mcp_command_text(c, 1), *text = plain_sight(said, 1);
+    free(said);
     dlg_body_from(&d);
     dlg_text(&d, 3, text, FG_DEFAULT, AT_BOLD, DLG_KEEP);
     dlg_body_to(&d);
-    d.more = "… %d more rows: read the file first";
+    d.more = "… %d more rows not shown here · PgUp/PgDn";
     dlg_air(&d);
     dlg_text(&d, 1, "Your answer holds until this entry changes.", FG_GRAY, 0, DLG_NOTE);
     char *all = ap->mcp_ask_others ? xstrdupf("Use this one and the others in .mcp.json: %s", ap->mcp_ask_others) : NULL;
     const char *options[3] = { "Continue without this server", "Use this server", all };
-    ask_close(ap, &d, options, all ? 3 : 2, ap->mcp_ask_sel, "Enter to confirm · Esc to ask me later");
+    ask_close(ap, &d, options, all ? 3 : 2, ap->mcp_ask_sel, "Enter to confirm · Esc to ask me later", &ap->appr_plan_off);
     free(all);
     free(text);
     free(title);
@@ -3400,7 +3378,7 @@ static void draw_plugin_ask(App *ap) {
     dlg_text(&d, 1, "fdx changes nothing in ~/.claude. A yes holds for these files as they are now. /plugin changes it later.",
              FG_GRAY, 0, DLG_NOTE);
     static const char *const OPTIONS[] = { "Do not use them in fdx", "Use these plugins in fdx, too" };
-    ask_close(ap, &d, OPTIONS, 2, ap->plugin_ask_sel, "Enter to confirm · Esc to ask me later");
+    ask_close(ap, &d, OPTIONS, 2, ap->plugin_ask_sel, "Enter to confirm · Esc to ask me later", NULL);
 }
 
 /* At the end of a session in a worktree */
@@ -3417,7 +3395,7 @@ static void draw_tree_ask(App *ap) {
     dlg_text(&d, 1, "Files that git ignores are not counted, and go with it.", FG_GRAY, 0, DLG_NOTE);
     char *off = xstrdupf("Remove the worktree and its branch %s", ap->tree_branch);
     const char *options[2] = { "Keep the worktree", off };
-    ask_close(ap, &d, options, 2, ap->tree_sel, "Enter to confirm · Esc to keep it");
+    ask_close(ap, &d, options, 2, ap->tree_sel, "Enter to confirm · Esc to keep it", NULL);
     free(off);
 }
 

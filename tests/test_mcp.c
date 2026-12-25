@@ -158,15 +158,6 @@ static void test_discovery(void) {
     cout = NULL;
     CHECK(mcp_call_tool(m, "mcp__test_srv__nope", "{}", &cout, cerr, sizeof cerr) != 0);
     CHECK(strstr(cerr, "unknown MCP tool") != NULL);
-    char big[601];
-    memset(big, 'a', 600); big[600] = 0;
-    char *pv = mcp_preview_args(big, 512);
-    CHECK(pv && strlen(pv) < 600 && strstr(pv, "…") && strstr(pv, "600 bytes"));
-    free(pv);
-    pv = mcp_preview_args("{\"a\":1}", 512);
-    CHECK(pv && !strcmp(pv, "{\"a\":1}"));
-    free(pv);
-
     JVal *tj = mcp_tools_json(m);
     CHECK(j_arr_len(tj) == 5);
     JVal *first = j_arr_get(tj, 0);

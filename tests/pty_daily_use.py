@@ -30,6 +30,8 @@ terminal or left a process behind:
                       understood is named
   restricting_settings  no auto mode when the settings turn it off, a refusal in
                       place of a question, and the ones without effect are named
+  whole_question      a question can be read to its end: a file, what a subagent is
+                      told, the rules of a skill; `fdx approval list` shows it too
   idle_with_subagent  a subagent at work keeps the session, its report is saved
   idle_stop           a finished session nobody uses ends by itself, and the
                       TUI says on exit what is still running
@@ -423,6 +425,62 @@ def test_blanks_in_a_command(w):
     a.see("\n touch  second")
     a.keys("\x1b")
     a.gone(CARD)
+
+
+def paged(a, pages=14):
+    """Everything that a question shows, from its first to its last row."""
+    seen = a.text()
+    for _ in range(pages):
+        a.keys("\x1b[6~")
+        seen += a.text()
+    return seen
+
+
+def test_whole_question(w):
+    """What a question is about can be read to its end: a file, what a subagent is told, the rules of a skill."""
+    global COLS
+    os.makedirs(w.env["HOME"] + "/.claude")
+    with open(w.env["HOME"] + "/.claude/settings.json", "w") as f:
+        json.dump({"permissions": {"ask": ["Agent", "SendMessage"]}}, f)
+    os.makedirs(w.proj + "/.claude/skills/tidy")
+    with open(w.proj + "/.claude/skills/tidy/SKILL.md", "w") as f:
+        f.write("---\ndescription: Tidies\nallowed-tools:\n  - Bash(touch \"a   b\")\n%s---\nTidy.\n"
+                % "".join("  - Bash(make rule%02d)\n" % i for i in range(40)))
+    was = COLS
+    try:
+        for COLS in (100, 60):
+            a = w.app()
+            sid = a.new_session("hello")
+            a.see("ANSWER to hello")
+            a.gone("esc to interrupt")
+
+            def asks(tool, pages=1, **args):
+                a.say("call: %s %s" % (tool, json.dumps(args)))
+                a.see(CARD)
+                a.pump(0.3)
+                seen = paged(a, pages)
+                a.keys("\x1b")
+                a.gone(CARD)
+                a.gone("esc to interrupt")
+                return seen
+
+            seen = asks("Write", 14, file_path="long.sh", content="".join("echo row%02d\n" % i for i in range(60)))
+            assert all("echo row%02d" % i in seen for i in range(60)), seen[-3000:]
+            seen = asks("Agent", description="Look", prompt="Look   around", subagent_type="Explore")
+            assert "Look   around" in seen and "subagent_type: Explore" in seen, seen[:3000]
+            seen = asks("SendMessage", to="somebody", message="delete   it\nall")
+            assert "somebody" in seen and "delete   it\n" in seen, seen[:3000]
+            seen = asks("Skill", 14, skill="tidy")
+            assert 'Bash(touch "a   b")' in seen and all("Bash(make rule%02d)" % i in seen for i in range(40)), seen[:3000]
+            a.say("call: bash " + json.dumps({"command": "touch " + "x" * 900 + "\n\u202e\x1b[2Jrm the-end"}))
+            a.see(CARD)
+            told = w.cli("approval", "list", sid)
+            assert "the-end" in told and "<202E><001B>[2Jrm" in told and "\x1b" not in told, told[-2000:]
+            a.keys("\x1b")
+            a.gone(CARD)
+            a.close()
+    finally:
+        COLS = was
 
 
 def go_between(w, sid, needle, seconds, both=False):

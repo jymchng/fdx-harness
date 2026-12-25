@@ -25,6 +25,9 @@ Every merge is a release of its own; the number in brackets is the pull request.
   keys typed before a question appeared no longer answer it. The command is
   shown as it will run: every blank, and characters that are invisible or turn
   the writing direction as `<202E>`.
+- Questions for approval show more of what they are about, and all of it scrolls:
+  new files, what a subagent is told, the rules of a skill, the command of an MCP
+  server. `fdx approval list` prints the whole operation.
 - `/model`, `/theme`, `/config`, `/effort` and the other pickers are dialogs in
   the same place. Models are numbered, those with a key first, and `s` takes the choice for this session
   only; `/theme` shows a sample. The slash menu lists names and descriptions

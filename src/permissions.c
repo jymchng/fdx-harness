@@ -731,41 +731,36 @@ Approval *approval_new(const char *tool, const char *title, const char *target,
     return a;
 }
 
-/* The approval card shows what will change, not just where: a create/write
- * lists the content, an edit shows the removed and added lines. Bounded so a
- * huge write cannot flood the card or the event stream. */
-#define PREVIEW_MAX_LINES 12
-#define PREVIEW_MAX_BYTES 2048
+/* The first `max` bytes of a text that a question shows. What is left out is
+ * said in the first line: it is read before the answer. */
+char *perm_preview_cut(const char *text, size_t max) {
+    size_t n = strlen(text), keep = max, lines = 0;
+    if (n <= max) return xstrdup(text);
+    while (keep > 0 && ((unsigned char)text[keep] & 0xC0) == 0x80) keep--;
+    for (const char *p = text + keep; *p; p++) lines += *p == '\n' || !p[1];
+    return xstrdupf("NOT SHOWN: the last %zu bytes, %zu line%s. Only the beginning is here.\n%.*s\n", n - keep, lines,
+                    lines == 1 ? "" : "s", (int)keep, text);
+}
 
+/* The approval card shows what will change, not just where: a create/write
+ * lists the content, an edit the removed and added lines. */
 char *perm_approval_preview(const char *old_text, const char *new_text) {
     Sb s; sb_init(&s);
-    int lines = 0, truncated = 0;
     const char *parts[2] = { old_text, new_text };
-    const char markers[2] = { '-', '+' };
-    int first = old_text ? 0 : 1;
-    for (int part = first; part < 2 && !truncated; part++) {
-        const char *text = parts[part];
-        if (!text) continue;
-        const char *at = text;
-        while (*at) {
-            const char *nl = strchr(at, '\n');
-            size_t len = nl ? (size_t)(nl - at) : strlen(at);
-            if (lines >= PREVIEW_MAX_LINES || s.len + len > PREVIEW_MAX_BYTES) {
-                truncated = 1;
-                break;
-            }
-            if (old_text) sb_addf(&s, "%c ", markers[part]);
-            else sb_addf(&s, "%3d ", lines + 1);
+    int line = 0;
+    for (int part = old_text ? 0 : 1; part < 2; part++) {
+        for (const char *at = parts[part] ? parts[part] : ""; *at; ) {
+            size_t len = strcspn(at, "\n");
+            if (old_text) sb_addf(&s, "%c ", part ? '+' : '-');
+            else sb_addf(&s, "%3d ", ++line);
             sb_addn(&s, at, len);
             sb_addch(&s, '\n');
-            lines++;
-            if (!nl) break;
-            at = nl + 1;
+            at += len + (at[len] == '\n');
         }
     }
-    if (truncated) sb_addf(&s, "… preview truncated\n");
-    if (s.len == 0) { sb_free(&s); return NULL; }
-    return s.s;
+    char *shown = s.len ? perm_preview_cut(s.s, PERM_PREVIEW_MAX) : NULL;
+    sb_free(&s);
+    return shown;
 }
 
 Approval *approval_new_plan(const char *plan) {

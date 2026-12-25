@@ -58,8 +58,10 @@ Marks: `[DOCS]` Claude Code's documentation, `[FDX]` how fdx does it.
   question was drawn are not taken for one: text goes to the prompt, Enter does
   nothing. Every new question starts at `1. Yes` with an empty note.
 - Preview: the fenced block under the target shows what will change: numbered
-  content for a create or write, `-` and `+` lines in red and green for an edit,
-  bounded to 12 lines / 2 KiB. Real tmux captures of Claude Code
+  content for a create or write, `-` and `+` lines in red and green for an edit.
+  Up to 32 KB of it scroll; of more, the first line says how much is `NOT SHOWN`.
+  A question about `Agent` or `SendMessage` has the task or message and the other
+  arguments, one about a project's skill the rules it brings, one on each row. Real tmux captures of Claude Code
   and fdx for the edit, shell and denied-command flows are in
   `research/fdx/parity-permissions/`; those of this dialog in
   `docs/evidence/ui-2/`.
@@ -233,8 +235,11 @@ Subagents inherit the mode, so a delegated worker cannot write either.
 
 ### What is shown is what runs
 
-A question shows all of a command: what does not fit is counted and scrolls with
-PgUp and PgDn. Blanks stay as they are. A tab, a control character, an invisible
+A question shows all of a command, of the arguments of an MCP tool and of the
+command of a project's MCP server: what does not fit is counted and scrolls with
+PgUp and PgDn. `fdx approval list` prints the operation with all of its command or
+path, but not the content of a file: read that in the question itself. The tool of
+`--permission-prompt-tool` gets the arguments unchanged. Blanks stay as they are. A tab, a control character, an invisible
 character, one that turns the writing direction, a blank that is not a space and
 a mark on another letter stand as their number, `<0009>` or `<202E>`. Letters of
 scripts that are written from right to left are shown as they are, and the
