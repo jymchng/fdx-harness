@@ -72,6 +72,8 @@ class World:
         self.start, self.end = {"input_tokens": 1, "output_tokens": 1}, {"output_tokens": 2}   # usage
         self.more = {}                      # variables
         self.down = {}                      # model -> HTTP status it answers with
+        self.busy = 0                       # answers with 529 so many times,
+        self.lost = 0                       # and so many times in the middle of an answer
         world = self
 
         class Model(http.server.BaseHTTPRequestHandler):
@@ -87,6 +89,26 @@ class World:
                     self.send_header("content-length", str(len(out)))
                     self.end_headers()
                     self.wfile.write(out)
+                    return
+                if world.busy:
+                    world.busy -= 1
+                    self.send_response(529)
+                    self.send_header("content-length", "0")
+                    self.end_headers()
+                    return
+                if world.lost:
+                    world.lost -= 1
+                    self.send_response(200)
+                    self.send_header("content-length", "9999")
+                    self.end_headers()
+                    for e in ({"type": "message_start", "message": {"usage": world.start}},
+                              {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+                              {"type": "content_block_delta", "index": 0,
+                               "delta": {"type": "text_delta", "text": "a lost beginning"}}):
+                        self.wfile.write(("data: %s\n\n" % json.dumps(e)).encode())
+                    self.wfile.flush()
+                    time.sleep(0.4)
+                    self.close_connection = True
                     return
                 self.answer(world.next_call(d["messages"]))
 
@@ -139,7 +161,7 @@ class World:
         env = {"PATH": self.path, "HOME": self.home, "XDG_RUNTIME_DIR": self.top + "/run",
                "FDX_RUNTIME_DIR": self.top + "/run", "FDX_PROVIDER": "anthropic", "FDX_MODEL": "x", "ENABLE_TOOL_SEARCH": "false",
                "ANTHROPIC_API_KEY": "none", "FDX_BASE_URL": "http://127.0.0.1:%d" % self.srv.server_port,
-               "TMPDIR": self.top, "FDX_PRINT_TIMEOUT_MS": "40000", **self.more}
+               "TMPDIR": self.top, "CLAUDE_CODE_MAX_RETRIES": "3", "FDX_PRINT_TIMEOUT_MS": "40000", **self.more}
         for k in ("ASAN_OPTIONS", "UBSAN_OPTIONS"):
             if k in os.environ:
                 env[k] = os.environ[k]
@@ -540,7 +562,7 @@ def test_server_with_sign_in():
         only("once")
         a.tokens.clear()
         r = ask(())
-        check("needs authentication" in r.stderr and a.count("mcp initialize") == 2, "no refresh token: %r %s" % (r, a.log))
+        check("needs authentication" in r.stderr and a.count("mcp server/discover") == 2, "no refresh token: %r %s" % (r, a.log))
         only("open")
         a.tokens.clear()
         r = ask()
@@ -843,6 +865,35 @@ def test_fallback():
     w.down = {"x": 401}
     r = w.run("--output-format", "json", "--fallback-model", "y")
     check(json.loads(r.stdout)["is_error"] and len(w.requests) == 1, "a wrong key: %r" % r)
+    w.close()
+
+
+def test_retries():
+    """What failed on the way is told, and none of it is in the answer."""
+    w = World()
+    w.busy = 2
+    r = w.run("--output-format", "stream-json", "--verbose", calls=[EDIT])
+    lines = [json.loads(x) for x in r.stdout.splitlines()]
+    told = [x for x in lines if x.get("subtype") == "api_retry"]
+    check([(x["type"], x["attempt"], x["max_retries"], x["error_status"], x["error"]) for x in told] ==
+          [("system", n, 3, 529, "overloaded") for n in (1, 2)], "%r" % told)
+    check(all(x["retry_delay_ms"] >= 500 and x["session_id"] and x["uuid"] for x in told), "%r" % told)
+    check(lines[-1]["result"] == "done" and lines.index(told[1]) < [x["type"] for x in lines].index("assistant"), repr(r))
+    w.lost = 1
+    r = w.run("--output-format", "stream-json", "--verbose", "--include-partial-messages")
+    lines = [json.loads(x) for x in r.stdout.splitlines()]
+    told = [x for x in lines if x.get("subtype") == "api_retry"]
+    check([(x["attempt"], x["error"]) for x in told] == [(1, "unknown")], "%r" % told)
+    pieces, text = [], ""
+    for e in (x["event"] for x in lines if x["type"] == "stream_event"):
+        if e["type"] == "message_start":
+            text = ""
+        text += e.get("delta", {}).get("text", "")
+        if e["type"] == "message_stop":
+            pieces.append(text)
+    check(pieces in (["a lost beginning", "done"], ["done"]), "%r" % pieces)
+    check([b["text"] for x in lines if x["type"] == "assistant" for b in x["message"]["content"]] == ["done"], repr(r))
+    check(lines[-1]["result"] == "done", repr(r))
     w.close()
 
 

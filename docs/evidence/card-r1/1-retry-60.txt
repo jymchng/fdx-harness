@@ -1,0 +1,30 @@
+ ▟██████▙  fdx 4.0.172
+ █  ✻   █  session-b0e0ffe7 ● · stand-in
+ ▜██████▛  /home/user/proj
+
+> are you crowded
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+✢ Brewing… (5s) · retrying in 5s · attempt 4/10 · HTTP 529
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+
+  ⏸ manual mode on (shift+tab to cycle) · esc to interrup...

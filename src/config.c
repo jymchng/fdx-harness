@@ -1143,6 +1143,17 @@ static int env_key_sends(const char *k) {
     return 0;
 }
 
+/* Variables that say whom a request believes, or that run something in curl:
+ * not from a project that nobody has trusted. */
+static int env_key_trusts(const char *k) {
+    static const char *const KEYS[] = {
+        "CURL_HOME", "NODE_EXTRA_CA_CERTS", "CURL_CA_BUNDLE", "SSL_CERT_FILE", "SSL_CERT_DIR",
+        "CLAUDE_CODE_CLIENT_CERT", "CLAUDE_CODE_CLIENT_KEY", "CLAUDE_CODE_CLIENT_KEY_PASSPHRASE", NULL
+    };
+    for (int i = 0; KEYS[i]; i++) if (!strcmp(k, KEYS[i])) return 1;
+    return 0;
+}
+
 /* Such a variable of a project that nobody has trusted counts in `fdx -p`:
  * keep it for the person to read. An address without what could be a secret in
  * it, of the others the name. */
@@ -1172,7 +1183,7 @@ static void settings_apply_env(Config *c, const JVal *env, int from_project) {
         const char *k = env->keys[i];
         const char *v = j_as_str(env->items[i], "");
         if (!k || !k[0]) continue;
-        if (from_project && (env_key_reserved(k, v) || (c->project_level < PROJECT_TRUSTED && !strcmp(k, "CURL_HOME")))) {
+        if (from_project && (env_key_reserved(k, v) || (c->project_level < PROJECT_TRUSTED && env_key_trusts(k)))) {
             c->project_held++;
             continue;
         }
@@ -1708,6 +1719,23 @@ ProjectHooks config_project_hooks(const char *project_root) {
     return ph;
 }
 
+void config_hooks_load(Config *c, const char *project_root) {
+    SettingsFile files[FDX_SETTINGS_FILES];
+    int nfiles = config_settings_files(project_root, files);
+    int trusted = project_root && project_root[0] && trust_is_trusted(project_root);
+    hooks_begin(c, project_root, trusted ? PROJECT_TRUSTED : PROJECT_UNTRUSTED);
+    for (int i = 0; i < nfiles; i++) {
+        if (!settings_file_begin(c, &files[i])) continue;
+        JVal *root = settings_read(files[i].path);
+        settings_apply_hooks(c, root, files[i].source, files[i].scope);
+        j_free(root);
+    }
+    c->restrict_only = 0;
+    settings_apply_hooks(c, (JVal *)run_options()->settings, PERM_SRC_FLAG, HOOK_SRC_EXPLICIT);
+    if (run_options()->plain) hooks_clear(&c->hooks);
+    hooks_parse(&c->hooks, j_obj_get(managed_settings(0)->root, "hooks"), HOOK_SRC_MANAGED);
+}
+
 int config_status_load(StatusCommand *to, const char *project_root) {
     StatusCommand now = { .command = "" };
     Config *c = xcalloc(1, sizeof *c);
@@ -1742,7 +1770,7 @@ int config_status_load(StatusCommand *to, const char *project_root) {
     }
     status_apply(&now, j_obj_get(run->settings, "statusLine"));
     settings_apply_hooks(c, managed->root, PERM_SRC_MANAGED, HOOK_SRC_MANAGED);
-    if (c->hooks.disabled || c->hooks.managed_only || run->bare) memset(&now, 0, sizeof now);
+    if (c->hooks.disabled || c->hooks.managed_only || run->plain) memset(&now, 0, sizeof now);
     if (!c->hooks.managed_off && !run->bare) status_apply(&now, j_obj_get(managed->root, "statusLine"));
     hooks_clear(&c->hooks);
     free(c);
@@ -2001,9 +2029,10 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     settings_apply_obj(c, (JVal *)run->settings, PERM_SRC_FLAG, HOOK_SRC_EXPLICIT);
     settings_note_unread(c, run->settings, "--settings", 0);
     settings_apply_fallback(c, run->fallback);
-    if (run->bare) hooks_keep_managed(&c->hooks);
+    if (run->plain) hooks_keep_managed(&c->hooks);
     managed_end(c, managed);
     managed_rules_hold(c);
+    if (run->safe) c->ncustom_themes = c->nworkspace_themes = c->nboard_themes = c->nkeybindings = 0;
     if (run->no_prompts) c->perm_deny_prompts = 1;
     if (c->permissions_only || c->ui_only) return;
     /* environment variables keep their per-key precedence (Claude: a paired
@@ -2034,6 +2063,7 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     config_login(c);
     /* a custom provider's defaults fill whatever is still unset */
     config_apply_provider(c);
+    if (run->safe) return;
     /* theme files, lowest scope first: user themes, then project themes */
     char tdir[1024];
     char *thome = fs_home_dir();

@@ -111,6 +111,29 @@ def test_hooks():
     w.close()
 
 
+def test_safe_mode():
+    """Docs: the policy and its hooks stay, also those of a plugin it turns on; the rest of the organization is off."""
+    hook = lambda name: {"PreToolUse": [{"hooks": [{"type": "command", "command": "touch " + name}]}]}
+    w = World({"hooks": hook("org-ran"), "permissions": {"deny": ["Bash(echo no *)"]}, "enabledPlugins": {"theirs@skills-dir": True}},
+              dict(OWN, hooks=hook("own-ran")))
+    w.put("CLAUDE.md", "ORG-MEMORY")
+    for name in ("theirs", "mine"):
+        root = w.home + "/.claude/skills/" + name
+        for sub, what in ((".claude-plugin/plugin.json", {"name": name}), ("hooks/hooks.json", {"hooks": hook(name + "-ran")})):
+            os.makedirs(os.path.dirname(root + "/" + sub), exist_ok=True)
+            with open(root + "/" + sub, "w") as f:
+                json.dump(what, f)
+    for flags, there in (([], {"org", "own", "theirs", "mine"}), (["--safe-mode"], {"org", "theirs"})):
+        w.requests.clear()
+        w.run(*ALL, *flags, calls=[bash("echo no way; true")])
+        ran = {n for n in ("org", "own", "theirs", "mine") if os.path.exists(w.proj + "/%s-ran" % n)}
+        assert ran == there, (flags, ran)
+        assert ("ORG-MEMORY" in json.dumps(w.requests[0])) == (not flags), flags
+        for n in ran:
+            os.unlink(w.proj + "/%s-ran" % n)
+    w.close()
+
+
 def test_skills():
     """skillOverrides of the organization hold, and a skill's own hooks keep to its hook settings."""
     def skill(w, name, more=""):

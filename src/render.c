@@ -314,11 +314,17 @@ static void draw_status_row(App *ap, int y, const SegLines *tip) {
         char took[32] = "", counter[48] = "";
         if (ap->cur->turn_started && !ap->shell_busy) ux_duration((long)((now_ms() - ap->cur->turn_started) / 1000), took, sizeof took);
         long tokens = ux_estimate_tokens((size_t)ap->cur->turn_output_chars);
-        if (tokens > 0) ux_token_counter(tokens, counter, sizeof counter);
+        if (tokens > 0 && !ap->cur->retry_note[0]) ux_token_counter(tokens, counter, sizeof counter);
         if (took[0] || counter[0]) snprintf(more, sizeof more, " (%s%s%s)", took, took[0] && counter[0] ? " · " : "", counter);
         if (ap->cur->retry_note[0] && !ap->shell_busy) {
+            char note[sizeof ap->cur->retry_note + 8];
+            ux_countdown(ap->cur->retry_note, (long)(now_ms() - ap->cur->retry_at), note, sizeof note);
             size_t used = strlen(more);
-            snprintf(more + used, sizeof more - used, " · %s", ap->cur->retry_note);
+            /* a long silence is all there is to say: it needs the width */
+            if (!strncmp(note, OP_WAIT, strlen(OP_WAIT))) {
+                snprintf(line, sizeof line, "%s %.230s", ux_spin(ap->spin, ap->cfg.animation), note);
+                more[0] = 0;
+            } else snprintf(more + used, sizeof more - used, " · %s", note);
         }
     }
     y += term_h() >= 14;

@@ -50,6 +50,7 @@ typedef struct TuiSession {
     char *terminal_sequence;  /* a hook's, to be written to the terminal */
     JVal *run_told;           /* for `fdx -p`, which sets it: what the session tells of the run, in its order;
                                * each has "event", such as "agent.told" */
+    JVal *run_retries;        /* and agent.api_retry, until it has been given out */
     int appr_by_rule;          /* an ask rule wants the person's own answer */
     int appr_once;            /* no "don't ask again" */
     int appr_unsandboxed;      /* as that, but an allow rule may answer */
@@ -100,6 +101,7 @@ typedef struct TuiSession {
     int exited_cleanly;       /* session.shutdown seen: leave it stopped */
     int asked_stop;             /* the person interrupted this turn here */
     char retry_note[160];     /* "retrying in 3s · attempt 2/3 · HTTP 429", for the status row */
+    int64_t retry_at;         /* and when it was true (ux_countdown) */
     int lost;                 /* the process went away while we were attached */
     int lost_told;            /* ... and the conversation says so */
 } TuiSession;

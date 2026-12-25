@@ -1,0 +1,50 @@
+ ▟██████▙  fdx 4.0.173
+ █  ✻   █  session-4708710b ○ · stand-in
+ ▜██████▛  /data/workspace/wt/tmp-fdx-r4b/cap-r2/shop
+
+· ✓ fdx runtime:
+  /data/workspace/wt/tmp-fdx-r4b/cap-r2/run/fdx
+  ✓ runtime directory present
+  · sessions discovered: 2
+  · model: stand-in (provider: openai)
+  · theme: dark · animation: on
+  · config: (defaults) (none loaded)
+  · proxy to the provider: proxy.invalid:3128 (with a login)
+  ✗ certificates: the file of NODE_EXTRA_CA_CERTS holds no
+  certificate in PEM form:
+  /data/workspace/wt/tmp-fdx-r4b/cap-r2/home/half.pem
+  · settings files: none
+  · sandbox: off
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

@@ -24,6 +24,7 @@
 #endif
 #include "automem.h"
 #include "provider_http.h"
+#include "http_retry.h"
 #include "bash.h"
 #include "provider_registry.h"
 #include "prompt_cache.h"
@@ -69,17 +70,11 @@
 #define HTTP_READ_LINES 2000            /* default Read limit */
 #define HTTP_RESULT_MAX (64 * 1024)     /* bytes of one tool result sent back */
 
-/* Transient-failure policy: bounded attempts with exponential backoff and
- * jitter, capped so a hostile Retry-After cannot park the agent for minutes.
- * 429 and the retryable 5xx statuses mean "try again"; 4xx means "stop". */
-#define HTTP_MAX_ATTEMPTS      3
 #define TOOL_SEARCH_WAIT_MS 30000            /* for a server that still connects */
-#define HTTP_RETRY_BASE_MS     250
-#define HTTP_RETRY_MAX_MS      30000
 #define HTTP_RETRY_SLICE_MS    50
 #define HTTP_LINE_MAX   (16 * 1024 * 1024)     /* one line of an answer */
 #define HTTP_ANSWER_MAX (64 * 1024 * 1024)     /* all of one answer */
-#define HTTP_SILENCE_SECONDS   "180"    /* no byte for this long = timed out */
+#define HTTP_GO_ON 3                    /* times an answer that was cut off is asked to go on */
 
 #define HTTP_STATUS_MARKER "__FDX_HTTP_STATUS__:"
 
@@ -187,26 +182,53 @@ typedef struct {
     int status;          /* HTTP status, 0 when there was no response */
     int curl_rc;         /* curl exit code, 0 on success */
     long retry_after_ms; /* parsed Retry-After, -1 when absent */
+    int should_retry;    /* x-should-retry: 1, 0, or -1 when absent */
+    long silent_ms;      /* given up: no head of an answer for so long, or 0 */
+    long stalled_ms;     /* given up: the answer stopped for so long, or 0 */
 } CurlResult;
 
-/* Last Retry-After header (seconds) in a curl -D dump, in milliseconds.
- * Takes ownership of fd. */
-static long header_retry_after(int fd) {
+/* What one attempt may take, and who is told when nothing comes. */
+typedef struct {
+    HttpLimits limits;
+    AgentOps *ops;
+} CurlWait;
+
+/* What the headers in a curl -D dump say of sending the request again. Takes
+ * ownership of fd. */
+static void header_advice(int fd, CurlResult *res) {
     lseek(fd, 0, SEEK_SET);
     FILE *fp = fdopen(fd, "r");
-    if (!fp) { close(fd); return -1; }
+    if (!fp) { close(fd); return; }
     char line[512];
-    long out = -1;
     while (fgets(line, sizeof line, fp)) {
-        if (strncasecmp(line, "retry-after:", 12) != 0) continue;
-        char *p = line + 12;
+        int should = !strncasecmp(line, "x-should-retry:", 15);
+        if (!should && strncasecmp(line, "retry-after:", 12) != 0) continue;
+        char *p = line + (should ? 15 : 12);
         while (*p == ' ' || *p == '\t') p++;
+        if (should) {
+            res->should_retry = !strncasecmp(p, "true", 4) ? 1 : !strncasecmp(p, "false", 5) ? 0 : -1;
+            continue;
+        }
         char *end = NULL;
         long v = strtol(p, &end, 10);
-        if (end != p && v >= 0) out = (v < 86400 ? v : 86400) * 1000;
+        if (end != p && v >= 0) res->retry_after_ms = (v < 86400 ? v : 86400) * 1000;
     }
     fclose(fp);
-    return out;
+}
+
+/* Is the head of the final answer in the dump? curl's own reading of the file
+ * is not disturbed. */
+static int head_came(int fd) {
+    char buf[4096];
+    ssize_t n = pread(fd, buf, sizeof buf - 1, 0);
+    if (n <= 0) return 0;
+    buf[n] = 0;
+    for (const char *p = buf; p; p = strchr(p, '\n')) {
+        while (*p == '\n') p++;
+        int status = 0;
+        if (sscanf(p, "HTTP/%*s %d", &status) == 1 && status >= 200) return 1;
+    }
+    return 0;
 }
 
 /* Temp-file template for the request body and response headers. TMPDIR wins
@@ -295,8 +317,12 @@ int provider_http_clear_leftovers(void) {
  * code: 0 means the transport completed. */
 static int curl_stream(const char *url, const char *auth, int anthropic, const char *beta,
                        const char *payload, int (*on_line)(void *, const char *),
-                       void *ud, volatile int *cancel, CurlResult *res) {
-    if (res) { res->status = 0; res->curl_rc = 0; res->retry_after_ms = -1; }
+                       void *ud, volatile int *cancel, const CurlWait *wait, CurlResult *res) {
+    *res = (CurlResult){ .retry_after_ms = -1, .should_retry = -1 };
+    /* curl ends by itself too, for when nobody is left who could end it */
+    char longest[24];
+    const HttpLimits *lim = &wait->limits;
+    snprintf(longest, sizeof longest, "%ld", (lim->first > lim->idle ? lim->first : lim->idle) / 1000 + 60);
     int tfd = http_tmp_open("fdxhttp");
     if (tfd < 0) return -1;
     if (write(tfd, payload, strlen(payload)) != (ssize_t)strlen(payload) ||
@@ -319,6 +345,7 @@ static int curl_stream(const char *url, const char *auth, int anthropic, const c
     }
     int auth_ok = write(ap[1], auth, strlen(auth)) == (ssize_t)strlen(auth);
     close(ap[1]);
+    int net = net_curl_open(url, 1);
     pid_t self = getpid();
     (void)self;
     /* Until it is curl, the child has the session's signal handlers: a SIGTERM
@@ -339,12 +366,13 @@ static int curl_stream(const char *url, const char *auth, int anthropic, const c
     pthread_sigmask(SIG_SETMASK, &before, NULL);
     if (pid < 0) {
         close(op[0]); close(op[1]); close(ap[0]); close(tfd); close(hfd);
+        if (net >= 0) close(net);
         return -1;
     }
     if (pid == 0) {
 #ifdef __linux__
         /* a killed session takes its request along. Elsewhere curl ends when
-         * it next writes, or after HTTP_SILENCE_SECONDS. */
+         * it next writes, or after `longest`. */
         prctl(PR_SET_PDEATHSIG, SIGTERM);
         if (getppid() != self) _exit(127);
 #endif
@@ -357,15 +385,16 @@ static int curl_stream(const char *url, const char *auth, int anthropic, const c
         close(op[1]);
         int devnull = open("/dev/null", O_WRONLY);
         if (devnull >= 0) { dup2(devnull, 2); close(devnull); }
-        char dataarg[40], hdr[40];
+        char dataarg[40], hdr[40], way[40];
+        net_config_arg(net, way, sizeof way);
         snprintf(dataarg, sizeof dataarg, "@/dev/fd/%d", tfd);
         snprintf(hdr, sizeof hdr, "/dev/fd/%d", hfd);
         /* -w appends the final status as a marker line after the body; the
          * stream reader strips it before on_line ever sees it. */
         /* bounded silence, not bounded length: a long answer that keeps
          * streaming must never be cut */
-        execlp("curl", "curl", "-sS", "-N", "--connect-timeout", "30",
-               "--speed-limit", "1", "--speed-time", HTTP_SILENCE_SECONDS,
+        execlp("curl", "curl", "-sS", "-N", "-K", way, "--connect-timeout", "30",
+               "--speed-limit", "1", "--speed-time", longest, "--suppress-connect-headers",
                "-X", "POST", "-g", "--url", url,
                "-H", "content-type: application/json", "-H", "@-",
                "-H", anthropic ? "anthropic-version: 2023-06-01"
@@ -379,7 +408,9 @@ static int curl_stream(const char *url, const char *auth, int anthropic, const c
     close(op[1]);
     close(ap[0]);
     close(tfd);
-    int rc = 0, eof = 0, too_long = 0;
+    if (net >= 0) close(net);
+    int rc = 0, eof = 0, too_long = 0, late = 0, came = 0, told = 0;
+    int64_t since = now_ms();            /* the last byte, or the beginning */
     size_t total = 0, seen = 0;          /* seen: searched for a line end */
     Sb in;
     sb_init(&in);
@@ -387,13 +418,34 @@ static int curl_stream(const char *url, const char *auth, int anthropic, const c
         if (cancel && *cancel) { rc = -1; break; }
         struct pollfd pfd = { op[0], POLLIN, 0 };
         int pr = poll(&pfd, 1, HTTP_RETRY_SLICE_MS);
-        if (pr == 0 || (pr < 0 && errno == EINTR)) continue;
+        if (pr == 0) {
+            if (!came && head_came(hfd)) { came = 1; since = now_ms(); }
+            long quiet = (long)(now_ms() - since), most = came ? lim->idle : lim->first;
+            if (quiet >= most) {
+                if (came) res->stalled_ms = quiet;
+                else res->silent_ms = quiet;
+                late = 1;
+                break;
+            }
+            if (!told && quiet >= lim->note && wait->ops && wait->ops->quiet) {
+                told = 1;
+                wait->ops->quiet(wait->ops->ud, most - quiet);
+            }
+            continue;
+        }
+        if (pr < 0 && errno == EINTR) continue;
         char chunk[8192];
         ssize_t got = read(op[0], chunk, sizeof chunk);
         if (got < 0 && errno == EINTR) continue;
         if (got > 0) sb_addn(&in, chunk, (size_t)got);
         else { eof = 1; if (in.len) sb_addch(&in, '\n'); }
-        if (got > 0) total += (size_t)got;
+        if (got > 0) {
+            total += (size_t)got;
+            came = 1;
+            since = now_ms();
+            if (told) wait->ops->quiet(wait->ops->ud, -1);
+            told = 0;
+        }
         size_t start = 0;
         char *nl;
         while (rc == 0 && seen < in.len &&
@@ -404,7 +456,7 @@ static int curl_stream(const char *url, const char *auth, int anthropic, const c
             line[n] = 0;
             while (n > 0 && line[n - 1] == '\r') line[--n] = 0;
             if (strncmp(line, HTTP_STATUS_MARKER, strlen(HTTP_STATUS_MARKER)) == 0) {
-                if (res) res->status = atoi(line + strlen(HTTP_STATUS_MARKER));
+                res->status = atoi(line + strlen(HTTP_STATUS_MARKER));
                 continue;
             }
             if (on_line(ud, line) != 0) rc = -1;
@@ -422,15 +474,13 @@ static int curl_stream(const char *url, const char *auth, int anthropic, const c
     }
     sb_free(&in);
     close(op[0]);
-    if (rc != 0) kill(pid, SIGTERM);     /* not reaped yet, so still our child */
+    if (told) wait->ops->quiet(wait->ops->ud, -1);
+    if (rc != 0 || late) kill(pid, SIGTERM);     /* not reaped yet, so still our child */
     int st = 0;
     waitpid(pid, &st, 0);
-    int curl_rc = too_long ? 63 : WIFEXITED(st) ? WEXITSTATUS(st) : -1;
-    long retry_after = header_retry_after(hfd);
-    if (res) {
-        res->curl_rc = curl_rc;
-        res->retry_after_ms = retry_after;
-    }
+    int curl_rc = too_long ? 63 : late ? 28 : WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+    header_advice(hfd, res);
+    res->curl_rc = curl_rc;
     if (rc != 0) return rc;
     return curl_rc;
 }
@@ -444,46 +494,32 @@ static int status_retryable(int status) {
            status == 503 || status == 504 || status == 529;
 }
 
-/* curl transport failures worth retrying: could not resolve host (6),
- * connect failure (7), timeout (28), TLS handshake (35), empty reply (52),
- * send/recv failure (56). Everything else (bad URL, write error, ...) is not. */
+/* curl transport failures worth retrying: could not resolve proxy (5) or host
+ * (6), connect failure (7), HTTP/2 framing (16, 92), an answer without its end
+ * (18), timeout (28), TLS handshake (35), empty reply (52), send/recv failure
+ * (55, 56). Everything else (a certificate that is not trusted, a bad URL, ...)
+ * would fail the same way again. */
 static int curl_rc_retryable(int rc) {
     switch (rc) {
-        case 6: case 7: case 28: case 35: case 52: case 56: return 1;
+        case 5: case 6: case 7: case 16: case 18: case 28: case 35: case 52: case 55: case 56: case 92:
+            return 1;
         default: return 0;
     }
-}
-
-/* Exponential backoff with jitter, or Retry-After when the server sent one;
- * both are capped. */
-static long retry_delay_ms(int attempt, long retry_after_ms) {
-    long delay;
-    if (retry_after_ms >= 0) {
-        delay = retry_after_ms;
-    } else {
-        delay = HTTP_RETRY_BASE_MS << (attempt - 1);
-        struct timespec ts;
-        clock_gettime(CLOCK_MONOTONIC, &ts);
-        unsigned x = (unsigned)ts.tv_nsec ^ ((unsigned)ts.tv_sec << 7) ^
-                     ((unsigned)getpid() << 16);
-        x ^= x >> 15; x *= 0x2c1b3c6du; x ^= x >> 12;   /* cheap spread */
-        delay += (long)(x % (unsigned)(delay / 4 + 1));
-    }
-    if (delay > HTTP_RETRY_MAX_MS) delay = HTTP_RETRY_MAX_MS;
-    if (delay < 0) delay = 0;
-    return delay;
 }
 
 /* Short label for the visible retry line: what failed and whether the wait
  * came from the server. */
 static void retry_reason(const CurlResult *cr, char *buf, size_t n) {
-    if (cr->status >= 400)
+    if (cr->silent_ms || cr->stalled_ms)
+        snprintf(buf, n, "%s", cr->silent_ms ? "no answer" : "the answer stopped");
+    else if (cr->status >= 400)
         snprintf(buf, n, "HTTP %d%s", cr->status,
                  cr->retry_after_ms >= 0 ? " · Retry-After" : "");
     else if (cr->curl_rc)
-        snprintf(buf, n, "network error %d", cr->curl_rc);
+        snprintf(buf, n, "%s", cr->curl_rc == 18 || cr->curl_rc == 56 ? "connection lost" : cr->curl_rc == 6
+                 || cr->curl_rc == 7 ? "cannot connect" : "network error");
     else
-        snprintf(buf, n, "transient error");
+        snprintf(buf, n, "connection lost");
 }
 
 /* Sleep in short slices so a cancel flag ends the wait promptly instead of
@@ -507,6 +543,7 @@ typedef struct {
     char *name;
     Sb args;                 /* raw JSON as streamed */
     int preset;              /* args came with the block start, not as deltas */
+    int done;                /* complete */
 } StreamTool;
 
 /* A thinking block goes back exactly as it came, at its place in the answer. */
@@ -515,6 +552,7 @@ typedef struct {
     Sb text, signature;
     char *redacted;          /* the data of a redacted_thinking block, or NULL */
     size_t text_at, tool_at; /* text and calls of the answer before it */
+    int done;                /* complete */
 } StreamThought;
 
 typedef struct {
@@ -528,9 +566,13 @@ typedef struct {
     size_t ntool, toolcap;
     char stop[32];
     int ended;               /* the stream's own end marker arrived */
+    int events;              /* something of the answer has arrived */
+    int thought_done;        /* it has finished thinking */
+    int text_done;           /* a block of text is complete */
     int error;
     PromptCacheUsage cache;  /* cache read / write tokens reported */
     int cache_seen;
+    char errtype[40];        /* of an error that came in the answer */
     Sb errmsg;
     Sb body;                 /* response lines that are not SSE */
 } Stream;
@@ -577,19 +619,24 @@ static StreamThought *thought_at(Stream *s, long index) {
 
 static void reasoning_done(Stream *s) {
     if (!s->reasoning.len) return;
+    s->thought_done = 1;
     if (s->ops->thought) s->ops->thought(s->ops->ud, s->reasoning.s);
     sb_clear(&s->reasoning);
 }
 
+static int has_text(const char *s);
+
 /* `error` is an object with a message, or a plain string on some gateways. */
 static void stream_error(Stream *s, JVal *error) {
     s->error = 1;
+    snprintf(s->errtype, sizeof s->errtype, "%s", jstr(error, "type", ""));
     s->errmsg.len = 0;
     append_text(&s->errmsg, j_as_str(error, jstr(error, "message", "provider error")));
 }
 
 static void handle_anthropic_event(Stream *s, JVal *v) {
     const char *type = jstr(v, "type", "");
+    if (strcmp(type, "error")) s->events = 1;
     if (!strcmp(type, "message_start")) {
         JVal *u = j_obj_get(j_obj_get(v, "message"), "usage");
         if (prompt_cache_usage_anthropic(&s->cache, u)) s->cache_seen = 1;
@@ -611,6 +658,10 @@ static void handle_anthropic_event(Stream *s, JVal *v) {
         }
     } else if (!strcmp(type, "content_block_stop")) {
         StreamThought *t = thought_at(s, j_as_long(j_obj_get(v, "index"), 0));
+        StreamTool *call = t ? NULL : stream_tool_find(s, j_as_long(j_obj_get(v, "index"), 0));
+        if (t) t->done = s->thought_done = 1;
+        else if (call) call->done = 1;
+        else if (has_text(s->text.s)) s->text_done = 1;
         if (t && s->ops->thought) s->ops->thought(s->ops->ud, t->text.s ? t->text.s : "");
     } else if (!strcmp(type, "content_block_delta")) {
         JVal *d = j_obj_get(v, "delta");
@@ -651,6 +702,7 @@ static void handle_openai_event(Stream *s, JVal *v) {
     JVal *choices = j_obj_get(v, "choices");
     JVal *ch = choices && choices->t == J_ARR ? j_arr_get(choices, 0) : NULL;
     if (!ch) return;
+    s->events = 1;
     JVal *d = j_obj_get(ch, "delta");
     append_text(&s->reasoning, jstr(d, "reasoning_content", jstr(d, "reasoning", "")));
     const char *t = jstr(d, "content", "");
@@ -665,8 +717,11 @@ static void handle_openai_event(Stream *s, JVal *v) {
             long index = j_as_long(j_obj_get(call, "index"), (long)i);
             StreamTool *st = stream_tool_find(s, index);
             /* some gateways send every call as index 0 with its own id */
-            if (!st || (id[0] && strcmp(id, st->id) != 0 && st->args.len))
+            if (!st || (id[0] && strcmp(id, st->id) != 0 && st->args.len)) {
+                for (size_t k = 0; k < s->ntool; k++) s->tools[k].done = 1;
+                if (has_text(s->text.s)) s->text_done = 1;
                 st = stream_tool_add(s, index, id, jstr(fn, "name", ""));
+            }
             append_text(&st->args, jstr(fn, "arguments", ""));
         }
     }
@@ -1738,7 +1793,8 @@ static void stream_clear_turn(Stream *s) {
     s->body.len = 0;
     if (s->body.s) s->body.s[0] = 0;
     s->error = 0;
-    s->ended = 0;
+    s->ended = s->events = s->thought_done = s->text_done = 0;
+    s->errtype[0] = 0;
     s->stop[0] = 0;
     s->cache_seen = 0;
     memset(&s->cache, 0, sizeof s->cache);
@@ -1759,10 +1815,17 @@ static void stream_free(Stream *s) {
 
 static void load_key(HttpCtx *h, int renew);
 
+/* Anthropic itself, and nothing between that has times of its own. */
+static int direct_url(const char *url) {
+    return !strncmp(url, "https://api.anthropic.com/", 26);
+}
+
 /* One attempt, with what it used. */
 static int stream_request(HttpCtx *h, const char *model, const char *payload, Stream *s,
-                          volatile int *cancel, CurlResult *cr) {
+                          volatile int *cancel, const Attempts *before, CurlResult *cr) {
     int64_t from = now_ms();
+    CurlWait wait = { .ops = s->ops };
+    http_limits(&wait.limits, direct_url(h->url), strlen(payload), before->silent);
     usage_begin(&h->used, &h->cfg, h->url, model);
     /* thinking between tool calls, on the models with a fixed budget */
     const char *no = getenv("DISABLE_INTERLEAVED_THINKING");
@@ -1779,7 +1842,7 @@ static int stream_request(HttpCtx *h, const char *model, const char *payload, St
             break;
         }
         rc = curl_stream(h->url, h->auth.lines, h->dialect == PROV_DIALECT_ANTHROPIC, beta,
-                         payload, sse_line, s, cancel, cr);
+                         payload, sse_line, s, cancel, &wait, cr);
         if (rc || again || !h->auth.from_helper || (cr->status != 401 && cr->status != 403) || (cancel && *cancel)) break;
         log_msg(LOG_INFO, "provider %s: HTTP %d, asking apiKeyHelper again", h->cfg.provider, cr->status);
         load_key(h, 1);
@@ -1787,6 +1850,10 @@ static int stream_request(HttpCtx *h, const char *model, const char *payload, St
         stream_clear_turn(s);
     }
     stream_finish_body(s);
+    if (log_debug_on())
+        log_msg(LOG_DEBUG, "api: %s %s, %zu bytes: HTTP %d%s%.0d after %lld ms%s%.300s", model, h->url, strlen(payload), cr->status,
+                cr->curl_rc ? ", curl error " : "", cr->curl_rc, (long long)(now_ms() - from),
+                s->errmsg.len ? ": " : "", s->errmsg.len ? s->errmsg.s : "");
     int began = s->text.len || s->ntool || s->nthought || s->stop[0];
     int accepted = !s->error && cr->status >= 200 && cr->status < 300;
     int stopped = cancel && *cancel;          /* it may have been at work already */
@@ -1861,13 +1928,16 @@ static const char *curl_error_text(int rc) {
         case 5:  return "could not resolve the proxy";
         case 6:  return "could not resolve the host - check the network or the base URL";
         case 7:  return "connection refused - the provider may be down, or a firewall or proxy is blocking it";
-        case 18: return "the answer was cut off before it was complete - send a message to go on";
+        case 18: return "the connection was lost before the answer was complete - send a message to go on";
         case 28: return "timed out - the provider did not answer in time";
         case 35: return "TLS handshake failed - check the certificate or proxy";
         case 52: return "the provider closed the connection without a reply";
         case 55: return "failed to send data to the provider";
         case 56: return "connection lost while receiving - retry when the network is back";
-        case 60: return "the provider's certificate could not be verified";
+        case 58: return "the client certificate cannot be used - check CLAUDE_CODE_CLIENT_CERT and CLAUDE_CODE_CLIENT_KEY";
+        case 60: return "the provider's certificate could not be verified - if your network opens TLS connections, "
+                        "set NODE_EXTRA_CA_CERTS to the file with its certificate";
+        case 77: return "the certificates to check the provider with could not be read";
         case 63: return "the answer is larger than fdx accepts and was stopped";
         default: return NULL;
     }
@@ -1885,10 +1955,16 @@ static const char *failure_type(int status) {
 }
 
 static void report_failure(AgentOps *ops, Stream *s, const CurlResult *cr) {
-    char fallback[256];
+    char fallback[600], wrong[300];
     const char *msg = (s->errmsg.s && s->errmsg.s[0]) ? s->errmsg.s : NULL;
     if (!msg) {
-        if (cr->status >= 400)
+        if (cr->silent_ms)
+            snprintf(fallback, sizeof fallback, "provider error: no answer in %ld s. If something on the way holds "
+                     "answers back until they are complete, raise API_TIMEOUT_MS", (cr->silent_ms + 500) / 1000);
+        else if (cr->stalled_ms)
+            snprintf(fallback, sizeof fallback, "provider error: the answer stopped and nothing came for %ld s",
+                     (cr->stalled_ms + 500) / 1000);
+        else if (cr->status >= 400)
             snprintf(fallback, sizeof fallback, "provider error: HTTP %d", cr->status);
         else if (cr->curl_rc && curl_error_text(cr->curl_rc))
             snprintf(fallback, sizeof fallback, "provider error: %s (curl %d)",
@@ -1897,7 +1973,10 @@ static void report_failure(AgentOps *ops, Stream *s, const CurlResult *cr) {
             snprintf(fallback, sizeof fallback, "provider error: curl exit %d",
                      cr->curl_rc);
         else
-            snprintf(fallback, sizeof fallback, "provider error");
+            snprintf(fallback, sizeof fallback, "provider error: the connection was closed before an answer came");
+        size_t at = strlen(fallback);
+        if ((cr->curl_rc == 60 || cr->curl_rc == 35) && net_ca_problem(wrong, sizeof wrong))
+            snprintf(fallback + at, sizeof fallback - at, "\n%s", wrong);
         msg = fallback;
     }
     if (ops->failed) {
@@ -1942,6 +2021,107 @@ static void load_key(HttpCtx *h, int renew) {
     auth_headers(&h->auth, h->cfg.provider, h->cfg.api_key_env, h->catalog_env, h->cfg.api_key_helper,
                  h->dialect == PROV_DIALECT_ANTHROPIC, renew);
     if (h->auth.problem[0]) log_msg(LOG_WARN, "provider %s: %s", h->cfg.provider, h->auth.problem);
+}
+
+/* ---- what became of an attempt ---- */
+
+typedef enum { ANSWER_WHOLE, ANSWER_CUT, ANSWER_NONE } Answer;
+
+/* All of a call has arrived. An OpenAI-style stream does not mark the end of
+ * the last one. */
+static int call_whole(const HttpCtx *h, StreamTool *t) {
+    if (!t->done && h->dialect != PROV_DIALECT_ANTHROPIC && has_text(t->args.s)) {
+        JVal *v = j_parse(t->args.s, strlen(t->args.s));
+        t->done = v && v->t == J_OBJ;
+        j_free(v);
+    }
+    return t->done;
+}
+
+static int error_passes(const Stream *s) {
+    static const char *const T[] = { "overloaded_error", "api_error", "server_error", "timeout_error", "rate_limit_error" };
+    for (size_t i = 0; i < sizeof T / sizeof *T; i++)
+        if (!strcmp(s->errtype, T[i])) return 1;
+    return 0;
+}
+
+/* ANSWER_CUT: it broke off behind something that is complete. Asked again, the
+ * model could do the same twice, so that is kept and the rest is dropped.
+ * ANSWER_NONE: *why says whether to ask again. */
+static Answer judge(HttpCtx *h, int rc, Stream *s, const CurlResult *cr, FailKind *why) {
+    *why = FAIL_FINAL;
+    if (cr->status && (cr->status < 200 || cr->status >= 300)) {
+        int again = cr->should_retry >= 0 ? cr->should_retry : status_retryable(cr->status);
+        if (again) *why = cr->status == 429 || cr->status == 529 ? FAIL_BUSY : FAIL_SERVER;
+        return ANSWER_NONE;
+    }
+    int clean = rc == 0 && !s->error;
+    if (s->stop[0] || (clean && s->ended)) return ANSWER_WHOLE;    /* what came later adds nothing */
+    if (rc < 0 || rc == 63) return ANSWER_NONE;
+    if (clean && !s->events) return ANSWER_WHOLE;                  /* an empty reply */
+    int calls = 0;
+    for (size_t i = 0; i < s->ntool; i++) calls += call_whole(h, &s->tools[i]);
+    /* some servers never mark the end: what closed properly is kept */
+    int closed = clean && h->dialect != PROV_DIALECT_ANTHROPIC;
+    if (s->text_done || calls || ((s->thought_done || closed) && has_text(s->text.s))) {
+        size_t n = 0;
+        for (size_t i = 0; i < s->ntool; i++) {
+            if (s->tools[i].done) { s->tools[n++] = s->tools[i]; continue; }
+            free(s->tools[i].id);
+            free(s->tools[i].name);
+            sb_free(&s->tools[i].args);
+        }
+        s->ntool = n;
+        while (s->nthought && !s->thoughts[s->nthought - 1].done) {
+            StreamThought *t = &s->thoughts[--s->nthought];
+            sb_free(&t->text);
+            sb_free(&t->signature);
+            free(t->redacted);
+        }
+        return ANSWER_CUT;
+    }
+    if (s->error && !error_passes(s)) return ANSWER_NONE;
+    if (rc > 0 && !curl_rc_retryable(rc)) return ANSWER_NONE;
+    *why = s->thought_done ? FAIL_THOUGHT : cr->silent_ms && direct_url(h->url) ? FAIL_SILENT
+         : cr->stalled_ms ? FAIL_STALLED : FAIL_SERVER;
+    return ANSWER_NONE;
+}
+
+/* What the person reads below an answer that was cut off. */
+static const char *cut_note(const Stream *s, const CurlResult *cr) {
+    if (s->error) return "the provider reported an error in the middle of it";
+    if (cr->stalled_ms) return "the model stopped sending in the middle of it";
+    if (cr->curl_rc) return "the connection was lost in the middle of it";
+    return "the connection was closed before the model had finished";
+}
+
+/* 1: the wait is over and the request is to be sent again, with `s` empty. */
+static int ask_again(HttpCtx *h, AgentOps *ops, Stream *s, const CurlResult *cr, FailKind why, int spare, Attempts *a) {
+    Again next;
+    if (ops && ops->cancel && *ops->cancel) return 0;
+    if (!retry_again(a, why, s->error && !strcmp(s->errtype, "overloaded_error") ? 529 : cr->status,
+                     cr->retry_after_ms, spare, &next)) return 0;
+    log_msg(LOG_INFO, "provider %s: transient failure (HTTP %d, curl %d), retrying attempt %d/%d in %ld ms",
+            h->cfg.provider, cr->status, cr->curl_rc, a->n, next.max, next.delay);
+    if (ops && ops->retry) {
+        char reason[80];
+        retry_reason(cr, reason, sizeof reason);
+        RetryNote note = { .attempt = a->n, .max = next.max, .delay_ms = next.delay, .reason = reason,
+                           .status = cr->status, .waited_ms = cr->silent_ms,
+                           .error = cr->status == 529 || !strcmp(s->errtype, "overloaded_error") ? "overloaded"
+                                    : cr->status == 429 ? "rate_limit" : cr->status >= 500 ? "server_error" : "unknown" };
+        if (cr->silent_ms) {
+            HttpLimits l;
+            http_limits(&l, direct_url(h->url), 0, a->silent);
+            note.next_wait_ms = l.first;
+        }
+        ops->retry(ops->ud, &note);
+    }
+    if (ops && ops->anew && s->text.len) ops->anew(ops->ud);
+    stream_clear_turn(s);
+    if (ops) return wait_cancel(ops, next.delay) == 0;
+    msleep((int)next.delay);
+    return 1;
 }
 
 /* ---- model-written compaction ---- */
@@ -2100,11 +2280,13 @@ static int compact_with_summary(HttpCtx *h, const char *focus, int at, int later
         sb_init(&st.text);
         sb_init(&st.errmsg);
         int done = 0;
-        CurlResult cr = { 0, 0, -1 };
-        for (int attempt = 1; attempt <= HTTP_MAX_ATTEMPTS && payload; attempt++) {
-            if (mine.cancel && *mine.cancel) break;
-            int rc = stream_request(h, h->cfg.default_model, payload, &st, mine.cancel, &cr);
-            if (rc == 0 && (cr.status == 0 || (cr.status >= 200 && cr.status < 300))) {
+        CurlResult cr = { .retry_after_ms = -1 };
+        Attempts tries = { 0 };
+        while (payload && !(mine.cancel && *mine.cancel)) {
+            FailKind why;
+            int rc = stream_request(h, h->cfg.default_model, payload, &st, mine.cancel, &tries, &cr);
+            Answer got = judge(h, rc, &st, &cr, &why);
+            if (got == ANSWER_WHOLE && !st.error) {
                 done = 1;
                 break;
             }
@@ -2114,20 +2296,10 @@ static int compact_with_summary(HttpCtx *h, const char *focus, int at, int later
                 req = compact_request(h, old, focus);
                 payload = j_dump(req);
                 j_free(req);
-                attempt--;
                 continue;
             }
-            int transient = status_retryable(cr.status) || curl_rc_retryable(cr.curl_rc);
-            if (!transient || attempt >= HTTP_MAX_ATTEMPTS) break;
-            long delay = retry_delay_ms(attempt, cr.retry_after_ms);
-            if (ops && ops->retry) {
-                char reason[80];
-                retry_reason(&cr, reason, sizeof reason);
-                ops->retry(ops->ud, attempt + 1, HTTP_MAX_ATTEMPTS, delay, reason);
-            }
-            stream_clear_turn(&st);
-            if (ops) { if (wait_cancel(ops, delay) != 0) break; }
-            else msleep((int)delay);
+            if (got == ANSWER_CUT) why = FAIL_SERVER;        /* half a summary is none */
+            if (!ask_again(h, ops, &st, &cr, why, 0, &tries)) break;
         }
         free(payload);
 
@@ -2740,7 +2912,7 @@ static int http_run(AgentOps *ops, const char *prompt) {
     tell_plan(h, ops, 1, 0);
 
     const JVal *schema = h->subagent ? NULL : run_options()->schema;
-    int fallback = 0, tries = 0;
+    int fallback = 0, tries = 0, went_on = 0;
     int max_steps = h->cfg.max_iterations > 0 ? h->cfg.max_iterations : HTTP_MAX_STEPS;
     for (int step = 0; ops->max_turns || step < max_steps; step++) {
         if (ops->cancel && *ops->cancel) return -1;
@@ -2767,55 +2939,35 @@ static int http_run(AgentOps *ops, const char *prompt) {
         sb_init(&s.errmsg);
         sb_init(&s.body);
 
-        CurlResult cr = { 0, 0, -1 };
-        int ok = 0;
-        for (int attempt = 1; attempt <= HTTP_MAX_ATTEMPTS; attempt++) {
-            cr.status = 0;
-            cr.curl_rc = 0;
-            cr.retry_after_ms = -1;
+        CurlResult cr = { .retry_after_ms = -1 };
+        Attempts sent = { 0 };
+        Answer got = ANSWER_NONE;
+        for (;;) {
+            FailKind why;
             ops->op(ops->ud, h->dialect == PROV_DIALECT_ANTHROPIC
                               ? "Waiting for the model"
                               : "Waiting for the provider");
-            int rc = stream_request(h, model_now(h), payload, &s, ops->cancel, &cr);
-            if (rc == 0 && (cr.status == 0 ||
-                            (cr.status >= 200 && cr.status < 300))) {
-                ok = 1;
-                break;
-            }
+            int rc = stream_request(h, model_now(h), payload, &s, ops->cancel, &sent, &cr);
+            got = judge(h, rc, &s, &cr, &why);
+            if (got != ANSWER_NONE || (ops->cancel && *ops->cancel)) break;
             int again = 0;
-            if (rc == 0 && !(ops->cancel && *ops->cancel)) {
+            if (rc == 0) {
                 again = adapt_thinking(h, model_now(h), h->msgs, &s, &cr) || adapt_limit_field(h, &s, &cr);
                 if (again) log_msg(LOG_INFO, "provider %s: the endpoint rejects a field, "
                                    "adapting", h->cfg.provider);
                 else again = drop_refused(h, ops, &s, &cr);     /* each time there is less to refuse */
             }
-            if (again) {
+            if (again) {            /* not a failure; each field and each picture can go only once */
                 stream_clear_turn(&s);
                 free(payload);
                 req = build_request(h);
                 payload = j_dump(req);
                 j_free(req);
-                attempt--;      /* not a failure; each field and each picture can go only once */
                 continue;
             }
-            int transient = status_retryable(cr.status) ||
-                            curl_rc_retryable(cr.curl_rc);
-            if (!transient || attempt >= HTTP_MAX_ATTEMPTS) break;
-            if (ops->cancel && *ops->cancel) break;
-            long delay = retry_delay_ms(attempt, cr.retry_after_ms);
-            log_msg(LOG_INFO,
-                    "provider %s: transient failure (HTTP %d, curl %d), "
-                    "retrying attempt %d/%d in %ld ms",
-                    h->cfg.provider, cr.status, cr.curl_rc,
-                    attempt + 1, HTTP_MAX_ATTEMPTS, delay);
-            stream_clear_turn(&s);
-            if (ops->retry) {
-                char reason[80];
-                retry_reason(&cr, reason, sizeof reason);
-                ops->retry(ops->ud, attempt + 1, HTTP_MAX_ATTEMPTS, delay, reason);
-            }
-            if (wait_cancel(ops, delay) != 0) break;
+            if (!ask_again(h, ops, &s, &cr, why, fallback < h->cfg.nfallback, &sent)) break;
         }
+        int ok = got != ANSWER_NONE;
         free(payload);
 
         if ((!ok || s.error) && !(ops->cancel && *ops->cancel) && model_down(&s, &cr) &&
@@ -2851,16 +3003,24 @@ static int http_run(AgentOps *ops, const char *prompt) {
 
         /* An error event, or a reply with nothing in it, is a failed attempt
          * even with HTTP 200: show it and leave the history alone. */
-        if (s.error || (!s.text.len && !s.ntool && !s.stop[0])) {
+        if ((s.error && got != ANSWER_CUT && !s.stop[0]) || (!s.text.len && !s.ntool && !s.stop[0])) {
             if (!s.error) append_text(&s.errmsg, "provider error: empty reply");
             if (!(ops->cancel && *ops->cancel)) report_failure(ops, &s, &cr);
             stream_free(&s);
             return -1;
         }
 
-        /* Neither a finish reason nor an end marker: the server or something
-         * on the way closed the connection in the middle of the answer. */
-        int broken = !s.stop[0] && !s.ended;
+        /* the rest of the answer never came: what is complete counts */
+        int broken = got == ANSWER_CUT;
+        char cut[160] = "";
+        if (broken) {
+            snprintf(cut, sizeof cut, "\n\n(This answer is incomplete: %s.", cut_note(&s, &cr));
+            log_msg(LOG_WARN, "provider %s: the stream ended without a finish mark (curl %d)", h->cfg.provider, cr.curl_rc);
+            if (s.ntool) {
+                ops->text(ops->ud, cut, strlen(cut));
+                ops->text(ops->ud, ")", 1);
+            }
+        }
 
         /* Commit the turn: the assistant message, then one result per call.
          * There is no early exit between the two. */
@@ -2936,12 +3096,14 @@ static int http_run(AgentOps *ops, const char *prompt) {
             if (cut_off) {
                 static const char note[] = "\n(The reply was cut off at the output limit.)";
                 ops->text(ops->ud, note, sizeof note - 1);
+            } else if (broken && ops->unattended && went_on++ < HTTP_GO_ON) {
+                add_user_text(h, "[Your answer was cut off by a lost connection. Go on exactly where it stopped; "
+                                 "do not repeat what you have written.]", 0);
+                continue;
             } else if (broken) {
-                static const char note[] = "\n\n(This answer is incomplete: the connection "
-                    "was closed before the model had finished. Send a message to go on.)";
-                ops->text(ops->ud, note, sizeof note - 1);
-                log_msg(LOG_WARN, "provider %s: the stream ended without a finish mark",
-                        h->cfg.provider);
+                static const char more[] = " Send a message to go on.)";
+                ops->text(ops->ud, cut, strlen(cut));
+                ops->text(ops->ud, more, sizeof more - 1);
             }
             return 0;
         }

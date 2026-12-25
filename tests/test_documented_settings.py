@@ -10,6 +10,8 @@ import json
 import os
 import re
 import socket
+import socketserver
+import ssl
 import subprocess
 import sys
 import threading
@@ -247,6 +249,83 @@ def test_proxy(w):
     p.wait()
     srv.close()
     assert first == [b"CONNECT model.invalid:443 HTTP/1.1"], first
+
+
+def certificate(folder, name, ca=None, *more):
+    """openssl's; the CA signs itself."""
+    at = os.path.join(folder, name)
+    cmd = ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-days", "2", "-subj", "/CN=" + name,
+           "-keyout", at + ".key", "-out", at + ".pem", *(more or ("-nodes",))]
+    if ca:
+        cmd += ["-CA", ca + ".pem", "-CAkey", ca + ".key", "-addext", "basicConstraints=CA:FALSE"]
+    subprocess.run(cmd, check=True, capture_output=True)
+    return at
+
+
+class Company:
+    """A proxy with a login, behind which a model shows a certificate that only
+    the company knows, and wants to see one."""
+    def __init__(self, folder):
+        self.ca = certificate(folder, "company")
+        self.model = certificate(folder, "model", self.ca, "-nodes", "-addext", "subjectAltName=DNS:model.invalid")
+        self.me = certificate(folder, "me", self.ca, "-passout", "pass:quoted \"pass\\word")
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(self.model + ".pem", self.model + ".key")
+        tls.load_verify_locations(self.ca + ".pem")
+        tls.verify_mode = ssl.CERT_REQUIRED
+        self.asked = asked = []
+
+        class Proxy(socketserver.StreamRequestHandler):
+            def handle(self):
+                head = self.rfile.readline().decode()
+                while (line := self.rfile.readline().strip()):
+                    head += line.decode() + "\n"
+                asked.append(head)
+                self.wfile.write(b"HTTP/1.1 200 OK\r\n\r\n")
+                try:
+                    with tls.wrap_socket(self.connection, server_side=True) as inner:
+                        Claude(inner, self.client_address, self.server)
+                except OSError:
+                    pass
+        self.srv = socketserver.ThreadingTCPServer(("127.0.0.1", 0), Proxy)
+        self.srv.daemon_threads = True
+        threading.Thread(target=self.srv.serve_forever, daemon=True).start()
+        self.url = "http://user:hidden@127.0.0.1:%d" % self.srv.server_address[1]
+
+
+def test_company_network(w):
+    c = Company(w.base)
+    env = {"ANTHROPIC_BASE_URL": "https://model.invalid", "ANTHROPIC_API_KEY": "k1", "HTTP_PROXY": c.url}
+    said = w.ask(ok=False, **env)
+    assert "certificate could not be verified" in said and "NODE_EXTRA_CA_CERTS" in said, said
+    assert len(c.asked) == 1 and not Claude.got, c.asked         # asking again would not help
+    assert c.asked[0].startswith("CONNECT model.invalid:443") and "Basic dXNlcjpoaWRkZW4=" in c.asked[0], c.asked
+    env["NODE_EXTRA_CA_CERTS"] = os.path.join(w.base, "nowhere.pem")
+    said = w.ask(ok=False, **env)
+    assert "cannot be read" in said and "nowhere.pem" in said, said
+    env["NODE_EXTRA_CA_CERTS"] = c.ca + ".pem"
+    said = w.ask(ok=False, CLAUDE_CODE_MAX_RETRIES="0", **env)   # it wants to know who asks
+    assert not Claude.got, Claude.got
+    env.update(CLAUDE_CODE_CLIENT_CERT=c.me + ".pem", CLAUDE_CODE_CLIENT_KEY=c.me + ".key",
+               CLAUDE_CODE_CLIENT_KEY_PASSPHRASE='quoted "pass\\word')
+    assert "fine" in w.ask(**env) and Claude.got[0][1]["x-api-key"] == "k1"
+    # both kinds of certificate from the settings, too, but not from a stranger's
+    names = [k for k in env if "CERT" in k or "CLIENT" in k]
+    keys = {k: env.pop(k) for k in names}
+    with open(w.env["FDX_TRUST_FILE"], "w") as f:
+        json.dump({"version": 1, "trusted": []}, f)
+    w.settings(root=w.proj, env=keys)
+    said = w.ask(ok=False, **env)
+    assert "could not be verified" in said and not Claude.got, said
+    os.unlink(os.path.join(w.proj, ".claude/settings.json"))
+    w.settings(env=keys)
+    assert "fine" in w.ask(**env)
+    r = subprocess.run([day.BIN, "doctor"], env=dict(w.env, HTTPS_PROXY=c.url, FDX_BASE_URL="https://model.invalid"),
+                       cwd=w.proj, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    assert "proxy to the provider: 127.0.0.1:" in r.stdout and "hidden" not in r.stdout, r.stdout
+    assert "certificates: the system's and those of" in r.stdout, r.stdout
+    c.srv.shutdown()
+    c.srv.server_close()
 
 
 def test_screen(w):

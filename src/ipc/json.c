@@ -385,11 +385,18 @@ static JVal *jp_value(JP *p) {
 }
 
 JVal *j_parse(const char *s, size_t len) {
+    size_t at;
+    return j_parse_at(s, len, &at);
+}
+
+JVal *j_parse_at(const char *s, size_t len, size_t *at) {
+    *at = 0;
     if (!s || len == 0) return NULL;
     JP p = { s, len, 0, 0, 0 };
     JVal *v = jp_value(&p);
+    if (v && !p.err) jp_ws(&p);
+    *at = p.pos;
     if (!v || p.err) { j_free(v); return NULL; }
-    jp_ws(&p);
     if (p.pos != p.len) { j_free(v); return NULL; }   /* trailing garbage */
     return v;
 }

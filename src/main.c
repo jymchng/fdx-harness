@@ -7,6 +7,7 @@
 #include "app.h"
 #include "auth.h"
 #include "cli.h"
+#include "doctor.h"
 #include "runopts.h"
 #include "agent/tool_schema.h"
 #include "engine/engine.h"
@@ -90,6 +91,12 @@ static void usage(void) {
         "                               only Bash, Read and Edit. Use it for -p in a\n"
         "                               folder you do not know: -p asks nothing and runs\n"
         "                               its hooks, servers and skill commands\n"
+        "  -d, --debug[=<list>]         write a debug log for each session, see /debug; of\n"
+        "                               mcp,hooks,api,startup only what is named, or !named\n"
+        "      --debug-file <path>      the same into this file\n"
+        "      --safe-mode              without your and the project's CLAUDE.md, skills,\n"
+        "                               plugins, hooks, agents, MCP servers, styles, themes,\n"
+        "                               keys and status line, to find what causes trouble\n"
         "      --init-only              run the Setup and SessionStart hooks, then end\n"
         "  -v, --version                print the version\n"
         "  -h, --help                   print this text\n"
@@ -1278,6 +1285,7 @@ static int cmd_doctor(void) {
     app_doctor_text(&b, &cfg, &cfg, root, ok ? mgr.rt.base : "", live);
     app_doctor_agents(&b, root, cfg.project_level);
     app_doctor_styles(&b, root, cfg.project_level);
+    doctor_problems(&b, &cfg, root);
     printf("%s\n", b.s);
     sb_free(&b);
     if (ok) smgr_free(&mgr);
@@ -1921,6 +1929,9 @@ int main(int argc, char **argv) {
     }
     int command = argc >= 2 ? cli_is_command(argv[1]) : 0;
     if (command < 0) return 2;
+    /* sessions of `fdx session create`, and what `fdx doctor` looks at */
+    if (command && cli_safe_mode() && (!strcmp(argv[1], "session") || !strcmp(argv[1], "doctor")))
+        run_options_set("{\"safe\":true}");
     if (command) return run_command(argc - 1, argv + 1);
 
     CliArgs a;

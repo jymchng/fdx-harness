@@ -86,6 +86,14 @@ Every merge is a release of its own; the number in brackets is the pull request.
   the last change at once. (#357)
 
 ### Added
+- MCP servers that speak only protocol revision 2026-07-28, which has no
+  handshake: tools, questions, prompts, resources and changed lists, over stdio
+  and HTTP. fdx asks each server first and uses the handshake with the others;
+  `MCP_PROTOCOL_NEGOTIATION=legacy` turns the question off.
+- A remote MCP server that goes away is connected again in the background, and
+  `/mcp reconnect all` tries every server that failed or needs a sign-in. A
+  server may ask for the project's folders (`roots/list`), and the handshake
+  offers protocol revision 2025-11-25.
 - `fdx -p --permission-prompt-tool mcp__<server>__<tool>`: an MCP tool answers what
   a person would be asked. It allows, denies with a message or changes the input,
   and answers `AskUserQuestion` and plans. `--permission-prompts none` denies
@@ -147,6 +155,30 @@ Every merge is a release of its own; the number in brackets is the pull request.
   `sandbox.network.allowedDomains` and `deniedDomains`, and a question for every
   other host, which `strictAllowlist` refuses instead. It filters by name and does
   not look into TLS.
+- An answer survives a bad network: a request that fails on the way or finds no
+  room is sent again up to 10 times instead of 2, with growing waits
+  (`CLAUDE_CODE_MAX_RETRIES`, `CLAUDE_CODE_RETRY_WATCHDOG`). When the connection
+  breaks in the middle, what was complete is kept and a complete tool call runs
+  once; a subagent and `fdx -p` go on by themselves.
+- The status line says when nothing comes from the provider and counts down to the
+  next try. `API_TIMEOUT_MS`, `CLAUDE_STREAM_IDLE_TIMEOUT_MS` and their relatives
+  set the times; `fdx -p` tells of each retry with `system`/`api_retry`.
+- Behind a company's proxy: `NODE_EXTRA_CA_CERTS` adds its certificate to those of
+  the system, `CLAUDE_CODE_CLIENT_CERT` and its relatives show one of yours to the
+  provider. Every request of fdx takes the same proxy, now also from `HTTP_PROXY`;
+  this machine is reached without one. `/doctor` names proxy and certificates.
+- `--debug`, `--debug=mcp,hooks` and `--debug-file <path>` write what a session does
+  into a file: settings that count, each hook with its result and time, what MCP
+  servers say, each request. Keys are left out. `DEBUG=1` and Claude Code's
+  variables for level and folder count.
+- `--safe-mode` and `CLAUDE_CODE_SAFE_MODE=1` start fdx without your and the
+  project's CLAUDE.md, skills, plugins, hooks, agents, MCP servers, output styles,
+  themes, keys and status line, to find which of them causes trouble. Permission
+  rules, model, sign-in and the hooks of managed settings stay.
+- `/doctor` and `fdx doctor` say what is wrong: settings files that are no JSON,
+  with line and column, rules that match nothing, hooks whose program is missing
+  or whose matcher names no tool, MCP servers that cannot start, and skills whose
+  name is taken.
 - Skills come from every folder up to the root of the repository, and from a
   folder below once a file there is used; `/folder:name` when the name is taken.
 - `hooks` in the front matter of skills and agents. Those of a skill run from its

@@ -11,6 +11,101 @@
 static int fails = 0;
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond); fails++; } } while (0)
 
+/* Which proxy, and what curl is told. */
+static void test_way_out(void) {
+    static const char *const V[] = { "https_proxy", "HTTPS_PROXY", "http_proxy", "HTTP_PROXY", "all_proxy", "ALL_PROXY",
+        "no_proxy", "NO_PROXY", "NODE_EXTRA_CA_CERTS", "CLAUDE_CODE_CLIENT_CERT", "CLAUDE_CODE_CLIENT_KEY",
+        "CLAUDE_CODE_CLIENT_KEY_PASSPHRASE" };
+    for (size_t i = 0; i < sizeof V / sizeof *V; i++) unsetenv(V[i]);
+    char *t = net_curl_config("https://a.example/", 1);
+    CHECK(!*t && net_curl_open("https://a.example/", 1) == -1);     /* as ever */
+    free(t);
+    for (int i = 5; i >= 0; i--) {                                 /* each goes before the one after it */
+        setenv(V[i], V[i], 1);
+        const char *s = net_proxy("https://a.example/"), *p = net_proxy("http://a.example/");
+        CHECK(s && !strcmp(s, V[i]));
+        CHECK(p && !strcmp(p, V[i < 2 ? 2 : i]));
+    }
+    static const struct { const char *no, *url; int direct; } N[] = {
+        { "", "https://127.0.0.1:8/", 1 }, { "", "http://localhost/x", 1 }, { "", "http://[::1]:8080/", 1 },
+        { "", "https://127.example.com/", 0 }, { "", "https://localhost.example/", 0 },
+        { "a.example b.example", "https://b.example/", 1 }, { "a.example,b.example", "https://x.b.example/", 1 },
+        { ".b.example", "https://b.example/", 1 }, { "*.b.example", "https://x.B.example/", 1 },
+        { "b.example", "https://bb.example/", 0 }, { "*", "https://a.example/", 1 },
+        { "a.example:8443", "https://a.example/", 0 }, { "a.example:8443", "https://a.example:8443/", 1 },
+        { "192.168.1.1", "http://192.168.1.1:80/", 1 }, { "1.1", "http://192.168.1.1/", 0 },
+        { "a.example", "https://me@b.example/a.example", 0 }, { "a.example", "https://b.example@a.example/", 1 },
+    };
+    for (size_t i = 0; i < sizeof N / sizeof *N; i++) {
+        setenv("NO_PROXY", N[i].no, 1);
+        int direct = net_proxy(N[i].url) == NULL;
+        CHECK(direct == N[i].direct);
+        if (direct != N[i].direct) fprintf(stderr, "   %s for %s\n", N[i].no, N[i].url);
+    }
+    unsetenv("NO_PROXY");
+    t = net_curl_config("https://a.example/", 0);                    /* curl does not decide by itself */
+    CHECK(strstr(t, "proxy = \"https_proxy\"\n") && strstr(t, "noproxy = \"\"\n"));
+    free(t);
+    t = net_curl_config("https://127.0.0.1/", 0);
+    CHECK(!strcmp(t, "noproxy = \"*\"\n"));
+    free(t);
+    for (int i = 0; i < 8; i++) unsetenv(V[i]);
+
+    char dir[] = "/tmp/fdx-ca-XXXXXX", path[100], why[300] = "", *home = getenv("HOME") ? xstrdup(getenv("HOME")) : NULL;
+    CHECK(mkdtemp(dir) != NULL);
+    setenv("HOME", dir, 1);
+    snprintf(path, sizeof path, "%s/extra.pem", dir);
+#define SIXTY4 "QUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJDQUJD"
+    static const char WHOLE[] = "a note\n-----BEGIN CERTIFICATE-----\n" SIXTY4 "\n-----END CERTIFICATE-----\n",
+                      HALF[] = "-----BEGIN CERTIFICATE-----\n" SIXTY4 "\n";
+    char both[600];
+    snprintf(both, sizeof both, "%s%s%s", HALF, WHOLE, HALF);
+    setenv("NODE_EXTRA_CA_CERTS", path, 1);
+    CHECK(net_ca_problem(why, sizeof why) && strstr(why, "cannot be read"));
+    CHECK(fs_write_file(path, HALF, strlen(HALF)) == 0);
+    CHECK(net_ca_problem(why, sizeof why) && strstr(why, "holds no certificate"));
+    t = net_curl_config("https://a.example/", 0);
+    CHECK(!strstr(t, "cacert"));
+    free(t);
+    CHECK(fs_write_file(path, both, strlen(both)) == 0);
+    CHECK(net_ca_problem(why, sizeof why) && strstr(why, "2 parts"));
+    t = net_curl_config("https://a.example/", 0);
+    char *at = strstr(t, "cacert = \""), *all = NULL;
+    size_t n = 0;
+    CHECK(at && !strncmp(at + 10, dir, strlen(dir)));
+    if (at) {
+        at += 10;
+        at[strcspn(at, "\"")] = 0;
+        struct stat st;
+        CHECK(stat(at, &st) == 0 && (st.st_mode & 077) == 0);
+        CHECK(fs_read_file(at, &all, &n) == 0 && strstr(all, "\n" SIXTY4 "\n-----END") && !strstr(all, "a note"));
+        free(all);
+        unlink(at);
+    }
+    free(t);
+    CHECK(fs_write_file(path, WHOLE, strlen(WHOLE)) == 0 && !net_ca_problem(why, sizeof why));
+    setenv("CLAUDE_CODE_CLIENT_CERT", "/c.pem", 1);
+    setenv("CLAUDE_CODE_CLIENT_KEY", "/k.pem", 1);
+    setenv("CLAUDE_CODE_CLIENT_KEY_PASSPHRASE", "a\"b\\c\nurl = x", 1);
+    t = net_curl_config("https://a.example/", 1);
+    CHECK(strstr(t, "cert = \"/c.pem\"\nkey = \"/k.pem\"\npass = \"a\\\"b\\\\curl = x\"\n"));
+    if ((at = strstr(t, "cacert = \""))) { at += 10; at[strcspn(at, "\"")] = 0; unlink(at); }
+    free(t);
+    t = net_curl_config("https://a.example/", 0);                    /* for the provider only */
+    CHECK(!strstr(t, "/k.pem"));
+    if ((at = strstr(t, "cacert = \""))) { at += 10; at[strcspn(at, "\"")] = 0; unlink(at); }
+    free(t);
+    for (size_t i = 0; i < sizeof V / sizeof *V; i++) unsetenv(V[i]);
+    unlink(path);
+    snprintf(path, sizeof path, "%s/.fdx/ca", dir);
+    rmdir(path);
+    snprintf(path, sizeof path, "%s/.fdx", dir);
+    rmdir(path);
+    CHECK(rmdir(dir) == 0);
+    if (home) setenv("HOME", home, 1);
+    free(home);
+}
+
 int main(void) {
     {   /* xstrdupf has no length limit */
         char *big = xmalloc(5001);
@@ -177,6 +272,7 @@ int main(void) {
     free(data);
     unlink(logpath);
 
+    test_way_out();
     if (fails == 0) { printf("test_util: OK\n"); return 0; }
     return 1;
 }

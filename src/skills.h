@@ -74,6 +74,7 @@ typedef struct {
 typedef struct {
     Skill *v;
     size_t n, cap;
+    Sb hidden;         /* files whose name another one took, a line each */
 } SkillSet;
 
 void skills_init(SkillSet *s);

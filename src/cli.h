@@ -36,6 +36,8 @@ typedef struct {
     const char *plugin_dir[CLI_MAX_MCP];
     int nplugin_dir;
     int strict_mcp, no_commands, bare;
+    const char *debug;           /* --debug: its filter or "" */
+    const char *debug_file;
     const char *tools;
     double max_budget;            /* USD, 0 = none */
     const char *json_schema, *fallback;
@@ -61,6 +63,8 @@ void cli_args_free(CliArgs *a);
  * and put them in force for this process. 0 = go on; otherwise the message has
  * been printed and the result is the exit code. */
 int  cli_run_options(const CliArgs *a);
+/* CLAUDE_CODE_SAFE_MODE, which --safe-mode sets */
+int  cli_safe_mode(void);
 
 /* `fdx <command> ...`: argv[0] is the command. Refuses options the command
  * does not have and splits --name=value into two arguments. 0 = go on with

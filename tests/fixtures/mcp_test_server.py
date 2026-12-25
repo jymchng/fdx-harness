@@ -208,6 +208,9 @@ def main():
             if arguments.get("ask"):
                 send({"jsonrpc": "2.0", "id": "question-1", "method": "elicitation/create", "params": arguments["ask"]})
                 answer = json.loads(sys.stdin.readline()).get("result")
+            if arguments.get("roots"):
+                send({"jsonrpc": "2.0", "id": "roots-1", "method": "roots/list"})
+                answer = json.loads(sys.stdin.readline()).get("result")
             if arguments.get("sleep"):
                 time.sleep(arguments["sleep"])
             if arguments.get("env"):
