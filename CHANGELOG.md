@@ -163,6 +163,9 @@ Every merge is a release of its own; the number in brackets is the pull request.
   the last change at once. (#357)
 
 ### Fixed
+- Reading the output of a background command, or stopping it, no longer asks for a
+  permission: starting it did.
+- "Worked for 9s" counts the whole turn. The clock began anew after every question.
 - After Esc in the middle of an answer the model still knows what it had said, also
   after a restart. The text was on the screen, but the next request left it out.
 - `fdx -p --input-format stream-json` answers a subagent that asks for a permission

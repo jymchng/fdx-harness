@@ -632,6 +632,10 @@ static void classify_tool(const char *name, PermClass *cls, const char **verb,
     else if (!strncmp(name, "mcp__", 5)) {
         *cls = PC_EXEC; *verb = "Called"; *title = "MCP tool";
     }
+    else if (!strcmp(name, "terminal.read") || !strcmp(name, "terminal.list") || !strcmp(name, "terminal.stop")) {
+        /* commands that were allowed when they started */
+        *cls = PC_READ; *verb = "Terminal"; *title = "Background command"; *single_line = 1;
+    }
     else if (!strncmp(name, "terminal.", 9)) {
         *cls = PC_EXEC; *verb = "Terminal"; *title = "Terminal process"; *single_line = 1;
     }

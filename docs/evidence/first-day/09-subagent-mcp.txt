@@ -1,0 +1,40 @@
+         9  def total(prices, discount=0):
+        10      """Sum of the prices, less a discount in percent."""
+        11 -    return sum(prices) * (1 - discount)
+        11 +    return sum(prices) * (1 - discount / 100)
+
+● Bash(python3 -m unittest)
+  ⎿  ...
+     ----------------------------------------------------------------------
+     Ran 3 tests in 0.000s
+     … +2 lines (ctrl+o to expand)
+
+● Fixed mean() to divide by the number of values and total() to interpret the discount as a
+  percentage. All 3 tests pass with python3 -m unittest.
+
+✻ Worked for 2s · done 12:26 PM
+
+❯ Ask a subagent to review calc.py for missing input checks, in two sentences. Then ask the stock
+  server for the price of a lamp and tell me the total for 2 lamps with 10 percent off.
+
+● Agent(· Review calc.py input checks)
+
+● Loaded the tool mcp__stock__price
+
+● stock - price (MCP)
+  ⎿  {"article": "lamp", "price": 24.5}
+
+● Waiting for subagent reviewe-2
+
+● - Review: mean(values) has no empty-input check, so an empty collection raises ZeroDivisionError;
+    it also leaves unsuitable values to fail in sum or division. total(prices, discount) doesn’t
+    validate numeric prices or a valid percentage discount, so bad inputs can error or yield
+    unintended totals.
+  - Lamp price: €24.50. Two lamps after 10% off: €44.10.
+
+✻ Brewed for 6s · done 12:27 PM
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

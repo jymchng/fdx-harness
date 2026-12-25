@@ -518,7 +518,8 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             if (!strcmp(ev, "agent.started")) t->turns_begun++;
             t->turns = (int)j_as_long(j_obj_get(pl, "turns"), 0);
             t->turn_limit = (int)j_as_long(j_obj_get(pl, "limit"), 0);
-            if (prev != AG_WORKING && t->status == AG_WORKING) {
+            /* after a question the same turn goes on */
+            if (t->status == AG_WORKING && !(t->turn_started && (prev == AG_WORKING || prev == AG_WAITING))) {
                 t->turn_started = now_ms();          /* elapsed timer for the status row */
                 t->turn_output_chars = 0;
             }

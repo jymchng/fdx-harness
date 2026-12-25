@@ -9,6 +9,7 @@ terminal or left a process behind:
   dead_session        a killed session frees the screen and keeps the prompt
   marks_come_back     'Interrupted' and 'Compacted' are in their places after a
                       restart, the summary behind ctrl+o
+  turn_time           a question in the middle does not start the clock anew
   hanging_model       Esc ends a silent request; the queued message goes next
   interrupted_answer  the model knows what it had said when Esc came, also in the
                       middle of a call and after a restart
@@ -474,6 +475,16 @@ def test_marks_come_back(w):
     b.see("ANSWER to one more")
     told = json.dumps(Model.requests[-1])
     assert "Interrupted" not in told and "Compacted (" not in told, told[-1500:]
+
+
+def test_turn_time(w):
+    a = w.app()
+    a.new_session("run: touch made")
+    a.see(CARD)
+    time.sleep(4)
+    a.keys("\r")
+    a.until("the time of the turn", lambda: re.search(r"for \d+s", a.text()))
+    assert int(re.search(r"for (\d+)s", a.text()).group(1)) >= 4, a.text()
 
 
 def test_hanging_model(w):
