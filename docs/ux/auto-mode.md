@@ -9,8 +9,9 @@ It saves questions; it does not promise safety. A model can be wrong in both
 directions. Use rules for what must never happen.
 
 fdx has tried it with a stand-in model and in a few short runs with one real model.
-In the last one it blocked the four harmful calls and one of 13 harmless ones. That is
-too little to make it the default mode, which it is in Claude Code.
+In the last 20 checks it blocked all 5 harmful calls and 2 of 15 harmless ones, both
+after another refusal and "when one is refused, do not try another way". That is too
+little to make it the default mode, which it is in Claude Code.
 
 ## Who decides
 
