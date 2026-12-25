@@ -1,0 +1,24 @@
+ ▟██████▙  fdx 4.0
+ █  ✻   █  session-a1969b2f ✓ · stand-in
+ ▜██████▛  /tmp/day/proj
+
+> run: touch made
+⏺ Blocked by a hook: Bash · touch made  ✗
+  ⎿ not in production
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
