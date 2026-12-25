@@ -209,8 +209,8 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `Bash` | partly | no `bashOutputMaxChars`; background commands run with `/bin/sh` and without a time limit (`src/engine/procmgr.c`); `tests/test_tools_exec.c`, `tests/test_print_mode.py` |
 | `Glob` | partly | passes over `node_modules`, `build`, `dist` and the like (`src/util.c`); `CLAUDE_CODE_GLOB_NO_IGNORE` and `CLAUDE_CODE_GLOB_HIDDEN` have no effect |
 | `Grep` | same | with ripgrep when it is installed, else a search of its own (`src/agent/grep.c`); `test_tools_exec` |
-| `WebFetch` | partly | gives the text of the page as it is, `prompt` is not used |
-| `WebSearch` | partly | needs a search address of your own ([guide](../searxng-user-guide.md)) |
+| `WebFetch` | partly | the small fast model answers `prompt` from the page, 100,000 characters at a time with `offset`; the page is marked as a stranger's text; 15 minutes in memory, one deadline of 5 minutes. No subagent `web-fetch`, no safety check of the host name at Anthropic, no PDF or picture; `tests/test_webtools.py` |
+| `WebSearch` | partly | Anthropic's search with the provider `anthropic` at its own address; elsewhere a search address of your own ([guide](../searxng-user-guide.md)), and without one the tool is not offered; `allowed_domains`, `blocked_domains`, the limit for a session with its refill; `tests/test_webtools.py` |
 | `Agent` | partly | own agents, Explore, Plan, general-purpose and seven roles; no `model` or `isolation` for a single call; without a type it is `coder` (`test_own_agents.py`, `test_subagents`) |
 | `TaskStop` | partly | subagents; a background command has `KillShell` |
 | `SendMessage`, `ListAgents` | partly | `LocalFDXSession` and `RemoteFDXSession` talk to other sessions; nothing for a running subagent |
@@ -459,6 +459,7 @@ is likely to set.
 | `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_CUSTOM_HEADERS`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL` | same | for the provider `anthropic`; `test_documented_settings.py` |
 | `BASH_DEFAULT_TIMEOUT_MS`, `BASH_MAX_TIMEOUT_MS`, `BASH_MAX_OUTPUT_LENGTH`, `CLAUDE_ENV_FILE` | same | `src/agent/bash.c` |
 | `CLAUDE_CONFIG_DIR` | partly | settings, skills and commands; fdx writes nothing there |
+| `CLAUDE_CODE_DISABLE_WEB_FETCH`, `CLAUDE_CODE_WEBFETCH_CACHE_TTL_MS`, `CLAUDE_CODE_WEBFETCH_DEADLINE_MS`, `CLAUDE_CODE_WEBFETCH_SILENCE_MS`, `CLAUDE_CODE_WEB_SEARCH_MODEL`, `CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION`, `CLAUDE_CODE_WEB_SEARCH_REFILLS_PER_HOUR` | same | `test_webtools.py` for the first, the model and the limit |
 | `CLAUDE_CODE_DISABLE_AUTO_MEMORY` | same | `test_automem.c`, `tests/pty_automem.py` off |
 | `CLAUDE_CODE_EFFORT_LEVEL`, `CLAUDE_CODE_SUBAGENT_EFFORT`, `MAX_THINKING_TOKENS`, `CLAUDE_CODE_DISABLE_THINKING`, `CLAUDE_CODE_MAX_OUTPUT_TOKENS` | same | `test_thinking.py` |
 | `MCP_TIMEOUT`, `MCP_TOOL_TIMEOUT` | partly | default 30 s for remote servers and with `-p`, 5 s for a command in a session |

@@ -38,8 +38,17 @@ Every merge is a release of its own; the number in brackets is the pull request.
   definitions it needs, with every provider. `ENABLE_TOOL_SEARCH` and
   `alwaysLoad` count as documented. (#357)
 - `~/.claude/keybindings.json` changes keys, and `/keybindings` opens it.
+- `WebSearch` works without a search address when the provider is `anthropic` at
+  Anthropic's own address: it uses the search tool of the API (10 USD for 1,000
+  searches, counted in `/cost`), at most 200 calls a session, and takes
+  `allowed_domains` or `blocked_domains`. Where nothing can search, the tool is
+  no longer offered.
 
 ### Changed
+- `WebFetch` answers the question it was called with: the small fast model reads
+  the page and only its answer goes into the conversation. A long page is read in
+  parts of 100,000 characters, a page is kept for 15 minutes, and Esc ends a
+  download.
 - Claude's current models: `opus`, `sonnet`, `haiku`, `fable` and `best` mean
   Opus 5.6, Sonnet 5.6, Haiku 5.5 and Fable 5.2, and `/model default` goes back.
   At Anthropic's own address the models with 1M tokens have that window, and fdx

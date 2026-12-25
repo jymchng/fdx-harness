@@ -858,7 +858,7 @@ static const struct { const char *tool, *name, *field, *params; } TOOL_NAMES[] =
     { "edit_once",      "Edit",            "file_path",     "old_string new_string replace_all" },
     { "edit_all",       "Edit",            "file_path",     "old_string new_string replace_all" },
     { "notebook.edit",  "NotebookEdit",    "notebook_path", "cell_id cell_index new_source cell_type edit_mode" },
-    { "web.fetch",      "WebFetch",        "url",           "prompt" },
+    { "web.fetch",      "WebFetch",        "url",           "prompt offset" },
     { "web.search",     "WebSearch",       "",              "query" },
     { "tool.search",    "ToolSearch",      "",              "" },
     { "ListMcpResourcesTool", "ListMcpResourcesTool", "",   "server" },

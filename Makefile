@@ -294,6 +294,7 @@ smoke: $(BIN) $(BIN_SESSION)
 	python3 tests/pty_automem.py
 	python3 tests/test_print_run.py
 	python3 tests/test_tool_search.py
+	python3 tests/test_webtools.py
 	python3 tests/test_run_options.py
 	python3 tests/test_own_agents.py
 	python3 tests/test_output_styles.py

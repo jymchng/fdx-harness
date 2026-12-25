@@ -321,12 +321,12 @@ static void test_web_long(void) {
     CHECK(fs_write_file(curl, sh, strlen(sh)) == 0 && chmod(curl, 0700) == 0);
     char *path = xstrdupf("%s:%s", bin, old);
     setenv("PATH", path, 1);
-    for (size_t n = 3900; n < 4100; n += 1 + (n % 7)) {
+    for (size_t n = 1900; n < 2020; n += 1 + (n % 7)) {
         Sb u; sb_init(&u);
         sb_add(&u, "https://example.com/");
         while (u.len < n) sb_addch(&u, u.len % 2 ? '\'' : 'a');
         ToolResult t = tool_web_fetch(u.s, NULL);
-        CHECK(t.ok && t.out && !strcmp(t.out, u.s));
+        CHECK(n > 2000 ? t.err && strstr(t.err, "longer than 2000") : t.ok && t.out && !strcmp(t.out, u.s));
         tr_free(&t);
         sb_free(&u);
     }
