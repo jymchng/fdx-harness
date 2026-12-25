@@ -406,6 +406,16 @@ const ProviderDef *provider_visible(const Config *c, size_t i) {
     return NULL;
 }
 
+const ProviderDef *provider_of_model(const Config *c, const char *spec, const char **model) {
+    const char *slash = strchr(spec, '/');
+    char name[FDX_PROVIDER_ID_MAX];
+    if (!slash || slash == spec || !slash[1] || (size_t)(slash - spec) >= sizeof name) return NULL;
+    snprintf(name, sizeof name, "%.*s", (int)(slash - spec), spec);
+    const ProviderDef *d = provider_def(c, name);
+    if (d) *model = slash + 1;
+    return d;
+}
+
 int provider_key_required(const ProviderDef *d) { return d->auth == PROV_AUTH_KEY && strcmp(d->api, "mock"); }
 
 int provider_key_env(const Config *c, const char *name) {

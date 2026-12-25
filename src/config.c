@@ -2061,6 +2061,8 @@ AsksWhom config_asks(const Config *c) {
     return !c->print_mode ? ASKS_PERSON : run_options()->prompt_tool ? ASKS_HOST : ASKS_NOBODY;
 }
 
+static void config_model_provider(Config *c);
+
 void config_load_settings(Config *c, const char *project_root, int project_level) {
     c->project_held = 0;
     c->project_denied[0] = 0;
@@ -2150,6 +2152,7 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     chosen = getenv("FDX_MODEL");
     if (chosen && *chosen) c->claude_model[0] = 0;
     if (chosen && *chosen && c->project_model == 1) c->project_model = 0;
+    config_model_provider(c);
     config_login(c);
     /* a custom provider's defaults fill whatever is still unset */
     config_apply_provider(c);
@@ -2164,6 +2167,25 @@ void config_load_settings(Config *c, const char *project_root, int project_level
         snprintf(tdir, sizeof tdir, "%s/.fdx/themes", project_root);
         config_themes_load_dir(c, tdir, NULL, 0);
     }
+}
+
+/* "model": "chatgpt/NAME" in the settings, or FDX_MODEL. ChatGPT is meant by it
+ * whatever provider is chosen; another one only when none is, as a gateway has
+ * models with such names ("openai/gpt-5" of OpenRouter). A project's file
+ * chooses no provider this way. */
+static void config_model_provider(Config *c) {
+    const char *model;
+    const ProviderDef *d = provider_of_model(c, c->default_model, &model);
+    char now[FDX_PROVIDER_ID_MAX];
+    if (!d || (d->auth != PROV_AUTH_CHATGPT && c->provider_set)) return;
+    provider_canonical(c, c->provider, now, sizeof now);
+    if (strcmp(now, d->id)) {
+        if (c->project_model) return;
+        if (c->provider_set) c->provider_base_url[0] = c->dialect[0] = c->api_key_env[0] = 0;       /* of the other one */
+        snprintf(c->provider, sizeof c->provider, "%s", d->id);
+        c->provider_set = 1;
+    }
+    memmove(c->default_model, model, strlen(model) + 1);
 }
 
 /* What the definition of the chosen provider fills in: what a settings file says

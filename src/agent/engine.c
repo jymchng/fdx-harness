@@ -1990,7 +1990,9 @@ static PermDecision call_decision(EngCtx *c, const char *name, const char *p) {
 }
 
 char *engine_model_for(const Config *cfg, const char *spec, char *why, size_t whyn) {
-    const char *mine = cfg->provider, *slash = strchr(spec, '/');
+    const char *mine = cfg->provider, *slash = strchr(spec, '/'), *behind = NULL;
+    const ProviderDef *named = provider_of_model(cfg, spec, &behind);
+    if (named && !strcmp(named->id, mine)) return xstrdup(behind);          /* "codex/NAME" is chatgpt */
     const ProviderModel *pm = provider_catalog_find(spec);
     if (pm && !strcmp(pm->provider, mine)) return xstrdup(pm->model);
     int alias = provider_model_alias(spec);
@@ -1998,10 +2000,6 @@ char *engine_model_for(const Config *cfg, const char *spec, char *why, size_t wh
     if (meant) return xstrdup(meant);
     if (slash && strlen(mine) == (size_t)(slash - spec) && !strncmp(spec, mine, strlen(mine)))
         return xstrdup(slash + 1);
-    char prov[FDX_PROVIDER_ID_MAX] = "";
-    if (slash) snprintf(prov, sizeof prov, "%.*s", (int)(slash - spec), spec);
-    const ProviderDef *named = prov[0] ? provider_def(cfg, prov) : NULL;
-    if (named && !strcmp(named->id, mine)) return xstrdup(slash + 1);       /* "codex/NAME" is chatgpt */
     if (!pm && !alias && !named)
         return xstrdup(spec);           /* a model fdx does not know, as with /model */
     snprintf(why, whyn, "model: %.80s is not one of %s, the model stays", spec, mine);

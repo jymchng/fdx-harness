@@ -64,10 +64,9 @@ void cmdtext_model_split(const Config *c, const char *spec, char *prov, size_t p
         /* "vendor/model" is a model id unless the vendor is a provider */
         char vendor[FDX_PROVIDER_ID_MAX];
         snprintf(vendor, sizeof vendor, "%.*s", (int)(slash - spec), spec);
-        if (!strcmp(vendor, c->provider) || provider_def(c, vendor)) {
-            provider_canonical(c, vendor, prov, pn);
-            *model = slash + 1;
-        }
+        const ProviderDef *d = provider_of_model(c, spec, model);
+        if (d) snprintf(prov, pn, "%s", d->id);
+        else if (!strcmp(vendor, c->provider)) *model = slash + 1;
     }
 }
 

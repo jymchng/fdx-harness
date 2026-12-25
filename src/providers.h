@@ -42,6 +42,10 @@ const ProviderDef *provider_def(const Config *c, const char *name);
 int provider_canonical(const Config *c, const char *name, char *out, size_t n);
 /* The visible ones by name: the i-th, NULL behind the last. */
 const ProviderDef *provider_visible(const Config *c, size_t i);
+/* The one place that reads "NAME/MODEL": the provider when NAME is one, by any
+ * of its names ("codex/x" and "chatgpt/x"), with *model behind the slash; else
+ * NULL, and the whole is the name of a model. */
+const ProviderDef *provider_of_model(const Config *c, const char *spec, const char **model);
 int provider_key_required(const ProviderDef *d);
 /* Does a provider take its key from the variable `name`? */
 int provider_key_env(const Config *c, const char *name);
