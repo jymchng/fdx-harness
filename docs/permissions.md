@@ -67,6 +67,11 @@ opened, nothing is read. The keys, credentials and settings of fdx, `settings.js
 and `settings.local.json` in any `.fdx` or `.claude`, `/proc` and `/dev` stay closed
 whatever the rules and answers say, and a search leaves them out.
 
+Files with the secrets of other programs, such as `~/.aws`, `~/.vault-token` or a
+private key in `~/.ssh` ([the list](sandbox.md)), need a yes or a rule also when they
+are in the project, because it is your home folder or has it as an added folder.
+Searches leave them out.
+
 ```json
 {
   "permissions": {
