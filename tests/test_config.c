@@ -195,6 +195,67 @@ static void test_project_level(void) {
     free(keep);
 }
 
+/* "statusLine": the last file counts, one of a project only as its hooks do. */
+static void test_status_line(void) {
+    char *keep = getenv("HOME") ? strdup(getenv("HOME")) : NULL;
+    unsetenv("FDX_SETTINGS"); unsetenv("CLAUDE_CONFIG_DIR"); unsetenv("FDX_TRUST_FILE");
+    setenv("HOME", "/tmp/fdx_sl_home", 1);
+    system("rm -rf /tmp/fdx_sl_home /tmp/fdx_sl_proj; mkdir -p /tmp/fdx_sl_home/.claude /tmp/fdx_sl_home/.config/fdx "
+           "/tmp/fdx_sl_proj/.claude /tmp/fdx_sl_proj/.fdx");
+    static const char THEIRS[] = "/tmp/fdx_sl_home/.claude/settings.json", OWN[] = "/tmp/fdx_sl_home/.config/fdx/settings.json",
+        SHARED[] = "/tmp/fdx_sl_proj/.claude/settings.json", FDX[] = "/tmp/fdx_sl_proj/.fdx/settings.json", P[] = "/tmp/fdx_sl_proj";
+    static Config c;
+    config_defaults(&c);
+    config_load_settings(&c, P, PROJECT_TRUSTED);
+    CHECK(!c.status.command[0]);
+    put(THEIRS, "{\"statusLine\":{\"type\":\"command\",\"command\":\"theirs\",\"padding\":2,\"refreshInterval\":0.2,"
+                "\"hideVimModeIndicator\":true}}");
+    CHECK(config_status_load(&c, P) == 1 && config_status_load(&c, P) == 0);
+    CHECK(!strcmp(c.status.command, "theirs") && c.status.padding == 2 && c.status.refresh_seconds == 1 && c.status.hide_vim);
+    CHECK(!strstr(c.claude_unused, "statusLine"));
+    put(OWN, "{\"theme\":\"dark\",\"statusLine\":{\"type\":\"command\",\"command\":\"own\"}}");
+    CHECK(config_status_load(&c, P) == 1 && !strcmp(c.status.command, "own") && !c.status.padding && !c.status.hide_vim);
+
+    /* of a project: not before the trust, and named in the question */
+    put(SHARED, "{\"statusLine\":{\"type\":\"command\",\"command\":\"shared\"}}");
+    put(FDX, "{\"statusLine\":{\"type\":\"command\",\"command\":\"fdx\"}}");
+    ProjectHooks ph = config_project_hooks(P);
+    Sb has; sb_init(&has);
+    config_project_has(&ph, &has);
+    CHECK(ph.status == 2 && has.s && !strcmp(has.s, "2 status line commands"));
+    sb_free(&has);
+    config_load_settings(&c, P, PROJECT_UNTRUSTED);
+    CHECK(!strcmp(c.status.command, "own"));
+    CHECK(trust_set(P, 1) == 0);
+    config_load_settings(&c, P, PROJECT_TRUSTED);
+    CHECK(!strcmp(c.status.command, "fdx"));
+    unlink(FDX);
+    config_load_settings(&c, P, PROJECT_TRUSTED);
+    CHECK(!strcmp(c.status.command, "shared"));
+    CHECK(trust_answer(P, TRUST_CLAUDE, 0) == 0);
+    config_load_settings(&c, P, PROJECT_TRUSTED);
+    CHECK(!strcmp(c.status.command, "own"));
+    CHECK(trust_answer(P, TRUST_CLAUDE, 1) == 0 && trust_answer(P, TRUST_HOOKS, 0) == 0);
+    config_load_settings(&c, P, PROJECT_TRUSTED);
+    CHECK(!strcmp(c.status.command, "own"));
+
+    /* what is no command is none; so is null; hooks off means this off */
+    put(OWN, "{\"statusLine\":{\"type\":\"other\",\"command\":\"x\"}}");
+    CHECK(config_status_load(&c, P) == 1 && !c.status.command[0]);
+    put(OWN, "{\"theme\":\"dark\",\"statusLine\":{\"type\":\"command\",\"command\":\"own\"}}");
+    CHECK(config_status_clear() == 0);
+    config_status_load(&c, P);
+    CHECK(!c.status.command[0]);
+    unlink(OWN);
+    put(THEIRS, "{\"disableAllHooks\":true,\"statusLine\":{\"type\":\"command\",\"command\":\"theirs\"}}");
+    config_load_settings(&c, P, PROJECT_TRUSTED);
+    CHECK(!c.status.command[0]);
+    config_defaults(&c);
+    system("rm -rf /tmp/fdx_sl_home /tmp/fdx_sl_proj");
+    if (keep) setenv("HOME", keep, 1);
+    free(keep);
+}
+
 /* The other keys of Claude Code's files: what fdx follows, what trust holds
  * back, and what is only named. */
 static void test_claude_settings(void) {
@@ -268,7 +329,7 @@ static void test_claude_settings(void) {
         CHECK(getenv("FDX_CS_A") && (getenv("FDX_CS_B") != NULL) == trusted);
         CHECK(getenv("FDX_TRUST_FILE") == NULL && (trusted || c.project_held > 0));
         CHECK(!strcmp(c.claude_model, "claude-sonnet-5"));
-        CHECK(!strcmp(c.claude_unused, "~/.claude/settings.json: baseUrl, statusLine\n"
+        CHECK(!strcmp(c.claude_unused, "~/.claude/settings.json: baseUrl\n"
                                        ".claude/settings.json: apiKeyHelper, bad?[2Jkey\n"));
         CHECK(c.nunread == 1 && c.sandbox_enabled);
         CHECK(c.nefforts == 1 && c.efforts[0].level == 1);
@@ -505,6 +566,7 @@ int main(void) {
     test_project_level();
     test_claude_files();
     test_claude_settings();
+    test_status_line();
     test_pricing();
     test_restrictions();
     test_effort_settings();

@@ -6,7 +6,11 @@
 #include <stdint.h>
 #include <stddef.h>
 
-typedef struct { uint32_t cp; uint8_t fg, attr, flags; uint16_t link; } Cell; /* flags: 1=wide start, 2=wide cont; link = OSC 8 id */
+/* flags: 1=wide start, 2=wide cont; link = OSC 8 id; xfg and xbg: TERM_COLOR_*,
+ * 0 = fg and no background */
+typedef struct { uint32_t cp; uint8_t fg, attr, flags; uint16_t link; uint32_t xfg, xbg; } Cell;
+/* a colour of the terminal's 16 or 256, or red, green and blue */
+enum { TERM_COLOR_16 = 0x1000000, TERM_COLOR_256 = 0x2000000, TERM_COLOR_RGB = 0x3000000 };
 
 int  term_init(void);          /* 0 ok, -1 if not a tty */
 void term_restore(void);
@@ -31,6 +35,8 @@ void put_text(int x, int y, const char *s, int fg, int attr, int max_w);
 /* Same, but every cell carries an OSC 8 hyperlink (NULL clears it). */
 void put_text_link(int x, int y, const char *s, int fg, int attr, int max_w,
                    const char *url);
+/* One character with colours of its own (TERM_COLOR_*, 0 = fg, no background). */
+void put_colored(int x, int y, uint32_t cp, int fg, uint32_t xfg, uint32_t xbg, int attr, const char *url);
 void term_flip(void);          /* emit diff of back buffer vs front buffer */
 void term_clear_screen(void);  /* force full repaint next flip */
 void term_pass(const char *seq);   /* a checked title/notification sequence */

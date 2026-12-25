@@ -131,6 +131,7 @@ int  tui_rewind(TuiSession *t, int to_msg_id, int code, int *nrev);
 void tui_clear_history(TuiSession *t);
 /* context accounting for /context; owned JVal or NULL (no provider stats) */
 JVal *tui_context_stats(TuiSession *t);
+JVal *tui_context_stats_within(TuiSession *t, int timeout_ms);
 /* Code-review findings: method is "review.list", "review.get" or
  * "review.waive"; params is the payload (ownership passes to the request).
  * Returns the owned response, or NULL with err filled. */
