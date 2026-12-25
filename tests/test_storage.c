@@ -123,6 +123,7 @@ int main(void) {
         char id[9];
         snprintf(id, sizeof id, "0000000%d", i + 1);
         storage_set_namespace(id);
+        storage_delete_session(names[i], id);          /* of a run that was cut off */
         AgentMgr one, two;
         mgr_init(&one, names[i], &cfg);
         mgr_init(&two, names[i], &cfg);
