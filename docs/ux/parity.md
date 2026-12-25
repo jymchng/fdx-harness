@@ -347,7 +347,7 @@ A `#` at the start of a message is fdx's own: a note for the session.
 | Esc, Esc Esc | same | `test_rewind` |
 | Shift+Tab | same | manual, accept edits, plan, auto (`src/ux.c:2139`) |
 | Alt+P | same | model picker |
-| Alt+T, Shift+Up, Shift+Down (thinking, effort) | missing | card 372 |
+| Alt+T, Shift+Up, Shift+Down, Ctrl+X `=` and `-` (thinking, effort) | same | `tests/pty_thinking.py` keys; they cannot be bound to other keys |
 | Alt+O (fast mode) | not for fdx | |
 | Tab, arrows, Ctrl+P, Ctrl+N | same | `src/app.c:5318` |
 | Ctrl+A, Ctrl+E, Ctrl+K, Ctrl+U, Ctrl+W, Ctrl+Y, Alt+Y, Alt+B, Alt+F, Alt+D, Ctrl+_ | same | `src/app.c:5262`, `test_input` |
@@ -383,7 +383,7 @@ managed settings, and `/doctor` names the keys without effect.
 | `enableAllProjectMcpServers`, `enabledMcpjsonServers` | same | from your own settings only; `test_mcp`, `tests/pty_mcp_json.py` |
 | `effortLevel`, `maxEffortLevel`, `alwaysThinkingEnabled` | same | `test_thinking.py` order_of_levels, thinking_off |
 | `modelSettings` | partly | `effortLevel` and `maxEffortLevel` |
-| `showThinkingSummaries` | partly | the summaries are asked for, the screen does not show them yet; card 372 |
+| `showThinkingSummaries` | same | `tests/pty_thinking.py` folded |
 | `fallbackModel` | same | `test_print_mode.py` fallback |
 | `modelPricing` | partly | read from the settings of the person, fdx has no managed ones (`test_config`, `test_prompt_cache`) |
 | `outputStyle` | missing | card 383 |
@@ -451,7 +451,7 @@ is likely to set.
 | --- | --- | --- |
 | Checkpoints: conversation and files | same | `test_rewind` |
 | Compaction by itself, and by hand | same | golden 44; a resume keeps it: `test_resume_compacted.py` |
-| Extended thinking, effort | partly | asked for, sent back unchanged, dropped when refused (`test_thinking.py`); not shown on the screen yet: card 372 |
+| Extended thinking, effort | partly | asked for, sent back unchanged, dropped when refused (`test_thinking.py`), folded on the screen (`pty_thinking.py`); a thought is shown when it is complete, not while it streams |
 | Prompt cache | same | `test_prompt_cache` |
 | Output styles | missing | card 383 |
 | Status line from a command | missing | card 378 |

@@ -224,6 +224,7 @@ int storage_load(AgentMgr *m) {
                     msg = conv_add_activity(&cur->conv, content, "", (ActStatus)status);
                     break;
                 case MSG_ERROR: msg = conv_add_error(&cur->conv, content); break;
+                case MSG_THINKING: msg = conv_add_thinking(&cur->conv, content); break;
                 default: msg = conv_add_system(&cur->conv, content); break;
             }
             msg->id = id;
@@ -313,7 +314,7 @@ static int read_session_summary(const char *path, const char *id, StoredSession 
             if (sscanf(line, "M %d %d %ld %zu", &mid, &type, &ts, &len) != 4) continue;
             char *content = read_payload(f, len);
             fgetc(f);
-            if (content[0] && type != MSG_SYSTEM) {
+            if (content[0] && type != MSG_SYSTEM && type != MSG_THINKING) {
                 /* one-line preview of the last message for the picker */
                 size_t w = 0;
                 for (size_t k = 0; content[k] && w < sizeof out->preview - 1; k++) {

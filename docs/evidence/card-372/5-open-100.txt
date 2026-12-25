@@ -1,0 +1,30 @@
+✻ fdx / Transcript (ctrl+o to close)                                                all 17 lines fit
+[22:58] > what do the notes say
+
+∴ Thinking
+  Let me look at the notes first.
+  They should say what to do.
+
+● I look.
+[22:58] ⏺ Read notes  ✓
+  ⇒ args: read notes
+    result:
+    THE-NOTES
+
+∴ Thinking
+  Let me look at the notes first.
+  They should say what to do.
+
+● done
+
+
+
+
+
+
+
+
+
+                                                                                    notices paused
+
+  ↑↓ scroll · { } prompts · ? help · Q close

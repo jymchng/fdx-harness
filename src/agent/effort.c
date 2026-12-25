@@ -268,6 +268,7 @@ void effort_terms(const EffortAsk *q, EffortTerms *t) {
     t->level = at_most(m.levels, t->level);
 
     t->think = m.think;
+    t->can_stop = m.think && m.can_stop;
     if (m.think == THINK_ADAPTIVE && (m.levels & BIT(EFFORT_XHIGH)) == 0 &&
         env_on("CLAUDE_CODE_DISABLE_ADAPTIVE_THINKING")) t->think = THINK_BUDGET;
     if (m.think && m.can_stop && !thinking_on(q->cfg, think)) {
