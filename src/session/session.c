@@ -14,6 +14,8 @@
 #include "../agent/provider_http.h"
 #include "../storage.h"
 #include "../util.h"
+#include "../worktree.h"
+#include "sidecar.h"
 #include "../log.h"
 
 #include <stdlib.h>
@@ -241,6 +243,54 @@ int sess_prepare(FdxSession *s, const char *id, const char *project,
     }
     session_socket_path(&s->rt, s->id, s->socket_path, sizeof s->socket_path);
     return 0;
+}
+
+/* ---- the worktree the session is in ---- */
+
+static void sess_on_tree(void *ud, const char *tree) {
+    FdxSession *s = ud;
+    if (!run_options()->no_save && smgr_note_tree(s->project, s->id, tree) != 0)
+        log_msg(LOG_WARN, "the worktree of this session could not be noted");
+    JVal *pl = j_obj();
+    j_obj_set(pl, "tree", j_str(tree ? tree : ""));
+    sess_publish(s, "session.tree_changed", pl);
+}
+
+static int sess_tree_used(void *ud, const char *tree) {
+    FdxSession *s = ud;
+    return smgr_tree_used(&s->rt, tree, s->id);
+}
+
+/* A resumed session goes back into the worktree it was in, when that is still
+ * a checkout of the same repository, apart from the main one. */
+static void sess_restore_tree(FdxSession *s, int restored) {
+    char tree[PATH_MAX];
+    if (s->eng) {
+        s->eng->on_tree = sess_on_tree;
+        s->eng->tree_used = sess_tree_used;
+        s->eng->tree_ud = s;
+    }
+    if (!restored || !s->agent || !smgr_tree(s->project, s->id, tree, sizeof tree)) return;
+    WtPlace here, there;
+    /* the folder it was started in may itself be the worktree that is gone */
+    int known = wt_place(s->project, &here) == 0;
+    int ok = wt_place(tree, &there) == 0 && !strcmp(there.top, tree) &&
+             (there.linked || (known && !strcmp(tree, here.main))) &&
+             (!known || !strcmp(there.main, here.main) || path_is_within(here.main, there.main));
+    if (ok) {
+        engine_agent_enter(s->agent, tree);
+        log_msg(LOG_INFO, "back in the worktree %s", tree);
+        return;
+    }
+    smgr_note_tree(s->project, s->id, NULL);
+    char *said = xstrdupf(fs_is_dir(tree) ? "%s is no longer a worktree of its own: the session works in %s."
+                                          : "The worktree %s is gone: the session works in %s.", tree, s->project);
+    log_msg(LOG_WARN, "%s", said);
+    pthread_mutex_lock(&s->agent->mx);
+    conv_add_system(&s->agent->conv, said);
+    pthread_mutex_unlock(&s->agent->mx);
+    agent_hook_context(s->agent, "", said);
+    free(said);
 }
 
 /* What the session runs as: --agent, what it ran as before, or for a new one
@@ -500,6 +550,9 @@ int sess_run(FdxSession *s) {
         if (orch_start(s->eng) != 0)
             log_msg(LOG_ERROR, "orchestrator thread failed to start");
     }
+
+    wt_careful(s->cfg.project_level == PROJECT_UNTRUSTED);
+    sess_restore_tree(s, restored);
 
     /* folders added to the project: the saved ones came with the engine's state */
     sess_add_dirs(s, s->cfg.perm_add_dirs, WORKDIR_SETTINGS);

@@ -48,6 +48,7 @@ void tui_free(TuiSession *t) {
     free(t->appr_plan_diff);
     free(t->goal);
     free(t->dirs);
+    free(t->tree);
     ux_plan_history_free(&t->plan_hist);
     for (size_t i = 0; i < t->nch; i++) {
         free(t->changes[i].path);
@@ -114,6 +115,13 @@ static void approval_show(TuiSession *t, JVal *pl) {
     t->appr_pending = 1;
     /* a subagent that asks does not stop the turn shown here */
     if (!j_as_bool(j_obj_get(pl, "worker"), 0)) t->status = AG_WAITING;
+}
+
+static void mirror_tree(TuiSession *t, const char *tree) {
+    if (!strcmp(t->tree ? t->tree : "", tree)) return;
+    free(t->tree);
+    t->tree = *tree ? xstrdup(tree) : NULL;
+    t->tree_moved = 1;
 }
 
 static void mirror_dirs(TuiSession *t, JVal *dirs) {
@@ -280,6 +288,7 @@ int tui_attach(TuiSession *t, const char *socket_path, char *err, size_t errn) {
              j_as_str(j_obj_get(hello, "mode"), "default"));
     const char *hello_model = j_as_str(j_obj_get(hello, "model"), NULL);
     mirror_dirs(t, j_obj_get(hello, "added_dirs"));
+    mirror_tree(t, j_as_str(j_obj_get(hello, "tree"), ""));
     if (hello_model && hello_model[0]) snprintf(t->model, sizeof t->model, "%s", hello_model);
     long hello_window = j_as_long(j_obj_get(hello, "context_window"), 0);
     if (hello_window > 0) {
@@ -517,6 +526,9 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             changed = 1;
         } else if (!strcmp(ev, "session.dirs_changed")) {
             mirror_dirs(t, j_obj_get(pl, "added_dirs"));
+            changed = 1;
+        } else if (!strcmp(ev, "session.tree_changed")) {
+            mirror_tree(t, j_as_str(j_obj_get(pl, "tree"), ""));
             changed = 1;
         } else if (!strcmp(ev, "session.mode_changed")) {
             snprintf(t->mode, sizeof t->mode, "%s",

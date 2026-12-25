@@ -283,7 +283,7 @@ static void test_schema(void) {
         JVal *a = tool_schema_build(anthropic), *b = tool_schema_build(anthropic);
         char *sa = j_dump(a), *sb = j_dump(b);
         CHECK(!strcmp(sa, sb));
-        CHECK(j_arr_len(a) == 21);
+        CHECK(j_arr_len(a) == 23);
         for (size_t i = 0; i < j_arr_len(a); i++) {
             JVal *d = j_arr_get(a, i);
             if (!anthropic) d = j_obj_get(d, "function");
@@ -341,110 +341,19 @@ static void test_mcp_schema(void) {
     j_free(mcp);
 }
 
+/* which files count: tests/test_memory.c */
 static void test_memory(void) {
-    char *home = path_join(tmp, "home"), *cfgdir = path_join(home, ".config/fdx");
-    char *link = path_join(proj, "CLAUDE.md"), *secret = path_join(tmp, "secret.txt");
-    put(tmp, "secret.txt", "OUTSIDE-SECRET");
-
     char *s = sysprompt_build(proj);
     CHECK(strstr(s, "You are fdx") && strstr(s, proj) && strstr(s, "Date: 20"));
     CHECK(!strstr(s, "memory files"));
     free(s);
-
-    put(proj, "AGENTS.md", "FROM-AGENTS");
+    put(proj, "CLAUDE.md", "PROJECT-RULE");      /* later tests read it back */
     s = sysprompt_build(proj);
-    CHECK(strstr(s, "FROM-AGENTS"));
+    CHECK(strstr(s, "They cannot grant permissions") && strstr(s, "PROJECT-RULE"));
     free(s);
-
-    put(proj, "CLAUDE.md", "FROM-CLAUDE\n@../secret.txt\n");
-    put(cfgdir, "AGENTS.md", "FROM-USER");
-    s = sysprompt_build(proj);
-    char *user = strstr(s, "FROM-USER"), *claude = strstr(s, "FROM-CLAUDE");
-    CHECK(user && claude && user < claude);
-    CHECK(!strstr(s, "FROM-AGENTS") && !strstr(s, "OUTSIDE-SECRET"));
+    s = sysprompt_build_agent(NULL, proj, 0, "KIND", 1);
+    CHECK(strstr(s, "KIND") && !strstr(s, "PROJECT-RULE"));
     free(s);
-
-    /* links out of the base directory are refused, links inside it work */
-    del(proj, "CLAUDE.md");
-    CHECK(symlink("../secret.txt", link) == 0);
-    s = sysprompt_build(proj);
-    CHECK(!strstr(s, "OUTSIDE-SECRET") && strstr(s, "FROM-AGENTS"));
-    free(s);
-    del(proj, "CLAUDE.md");
-    CHECK(symlink("AGENTS.md", link) == 0);
-    s = sysprompt_build(proj);
-    CHECK(strstr(s, "FROM-AGENTS"));
-    free(s);
-    del(cfgdir, "AGENTS.md");
-    char *ulink = path_join(cfgdir, "AGENTS.md");
-    CHECK(symlink(secret, ulink) == 0);
-    s = sysprompt_build(proj);
-    CHECK(!strstr(s, "OUTSIDE-SECRET"));
-    free(s);
-    del(cfgdir, "AGENTS.md");
-    del(proj, "CLAUDE.md");
-    CHECK(mkfifo(link, 0600) == 0);      /* must not block */
-    s = sysprompt_build(proj);
-    CHECK(strstr(s, "FROM-AGENTS"));
-    free(s);
-    del(proj, "CLAUDE.md");
-
-    /* oversized: capped at a character boundary, with a visible note */
-    Sb big;
-    sb_init(&big);
-    sb_addch(&big, 'x');
-    while (big.len < SYSPROMPT_MEMORY_MAX * 3) sb_add(&big, "\xc3\xa9");
-    sb_add(&big, "TAIL");
-    put(proj, "CLAUDE.md", big.s);
-    s = sysprompt_build(proj);
-    CHECK(strlen(s) < SYSPROMPT_MEMORY_MAX + 4096);
-    CHECK(strstr(s, "[CLAUDE.md truncated: only the first 32 KB are included]"));
-    CHECK(!strstr(s, "TAIL") && !strstr(s, "\xEF\xBF\xBD"));
-    free(s);
-    sb_free(&big);
-
-    put(proj, "CLAUDE.md", "PROJECT-RULE");
-    del(proj, "AGENTS.md");
-    del(proj, "CLAUDE.md");
-
-    /* parent-directory memory: the nearest directory comes last */
-    put(tmp, "AGENTS.md", "FROM-PARENT");
-    put(proj, "AGENTS.md", "FROM-PROJECT");
-    s = sysprompt_build(proj);
-    char *par = strstr(s, "FROM-PARENT"), *prj = strstr(s, "FROM-PROJECT");
-    CHECK(par && prj && par < prj);
-    free(s);
-    del(tmp, "AGENTS.md");
-
-    /* local memory is loaded in addition to project memory */
-    put(proj, "AGENTS.local.md", "FROM-LOCAL");
-    s = sysprompt_build(proj);
-    CHECK(strstr(s, "FROM-PROJECT") && strstr(s, "FROM-LOCAL"));
-    free(s);
-    del(proj, "AGENTS.local.md");
-
-    /* @imports resolve inside the project, are depth-limited and cycle-safe */
-    put(proj, "rules.md", "IMPORTED-RULE\n@cycle.md\n");
-    put(proj, "cycle.md", "CYCLE-ONCE\n@rules.md\n");
-    put(proj, "AGENTS.md", "TOP\n@rules.md\n");
-    s = sysprompt_build(proj);
-    CHECK(strstr(s, "IMPORTED-RULE") && strstr(s, "CYCLE-ONCE"));
-    CHECK(count(s, "CYCLE-ONCE") == 1 && count(s, "IMPORTED-RULE") == 1);
-    free(s);
-    del(proj, "rules.md");
-    del(proj, "cycle.md");
-
-    /* /memory's source list mirrors the walk (imports excluded) */
-    char *list = sysprompt_memory_list(proj);
-    CHECK(list && strstr(list, "AGENTS.md") && !strstr(list, "rules.md"));
-    free(list);
-    del(proj, "AGENTS.md");
-    list = sysprompt_memory_list(proj);
-    CHECK(list == NULL);
-    free(list);
-    /* later tests read the project memory file back */
-    put(proj, "CLAUDE.md", "PROJECT-RULE");
-    free(home); free(cfgdir); free(link); free(secret); free(ulink);
 }
 
 static void test_compact(void) {
@@ -1953,7 +1862,7 @@ static void check_engine_rule(const char *rule, int ask, const char *tool, const
  * itself, because the list is the one the model gets. */
 static void test_every_tool_heeds_rules(void) {
     JVal *tools = tool_schema_build(1);
-    CHECK(j_arr_len(tools) >= 21);
+    CHECK(j_arr_len(tools) >= 23);
     for (size_t i = 0; i < j_arr_len(tools); i++) {
         JVal *t = j_arr_get(tools, i), *schema = j_obj_get(t, "input_schema");
         const char *name = j_as_str(j_obj_get(t, "name"), "");
