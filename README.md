@@ -555,6 +555,8 @@ Inside the `/config` popup, `p` opens the profile picker: search, active marker,
 
 `/init` lets the model read the project and write `CLAUDE.md`, or improve the one that is there; also `fdx -p /init`.
 
+A prompt of `fdx -p` can begin with a skill or a command: `fdx -p "/skill args"`, `/compact`, `/context`, `/model`, `/config key=value` and others ([list](docs/ux/headless-sdk-reference.md#commands-and-skills-in-a-prompt)).
+
 `/theme` previews the highlighted palette live as you move through the picker: `Enter` keeps it and writes it to the settings file, `Esc` restores the palette you started with. The stored theme is applied on the next start.
 
 ## Configuration

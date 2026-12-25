@@ -87,6 +87,10 @@ Every merge is a release of its own; the number in brackets is the pull request.
   waits for you: `preferredNotifChannel`, or "Local notifications" in `/config`.
 - `keybindings.json` also has the actions for selected text, pages, the pickers and
   `/diff`.
+- `fdx -p "/name ..."` runs a skill or a command of your own, and `/compact`,
+  `/context`, `/cost`, `/model`, `/effort`, `/config`, `/mcp`, `/output-style` and
+  `/rename`. The first line of `stream-json` names the `slash_commands`, `skills`
+  and `agents`.
 - `WaitForMcpServers` lets the model wait for a server that still connects, when
   tool search is off.
 
