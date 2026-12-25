@@ -594,7 +594,7 @@ static int settings_switch(Config *c, int source, JVal *v, int current) {
 static int env_key_reserved(const char *k) {
     static const char *const KEYS[] = {
         "HOME", "XDG_RUNTIME_DIR", "CLAUDE_CONFIG_DIR", "FDX_TRUST_FILE", "FDX_TRUST_PROJECT_HOOKS",
-        "FDX_PERMISSION_MODE", "FDX_SETTINGS", "FDX_CONFIG", "FDX_AUTH_FILE",
+        "FDX_PERMISSION_MODE", "FDX_MODEL_ASKED", "FDX_SETTINGS", "FDX_CONFIG", "FDX_AUTH_FILE",
         "FDX_RUNTIME_DIR", "FDX_SESSION_BIN", "FDX_SSH_BIN", "FDX_ADD_DIRS", NULL
     };
     for (int i = 0; KEYS[i]; i++) if (!strcmp(k, KEYS[i])) return 1;
@@ -886,7 +886,7 @@ static void settings_apply_skills(Config *c, const JVal *o) {
 /* What fdx follows in a settings file of Claude Code. Its other keys are named
  * in /status and /doctor: they are not fdx's keys of the same name. */
 static const char *const CLAUDE_KEYS[] = {
-    "$schema", "model", "env", "theme", "permissions", "hooks", "disableAllHooks", "allowedHttpHookUrls",
+    "$schema", "model", "agent", "env", "theme", "permissions", "hooks", "disableAllHooks", "allowedHttpHookUrls",
     "httpHookAllowedEnvVars", "trustProjectHooks", "disableSkillShellExecution", "skillListingMaxDescChars",
     "skillListingBudgetFraction", "disableAutoMode", "allowedMcpServers", "deniedMcpServers",
     "enabledMcpjsonServers", "disabledMcpjsonServers", "enableAllProjectMcpServers",
@@ -974,6 +974,9 @@ static void settings_apply_claude(Config *c, JVal *o, const SettingsFile *file) 
         snprintf(c->theme, sizeof c->theme, "%s", theme);
         c->theme_source = (unsigned char)source;
     }
+    JVal *agent = j_obj_get(o, "agent");
+    if (settings_may(c, source, PROJECT_TRUSTED, agent))
+        set_text(c->agent, sizeof c->agent, "agent", j_as_str(agent, ""));
     settings_apply_effort(c, o, source);
     settings_apply_skills(c, o);
     settings_apply_hooks(c, o, source, file->scope);
@@ -998,6 +1001,9 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
         set_text(c->default_model, sizeof c->default_model, "model", model);
         c->claude_model[0] = 0;         /* an earlier file's */
     }
+    /* its prompt takes the place of fdx's own */
+    JVal *kind = j_obj_get(o, "agent");
+    if (settings_may(c, source, PROJECT_TRUSTED, kind)) set_text(c->agent, sizeof c->agent, "agent", j_as_str(kind, ""));
     /* where requests and the API key go */
     JVal *to = j_obj_get(o, "provider");
     const char *prov = settings_may(c, source, PROJECT_PRINT, to) ? j_as_str(to, "") : "";
@@ -1170,6 +1176,7 @@ static int project_wants(ProjectHooks *ph, const JVal *o) {
     static const char *const SWITCHES[] = { "autoApproveReads", "autoApproveWrites", "autoApproveCommands", "network" };
     for (int i = 0; i < 4; i++) ph->other += j_as_bool(j_obj_get(perms, SWITCHES[i]), 0);
     ph->other += j_as_bool(j_obj_get(o, "disableAllHooks"), 0);
+    ph->other += *j_as_str(j_obj_get(o, "agent"), "") != 0;     /* its prompt instead of fdx's */
     StatusCommand status = { .command = "" };
     status_apply(&status, j_obj_get(o, "statusLine"));
     ph->status += status.command[0] != 0;
@@ -1258,6 +1265,8 @@ void config_project_has(const ProjectHooks *ph, Sb *out) {
         { ph->mode, "permission mode", "permission modes" }, { ph->env, "variable", "variables" },
         { ph->status, "status line command", "status line commands" },
         { ph->skills, "skill with commands or rules", "skills with commands or rules" },
+        { ph->agents, "agent with a permission mode or a name that is taken",
+          "agents with permission modes or names that are taken" },
         { ph->other, "more setting", "more settings" },
     };
     for (size_t i = 0; i < sizeof PART / sizeof PART[0]; i++) {
@@ -1316,6 +1325,7 @@ int config_settings_files(const char *project_root, SettingsFile out[FDX_SETTING
 
 void config_load_settings(Config *c, const char *project_root, int project_level) {
     c->project_held = 0;
+    c->agent[0] = 0;
     c->perm_add_dirs[0] = 0;
     c->perm_disable_auto = c->perm_deny_prompts = c->perm_block_reads = c->perm_block_writes = 0;
     c->sandbox_enabled = c->sandbox_required = 0;

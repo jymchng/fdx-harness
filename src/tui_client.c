@@ -522,6 +522,9 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             snprintf(t->mode, sizeof t->mode, "%s",
                      j_as_str(j_obj_get(pl, "mode"), "default"));
             changed = 1;
+        } else if (t->run_calls && !strcmp(ev, "agent.spawned")) {
+            const char *said = j_as_str(j_obj_get(pl, "passed_over"), "");
+            if (*said) fprintf(stderr, "fdx: warning: %s\n", said);        /* nobody sees the row */
         } else if (t->run_calls && (!strcmp(ev, "agent.tool_call") || !strcmp(ev, "agent.hook_stopped"))) {
             j_arr_add(t->run_calls, pl);
             pl = NULL;

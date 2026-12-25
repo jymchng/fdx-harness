@@ -787,6 +787,7 @@ static void status_changed(FdxSession *s, AgentStatus st) {
 
     /* the text first: whoever sees the end of the turn has all of it */
     if (st == AG_DONE || st == AG_FAILED || st == AG_STOPPED) {
+        if (s->eng) engine_pump(s->eng, sess_engine_bridge, s);
         pump_conversation(s);
         if (s->delta_open) publish_text(s, "agent.message.completed", s->delta_msg_id, NULL);
         s->delta_open = 0;
@@ -1024,7 +1025,7 @@ void sagent_pump(FdxSession *s) {
              * floods the client queue (backpressure drops would truncate the
              * mirrored text mid-message). */
             case EV_MSG:      text_dirty = 1; break;
-            case EV_ACT:      pump_activity(s); break;
+            case EV_ACT:      if (e.agent_id == s->agent->id) pump_activity(s); break;
             case EV_STATUS:   pump_status(s); pump_worker_status(s); break;
             case EV_APPROVAL: break;          /* looked at below, every time */
             case EV_CHANGES: {
