@@ -35,7 +35,8 @@ typedef struct AgentDef {
     char *color;                /* one of the documented names, or NULL */
     char *initial;              /* initialPrompt, or NULL */
     char *path;                 /* the file, or NULL */
-    char *problems;             /* fields without effect, "effort, hooks", or NULL */
+    JVal *hooks;                /* as in the settings, or NULL */
+    char *problems;             /* fields without effect, "effort, memory", or NULL */
     AgentSource source;
     int has_tools;              /* tools: was given, also when it is empty */
     FmList tools, denied;       /* as written: "Read", "Agent(worker)", "mcp__x__*" */
@@ -65,7 +66,7 @@ void agents_free(AgentSet *s);
 /* What one plugin brings, as PLUGIN:NAME. */
 void agents_of_plugin(AgentSet *s, const PluginEntry *e);
 /* How many agents in the project's .claude/ need the person's trust, for a
- * permission mode or a name that is taken: for the question about it. */
+ * permission mode, hooks or a name that is taken: for the question about it. */
 int agents_claude_acting(const char *project);
 /* What a session says whose agent is not there any more (malloc'd). */
 char *agents_gone_text(const char *name, const char *project);

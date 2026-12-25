@@ -720,7 +720,6 @@ static const struct { const char *name, *off, *instead; } UNREAD[] = {
     { "allowManagedMcpServersOnly", NULL, "fdx has no managed settings; allowedMcpServers of every file counts" },
     { "strictPluginOnlyCustomization", "[]", "skills, hooks and MCP servers of the person and the project still load" },
     { "disableSideloadFlags", NULL, "no option is refused" },
-    { "skillOverrides", "on", "write disable-model-invocation or user-invocable in the SKILL.md, or a deny rule Skill(name)" },
     { "crossSessionInbound", "accept", "messages of other sessions are delivered" },
     { "isolatePeerMachines", NULL, "use an ask rule for RemoteFDXSession" },
     { "disableAgentView", NULL, "the hub and background sessions stay available" },
@@ -1017,7 +1016,42 @@ static void settings_apply_env(Config *c, const JVal *env, int from_project) {
     }
 }
 
-static void settings_apply_skills(Config *c, const JVal *o) {
+/* skillOverrides by what each value hides */
+static const char *const SKILL_STATE[] = { "on", "name-only", "user-invocable-only", "off", NULL };
+
+int config_skill_state(const char *states, const char *name) {
+    int st = -1;
+    size_t n = strlen(name);
+    for (const char *p = states ? states : ""; *p;) {
+        size_t word = strcspn(p, " \n"), len = strcspn(p, "\n");
+        if (p[word] == ' ' && len - word - 1 == n && !strncmp(p + word + 1, name, n))
+            for (int i = 0; SKILL_STATE[i]; i++)
+                if (strlen(SKILL_STATE[i]) == word && !strncmp(SKILL_STATE[i], p, word)) st = i;
+        p += len + (p[len] == '\n');
+    }
+    return st;
+}
+
+static void skill_override(Config *c, const char *name, const JVal *v, int source) {
+    int st = 0, now = config_skill_state(c->skill_states, name);
+    while (SKILL_STATE[st] && strcmp(SKILL_STATE[st], j_as_str(v, ""))) st++;
+    if (!SKILL_STATE[st]) {
+        fprintf(stderr, "fdx: skillOverrides: %.80s: \"%.40s\" is not on, name-only, user-invocable-only or off\n", name,
+                j_as_str(v, "?"));
+        return;
+    }
+    if (!*name || strchr(name, '\n')) return;
+    /* nobody untrusted shows what the person hid */
+    if (st < now && !settings_may(c, source, PROJECT_TRUSTED, v)) return;
+    size_t used = strlen(c->skill_states), need = strlen(name) + strlen(SKILL_STATE[st]) + 2;
+    if (used + need >= sizeof c->skill_states) {
+        fprintf(stderr, "fdx: too many skillOverrides: %.80s and those behind it are ignored\n", name);
+        return;
+    }
+    snprintf(c->skill_states + used, sizeof c->skill_states - used, "%s %s\n", SKILL_STATE[st], name);
+}
+
+static void settings_apply_skills(Config *c, const JVal *o, int source) {
     const JVal *v;
     if ((v = j_obj_get(o, "disableSkillShellExecution")))   /* no file can undo another's */
         c->skill_shell_off |= j_as_bool(v, 0);
@@ -1025,6 +1059,8 @@ static void settings_apply_skills(Config *c, const JVal *o) {
     if (chars > 0 && chars <= 100000) c->skill_desc_max = (int)chars;
     v = j_obj_get(o, "skillListingBudgetFraction");
     if (v && v->t == J_NUM && v->num > 0 && v->num <= 1) c->skill_budget = v->num;
+    v = j_obj_get(o, "skillOverrides");
+    for (size_t i = 0; v && v->t == J_OBJ && i < v->n; i++) skill_override(c, v->keys[i], v->items[i], source);
 }
 
 /* What fdx follows in a settings file of Claude Code. Its other keys are named
@@ -1032,7 +1068,7 @@ static void settings_apply_skills(Config *c, const JVal *o) {
 static const char *const CLAUDE_KEYS[] = {
     "$schema", "model", "agent", "env", "theme", "permissions", "hooks", "disableAllHooks", "allowedHttpHookUrls",
     "httpHookAllowedEnvVars", "trustProjectHooks", "disableSkillShellExecution", "skillListingMaxDescChars",
-    "skillListingBudgetFraction", "disableAutoMode", "allowedMcpServers", "deniedMcpServers",
+    "skillListingBudgetFraction", "skillOverrides", "disableAutoMode", "allowedMcpServers", "deniedMcpServers",
     "enabledMcpjsonServers", "disabledMcpjsonServers", "enableAllProjectMcpServers",
     "effortLevel", "maxEffortLevel", "modelSettings", "alwaysThinkingEnabled", "showThinkingSummaries",
     "autoCompactEnabled", "autoCompactWindow", "cleanupPeriodDays", "attribution", "includeCoAuthoredBy",
@@ -1167,7 +1203,7 @@ static void settings_apply_claude(Config *c, JVal *o, const SettingsFile *file) 
         set_text(c->agent, sizeof c->agent, "agent", j_as_str(agent, ""));
     settings_apply_style(c, o, source);
     settings_apply_effort(c, o, source);
-    settings_apply_skills(c, o);
+    settings_apply_skills(c, o, source);
     settings_apply_documented(c, o, source);
     settings_apply_worktree(c, o);
     settings_apply_hooks(c, o, source, file->scope);
@@ -1280,7 +1316,7 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
         setting_note_source(c, "persistShell", source);
     }
 
-    settings_apply_skills(c, o);
+    settings_apply_skills(c, o, source);
     settings_apply_documented(c, o, source);
     settings_apply_permissions(c, o, source, 0);
     settings_apply_hooks(c, o, source, hook_src);
@@ -1521,9 +1557,9 @@ void config_project_has(const ProjectHooks *ph, Sb *out) {
         { ph->dirs, "added folder", "added folders" },
         { ph->mode, "permission mode", "permission modes" }, { ph->env, "variable", "variables" },
         { ph->status, "status line command", "status line commands" },
-        { ph->skills, "skill with commands or rules", "skills with commands or rules" },
-        { ph->agents, "agent with a permission mode or a name that is taken",
-          "agents with permission modes or names that are taken" },
+        { ph->skills, "skill with commands, rules or hooks", "skills with commands, rules or hooks" },
+        { ph->agents, "agent with a permission mode, hooks or a name that is taken",
+          "agents with permission modes, hooks or names that are taken" },
         { ph->plugins, "plugin", "plugins" },
         { ph->styles, "output style", "output styles" },
         { ph->other, "more setting", "more settings" },
@@ -1631,6 +1667,7 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     c->vim = c->reduced_motion = c->hide_turn_time = c->hide_progress = c->verbose = 0;
     c->nverbs = c->verbs_only = 0;
     c->wt_from_head = c->wt_links[0] = 0;
+    c->skill_states[0] = 0;
     /* the list first: an "env" block in one file must not choose the others */
     SettingsFile files[FDX_SETTINGS_FILES];
     int nfiles = config_settings_files(project_root, files);
@@ -2688,6 +2725,33 @@ int config_style_save(const char *path, const char *name) {
     if (!path || !*path || !name) return -1;
     JVal *root = settings_root_load(path);
     j_obj_set(root, "outputStyle", j_str(name));
+    return settings_root_store(path, root);
+}
+
+int config_skill_states_add(char *states, size_t n, const char *more) {
+    size_t used = strlen(states);
+    if (used + strlen(more) >= n) return -1;
+    memcpy(states + used, more, strlen(more) + 1);
+    return 0;
+}
+
+int config_skill_states_save(const char *path, const char *states) {
+    if (!path || !*path) return -1;
+    JVal *root = settings_root_load(path), *all = j_obj_get(root, "skillOverrides");
+    if (!all || all->t != J_OBJ) {
+        j_obj_set(root, "skillOverrides", j_obj());
+        all = j_obj_get(root, "skillOverrides");
+    }
+    for (const char *p = states; *p;) {
+        size_t word = strcspn(p, " \n"), len = strcspn(p, "\n");
+        if (p[word] == ' ') {
+            char *state = xstrndup(p, word), *name = xstrndup(p + word + 1, len - word - 1);
+            j_obj_set(all, name, j_str(state));
+            free(state);
+            free(name);
+        }
+        p += len + (p[len] == '\n');
+    }
     return settings_root_store(path, root);
 }
 

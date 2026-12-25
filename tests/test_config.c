@@ -557,9 +557,9 @@ static void test_effort_settings(void) {
 static void test_restrictions(void) {
     static const struct { const char *user, *project, *report; } CASES[] = {
         { "{}", "{\"theme\":\"mono\",\"availableModels\":null,\"maxEffortLevel\":\"max\",\"deniedModels\":[],"
-          "\"sandbox\":{\"enabled\":false},\"skillOverrides\":{\"a\":\"on\"},\"crossSessionInbound\":\"accept\"}", "" },
-        { "{\"availableModels\":[],\"requiredMinimumVersion\":\"3\"}", "{\"skillOverrides\":{\"a\":\"on\",\"b\":\"off\"}}",
-          "availableModels (~/s.json): |requiredMinimumVersion (~/s.json): |skillOverrides (/tmp/" },
+          "\"sandbox\":{\"enabled\":false},\"crossSessionInbound\":\"accept\"}", "" },
+        { "{\"availableModels\":[],\"requiredMinimumVersion\":\"3\"}", "{\"deniedModels\":[\"b\"]}",
+          "availableModels (~/s.json): |requiredMinimumVersion (~/s.json): |deniedModels (/tmp/" },
         { "{\"sandbox\":{\"enabled\":true}}", "{\"sandbox\":{\"enabled\":false}}", "sandbox.enabled (~/s.json): " },
         { "{\"autoMode\":{\"hard_deny\":[\"x\"]}}", "{\"autoMode\":7}", "autoMode.hard_deny (~/s.json): " },
         { "{\"disableAutoMode\":\"disable\"}", "{\"disableAutoMode\":\"no\"}", "" },
@@ -672,7 +672,7 @@ static void test_run_settings(void) {
         CHECK(c.perm_deny.n == 1 && c.perm_allow.n == !left_out);
         CHECK(c.perm_disable_bypass && c.perm_disable_auto && c.skill_shell_off && c.nunread == 1);
     }
-    CHECK(run_options_set("{\"settings\":{\"model\":\"of-the-flag\",\"skillOverrides\":{\"a\":\"off\"},"
+    CHECK(run_options_set("{\"settings\":{\"model\":\"of-the-flag\",\"deniedModels\":[\"a\"],"
                           "\"permissions\":{\"allow\":[\"Bash\"]}}}") == 0);
     config_defaults(&c);
     config_load_settings(&c, home, PROJECT_UNTRUSTED);
@@ -685,7 +685,47 @@ static void test_run_settings(void) {
     free(keep);
 }
 
+/* skillOverrides: the later file counts, but no project nobody trusts shows
+ * what the person hid; /skills writes one file */
+static void test_skill_overrides(void) {
+    char home[] = "/tmp/fdx-test-config-skills-XXXXXX", file[300], proj[200], local[300];
+    CHECK(mkdtemp(home) != NULL);
+    char *keep = getenv("HOME") ? xstrdup(getenv("HOME")) : NULL;
+    setenv("HOME", home, 1);
+    snprintf(proj, sizeof proj, "%s/p", home);
+    snprintf(file, sizeof file, "%s/.config/fdx", home);
+    fs_mkdir_p(file);
+    snprintf(file, sizeof file, "%s/.config/fdx/settings.json", home);
+    const char *text = "{\"skillOverrides\":{\"a\":\"off\",\"b\":\"name-only\",\"c\":\"sometimes\"}}";
+    fs_write_file(file, text, strlen(text));
+    snprintf(local, sizeof local, "%s/.fdx", proj);
+    fs_mkdir_p(local);
+    snprintf(local, sizeof local, "%s/.fdx/settings.local.json", proj);
+    text = "{\"model\":\"m\",\"skillOverrides\":{\"kept\":\"off\"}}";
+    fs_write_file(local, text, strlen(text));
+    CHECK(config_skill_states_save(local, "on a\noff b\nuser-invocable-only apps/web:x\n") == 0);
+    static Config c;
+    for (int trusted = 0; trusted < 2; trusted++) {
+        config_defaults(&c);
+        config_load_settings(&c, proj, trusted ? PROJECT_TRUSTED : PROJECT_UNTRUSTED);
+        CHECK(config_skill_state(c.skill_states, "a") == (trusted ? 0 : 3));
+        CHECK(config_skill_state(c.skill_states, "b") == 3 && config_skill_state(c.skill_states, "c") == -1);
+        CHECK(config_skill_state(c.skill_states, "kept") == 3 && config_skill_state(c.skill_states, "apps/web:x") == 2);
+        CHECK(!strcmp(c.default_model, "m") && c.nunread == 0);
+    }
+    unlink(local);
+    unlink(file);
+    static const char *const DIRS[] = { "p/.fdx", "p", ".config/fdx", ".config", "" };
+    for (int i = 0; i < 5; i++) {
+        snprintf(file, sizeof file, "%s/%s", home, DIRS[i]);
+        rmdir(file);
+    }
+    if (keep) setenv("HOME", keep, 1);
+    free(keep);
+}
+
 int main(void) {
+    test_skill_overrides();
     test_added_dirs_and_deny_list();
     test_project_level();
     test_claude_files();

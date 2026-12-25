@@ -1206,6 +1206,8 @@ static void draw_footer(App *ap, int y0) {
             hints = "↑↓ select · enter confirm · esc keep";
         else if (ap->state == ST_TRUST)
             hints = "↑↓ select · enter confirm · esc cancel";
+        else if (ap->state == ST_SKILLS)
+            hints = "↑↓ select · space change · esc save and close";
         else if (ap->state == ST_TRUST_MANAGER)
             hints = ap->trustm_ask ? "ctrl+x to confirm · esc cancel"
                   : "↑↓ select · r revoke · R reset all · g trust current · esc back";
@@ -3229,6 +3231,54 @@ static void draw_tree_ask(App *ap, int y0, int rows) {
 
 /* Trusted-directory settings view (/trust, T in the hub): list, revoke and
  * reset. Trust entries are exact canonical directories, never prefixes. */
+/* /skills: one row for each, and what is to say about the selected one. */
+static void draw_skills(App *ap, int y0, int rows) {
+    static const char *const SHOWN[SKILL_STATES] = { "on", "name-only", "user-only", "off" };
+    static const char *const MEANS[SKILL_STATES] = {
+        "The model sees its name and description, and it is in the / menu.",
+        "The model sees only its name; it is in the / menu.",
+        "Hidden from the model; it is in the / menu.",
+        "Hidden from the model and from the / menu.",
+    };
+    int maxw = term_w() - 4, y = y0 + 1, n = (int)ap->skills.n;
+    char head[80];
+    snprintf(head, sizeof head, "Skills (%d)", n);
+    put_text(2, y, head, FG_DEFAULT, AT_BOLD, maxw);
+    y += 2;
+    int visible = rows - 10;
+    if (visible < 1) visible = 1;
+    int first = ap->skills_sel - visible + 1;
+    if (first < 0) first = 0;
+    for (int i = first; i < n && i < first + visible; i++, y++) {
+        const Skill *sk = &ap->skills.v[i];
+        int sel = i == ap->skills_sel, st = ap->skills_state[i], own = skills_can_override(sk);
+        put_text(2, y, sel ? "❯ " : "  ", ux_color(UXC_ACCENT), 0, 2);
+        put_text(4, y, own ? SHOWN[st] : "plugin", !own || st == SKILL_OFF ? FG_GRAY : ux_color(st ? UXC_WARNING : UXC_SUCCESS), 0, 10);
+        char *line = xstrdupf("/%s", sk->name), *desc = xstrdupf(" · %s", *sk->desc ? sk->desc : "no description");
+        int w = str_disp_width(line);
+        put_text(15, y, line, FG_DEFAULT, sel ? AT_BOLD : 0, maxw - 13);
+        if (w < maxw - 13) put_text(15 + w, y, desc, FG_GRAY, AT_DIM, maxw - 13 - w);
+        free(line);
+        free(desc);
+    }
+    const Skill *sk = &ap->skills.v[ap->skills_sel];
+    y++;
+    char *path = path_tilde(sk->path);
+    put_text(4, y++, path, FG_GRAY, AT_DIM, maxw - 2);
+    free(path);
+    put_text(4, y++, skills_can_override(sk) ? MEANS[ap->skills_state[ap->skills_sel]] : "It comes with a plugin: /plugin manages it.",
+             FG_GRAY, 0, maxw - 2);
+    if (sk->no_model || !sk->user_invocable)
+        put_text(4, y++, sk->no_model ? "Its file says that only you can run it." : "Its file says that only the model can run it.",
+                 FG_GRAY, 0, maxw - 2);
+    if (sk->hooks) put_text(4, y++, "It has hooks, which run once the skill is in use.", FG_GRAY, 0, maxw - 2);
+    if (sk->problems) {
+        char *line = xstrdupf("not supported, without effect: %s", sk->problems);
+        put_text(4, y++, line, ux_color(UXC_WARNING), 0, maxw - 2);
+        free(line);
+    }
+}
+
 static void draw_trust_manager(App *ap, int y0, int rows) {
     int W = term_w();
     int maxw = W - 4;
@@ -3334,6 +3384,8 @@ void ui_render(App *ap) {
         plugin_panel_draw(ap->plugins, header, conv_rows);
     } else if (ap->state == ST_TREE_ASK) {
         draw_tree_ask(ap, header, conv_rows);
+    } else if (ap->state == ST_SKILLS) {
+        draw_skills(ap, header, conv_rows);
     } else if (ap->state == ST_TRUST_MANAGER) {
         draw_trust_manager(ap, header, conv_rows);
     } else if (ap->state == ST_AGENTS_HUB) {

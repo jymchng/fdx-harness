@@ -251,7 +251,8 @@ Claude Code specifics `[DOCS]`:
 | `${CLAUDE_SKILL_DIR}`, `${CLAUDE_PROJECT_DIR}`, `${CLAUDE_SESSION_ID}`, `${CLAUDE_EFFORT}` | In the body; also in the two fields with rules. |
 | `license`, `compatibility`, `metadata` | Accepted, no effect, as documented. |
 | `effort` | The level until the prompt ends, or of the agent of `context: fork`. |
-| `hooks`, `shell: powershell`, a field that does not exist | No effect. `/skills` and the row of the skill name them. |
+| `hooks` | As in the settings files, in YAML, also with `once`. They run from the moment the skill is used until `/clear` or the end of the session; those of a skill that a subagent uses, or that runs in one, as long as it works. A project's skill follows the rule for hooks in settings files: a trusted folder, or `fdx -p` unless you said no to it or the run is `--bare`. One source of skills has at most 1,024 hooks. |
+| `shell: powershell`, a field that does not exist | No effect. `/skills` and the row of the skill name them. |
 
 ### Commands in a body
 
@@ -269,8 +270,29 @@ settings file replaces every command by a note.
 ### Not done
 
 An "already loaded" note for a repeated skill, bringing skills back after a
-compaction, several skills in one message, `skillOverrides`, `/name` in
-`fdx -p`, and skills in the folders above the project.
+compaction, several skills in one message, `/name` in `fdx -p`, and skills of
+added folders outside the project.
+
+### Folders above and below
+
+- **Above:** the skills and commands of each folder from the project up to the
+  repository root. Of two with one name the nearer one counts. What such a skill
+  may do (its commands, `allowed-tools`, `hooks`) takes trust in the folder it
+  is from. Without a repository only the project itself counts. A linked
+  worktree without a `skills` folder uses that of the main checkout.
+- **Below:** the skills of a folder load when a file tool first reads or changes a
+  file there, or with `/add-dir FOLDER`, and stay for the session. One whose name
+  is taken is `/folder:name`; the model is told which one is for which files. A
+  rule that denies `Skill(name)` denies it as well. Not with the sandbox on.
+
+### Who sees a skill
+
+`skillOverrides` in a settings file says for each name `on`, `name-only` (the
+model gets no description), `user-invocable-only` (hidden from the model) or
+`off` (hidden, and refused). `/skills` shows the state; Space changes it, Esc
+saves it in `.fdx/settings.local.json`, and it holds from the next message on.
+Skills of plugins are left to `/plugin`. A project that is not trusted can hide a
+skill, but not show one that you hid.
 
 Behavior:
 
@@ -282,7 +304,8 @@ Behavior:
   frontmatter `name:` is ignored).
 - **Parsing:** top-level fields; scalars are plain, quoted or folded/literal
   blocks (`>`/`|`), lists are separated by commas (tools also by spaces),
-  `[a, b]` or lines with `- `. The lines of nested maps are skipped. `name`
+  `[a, b]` or lines with `- `. `hooks` is read as nested YAML
+  (`src/yaml.c`); the lines of other nested maps are skipped. `name`
   defaults to the directory name; `description` to the first non-empty body
   line. A frontmatter block that is not closed is malformed and the file is
   skipped; a closed but garbage block loads with defaults.

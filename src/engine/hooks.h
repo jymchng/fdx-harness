@@ -25,7 +25,7 @@
 #include "../ipc/json.h"
 #include "../util.h"
 
-#define FDX_HOOK_MAX          512          /* handlers of all files together */
+#define FDX_HOOK_MAX          1024         /* handlers of all settings files together, and of one skill */
 #define FDX_HOOK_MAX_WARNINGS 16
 #define FDX_HOOK_MAX_ALLOWED 64
 #define FDX_HOOK_DEFAULT_TIMEOUT 600       /* seconds */
@@ -86,6 +86,7 @@ typedef struct HookHandler {
     int timeout_seconds;            /* 0 = default of the event */
     int async, async_rewake;        /* async_rewake implies async */
     int block_on_failure;           /* "onFailure": "block" */
+    int once;                       /* counts only in the scope of a skill */
     const char *plugin, *plugin_root, *plugin_data;   /* of a plugin, or NULL */
     const char *key;                /* the same handler has the same key */
     const struct HookHandler *next; /* (hooks.c) */
@@ -112,6 +113,24 @@ typedef struct HookSet {
     int http_urls_limited, http_env_limited;    /* the setting is there */
     size_t nwarnings;
 } HookSet;
+
+/* The hooks of one skill or agent file, which run only for a while. Scopes of
+ * one kind form a list; they are never freed, so whoever reads the list needs
+ * no lock. */
+typedef enum { HOOKS_OF_SKILL, HOOKS_OF_AGENT, HOOKS_OF_MAIN_AGENT } HookScopeKind;
+typedef struct HookScope {
+    HookSet hs;                     /* only its handlers and warnings count */
+    HookScopeKind kind;
+    const char *name;               /* of the skill or agent */
+    size_t matchers;                /* characters of all of them, for the limit */
+    volatile char spent[FDX_HOOK_MAX];      /* a "once" hook that did its work */
+    volatile int gone;              /* the whole scope has ended */
+    struct HookScope *next, *all;   /* `all`: (hooks.c) */
+} HookScope;
+/* plugin: { name, folder, data folder } or NULL. A Stop hook of a subagent
+ * becomes one of SubagentStop. */
+HookScope *hooks_scope(const JVal *hooks, HookScopeKind kind, const char *name, HookSource src,
+                       const char *const plugin[3]);
 
 /* how the error of a run begins whose prompt a hook refused */
 #define HOOK_BLOCKED_PROMPT "The prompt was blocked by a hook"
@@ -161,6 +180,7 @@ typedef struct HookOutcome {
     char *stop_reason;
     HookDecision decision;
     char *decision_reason;
+    const char *asked_by;   /* with HOOK_ASK: "settings", "skill" or "plugin:NAME" */
     JVal *updated_input;    /* object, or NULL */
     JVal *updated_output;   /* any value, or NULL */
     char *context;          /* additionalContext and plain output, joined */
@@ -210,7 +230,11 @@ typedef struct HookCall {
     int (*condition)(void *ud, const char *rule);
     void *ud;
     char *const *env;       /* more variables, "NAME=value", or NULL */
+    HookScope *scopes[2];   /* hooks beside the settings: of the agent, of skills in use */
 } HookCall;
+
+/* hooks_wanted() with the scopes of a call; "disableAllHooks" is for all. */
+int hooks_wanted_with(const HookSet *hs, HookScope *const scopes[2], HookEvent ev);
 
 /* Run every handler that matches, side by side, and wait for them. Returns 1
  * when the event is blocked. Fills *out; never hangs. */
@@ -244,5 +268,7 @@ int hooks_terminal_sequence_ok(const char *s);
 /* what a handler does, in one line (malloc'd) */
 char *hooks_text(const HookHandler *h);
 void hooks_describe(const HookSet *hs, Sb *out);
+/* The scopes that are active, below it; nothing when there is none. */
+void hooks_describe_scopes(const HookSet *hs, HookScope *list, Sb *out);
 
 #endif /* FDX_HOOKS_H */

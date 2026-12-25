@@ -222,6 +222,7 @@ void sagent_clear_history(FdxSession *s) {
         agent_hook_fire(&h);
         agent_hook_end(&h);
     }
+    agent_hooks_forget_skills(&s->mgr);
     pthread_mutex_lock(&a->mx);
     conv_clear(&a->conv);
     int idle = a->status != AG_WORKING && a->status != AG_WAITING;
@@ -590,10 +591,11 @@ int sagent_run_skill(FdxSession *s, const char *name, const char *args, const ch
     if (!a) { snprintf(err, errn, "the session has no agent"); return -1; }
     SkillSet set;
     skills_init(&set);
-    skills_discover(&set, a->root ? a->root : s->mgr.root);
+    skills_for(&set, a->root ? a->root : s->mgr.root, &s->cfg);
     const Skill *sk = skills_find(&set, name);
-    int ok = sk && sk->user_invocable;
+    int ok = sk && sk->user_invocable && sk->state != SKILL_OFF;
     if (!sk) snprintf(err, errn, "The session finds no skill '%.64s'.", name);
+    else if (sk->state == SKILL_OFF) snprintf(err, errn, "The skill '%.64s' is turned off (skillOverrides).", name);
     else if (!ok) snprintf(err, errn, "Only the model can run the skill '%.64s' (user-invocable: false).", name);
     skills_free(&set);
     if (!ok) return -1;

@@ -60,6 +60,7 @@ typedef struct TuiSession {
     int mode_moved;           /* it changed, and not by this terminal */
     char *dirs;               /* folders added to the session, one a line; NULL = none */
     char *tree;            /* the worktree it went into, or NULL */
+    char *skill_dirs;      /* folders below the project whose skills it uses, one a line; NULL = none */
     JVal *todos;           /* its task list, an array; NULL = not known */
     int tree_moved;        /* it changed: the app has to follow */
     char theme[32];           /* session theme from IPC, "" = inherit */
@@ -168,6 +169,9 @@ int   tui_scheduled(TuiSession *t, int *background);
  * all loops, or the self-paced one that waits. NULL and err when it fails. */
 typedef enum { TUI_LOOP_START, TUI_LOOP_STOP, TUI_LOOP_STOP_WAKEUP } TuiLoop;
 JVal *tui_loop(TuiSession *t, TuiLoop what, long seconds, const char *prompt, char *err, size_t errn);
+/* What /skills changed, as lines "off NAME", for the open session. */
+int tui_set_skills(TuiSession *t, const char *states);
+
 /* The model's todo checklist ({"todos":[{content,status,activeForm}]}) or NULL. */
 JVal *tui_todos(TuiSession *t);
 /* compact the provider history for /compact [focus]; owned stats or NULL */

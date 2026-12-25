@@ -295,11 +295,13 @@ smoke: $(BIN) $(BIN_SESSION)
 	python3 tests/pty_mcp_json.py
 	python3 tests/pty_thinking.py
 	python3 tests/pty_tasks.py
+	python3 tests/pty_skills.py
 	python3 tests/pty_schedule.py
 	python3 tests/test_print_run.py
 	python3 tests/test_tool_search.py
 	python3 tests/test_run_options.py
 	python3 tests/test_own_agents.py
+	python3 tests/test_skill_scope.py
 	python3 tests/test_output_styles.py
 	python3 tests/test_unknown_project.py
 	python3 tests/test_plugin_parts.py

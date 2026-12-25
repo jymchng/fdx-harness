@@ -1420,9 +1420,18 @@ static void app_index_files(App *ap) {
     ap->files = fileindex_new(ap->files_place, FILEINDEX_MAX_FILES, files_indexed, NULL);
 }
 
+static void skills_load(App *ap);   /* defined with the main loop */
+
 /* The mode changed by a tool of the agent or in another terminal. */
 static void app_follow_mode(App *ap) {
     TuiSession *t = ap->cur;
+    const char *dirs = t && t->skill_dirs ? t->skill_dirs : "";
+    if (strcmp(dirs, ap->skill_dirs ? ap->skill_dirs : "") && ap->state != ST_SKILLS) {
+        free(ap->skill_dirs);               /* the skills of folders below that it uses */
+        ap->skill_dirs = xstrdup(dirs);
+        skills_nested_set(dirs);
+        skills_load(ap);
+    }
     if (!t || !t->mode_moved) return;
     t->mode_moved = 0;
     int mode = ux_mode_from_name(t->mode);
@@ -3633,7 +3642,6 @@ void app_show_help(App *ap) {
 }
 
 /* ---- slash commands ---- */
-static void skills_load(App *ap);   /* defined with the main loop */
 
 static void cmd_help(App *ap) {
     Sb b; sb_init(&b);
@@ -4544,11 +4552,77 @@ static void cmd_permissions(App *ap, const char *arg) {
     sb_free(&b);
 }
 
+/* ---- /skills ---- */
+
+static void skills_open(App *ap) {
+    if (!ap->skills.n) {
+        char *text = skills_list_text(&ap->skills);
+        sys_msg(ap, text);
+        free(text);
+        return;
+    }
+    ap->skills_state = xrealloc(ap->skills_state, ap->skills.n);
+    for (size_t i = 0; i < ap->skills.n; i++) ap->skills_state[i] = (unsigned char)ap->skills.v[i].state;
+    ap->skills_sel = 0;
+    ap->state = ST_SKILLS;
+    ap->dirty = 1;
+}
+
+/* What was changed goes into the project's own local settings. */
+static void skills_close(App *ap) {
+    Sb now; sb_init(&now);
+    int n = 0;
+    for (size_t i = 0; i < ap->skills.n; i++) {
+        if (ap->skills_state[i] == ap->skills.v[i].state) continue;
+        sb_addf(&now, "%s %s\n", skill_state_name((SkillState)ap->skills_state[i]), ap->skills.v[i].name);
+        n++;
+    }
+    ap->state = ap->cur ? ST_CONVERSATION : ST_AGENTS_HUB;
+    ap->dirty = 1;
+    if (!n) { sb_free(&now); return; }
+    char path[1100];
+    perm_scope_path(ap, "local", path, sizeof path);
+    int saved = config_skill_states_save(path, now.s) == 0;
+    config_skill_states_add(ap->cfg.skill_states, sizeof ap->cfg.skill_states, now.s);
+    int told = tui_set_skills(ap->cur, now.s) == 0;
+    char *text = xstrdupf("%d skill%s changed%s%s", n, n == 1 ? "" : "s",
+                          told ? "" : " · this session keeps its list until it is restarted",
+                          saved ? " · saved in .fdx/settings.local.json" : " · it could not be saved in .fdx/settings.local.json");
+    if (saved) sys_msg(ap, text);
+    else sys_msg_error(ap, text);
+    free(text);
+    sb_free(&now);
+    skills_load(ap);
+}
+
+static void dispatch_skills(App *ap, Key *k) {
+    int n = (int)ap->skills.n;
+    unsigned char *st = &ap->skills_state[ap->skills_sel];
+    ap->dirty = 1;
+    switch (k->code) {
+        case K_UP: case K_DOWN: ap->skills_sel = (ap->skills_sel + (k->code == K_DOWN ? 1 : -1) + n) % n; break;
+        case K_HOME: ap->skills_sel = 0; break;
+        case K_END: ap->skills_sel = n - 1; break;
+        case K_CHAR:
+            if (k->cp == ' ' && skills_can_override(&ap->skills.v[ap->skills_sel]))
+                *st = (unsigned char)((*st + 1) % SKILL_STATES);
+            break;
+        case K_ESC: skills_close(ap); break;
+        default: break;
+    }
+}
+
 static void cmd_hooks(App *ap) {
     Sb b; sb_init(&b);
     HookSet all = ap->cfg.hooks;
     plugins_hooks(&all, ap->root);
     hooks_describe(&all, &b);
+    int ok = 0;                     /* those of skills are in the session alone */
+    JVal *resp = NULL;
+    if (ap->cur && ap->cur->cl && ap->cur->attached &&
+        ipc_client_request(ap->cur->cl, "session.skill_hooks", j_obj(), 1500, &ok, &resp) == 0 && ok)
+        sb_add(&b, j_as_str(j_obj_get(resp, "text"), ""));
+    j_free(resp);
     sys_msg(ap, b.s);
     sb_free(&b);
 }
@@ -5725,9 +5799,7 @@ void app_do_command(App *ap, const char *line) {
                  ap->skills.n, ap->skills.n == 1 ? "" : "s");
         sys_msg(ap, note);
     } else if (!strcmp(cmd, "/skills")) {
-        char *text = skills_list_text(&ap->skills);
-        sys_msg(ap, text);
-        free(text);
+        skills_open(ap);
     }
     else if (!strcmp(cmd, "/rename")) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
@@ -5777,7 +5849,9 @@ void app_do_command(App *ap, const char *line) {
         app_end_current_session(ap);             /* end the attached session */
     } else {
         const Skill *sk = cmd[0] == '/' ? skills_find(&ap->skills, cmd + 1) : NULL;
-        if (sk) {
+        if (sk && sk->state == SKILL_OFF) {
+            sys_msg_error(ap, xstrdupf("/%s is turned off (skillOverrides). /skills turns it on again.", sk->name));
+        } else if (sk) {
             app_run_skill(ap, sk, arg);
         } else if (!run_mcp_prompt(ap, cmd, arg)) {
             char msg[128];
@@ -8203,7 +8277,7 @@ static unsigned key_contexts(const App *ap, int *typing) {
         case ST_CHANGE_REVIEW: return KC_GLOBAL | KC_DIFF;
         case ST_REWIND: *typing = ap->rewind_open; return KC_GLOBAL | KC_MESSAGES | KC_SELECT;
         case ST_RESUME: *typing = 1; return KC_GLOBAL | KC_SELECT;
-        case ST_TASKS: case ST_TEAM: case ST_TRUST_MANAGER: case ST_SUBAGENT:
+        case ST_TASKS: case ST_TEAM: case ST_TRUST_MANAGER: case ST_SKILLS: case ST_SUBAGENT:
             *typing = 1;                                    /* letters are their commands */
             return KC_GLOBAL | KC_SELECT;
         case ST_AGENTS_HUB:
@@ -8823,6 +8897,7 @@ static void dispatch_key(App *ap, Key *k) {
         }
         case ST_TRUST_MANAGER: dispatch_trust_manager(ap, k); break;
         case ST_PLUGINS: dispatch_plugins(ap, k); break;
+        case ST_SKILLS: dispatch_skills(ap, k); break;
         case ST_AGENTS_HUB: {
             size_t n = ap->nsess;
             if (ap->popup.kind != POPUP_NONE) {   /* hub model modal */
@@ -10342,9 +10417,10 @@ static void dispatch_key(App *ap, Key *k) {
 /* discover SKILL.md files and expose each as a "/" command */
 static void skills_load(App *ap) {
     ux_command_clear_dynamic();
+    if (ap->state == ST_SKILLS) ap->state = ap->cur ? ST_CONVERSATION : ST_AGENTS_HUB;     /* its rows are gone */
     skills_free(&ap->skills);
     skills_init(&ap->skills);
-    size_t n = skills_discover(&ap->skills, ap->root);
+    size_t n = skills_for(&ap->skills, ap->root, &ap->cfg);
     for (size_t i = 0; i < n; i++) {
         const Skill *sk = &ap->skills.v[i];
         if (!skills_menu_visible(sk)) continue;
@@ -10641,6 +10717,10 @@ int app_run(App *ap) {
     ux_command_clear_dynamic();
     keymap_free();
     skills_free(&ap->skills);
+    free(ap->skill_dirs);
+    free(ap->skills_state);
+    ap->skill_dirs = NULL;
+    ap->skills_state = NULL;
     app_popup_close(ap);
     fileindex_free(ap->files);        /* cancels a running index build */
     ap->files = NULL;

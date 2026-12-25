@@ -57,8 +57,9 @@ matter that is not closed, a name twice in one folder.
 | `color` | of its kind in the lists of agents |
 | `initialPrompt` | the first turn with `--agent` |
 | `omitClaudeMd` | without the memory files |
+| `hooks` | as in the settings files, while it works; `Stop` is its `SubagentStop`. Those of a file in a project take trust in the folder the file is in: neither `fdx -p` nor trust in another folder is enough, and without it the agent works without them |
 
-Any other field has no effect (`hooks`, `memory`, ...). fdx says so
+Any other field has no effect (`memory`, ...). fdx says so
 where the subagent starts and in `/doctor`.
 
 Its system prompt is the text of the file, facts about the environment and the

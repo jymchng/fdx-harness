@@ -95,6 +95,7 @@ typedef struct {
     JVal *call_in;              /* its arguments as hooks see them */
     HookDecision hook_says;     /* of PreToolUse, or HOOK_ALLOW after PermissionRequest */
     char *hook_why;
+    const char *hook_from;  /* whose hook that is, see HookOutcome.asked_by */
     char *hook_context;         /* for the model, next to the result */
     JVal *changed;              /* PermissionRequest: run it with these instead */
     int answered;               /* PermissionRequest has spoken about this call */
@@ -1356,6 +1357,8 @@ static SkillVars skill_vars(EngCtx *c) {
 /* May what this skill says loosen a rule or start a command? What comes with
  * a project does so only when the person trusts the directory. */
 static int skill_trusted(EngCtx *c, const Skill *sk) {
+    if (sk->above && sk->level < (c->cfg->print_mode ? PROJECT_PRINT : PROJECT_TRUSTED))
+        return 0;               /* the trust in a folder says nothing of those above it */
     return sk->source == SKILL_SRC_USER ||
            (c->cfg->project_level >= PROJECT_PRINT && (!sk->claude || c->cfg->claude_covered));
 }
@@ -1662,6 +1665,45 @@ static char *skill_command(void *ud, const char *cmd, int run, char **err) {
     return out;
 }
 
+/* The hooks of a skill as an object that skill_hooks() starts, NULL: there are
+ * none, or they may not run. */
+static JVal *skill_hooks_item(EngCtx *c, const Skill *sk, Sb *notes) {
+    if (!sk->hooks || run_options()->bare) return NULL;
+    HookSource src = sk->plugin_root ? HOOK_SRC_PLUGIN : sk->source == SKILL_SRC_USER ? HOOK_SRC_USER : HOOK_SRC_PROJECT;
+    if (!hooks_trusted(&c->cfg->hooks, src) || (sk->above && !skill_trusted(c, sk))) {
+        note(notes, "its hooks need your trust (/trust)");
+        return NULL;
+    }
+    JVal *o = j_obj();
+    char *text = j_dump(sk->hooks), *plugin = xstrndup(sk->name, strcspn(sk->name, ":"));
+    j_obj_set(o, "name", j_str(sk->name));
+    j_obj_set(o, "source", j_num(src));
+    j_obj_set(o, "hooks", j_parse(text, strlen(text)));
+    if (sk->plugin_root) {
+        j_obj_set(o, "plugin", j_str(plugin));
+        j_obj_set(o, "root", j_str(sk->plugin_root));
+        j_obj_set(o, "data", j_str(sk->plugin_data));
+    }
+    free(plugin);
+    free(text);
+    return o;
+}
+
+/* They run from now on; takes o over. */
+static void skill_hooks(EngCtx *c, JVal *o, Sb *notes) {
+    if (!o) return;
+    const char *of[3] = { j_as_str(j_obj_get(o, "plugin"), NULL), j_as_str(j_obj_get(o, "root"), ""),
+                          j_as_str(j_obj_get(o, "data"), "") };
+    char *said = agent_hooks_of_skill(c->mgr, c->a, j_as_str(j_obj_get(o, "name"), ""), j_obj_get(o, "hooks"),
+                                      (HookSource)j_as_long(j_obj_get(o, "source"), HOOK_SRC_PROJECT), of[0] ? of : NULL);
+    if (said) {
+        if (notes) note(notes, said);
+        else log_msg(LOG_WARN, "%s", said);
+    }
+    free(said);
+    j_free(o);
+}
+
 /* Put a skill together. Its permission rules hold from its own commands to the
  * end of the prompt; for a skill that runs in an agent of its own they go into
  * *item with the text, and hold there. NULL with *err when it did not work. */
@@ -1688,6 +1730,8 @@ static char *skill_open(EngCtx *c, const Skill *sk, const char *args, int by_use
         char *model = sk->model ? skill_model(c, sk->model, notes) : NULL;
         if (model) j_obj_set(*item, "model", j_str(model));
         if (sk->effort) j_obj_set(*item, "effort", j_num(sk->effort));
+        JVal *hooks = skill_hooks_item(c, sk, notes);
+        if (hooks) j_obj_set(*item, "hooks", hooks);
         free(model);
     }
     free(own);
@@ -1772,6 +1816,8 @@ static int skill_agreed(EngCtx *c, const Skill *sk, const char *args, char **fee
     return ok;
 }
 
+static int skill_denied(EngCtx *c, const Skill *sk);
+
 /* The Skill tool. A skill's text comes back as the result. */
 static int eng_skill_tool(EngCtx *c, const char *args, char **out, size_t *outlen, int *fail) {
     JVal *in = args && *args ? j_parse(args, strlen(args)) : NULL;
@@ -1783,13 +1829,18 @@ static int eng_skill_tool(EngCtx *c, const char *args, char **out, size_t *outle
     JVal *item = NULL;
     SkillSet set;
     skills_init(&set);
-    skills_discover(&set, a_root(c));
+    skills_for(&set, a_root(c), c->cfg);
     const Skill *sk = skills_find(&set, name);
     if (!sk) {
         said = xstrdupf("unknown skill '%.100s'", name);
-    } else if (sk->no_model) {
-        said = xstrdupf("Only the user can run the skill '%s' (disable-model-invocation). "
-                        "When it is needed, ask them to type /%s.", sk->name, sk->name);
+    } else if (sk->state == SKILL_OFF) {
+        said = xstrdupf("The skill '%s' is turned off (skillOverrides).", sk->name);
+    } else if (sk->no_model || sk->state == SKILL_USER_ONLY) {
+        said = xstrdupf("Only the user can run the skill '%s' (%s). "
+                        "When it is needed, ask them to type /%s.", sk->name,
+                        sk->no_model ? "disable-model-invocation" : "skillOverrides", sk->name);
+    } else if (sk->nested && skill_denied(c, sk)) {
+        said = xstrdupf("A permission rule denies the skill '%s'.", sk->name);
     } else if (!skill_agreed(c, sk, args, &feedback)) {
         said = xstrdupf("Operation denied by the user.%s%s", feedback ? " User feedback: " : "",
                         feedback ? feedback : "");
@@ -1808,6 +1859,7 @@ static int eng_skill_tool(EngCtx *c, const char *args, char **out, size_t *outle
                             "to collect its result.", nm);
         if (!text) said = xstrdup(*err ? err : "the skill's agent did not start");
     } else if (text) {
+        skill_hooks(c, skill_hooks_item(c, sk, &notes), &notes);
         skill_loaded_row(c, sk, text, &notes);
         if (sk->effort) c->effort = c->ops.effort = sk->effort;     /* for the rest of the turn */
     }
@@ -1844,6 +1896,7 @@ static char *prompt_from_item(EngCtx *c, const char *json) {
         if (model) c->model = xstrdup(model);
         c->effort = (int)j_as_long(j_obj_get(in, "effort"), 0);
         prompt = xstrdup(j_as_str(j_obj_get(in, "text"), ""));
+        skill_hooks(c, j_obj_take(in, "hooks"), NULL);
         j_free(in);
         return prompt;
     }
@@ -1852,9 +1905,10 @@ static char *prompt_from_item(EngCtx *c, const char *json) {
     JVal *item = NULL;
     SkillSet set;
     skills_init(&set);
-    skills_discover(&set, a_root(c));
+    skills_for(&set, a_root(c), c->cfg);
     const Skill *sk = skills_find(&set, name);
     if (!sk) why = xstrdup("there is no such skill any more");
+    else if (sk->state == SKILL_OFF) why = xstrdup("it is turned off (skillOverrides)");
     else if (!sk->user_invocable) why = xstrdup("only the model can run it (user-invocable: false)");
     else text = skill_open(c, sk, j_as_str(j_obj_get(in, "args"), ""), 1, &notes, &item, &why);
     if (text && sk->fork) {
@@ -1877,6 +1931,7 @@ static char *prompt_from_item(EngCtx *c, const char *json) {
     } else if (text) {
         if (sk->model) c->model = skill_model(c, sk->model, &notes);
         if (sk->effort) c->effort = sk->effort;
+        skill_hooks(c, skill_hooks_item(c, sk, &notes), &notes);
         skill_loaded_row(c, sk, text, &notes);
     }
     if (why) {
@@ -1914,14 +1969,20 @@ static int skill_path_on(const Agent *a, const Skill *sk) {
     return on;
 }
 
-static int skill_denied(EngCtx *c, const Skill *sk) {
+static int skill_name_denied(EngCtx *c, const char *name) {
     JVal *in = j_obj();
-    j_obj_set(in, "skill", j_str(sk->name));
+    j_obj_set(in, "skill", j_str(name));
     char *args = j_dump(in);
     j_free(in);
     int denied = decide(c, "Skill", args, args) == PERM_DENY;
     free(args);
     return denied;
+}
+
+/* A deny rule for a name is also one for FOLDER:NAME. */
+static int skill_denied(EngCtx *c, const Skill *sk) {
+    const char *plain = sk->nested ? strrchr(sk->name, ':') : NULL;
+    return skill_name_denied(c, sk->name) || (plain && skill_name_denied(c, plain + 1));
 }
 
 static int skill_offered(void *ud, const Skill *sk) {
@@ -1933,7 +1994,7 @@ static char *eng_skills(void *ud, long window, int start) {
     EngCtx *c = ud;
     if (start) {
         skills_free(&c->skills);
-        skills_discover(&c->skills, a_root(c));
+        skills_for(&c->skills, a_root(c), c->cfg);
     } else if (!c->skills_new) {
         return NULL;
     }
@@ -1952,10 +2013,18 @@ static int is_file_tool(const char *tool) {
     return 0;
 }
 
-/* A file was read or changed: skills with paths: for it are offered from now on. */
+/* A file was read or changed: skills with paths: for it are offered from now
+ * on, and those of the folders it is in. As documented, not with the sandbox. */
 static void skills_note_path(EngCtx *c, const char *tool, const char *p) {
     if (!is_file_tool(tool) || !p) return;
     const char *root = a_root(c);
+    Engine *e = c->mgr->eng;
+    if (!c->cfg->sandbox_enabled && (run_options()->sources & SETTINGS_PROJECT) && skills_nested_note(root, p)) {
+        skills_free(&c->skills);
+        skills_for(&c->skills, root, c->cfg);
+        c->skills_new = 1;
+        if (e) engine_skills_changed(e);
+    }
     size_t n = strlen(root);
     if (!strncmp(p, root, n) && p[n] == '/') p += n + 1;
     for (size_t i = 0; i < c->skills.n; i++) {
@@ -2443,7 +2512,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
             }
             Sb reason; sb_init(&reason);
             if (c->hook_says == HOOK_ASK)
-                sb_addf(&reason, "[settings] %s\n", c->hook_why ? c->hook_why : "A hook asks for your confirmation.");
+                sb_addf(&reason, "[%s] %s\n", c->hook_from ? c->hook_from : "settings", c->hook_why ? c->hook_why : "A hook asks for your confirmation.");
             if (is_web) {
                 sb_addf(&reason, "The agent wants to fetch %s over the network.",
                         p && *p ? p : "a URL");
@@ -3108,6 +3177,7 @@ static int eng_before_tool(void *ud, const char *name, const char *id, JVal **in
         c->denied = 1;
     } else {
         c->hook_says = o->decision == HOOK_DEFER ? HOOK_NO_DECISION : o->decision;
+        c->hook_from = o->asked_by;
         c->hook_why = o->decision_reason ? xstrdup(o->decision_reason) : NULL;
         if (o->updated_input && o->decision != HOOK_DEFER) {
             j_free(*in);
@@ -3181,7 +3251,7 @@ static void eng_after_tool(void *ud, const char *name, const char *id, const JVa
         free(*out);
         *out = all;
     }
-    if (c->cfg && hooks_wanted(&c->cfg->hooks, HOOK_POST_TOOL_BATCH)) {
+    if (agent_hooks_wanted(c->mgr, c->a, HOOK_POST_TOOL_BATCH)) {
         JVal *one = j_obj();
         j_obj_set(one, "tool_name", j_str(c->call_tool));
         j_obj_set(one, "tool_input", c->call_in);
@@ -3744,7 +3814,7 @@ static char *open_prompt(EngCtx *c, char *prompt, int *blocked) {
             args = xstrdup(j_as_str(j_obj_get(in, "args"), ""));
             SkillSet set;
             skills_init(&set);
-            skills_discover(&set, a_root(c));
+            skills_for(&set, a_root(c), c->cfg);
             const Skill *sk = skills_find(&set, name);
             if (sk) source = sk->plugin_root ? "plugin" : sk->source == SKILL_SRC_USER ? "user" : "project";
             skills_free(&set);
@@ -4196,7 +4266,7 @@ static char *with_skills(EngCtx *c, char *prompt) {
     sb_init(&notes);
     SkillSet set;
     skills_init(&set);
-    skills_discover(&set, c->mgr->root);
+    skills_for(&set, c->mgr->root, c->cfg);
     for (size_t i = 0; i < d->skills.n && i < AGENT_SKILLS_MAX; i++) {
         const Skill *sk = skills_find(&set, d->skills.v[i]);
         char *err = NULL, *text = NULL;
@@ -4204,7 +4274,7 @@ static char *with_skills(EngCtx *c, char *prompt) {
         for (size_t k = 0; k < i; k++) again |= !strcmp(d->skills.v[k], d->skills.v[i]);
         if (again) continue;
         int denied = sk && skill_denied(c, sk);
-        if (sk && !sk->no_model && !denied) {
+        if (sk && !sk->no_model && sk->state < SKILL_USER_ONLY && !denied) {
             SkillUse use = { .c = c, .sk = sk };
             SkillVars vars = skill_vars(c);
             text = skills_render_run(sk, "", &vars, skill_command, &use, &err);
@@ -4217,6 +4287,8 @@ static char *with_skills(EngCtx *c, char *prompt) {
         } else {
             char *s = xstrdupf("The skill %.100s was not loaded", d->skills.v[i]);
             skill_row(c, s, err ? err : denied ? "a permission rule denies it"
+                            : sk && sk->state == SKILL_OFF ? "it is turned off (skillOverrides)"
+                            : sk && sk->state == SKILL_USER_ONLY ? "only the user can run it (skillOverrides)"
                             : sk ? "only the user can run it (disable-model-invocation)"
                                  : "there is no such skill", ACT_FAIL);
             free(s);
@@ -4281,6 +4353,7 @@ static void *engine_main(void *arg) {
     }
 
     int run_rc = 0;
+    agent_hooks_of_kind(c.a);
     AgentHook born;
     if (!is_lead(&c) && !c.a->prompt_id[0] &&
         hook_begin(&c, &born, HOOK_SUBAGENT_START, agent_hook_type(c.a))) {

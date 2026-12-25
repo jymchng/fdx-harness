@@ -473,6 +473,7 @@ static void parse_handler(HookSet *hs, HookEvent ev, const char *matcher,
     h->continue_on_block = j_as_bool(j_obj_get(o, "continueOnBlock"), 0) || !strcmp(type, "agent");
     h->condition = dup_or_null(opt_str(o, "if"));
     h->status_message = dup_or_null(opt_str(o, "statusMessage"));
+    h->once = j_as_bool(j_obj_get(o, "once"), 0);
     h->timeout_seconds = hook_timeout(j_obj_get(o, "timeout"));
     if (ev != HOOK_INTERRUPT && is_command) {
         h->async_rewake = j_as_bool(j_obj_get(o, "asyncRewake"), 0);
@@ -549,6 +550,33 @@ void hooks_parse_plugin(HookSet *hs, const JVal *hooks, const char *name, const 
     memset(hs->of_plugin, 0, sizeof hs->of_plugin);
 }
 
+HookScope *hooks_scope(const JVal *hooks, HookScopeKind kind, const char *name, HookSource src,
+                       const char *const plugin[3]) {
+    static HookScope *all;
+    HookScope *sc = xcalloc(1, sizeof *sc);
+    sc->kind = kind;
+    sc->name = xstrdup(name);
+    if (plugin) hooks_parse_plugin(&sc->hs, hooks, plugin[0], plugin[1], plugin[2]);
+    else hooks_parse(&sc->hs, hooks, src);
+    for (size_t i = 0; i < sc->hs.n; i++) {
+        const HookHandler *h = sc->hs.h[i];
+        sc->matchers += strlen(h->matcher);
+        if (kind != HOOKS_OF_AGENT || h->event != HOOK_STOP) continue;
+        /* the same handler for the event that ends a subagent */
+        HookHandler *as = xmalloc(sizeof *as);
+        *as = *h;
+        as->event = HOOK_SUBAGENT_STOP;
+        as->matcher = "";           /* Stop has none */
+        as->next = NULL;
+        sc->hs.h[i] = as;
+    }
+    pthread_mutex_lock(&g_mx);
+    sc->all = all;                  /* it stays reachable */
+    all = sc;
+    pthread_mutex_unlock(&g_mx);
+    return sc;
+}
+
 static void add_limits(const char **v, int *n, int *limited, const JVal *list) {
     if (!list || list->t != J_ARR) return;
     *limited = 1;
@@ -589,6 +617,16 @@ int hooks_wanted(const HookSet *hs, HookEvent ev) {
     for (size_t i = 0; i < hs->n; i++)
         if (hs->h[i]->event == ev && !hs->h[i]->not_run) return 1;
     return 0;
+}
+
+int hooks_wanted_with(const HookSet *hs, HookScope *const scopes[2], HookEvent ev) {
+    if (!hs || hs->disabled) return 0;
+    int yes = hooks_wanted(hs, ev);
+    for (int l = 0; l < 2; l++)
+        for (const HookScope *sc = scopes[l]; sc && !yes; sc = sc->next)
+            for (size_t i = 0; !sc->gone && i < sc->hs.n && !yes; i++)
+                yes = sc->hs.h[i]->event == ev && !sc->hs.h[i]->not_run && !sc->spent[i];
+    return yes;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1603,7 +1641,17 @@ done:
 
 static struct { char *text; int wake; } g_async;     /* under g_mx */
 
+/* one handler of an event, and where it is from when that is no settings file */
+typedef struct { const HookHandler *h; HookScope *sc; size_t at; } Chosen;
+
+/* A "once" hook of a skill goes after its first run that worked. */
+static void ran_once(const Chosen *c, const Ran *r) {
+    if (c->sc && c->sc->kind == HOOKS_OF_SKILL && c->h->once && !r->start_error && !r->timed_out && !r->cancelled &&
+        (r->judged ? r->ok : r->exit_code == 0)) c->sc->spent[c->at] = 1;
+}
+
 typedef struct {
+    Chosen c;
     const HookHandler *h;
     HookCall call;
     char *payload;
@@ -1637,6 +1685,7 @@ static void *async_main(void *arg) {
     Ran r;
     memset(&r, 0, sizeof r);
     run_command(j->h, &j->call, j->payload, j->h->async_rewake ? handler_timeout_ms(j->h) : 0, &r);
+    ran_once(&j->c, &r);
     char *text = NULL, *bad = NULL;
     int wake = 0;
     if (!r.start_error && !r.timed_out) {
@@ -1675,13 +1724,15 @@ static int detach(void *(*fn)(void *), void *arg) {
 static HookCall call_copy(const HookCall *c) {
     HookCall n = { .event = c->event, .match = dup_or_null(c->match),
                    .cwd = dup_or_null(c->cwd), .project = dup_or_null(c->project),
-                   .spill_dir = dup_or_null(c->spill_dir), .env_file = dup_or_null(c->env_file) };
+                   .spill_dir = dup_or_null(c->spill_dir), .env_file = dup_or_null(c->env_file),
+                   .scopes = { c->scopes[0], c->scopes[1] } };
     return n;
 }
 
-static void start_async(const HookHandler *h, const HookCall *call, const char *payload) {
+static void start_async(const Chosen *c, const HookCall *call, const char *payload) {
     Job *j = xcalloc(1, sizeof *j);
-    j->h = h;
+    j->c = *c;
+    j->h = c->h;
     j->call = call_copy(call);
     j->payload = xstrdup(payload);
     if (detach(async_main, j) != 0) job_free(j);
@@ -1708,6 +1759,7 @@ int hooks_async_wake(void) {
 /* ------------------------------------------------------------------ */
 
 typedef struct {
+    Chosen c;
     const HookHandler *h;
     const HookCall *call;
     const char *payload;
@@ -1719,6 +1771,7 @@ typedef struct {
 static void *slot_main(void *arg) {
     Slot *s = arg;
     run_handler(s->hs, s->h, s->call, s->payload, s->timeout_ms, &s->r);
+    ran_once(&s->c, &s->r);
     return NULL;
 }
 
@@ -1732,42 +1785,55 @@ static int covers(const HookHandler *h, const HookCall *call) {
                              call->condition(call->ud, h->condition));
 }
 
-/* The handlers to run for this call, each once however many files have it. */
-static size_t choose(const HookSet *hs, const HookCall *call, const HookHandler **v, int *untrusted) {
-    size_t n = 0;
-    if (!hooks_wanted(hs, call->event)) return 0;
-    for (size_t i = 0; i < hs->n; i++) {
-        const HookHandler *h = hs->h[i];
-        if (!covers(h, call)) continue;
-        if (!hooks_trusted(hs, h->source)) { (*untrusted)++; continue; }
-        size_t k = 0;
-        while (k < n && strcmp(v[k]->key, h->key)) k++;
-        if (k == n) v[n++] = h;
+/* The handlers to run for this call, each once however many files have it. *v
+ * is malloc'd. */
+static size_t choose(const HookSet *hs, const HookCall *call, Chosen **v, int *untrusted) {
+    size_t n = 0, cap = 0;
+    *v = NULL;
+    if (!hooks_wanted_with(hs, call->scopes, call->event)) return 0;
+    HookScope *sc = NULL;
+    for (int l = -1; l < 2; l++) {
+        if (l >= 0 && !(sc = call->scopes[l])) continue;
+        do {
+            const HookSet *own = sc ? &sc->hs : hs;
+            for (size_t i = 0; !(sc && sc->gone) && i < own->n; i++) {
+                const HookHandler *h = own->h[i];
+                if ((sc && sc->spent[i]) || !covers(h, call)) continue;
+                if (!hooks_trusted(hs, h->source)) { (*untrusted)++; continue; }
+                size_t k = 0;
+                while (k < n && strcmp((*v)[k].h->key, h->key)) k++;
+                if (k < n) continue;
+                if (n == cap) *v = xrealloc(*v, (cap = cap ? cap * 2 : 8) * sizeof **v);
+                (*v)[n++] = (Chosen){ h, sc, i };
+            }
+        } while (sc && (sc = sc->next));
     }
     return n;
 }
 
 const char *hooks_status_message(const HookSet *hs, const HookCall *call) {
-    const HookHandler *v[FDX_HOOK_MAX];
+    Chosen *v;
     int skipped = 0;
-    size_t n = choose(hs, call, v, &skipped);
-    for (size_t i = 0; i < n; i++)
-        if (v[i]->status_message && !v[i]->async) return v[i]->status_message;
-    return NULL;
+    const char *said = NULL;
+    size_t n = choose(hs, call, &v, &skipped);
+    for (size_t i = 0; i < n && !said; i++)
+        if (!v[i].h->async) said = v[i].h->status_message;
+    free(v);
+    return said;
 }
 
 int hooks_fire(const HookSet *hs, const HookCall *call, HookOutcome *out) {
     hooks_outcome_init(out);
-    const HookHandler *v[FDX_HOOK_MAX];
-    size_t n = choose(hs, call, v, &out->untrusted), waits = 0;
-    if (!n) return 0;
+    Chosen *v;
+    size_t n = choose(hs, call, &v, &out->untrusted), waits = 0;
+    if (!n) { free(v); return 0; }
     char *payload = j_dump(call->input);
     Slot *slot = xcalloc(n, sizeof *slot);
     pthread_t *th = xcalloc(n, sizeof *th);
     for (size_t i = 0; i < n; i++) {
-        if (v[i]->async) { start_async(v[i], call, payload); continue; }
-        slot[waits++] = (Slot){ .h = v[i], .call = call, .payload = payload,
-                                .timeout_ms = handler_timeout_ms(v[i]), .hs = hs };
+        if (v[i].h->async) { start_async(&v[i], call, payload); continue; }
+        slot[waits++] = (Slot){ .c = v[i], .h = v[i].h, .call = call, .payload = payload,
+                                .timeout_ms = handler_timeout_ms(v[i].h), .hs = hs };
     }
     size_t started = 0;
     while (started + 1 < waits && pthread_create(&th[started], NULL, slot_main, &slot[started]) == 0)
@@ -1775,9 +1841,16 @@ int hooks_fire(const HookSet *hs, const HookCall *call, HookOutcome *out) {
     for (size_t i = started; i < waits; i++) slot_main(&slot[i]);
     for (size_t i = 0; i < started; i++) pthread_join(th[i], NULL);
     for (size_t i = 0; i < waits; i++) {
+        HookDecision before = out->decision;
         digest(out, call, slot[i].h, &slot[i].r);
+        if (out->decision == HOOK_ASK && before != HOOK_ASK) {
+            char *from = slot[i].h->plugin ? xstrdupf("plugin:%s", slot[i].h->plugin) : NULL;
+            out->asked_by = from ? intern(from) : slot[i].c.sc && slot[i].c.sc->kind == HOOKS_OF_SKILL ? "skill" : "settings";
+            free(from);
+        }
         ran_free(&slot[i].r);
     }
+    free(v);
     free(slot);
     free(th);
     free(payload);
@@ -1819,6 +1892,32 @@ void hooks_fire_detached(const HookSet *hs, const HookCall *call,
 /* /hooks listing                                                     */
 /* ------------------------------------------------------------------ */
 
+static void describe_one(const HookHandler *h, Sb *out) {
+    char *cmd = hooks_text(h);
+    sb_addf(out, "      %s: %s", h->type,
+            !*cmd ? "(see the settings file)" : h->prompt ? cmd + strlen(h->type) + 2 : cmd);
+    free(cmd);
+    if (h->condition) sb_addf(out, " (if %s)", h->condition);
+    if (h->timeout_seconds > 0) sb_addf(out, " (timeout %ds)", h->timeout_seconds);
+    if (h->async) sb_add(out, " (in the background)");
+    if (h->not_run) sb_add(out, " - not run");
+}
+
+void hooks_describe_scopes(const HookSet *hs, HookScope *list, Sb *out) {
+    for (const HookScope *sc = list; sc && !hs->disabled; sc = sc->next) {
+        if (sc->gone || !sc->hs.n) continue;
+        sb_addf(out, "Hooks of the %s %s, while it is in use:\n", sc->kind == HOOKS_OF_SKILL ? "skill" : "agent", sc->name);
+        for (size_t i = 0; i < sc->hs.n; i++) {
+            const HookHandler *h = sc->hs.h[i];
+            sb_addf(out, "  %s, matcher \"%s\"%s\n", EVENTS[h->event].name, h->matcher[0] ? h->matcher : "*",
+                    hooks_trusted(hs, h->source) ? "" : " - not run");
+            describe_one(h, out);
+            if (h->once && sc->kind == HOOKS_OF_SKILL) sb_add(out, sc->spent[i] ? " (once, done)" : " (once)");
+            sb_add(out, "\n");
+        }
+    }
+}
+
 void hooks_describe(const HookSet *hs, Sb *out) {
     if (!hs || (hs->n == 0 && hs->nwarnings == 0)) {
         sb_add(out, "No hooks configured.\n");
@@ -1843,14 +1942,7 @@ void hooks_describe(const HookSet *hs, Sb *out) {
                 sb_addf(out, "    matcher \"%s\" [%s%s%s]%s\n", h->matcher[0] ? h->matcher : "*",
                         hook_source_str(h->source), h->plugin ? " " : "", h->plugin ? h->plugin : "", trusted ? "" : hs->consent == HOOKS_UNTRUSTED ? " - untrusted, not run" : " - not run");
             last = h;
-            char *cmd = hooks_text(h);
-            sb_addf(out, "      %s: %s", h->type,
-                    !*cmd ? "(see the settings file)" : h->prompt ? cmd + strlen(h->type) + 2 : cmd);
-            free(cmd);
-            if (h->condition) sb_addf(out, " (if %s)", h->condition);
-            if (h->timeout_seconds > 0) sb_addf(out, " (timeout %ds)", h->timeout_seconds);
-            if (h->async) sb_add(out, " (in the background)");
-            if (h->not_run) sb_add(out, " - not run");
+            describe_one(h, out);
             sb_add(out, "\n");
         }
     }

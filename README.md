@@ -254,11 +254,11 @@ The files in `<project>/.fdx` and `<project>/.claude` come with the project, so 
 | --- | --- | --- | --- |
 | `deny` and `ask` rules, switches turned off, theme, model | yes | yes | yes |
 | `env`, provider, base URL, key variable, MCP servers of `.fdx` | no | **yes** | yes; a session asks first about a remote server |
-| hooks; commands and `allowed-tools` of skills | no | **yes** | yes |
+| hooks, also those of skills; commands and `allowed-tools` of skills | no | **yes** | yes |
 | servers of `<project>/.mcp.json`, see below | no | **yes** | yes; a session asks first, `fdx -p` does not |
 | [plugins](docs/ux/plugins.md) in `.claude/skills`, or installed for the project | no | no, with a warning | yes; a session asks first about their servers |
 | agents with the name of one of yours or of a built-in one | yours counts | **theirs counts** | theirs counts |
-| `allow` rules, added folders, `autoApprove*`, `network`, `defaultMode`, `trustProjectHooks`, the `permissionMode` of agents, key bindings | no | no, with a warning | yes |
+| `allow` rules, added folders, `autoApprove*`, `network`, `defaultMode`, `trustProjectHooks`, the `permissionMode` and `hooks` of agents, key bindings | no | no, with a warning | yes |
 
 The question says that commands of the project will then run by themselves (hooks, MCP servers, commands in skills), and what it brings along, in which files. Trust you gave with an fdx that did not say this covers neither the hooks nor what `.claude/` loosens or redirects: `allow` rules, `defaultMode`, `env`, `disableAllHooks`, and skills with commands or `allowed-tools`. fdx asks about all of it once. Until you say yes there, with `g` in `/trust` or with `fdx trust grant`, none of it is used. `fdx -p` cannot ask: it uses it unless you said no, and says so on stderr. `deny` and `ask` rules count at once.
 
@@ -339,7 +339,7 @@ Other settings of Claude Code that restrict something. A project's file can add 
 | `disabledMcpjsonServers` | these servers of a `.mcp.json` never start; wins over every approval |
 | `sandbox.enabled` with `sandbox.failIfUnavailable` | fdx has no sandbox, so it does not start |
 
-One that fdx knows and does not follow, such as `sandbox.enabled` alone, `availableModels`, `maxEffortLevel` or `skillOverrides`, is named with its file and what to do instead: when a session opens, in `/doctor`, and on stderr by `fdx -p`.
+One that fdx knows and does not follow, such as `sandbox.enabled` alone, `availableModels` or `deniedModels`, is named with its file and what to do instead: when a session opens, in `/doctor`, and on stderr by `fdx -p`.
 
 ### MCP servers
 

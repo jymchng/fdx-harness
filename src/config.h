@@ -277,6 +277,7 @@ typedef struct Config {
     char wt_links[2048];           /* worktree.symlinkDirectories, a line for each */
     double rate_multiplier;        /* modelPricing.multiplier, 0 = 1 */
     double skill_budget;           /* skillListingBudgetFraction, 0 = 0.01 */
+    char skill_states[16384];      /* skillOverrides: "off NAME\n...", the last line for a name counts */
     int project_held;
 
     /* where each /config row's effective value came from (CONFIG_SCOPE_*) */
@@ -336,6 +337,14 @@ int project_trust_level(const char *project, int print);
  * project up to the root of its repository, the nearest first, each with what
  * the user's trust says of it. The home folder is left out: what is there is
  * the person's own. */
+/* The state of a skill in Config.skill_states: 0 on, 1 name-only, 2
+ * user-invocable-only, 3 off (SkillState), -1: nothing is said. */
+int config_skill_state(const char *states, const char *name);
+/* Set these, as in Config.skill_states, in "skillOverrides" of one file. */
+int config_skill_states_save(const char *path, const char *states);
+/* Put more behind them; -1 when there is no room. */
+int config_skill_states_add(char *states, size_t n, const char *more);
+
 void config_project_folders(const char *project, const char *kind, int level, int print,
                             void (*each)(void *ud, const char *dir, int level), void *ud);
 

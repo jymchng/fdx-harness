@@ -566,6 +566,8 @@ def test_skills(w):
     a.gone("esc to interrupt")
     a.say("/skills")
     a.see("powershell")
+    a.keys("\x1b")
+    a.gone("powershell")
     a.say("/greet Ada")
     a.see("Loaded skill greet")
     a.see("ANSWER to")

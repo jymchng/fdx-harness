@@ -146,6 +146,8 @@ typedef struct Agent {
     int memory_old;        /* what it knew of them is gone: begin again (guarded by mx) */
     char *memory_report;   /* for /memory (guarded by mx) */
     char *cwd;             /* where the last Bash command ended, NULL: the root (main agent only) */
+    struct HookScope *hooks;    /* of its file, and of skills it used as a subagent */
+    int hooks_seen;        /* its file was asked for them */
     char *skill_paths;     /* "\nname\n...": skills with paths: that a used file made available */
 } Agent;
 
@@ -161,6 +163,7 @@ typedef struct AgentMgr {
     struct Engine *eng;         /* execution engine (set by engine core) */
     AgentMode mode;             /* session permission mode (mode_mx) */
     pthread_mutex_t mode_mx;
+    struct HookScope *skill_hooks;  /* of the skills used in this conversation */
 } AgentMgr;
 
 void   mgr_init(AgentMgr *m, const char *root, const struct Config *cfg);

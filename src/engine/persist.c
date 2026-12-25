@@ -21,6 +21,7 @@
 #endif
 #include "engine.h"
 #include "../util.h"
+#include "../skills.h"
 #include "../log.h"
 
 #include <stdlib.h>
@@ -358,6 +359,15 @@ static int engine_state_apply(Engine *e, JVal *doc) {
     return restored;
 }
 
+void engine_skills_changed(Engine *e) {
+    char *dirs = skills_nested_list();
+    JVal *pl = j_obj();
+    j_obj_set(pl, "skill_dirs", j_str(dirs));
+    free(dirs);
+    engev_post(e, "session.skills_changed", pl);
+    engine_terms_save(e);
+}
+
 /* The permission mode and the todo list: kept apart from the state above,
  * because every thread may change them at any time. */
 static char *terms_dump(Engine *e) {
@@ -367,6 +377,9 @@ static char *terms_dump(Engine *e) {
     if (e->todos_json) j_obj_set(doc, "todos", j_str(e->todos_json));
     if (e->agent) j_obj_set(doc, "agent", j_str(e->agent));
     pthread_mutex_unlock(&e->todos_mx);
+    char *nested = skills_nested_list();
+    if (*nested) j_obj_set(doc, "skill_dirs", j_str(nested));
+    free(nested);
     if (e->sched && sched_count(e->sched)) j_obj_set(doc, "crons", sched_list(e->sched));
     char *json = j_dump(doc);
     j_free(doc);
@@ -397,6 +410,7 @@ static void terms_apply(Engine *e, const char *json, size_t len) {
         e->todos_json = xstrdup(todos);
         pthread_mutex_unlock(&e->todos_mx);
     }
+    skills_nested_set(j_as_str(j_obj_get(doc, "skill_dirs"), ""));
     if (e->sched) sched_restore(e->sched, j_obj_get(doc, "crons"), time(NULL));
     const char *agent = j_as_str(j_obj_get(doc, "agent"), "");
     if (*agent) {

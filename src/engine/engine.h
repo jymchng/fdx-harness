@@ -567,6 +567,7 @@ int  engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
 
 /* persistence glue (PRD 12.5/13) */
 void engine_state_save(Engine *e);
+void engine_skills_changed(Engine *e);      /* the folders below the project with skills; any thread */
 void engine_terms_save(Engine *e);          /* permission mode, todos, scheduled prompts; any thread */
 
 /* persistence backend (persist.c) */
