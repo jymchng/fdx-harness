@@ -399,7 +399,7 @@ def test_notices_stay(w):
     wanted = ["ANSWER to hello", "Session theme override", "ANSWER to and more",
               "Session theme override"]
     for _ in range(2):
-        a.keys("\x07")
+        a.keys("\x1b[D")
         a.see("Agents Hub")
         a.keys("\r")
         a.gone("Agents Hub")
@@ -543,7 +543,9 @@ def test_rewind_memory(w):
     a.keys("\x1b")
     a.see("Rewind")
     a.keys("\r")
-    a.see("Rewound to checkpoint")
+    a.see("1. Restore conversation")
+    a.keys("1")
+    a.see("Restored the conversation")
     a.keys("\x15")                 # the prompt is back in the editor: clear it
     a.gone("BANANA")
     a.say("what is left")
@@ -646,7 +648,7 @@ def test_stop_stays_stopped(w):
     sid = a.new_session("hello")
     a.see("ANSWER to hello")
     a.gone("esc to interrupt")
-    a.keys("\x02")                 # Ctrl+B: the hub
+    a.keys("\x1b[D")               # the hub
     hub = w.app()
     hub.see(sid)
     assert "stopped" in w.cli("session", "stop", sid)

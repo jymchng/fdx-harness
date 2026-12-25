@@ -1,0 +1,44 @@
+ ▟██████▙  fdx 4.0.168
+ █  ✻   █  session-9124daec ✓ · standin-1
+ ▜██████▛  /tmp/demo
+
+> do:
+  [["ToolSearch",{"query":"select:mcp__tracker__tool_7,mcp__
+  tracker__tool_9"}],["mcp__tracker__tool_7",{"what":"x"}]]
+⏺ Loaded 2 tools  ✓
+  ⎿ mcp__tracker__tool_7
+    mcp__tracker__tool_9
+⏺ Called {"what":"x"}  ✓
+
+● all done
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

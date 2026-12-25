@@ -1,0 +1,44 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.162[0m
+[1m[36m █  ✻   █  [0m[90msession-41ed1799 ✓ · standin-1[39m
+[1m[36m ▜██████▛  [0;2m[90m/tmp/demo[0m
+
+[1m> [0mread: big.txt
+[1m[36m⏺ [39mRead big.txt[0;2m[32m  ✓[0m
+
+[1m[36m● [0mANSWER to words to read
+  1500 some words to read
+[2m[90m· Context openai · standin-1[0m
+[2m[90m  system prompt 8517 tok (est.)[0m
+[2m[90m  memory files 8251 tok (est.)[0m
+[2m[90m  tools 3686 tok (est.)[0m
+[2m[90m  messages 10585 tok (est.) (4 in history)[0m
+[2m[90m  -----------------------------[0m
+[2m[90m  used 22788 tok of 200000 (11%) · estimated[0m
+[2m[90m  free 177212 tok[0m
+[2m[90m  autocompact at 170000 tok (85%)[0m
+[2m[90m  /compact frees space; /clear starts fresh.[0m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

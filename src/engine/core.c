@@ -40,6 +40,7 @@ int engine_init(Engine *e, AgentMgr *mgr, const Config *cfg,
     sctx_init(&e->sctx);
     mail_init(&e->mail);
     e->pm = pm_new();
+    e->sched = sched_new();
     pthread_mutex_init(&e->mx, NULL);
     pthread_mutex_init(&e->spawn_mx, NULL);
     pthread_cond_init(&e->cv, NULL);
@@ -68,6 +69,8 @@ void engine_free(Engine *e) {
     orch_stop(e);
     for (int i = 0; i < 3; i++) pm_pump(e->pm);
     pm_free(e->pm);
+    sched_free(e->sched);
+    e->sched = NULL;
     agent_trees_end(e);
     tb_free(&e->board);
     wsm_free(&e->wsm);
@@ -587,24 +590,29 @@ static int subagent_terminal(AgentStatus st) {
 
 /* wait for one agent; returns 1 when it reached a terminal state */
 static int subagent_wait_one(Agent *caller, Agent *a, int timeout_ms, Sb *sb) {
-    struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
-    ts.tv_sec += timeout_ms / 1000;
-    ts.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
-    if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
-
+    int64_t end = now_ms() + timeout_ms;
+    int moved = 0;
     pthread_mutex_lock(&a->mx);
     while (!subagent_terminal(a->status)) {
-        if (timeout_ms <= 0) break;
+        int64_t left = end - now_ms();
+        if ((moved = caller && caller->move) || left <= 0) break;
         /* idle with no queued prompt and no running thread: nothing will move */
         if (a->status == AG_IDLE && a->thread_state != 1 && a->nq == 0) break;
-        int rc = pthread_cond_timedwait(&a->cv, &a->mx, &ts);
-        if (rc == ETIMEDOUT) break;
+        if (left > 100) left = 100;     /* cancel and move come without a signal */
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_nsec += (long)left * 1000000L;
+        if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
+        pthread_cond_timedwait(&a->cv, &a->mx, &ts);
         if (caller && caller->cancel) break;
     }
     int done = subagent_terminal(a->status);
     subagent_result_text(a, sb);
-    if (!done) sb_add(sb, "note: still running (wait timed out)\n");
+    if (!done && moved) {
+        a->report_due = 2;
+        sb_add(sb, "note: still running. The user moved it to the background: do not wait for it, "
+                   "its result comes as a message when it is done\n");
+    } else if (!done) sb_add(sb, "note: still running (wait timed out)\n");
     pthread_mutex_unlock(&a->mx);
     return done;
 }
@@ -1035,7 +1043,7 @@ int engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
     const char *root = engine_agent_root(e, a);
     ToolResult tr;
     struct hide_ctx hide = { e->cfg, root };
-    SandboxUse use = { e->cfg, root, NULL };
+    SandboxUse use = { e->cfg, root, NULL, NULL };
     int boxed = sandbox_covers(tool) && sandbox_active(e->cfg) && !sandbox_excluded(e->cfg, p);
     if (boxed) tools_set_runner(sandbox_exec, &use);
     tools_set_hidden(e->cfg->perm_deny.n ? hide_denied : NULL, &hide);
@@ -1066,7 +1074,7 @@ int engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
         char perr[256] = "";
         if (!pm) tr = tr_err("terminal tools require the process manager");
         else if (!strcmp(tool, "terminal.start")) {
-            int id = boxed ? sandbox_start(e->cfg, pm, root, root, p ? p : "", a->name, perr, sizeof perr)
+            int id = boxed ? sandbox_start(e->cfg, pm, root, root, p ? p : "", a->name, NULL, 0, perr, sizeof perr)
                            : pm_start(pm, root, p ? p : "", a->name, perr, sizeof perr);
             tr = id >= 0 ? tr_ok(xstrdupf("proc-%d", id)) : tr_err("%s", perr);
         } else if (!strcmp(tool, "terminal.read")) {

@@ -21,6 +21,8 @@
 #define FDX_ENGINE_H
 
 #include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include <sys/types.h>
 #include "../config.h"
@@ -166,12 +168,31 @@ void pm_free(ProcMgr *m);
 /* start /bin/sh -c cmd in cwd (own process group). Returns proc id >= 0. */
 int  pm_start(ProcMgr *m, const char *cwd, const char *cmd, const char *agent,
               char *err, size_t errn);
-/* The same with an argv in place of /bin/sh. ended(ud) is called once, when it
- * is over, not when it could not be started; nothing that fdx has open goes along. */
+/* The same with an argv in place of /bin/sh; watch is NULL or as `desc` of
+ * pm_watch(). ended(ud) is called once, when it is over, not when it could not
+ * be started; nothing that fdx has open goes along. */
 int  pm_start_argv(ProcMgr *m, const char *cwd, const char *const *argv, const char *cmd, const char *agent,
-                   void (*ended)(void *), void *ud, char *err, size_t errn);
+                   const char *watch, long ms, void (*ended)(void *), void *ud, char *err, size_t errn);
+/* take over a command that runs already: pid leads its process group, fd is the
+ * non-blocking pipe with its output, of which out was read. -1: no room. */
+int  pm_adopt(ProcMgr *m, const char *cmd, const char *agent, pid_t pid, int fd,
+              const char *out, size_t n);
+/* ended(ud) once when it is over: at once when it is already. */
+void pm_on_end(ProcMgr *m, int id, void (*ended)(void *), void *ud);
 /* pump output + reap exits; call periodically from the owning thread */
 void pm_pump(ProcMgr *m);
+/* The Monitor tool: a background command whose lines are for the model of
+ * `agent`. It ends after `ms`. */
+int  pm_watch(ProcMgr *m, const char *cwd, const char *cmd, const char *agent, const char *desc,
+              long ms, char *err, size_t errn);
+/* The end of the command is told to its agent, once, by pm_watch_take(). A
+ * command of pm_adopt() starts that way. */
+void pm_tell_end(ProcMgr *m, int id, int on);
+/* What the watched commands of an agent have written since the last call, and
+ * which of its commands ended; NULL when nothing. `settled`: not while more may follow at
+ * once. *shown: the same in one line. The caller frees both. */
+char *pm_watch_take(ProcMgr *m, const char *agent, int settled, char **shown);
+void pm_stop_watches(ProcMgr *m, const char *agent);
 /* copy the last n bytes of output; returns number of bytes written */
 size_t pm_output(ProcMgr *m, int id, char *out, size_t n);
 int  pm_write_input(ProcMgr *m, int id, const char *data);
@@ -179,6 +200,56 @@ int  pm_signal(ProcMgr *m, int id, int sig);
 int  pm_stop(ProcMgr *m, int id);
 int  pm_running_count(ProcMgr *m);
 JVal *pm_list_json(ProcMgr *m);
+
+/* ------------------------------------------------------------------ */
+/* prompts for later: CronCreate and /loop                             */
+/* ------------------------------------------------------------------ */
+
+#define SCHED_MAX 50                 /* tasks of one session */
+
+typedef struct Sched Sched;
+static inline int sched_enabled(void) {
+    const char *e = getenv("CLAUDE_CODE_DISABLE_CRON");
+    return !(e && (!strcmp(e, "1") || !strcmp(e, "true")));
+}
+Sched *sched_new(void);
+void   sched_free(Sched *s);
+/* 0 and the new id, or -1 and err. `loop`: made by /loop */
+int    sched_add(Sched *s, const char *cron, const char *prompt, int recurring, int loop, time_t now,
+                 char id[9], char *err, size_t errn);
+/* A self-paced loop, due at once. There is one: a new one takes its place. The
+ * model says when it goes on (sched_wakeup) or stops it. */
+int    sched_pace(Sched *s, const char *prompt, time_t now, char id[9], char *err, size_t errn);
+/* 0 and the time of the next iteration (`*at` 0 = stopped), or -1 and err. */
+int    sched_wakeup(Sched *s, long delay, int stop, time_t now, time_t *at, char *err, size_t errn);
+int    sched_cancel_wakeup(Sched *s);      /* 1 = a loop was waiting, and is gone */
+/* An iteration is over, and nothing follows: 1 = the loop is gone, 2 = with
+ * `keepalive` it gets one more iteration. 0 = there was none. */
+int    sched_iteration_over(Sched *s, time_t now, int keepalive);
+int    sched_delete(Sched *s, const char *id);
+int    sched_stop_loops(Sched *s);   /* how many */
+int    sched_count(Sched *s);
+/* The prompt of the task that has waited longest (malloc'd), or NULL when none
+ * is due. Its next run is set, or the task is gone; `*paced`: the model has to
+ * set it. An empty prompt is the one of sched_default_prompt(). */
+char  *sched_take_due(Sched *s, time_t now, char id[9], int *paced);
+/* What a loop without a prompt says: loop.md of the project, or of the home, or
+ * a built-in text. `project`: NULL when nobody trusted it. `*from`: the file as
+ * shown, or NULL. */
+char  *sched_default_prompt(const char *project, const char *home, const char **from);
+static inline const char *sched_prompt_shown(const char *prompt) {
+    return *prompt ? prompt : "(loop.md, or the maintenance prompt)";
+}
+/* [{id, schedule, recurring, prompt, loop, self_paced, created, next}]; what is
+ * restored of it are the tasks that can still run. */
+JVal  *sched_list(Sched *s);
+void   sched_restore(Sched *s, const JVal *arr, time_t now);
+time_t sched_cron_next(const char *cron, time_t after);      /* 0 = not valid, or never */
+void   sched_when(time_t at, time_t now, char *out, size_t n);   /* "10:21", or with the date */
+/* What stands behind /loop: seconds (0 = no interval) and the prompt. */
+long   sched_loop_args(const char *arg, char **prompt);
+/* The nearest interval that cron can say, in seconds, and its expression. */
+long   sched_interval_cron(long seconds, time_t now, char *cron, size_t n);
 
 /* Presentation view over pm_list_json's processes array. */
 typedef struct {
@@ -403,6 +474,11 @@ typedef struct Engine {
     int (*mcp_call)(void *ud, const char *tool, const char *args_json,
                     volatile int *cancel, char **out, char *err, size_t errn);
     JVal *(*mcp_tools)(void *ud);
+    /* as mcp_notes_json(); may be NULL */
+    JVal *(*mcp_notes)(void *ud, int wait_ms, volatile int *cancel);
+    /* the names of the tools that the conversation has loaded: write them, or
+     * read them with NULL (malloc'd or NULL); may be NULL */
+    char *(*mcp_loaded)(void *ud, const char *names);
     void *mcp_ud;
     Mission mission;
 
@@ -423,6 +499,8 @@ typedef struct Engine {
     /* the model's todo checklist (TodoWrite); guarded by todos_mx */
     char *todos_json;             /* owned JSON array text, NULL when never set */
     pthread_mutex_t todos_mx;
+
+    Sched *sched;                 /* the lead agent's prompts for later */
 
     /* persistence handle (PRD 13) */
     struct EPersist *ep;
@@ -496,7 +574,7 @@ int  engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
 
 /* persistence glue (PRD 12.5/13) */
 void engine_state_save(Engine *e);
-void engine_terms_save(Engine *e);          /* permission mode and todos; any thread */
+void engine_terms_save(Engine *e);          /* permission mode, todos, scheduled prompts; any thread */
 
 /* persistence backend (persist.c) */
 typedef struct EPersist EPersist;

@@ -488,6 +488,42 @@ static void test_added_dirs_and_deny_list(void) {
 }
 
 /* The levels of the files in their order, and the one /effort saves. */
+static void test_compact_window(void) {
+    CHECK(config_window_parse("200000", 0) == 200000 && config_window_parse("500k", 0) == 500000);
+    CHECK(config_window_parse("1M", 0) == 1000000 && config_window_parse("1.5m", 1) == 1500000);
+    CHECK(config_window_parse("200", 1) == 200000 && config_window_parse("200", 0) == 200);
+    CHECK(config_window_parse("99", 1) == 99 && !config_window_parse("auto", 1) && !config_window_parse("5kk", 1));
+    CHECK(!config_window_parse("", 1) && !config_window_parse("-5k", 1) && !config_window_parse("1e99", 1));
+    char path[] = "/tmp/fdx_window_XXXXXX";
+    int fd = mkstemp(path);
+    CHECK(fd >= 0);
+    close(fd);
+    unlink(path);
+    char *old = getenv("FDX_SETTINGS") ? strdup(getenv("FDX_SETTINGS")) : NULL;
+    setenv("FDX_SETTINGS", path, 1);
+    static Config c;
+    config_defaults(&c);
+    CHECK(config_window_save(path, "a", 300000) == 0 && config_effort_save(path, "a", "low") == 0);
+    config_load_settings(&c, NULL, PROJECT_UNTRUSTED);
+    CHECK(c.nefforts == 1 && c.efforts[0].window == 300000 && c.efforts[0].level == 1 && !c.autocompact_fixed);
+    CHECK(config_window_save(path, "a", 0) == 0);
+    config_load_settings(&c, NULL, PROJECT_UNTRUSTED);
+    CHECK(c.nefforts == 1 && !c.efforts[0].window);
+    setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "200", 1);
+    config_load_settings(&c, NULL, PROJECT_UNTRUSTED);
+    CHECK(c.autocompact_fixed == 100000 && c.autocompact_env);
+    setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "250k", 1);
+    config_load_settings(&c, NULL, PROJECT_UNTRUSTED);
+    CHECK(c.autocompact_fixed == 250000);
+    setenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "much", 1);
+    config_load_settings(&c, NULL, PROJECT_UNTRUSTED);
+    CHECK(!c.autocompact_fixed && !c.autocompact_env);
+    unsetenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW");
+    if (old) setenv("FDX_SETTINGS", old, 1); else unsetenv("FDX_SETTINGS");
+    free(old);
+    unlink(path);
+}
+
 static void test_effort_settings(void) {
     char path[] = "/tmp/fdx_effort_XXXXXX";
     int fd = mkstemp(path);
@@ -659,6 +695,7 @@ int main(void) {
     test_pricing();
     test_restrictions();
     test_effort_settings();
+    test_compact_window();
     test_run_settings();
     /* defaults */
     Config c;

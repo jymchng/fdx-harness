@@ -796,8 +796,23 @@ ToolResult tool_exec(ExecSpec *x) {
     char *buf = xmalloc(CMD_READ_CHUNK);
     int status = 0, killed = 0, wait_ms = 1;
     int64_t deadline = now_ms() + x->timeout_ms;
+    int may_move = x->move && x->adopt;
+    x->moved = 0;
     for (;;) {
         if (cancel && *cancel) { killed = 1; cmd_kill(pid, &status); break; }
+        if (may_move && *x->move) {
+            cmd_drain(fds[0], &o, buf);
+            int id = x->adopt(x->adopt_ud, pid, fds[0], o.out.s, o.out.len);
+            if (id >= 0) {
+                free(buf);
+                x->moved = id + 1;
+                x->total = o.total;
+                x->spilled = o.fd >= 0;
+                if (o.fd >= 0) close(o.fd);
+                return (ToolResult){ 1, o.out.s, NULL, 0 };
+            }
+            may_move = 0;
+        }
         pid_t w = waitpid(pid, &status, WNOHANG);
         if (w == pid) break;
         if (w < 0 && errno != EINTR) { status = -1; break; }

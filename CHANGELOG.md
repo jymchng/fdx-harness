@@ -4,9 +4,395 @@ All notable changes to fdx are documented here.
 The format follows [Keep a Changelog](https://keepachangelog.com/) and the
 project uses [Semantic Versioning](https://semver.org/).
 
-## Since 4.0.125 - 2026-12-24
-
 Every merge is a release of its own; the number in brackets is the pull request.
+
+## Unreleased
+
+### Added
+- `/loop` without an interval: the model says after each iteration when the next
+  one runs, 1 minute to 1 hour later, or ends the loop; Esc on an empty prompt
+  stops one that waits. Without a prompt it takes `loop.md` or a built-in
+  maintenance prompt.
+- `Monitor`: the model watches a background command, whose lines reach it as they
+  come, for 5 minutes by default and 30 at most. The rules for `Bash` apply.
+- `/rewind` restores code and conversation, only one of them, or summarizes from
+  or up to the prompt you choose. It names the files that would go back first.
+  (#357)
+- `/context` draws the context window as a grid, and `/context all` lists every
+  tool, file and result. `/autocompact <tokens>` and `--autocompact` set the size
+  at which fdx compacts by itself. (#357)
+- Tool search: the model gets the names of the MCP tools and loads the
+  definitions it needs, with every provider. `ENABLE_TOOL_SEARCH` and
+  `alwaysLoad` count as documented. (#357)
+- The model is told when a command in the background ends, during a turn or with a
+  turn of its own, also one that Ctrl+B moved there or that you stopped in
+  `/tasks`.
+- `~/.claude/keybindings.json` changes keys, and `/keybindings` opens it.
+
+### Changed
+- Keys as Claude Code documents them: Ctrl+B sends what runs to the background,
+  Ctrl+Enter or Ctrl+X Ctrl+S sends queued messages now, Ctrl+X Ctrl+K twice
+  stops the subagents, Ctrl+G opens the editor, and `←` on an empty prompt opens
+  the Agents Hub (before: Ctrl+G and Ctrl+B). `"keybindings": {"hub": "ctrl+g"}`
+  in fdx's own settings brings Ctrl+G back.
+- `/undo` and Esc Esc open the menu of `/rewind`; `/undo` no longer takes back
+  the last change at once. (#357)
+
+### Fixed
+- `/rewind` could go back to a later prompt than the chosen one, or fail, when
+  fdx had shown notices of its own. A file edited in several turns stayed as it
+  was when going back to a later one of them. (#357)
+- A server's MCP tools after the 64th were dropped without a word. The limit is
+  1024 now. (#357)
+
+## 4.0.171 - 2026-12-25
+
+### Added
+- Prompts for later: the model can schedule them (CronCreate, CronList,
+  CronDelete), once or repeated. `/loop` runs in the session. They are sent only
+  while a window is attached or after `/background`; otherwise they wait, and
+  `/resume` brings them back. `/tasks` lists and stops them. (#350)
+- Output styles: `/output-style` lists and switches them. Five are built in, and
+  your own Markdown files in `.claude/output-styles/` or `.fdx/output-styles/`
+  work. A project's own styles wait for your trust. (#351)
+
+## 4.0.170 - 2026-12-25
+
+### Added
+- `fdx mcp login NAME`, `fdx mcp logout NAME` and `/mcp login`: sign in to MCP
+  servers with OAuth in the browser, or by pasting the address over SSH.
+  `headersHelper` runs a command that prints the headers. (#352)
+
+## 4.0.169 - 2026-12-25
+
+### Changed
+- `/clear` starts a new conversation as a new session instead of emptying this
+  one, and `/resume` goes back. `/clear name` names the one you leave, `/new`
+  does the same as `/clear`, and `/resume <id or name>` opens that conversation.
+  (#353)
+
+## 4.0.168 - 2026-12-25
+
+### Added
+- Settings of Claude Code that count now: `autoCompactEnabled`,
+  `autoCompactWindow`, `attribution`, `includeCoAuthoredBy`, `language`,
+  `editorMode`, `apiKeyHelper`, `verbose`, `showTurnDuration`,
+  `terminalProgressBarEnabled`, `spinnerVerbs`, `prefersReducedMotion` and
+  `cleanupPeriodDays`. For the provider `anthropic` also the variables
+  `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_*_MODEL`,
+  `ANTHROPIC_AUTH_TOKEN` and `ANTHROPIC_CUSTOM_HEADERS`. (#349)
+- Under a turn of a second or more stands how long it took.
+  `"showTurnDuration": false` takes that away. (#349)
+
+### Changed
+- Old conversations are deleted only when you set `cleanupPeriodDays`. (#349)
+
+## 4.0.167 - 2026-12-25
+
+### Added
+- Instruction files work as in Claude Code: `~/.claude/CLAUDE.md`, `CLAUDE.md`
+  and `.claude/CLAUDE.md` from the top folder down, `.claude/rules/` with
+  `paths:`, and `@path` imports. fdx asks once before it reads an import from
+  outside the project. `/memory` shows what was loaded, and why the rest was
+  not. (#338)
+- Git worktrees: `fdx --worktree [name]` (or `-w`) works in a checkout and branch
+  of its own. One without work is removed at the end, one with work only after
+  your yes. The model can enter and leave worktrees when you ask, and subagents
+  with `isolation: worktree` get their own. A worktree has the trust and the
+  local settings of its main checkout. (#347)
+
+### Changed
+- `AGENTS.local.md` is no longer read. (#338)
+
+## 4.0.166 - 2026-12-25
+
+### Added
+- `/plan` turns plan mode on, `/plan <task>` also starts with the task, and
+  `/plan open` opens the last plan in your editor. (#346)
+- `/branch [name]` goes on in a copy of the conversation, and `/fork [prompt]`
+  starts a copy as a session in the background. The original keeps its running
+  turn, questions and checkpoints. (#346)
+
+## 4.0.165 - 2026-12-25
+
+### Fixed
+- A session no longer stops answering after a turn that ends at once, such as a
+  refused skill or a prompt that a hook blocks. (#348)
+
+## 4.0.164 - 2026-12-25
+
+### Changed
+- `fdx -p` in a folder nobody has decided about uses the project's hooks,
+  variables, MCP servers, skill commands and agents, as Claude Code does, and
+  says so. Allow rules, added folders and permission modes still wait for your
+  trust. In a folder you do not know, use `--bare` or do not use `-p`: a
+  project's hook is a program with your rights. (#345)
+- "No, exit" and `fdx trust revoke` are kept: `fdx -p` then uses nothing of that
+  folder but what it forbids. `fdx trust grant` opens it. (#345)
+
+## 4.0.163 - 2026-12-25
+
+### Added
+- Subagents of your own: files in `.claude/agents` or `.fdx/agents`, `--agents`
+  and `--agent`. Explore, Plan and general-purpose are built in. (#335)
+
+### Fixed
+- Rows such as "Ran ..." are all shown while they happen, once each and in their
+  place. (#343)
+
+## 4.0.162 - 2026-12-25
+
+### Added
+- A status line from your own command: the `statusLine` setting, with several
+  rows, colours and links. `/statusline <what it should show>` lets the model
+  write it, `/statusline clear` removes it. A project's own status line runs only
+  after your yes. (#341)
+
+## 4.0.161 - 2026-12-25
+
+### Changed
+- Releases have no ready-made files for Macs any more. fdx still supports macOS:
+  build it there from source. `install.sh` and `fdx update` say how, and a
+  release that has Mac files can still be named. (#344)
+
+## 4.0.160 - 2026-12-25
+
+### Fixed
+- A session you start works in the mode you asked for from its first message:
+  `--permission-mode`, `--dangerously-skip-permissions` and `defaultMode` were
+  lost between the start screen and the session. (#342)
+
+## 4.0.159 - 2026-12-25
+
+### Added
+- `Read` shows the model pictures, PDF files and notebooks, and `@picture.png`
+  attaches a picture. (#337)
+
+### Fixed
+- A picture attached in the terminal really reaches the model. (#337)
+
+## 4.0.158 - 2026-12-25
+
+### Changed
+- A session that nobody has open answers permission requests by its mode, so one
+  in `auto`, `acceptEdits` or bypass mode goes on working after you detach. What
+  only a person can answer still waits. (#332)
+
+### Fixed
+- An answered permission request no longer expires after five minutes and denies
+  what the agent asks at that moment. (#332)
+
+## 4.0.157 - 2026-12-25
+
+### Fixed
+- A message of another session or program that names its sender arrives also
+  while a terminal is attached. (#330)
+
+## 4.0.156 - 2026-12-25
+
+### Changed
+- Bash runs in your own shell with your aliases, stops after 2 minutes (10 at
+  most), keeps long output in a file, and a `cd` stays for the next command.
+  (#339)
+- Grep has context lines, `multiline`, `type` and `offset`, uses ripgrep when it
+  is installed, and skips what `.gitignore` names. (#339)
+
+## 4.0.155 - 2026-12-25
+
+### Fixed
+- Many events at once no longer crash an attached terminal or `fdx -p`. (#340)
+
+## 4.0.154 - 2026-12-25
+
+### Added
+- The model's thinking shows as one line, and Ctrl+O opens it. Shift+Up and
+  Shift+Down change the effort. Alt+T turns the thinking off or on where the
+  model allows that. (#334)
+
+## 4.0.153 - 2026-12-25
+
+### Added
+- MCP servers over HTTP, and `fdx mcp add`, `get`, `list` and `remove`. `/mcp`
+  turns servers off and on. A server of the project asks before it is used, and
+  again when its entry changes; the question names the variables it gets. As in
+  Claude Code, some credentials are never sent to remote servers, and fdx says
+  which. A server's prompts are commands. (#324, #327)
+- fdx reads the settings, skills and commands a project or you have in
+  `.claude/`. fdx's own file of the same scope wins. What loosens or redirects
+  there waits for your yes, in folders you trusted before too. (#336)
+
+## 4.0.152 - 2026-12-24
+
+### Added
+- You choose how much the model thinks: `/effort`, `--effort` or `effortLevel` in
+  the settings, also for one skill or agent. "ultrathink" in a message asks for
+  more once. (#333)
+
+## 4.0.151 - 2026-12-24
+
+### Changed
+- `/compact` shows one line, with the summary behind Ctrl+O. The trust question
+  names the folder once. (#331)
+
+### Fixed
+- An answer with one item on each line keeps its lines. (#331)
+- "Interrupted" and "Compacted" stay in the conversation after a restart, and
+  without SQLite a failed command no longer comes back with a green check. (#331)
+
+## 4.0.150 - 2026-12-24
+
+### Added
+- `--add-dir`, `/add-dir` and `permissions.additionalDirectories` let a session
+  read, edit, search and run commands in more folders than its project, under the
+  same permission rules, also after a restart. (#321)
+- Options for one run: `--system-prompt`, `--append-system-prompt` (both also
+  with `-file`), `--settings`, `--setting-sources`, `--mcp-config`,
+  `--strict-mcp-config`, `--tools`, `--disable-slash-commands` and `--bare`.
+  (#322)
+- `fdx -p` has `--json-schema`, `--max-budget-usd`, `--fallback-model`,
+  `--include-partial-messages` and `--no-session-persistence`. (#326)
+- `fdx -p` and `/cost` report the tokens and the cost the provider counted, and
+  `null` for what is not known. `modelPricing` sets prices of your own. (#325)
+- `--resume <id>` works from any folder, and fdx asks before it starts a server
+  of the project's `.mcp.json`. (#328)
+
+### Changed
+- `--max-turns` counts the model's answers to one message, no longer the prompts
+  from stdin. (#322)
+
+### Fixed
+- The model is told of plan mode before it tries anything. (#319)
+- Deny and ask rules about files also apply to a command after `cd`. (#321)
+- A long deny list for web search is no longer cut. One over 4 KB turns web
+  search off and says why. (#321)
+- When a new session does not open at once, fdx tries again and says why, and the
+  text typed next is no longer taken for a new session's task. (#321)
+
+## 4.0.149 - 2026-12-24
+
+### Security
+- Trusting a folder covers its hooks, and the question says so. In a folder you
+  trusted before, fdx asks once and keeps them off until you say yes. (#320)
+
+### Added
+- Hooks work as in Claude Code: 23 events, and the types command, http,
+  mcp_tool, prompt and agent, also from `.claude/settings.json`. (#314, #320)
+
+## 4.0.148 - 2026-12-24
+
+### Added
+- `fdx "do this"` starts with that prompt, also with `-c` and `-r <id|name>`.
+  `--model`, `--name`, `--session-id` (also a UUID) and `--fork-session` work in
+  the terminal and with `-p`. New: `-v` and `fdx doctor`. (#312, #317)
+- Settings that restrict a session hold: `disableAutoMode`,
+  `permissions.denyInsteadOfPrompting`,
+  `permissions.blockReadsOutsideWorkingDirectories` and its Writes twin,
+  `allowedMcpServers` and `deniedMcpServers`. With `sandbox.enabled` and
+  `failIfUnavailable` fdx does not start, because it has no sandbox. Other
+  restrictions are named with their file and what to do instead. (#318)
+
+### Changed
+- No option is ignored any more: an unknown or unsupported one ends with a
+  message and exit code 2 before anything starts, with `-p` too. `--session-id`
+  with `--resume` or `--continue` needs `--fork-session`. (#312, #317)
+- With `-p` an API error has `subtype` `success` with `is_error` true. (#312)
+- A project can no longer turn on an MCP server that your own settings turned
+  off. (#318)
+
+### Fixed
+- `fdx -p`: the prompt may stand anywhere, and piped input is added to it.
+  Signals leave no session or command behind, and a session that was already
+  running is not stopped. The limit of 2 minutes is gone. Lost output is an
+  error, failures say why, and `result` is the final text. Very long prompts no
+  longer fail. (#312)
+- With `-p`, MCP servers start together, have 30 seconds (`MCP_TIMEOUT`,
+  `MCP_TOOL_TIMEOUT`), are started again after they exit, and may return 50,000
+  characters. (#312)
+- `fdx -p --resume` could end with "interrupted" at once, and listing an empty
+  folder was reported as an error. (#317)
+
+## 4.0.147 - 2026-12-24
+
+### Fixed
+- A resumed conversation keeps its compaction: it starts from the newest summary
+  and what came after it. The screen still shows everything, and `/rewind` to
+  before the summary brings the turns back. (#323)
+- The todo list and the permission mode survive the end of the session's process.
+  Bypassing the permissions has to be asked for again. (#323)
+- `fdx --resume ID` shows the permission mode the session is really in, and
+  `--permission-mode` given with it takes effect. (#323)
+- With the SQLite store, some sessions came back empty after `/clear` or
+  `/rewind` and a restart. (#323)
+- Longer prompts get through on a Mac. (#323)
+
+## 4.0.146 - 2026-12-24
+
+### Added
+- `make fuzz`, and a CI job that runs every suite under AddressSanitizer and
+  UndefinedBehaviorSanitizer. (#296)
+
+### Changed
+- WebFetch fetches public hosts only, reports a redirect to another host instead
+  of following it, and stops at 2 MB or 25 seconds with a clear error. (#304)
+
+### Fixed
+- Broken or hostile text from models, MCP servers, files and the terminal can no
+  longer hang, crash or mislead fdx. The approval shows the whole command, or how
+  much is missing. Alt+[ no longer blocks the keyboard, and long pastes always
+  end. Settings and tool rules that are too long are refused, not cut. (#296)
+- One change in a long file is shown as one change. (#304)
+
+## 4.0.145 - 2026-12-24
+
+### Added
+- The model knows which skills there are and loads one when it fits.
+  `allowed-tools`, `disallowed-tools`, `disable-model-invocation`, `model`,
+  `context: fork`, `paths`, `` !`command` `` and the documented variables except
+  `${CLAUDE_EFFORT}` work in skills; a field without effect is named. New
+  settings: `disableSkillShellExecution`, `skillListingMaxDescChars` and
+  `skillListingBudgetFraction`. (#316)
+
+### Fixed
+- `/skills` shows its list again. (#316)
+
+## 4.0.144 - 2026-12-24
+
+### Fixed
+- `fdx -p` runs in the permission mode it was given by `--permission-mode` or
+  `permissions.defaultMode`, and plan mode is read-only there whatever is
+  allowed. An unknown mode name is an error, and the output names the mode in
+  force. (#315)
+- `fdx -p --continue` no longer ends with an empty answer now and then. (#315)
+- With a real provider the model can use Skill, TodoWrite, AskUserQuestion and
+  ExitPlanMode. Skills of the project are found, and the footer of a question
+  says what Enter does. (#313)
+
+## 4.0.143 - 2026-12-24
+
+### Added
+- `docs/ux/parity.md` is the one table of what Claude Code documents and what fdx
+  does. (#310)
+
+## 4.0.142 - 2026-12-24
+
+### Security
+- Every documented permission rule works for deny, ask and allow: WebFetch
+  domains, whole MCP servers, WebSearch, Agent types, Skill and Cd, and call
+  parameters for deny and ask. An ask rule asks in every mode, also from a
+  project's settings, and a project can turn bypass mode off. A rule that is not
+  understood is named at the start, in `/permissions` and by `fdx -p`. (#311)
+
+### Changed
+- `--allowed-tools "*"` no longer approves everything. Use
+  `--permission-mode bypassPermissions`. (#311)
+
+## 4.0.141 - 2026-12-24
+
+### Fixed
+- What fdx itself had said in a conversation (answers of commands, errors,
+  notices) stays after a visit to the Agents Hub or a restarted session. (#309)
+
+## 4.0.126 to 4.0.140 - 2026-12-24
 
 ### Security
 Use 4.0.135 or later: it has all of these.
@@ -59,6 +445,8 @@ Use 4.0.135 or later: it has all of these.
   it. `[sessions] idle_stop_minutes` sets the time, 0 is never. (#301)
 - "Always allow access to <dir>" is now "don't ask again (this project)" and
   saves a rule for the command shown, or for the MCP tool, only. (#299)
+- In the New Session form Esc clears a text only when pressed twice, and Ctrl+Y
+  brings it back. `r` in `/diff` asks before it reverts a file. (#308)
 - A release is "latest" only once its Linux files are there. The Mac files
   follow some minutes later. (#293)
 - `install.sh` and `fdx update` take the newest release that has the file for
@@ -87,6 +475,10 @@ Use 4.0.135 or later: it has all of these.
   Linux its request ends with it. (#306)
 - `--disallowed-tools`, and deny and ask rules added with `/permissions`, reach
   the session that is already running. (#303)
+- A deny or ask rule given with `/permissions` reaches every running session of
+  the project, and one that did not take it is named. (#308)
+- The rest of an answer is shown when you queue a message in the middle of it.
+  (#308)
 - Subagents that have ended no longer count against `max_concurrent`, and their
   end no longer shows the main turn as finished. (#297)
 - Reading a folder or a named pipe as a file no longer ends or blocks the

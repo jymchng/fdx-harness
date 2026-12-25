@@ -79,6 +79,131 @@ static void test_procmgr_lifecycle(void) {
     pm_free(pm);
 }
 
+/* ================= the Monitor tool ================= */
+
+/* Pumps until the watched commands have something to tell. */
+static char *told(ProcMgr *pm, int settled, char **shown) {
+    for (int i = 0; i < 500; i++) {
+        pm_pump(pm);
+        char *t = pm_watch_take(pm, "lead", settled, shown);
+        if (t) return t;
+        msleep(20);
+    }
+    return NULL;
+}
+
+static void count(void *n) { ++*(int *)n; }
+
+/* What a command needs is there until it is over, also when its output is
+ * closed long before; and its end is told once. */
+static void test_end_with_output_closed(void) {
+    ProcMgr *pm = pm_new();
+    char err[256] = "", *shown = NULL, *none = NULL;
+    const char *const av[] = { "/bin/sh", "-c", "exec >&- 2>&-; sleep 0.5; exit 6", NULL };
+    int over = 0, late = 0;
+    int id = pm_start_argv(pm, "/tmp", av, "it", "lead", NULL, 0, count, &over, err, sizeof err);
+    pm_tell_end(pm, id, 1);
+    for (int i = 0; i < 10; i++) { pm_pump(pm); msleep(20); }
+    CHECK(id > 0 && over == 0 && pm_running_count(pm) == 1 && !pm_watch_take(pm, "lead", 0, &none));
+    char *t = told(pm, 1, &shown);
+    CHECK(t && strstr(t, "exit code 6") && over == 1);
+    free(t); free(shown);
+    for (int i = 0; i < 70; i++) { pm_pump(pm); msleep(20); }
+    CHECK(!pm_watch_take(pm, "lead", 0, &none));
+    pm_on_end(pm, id, count, &late);            /* it is over already */
+    CHECK(late == 1);
+    id = pm_start(pm, "/tmp", "sleep 60", "lead", err, sizeof err);
+    pm_on_end(pm, id, count, &late);
+    CHECK(late == 1 && pm_stop(pm, id) == 0 && late == 2);
+    pm_free(pm);
+    CHECK(over == 1 && late == 2);
+}
+
+/* The end of a command is told once, to the agent that started it. */
+static void test_end_told(void) {
+    ProcMgr *pm = pm_new();
+    char err[256] = "", *shown = NULL, *none = NULL;
+    int id = pm_start(pm, "/tmp", "echo out; exit 4", "lead", err, sizeof err);
+    int quiet = pm_start(pm, "/tmp", "true", "lead", err, sizeof err);      /* nobody asked for this one */
+    pm_tell_end(pm, id, 1);
+    char *t = told(pm, 1, &shown);
+    CHECK(t && strstr(t, "`echo out; exit 4`: this command has ended with exit code 4. BashOutput shows"));
+    CHECK(shown && !strcmp(shown, "Background command `echo out; exit 4` ended, exit 4"));
+    free(t); free(shown);
+    for (int i = 0; i < 100 && pm_running_count(pm); i++) { pm_pump(pm); msleep(20); }
+    CHECK(quiet > 0 && pm_watch_take(pm, "lead", 0, &none) == NULL);
+    /* its output is closed long before it ends */
+    id = pm_start(pm, "/tmp", "exec >&- 2>&-; sleep 0.5", "lead", err, sizeof err);
+    pm_tell_end(pm, id, 1);
+    t = told(pm, 1, &shown);
+    CHECK(t && strstr(t, "exit code 0. It wrote nothing") && pm_running_count(pm) == 0);
+    free(t); free(shown);
+    /* stopped by the user in /tasks */
+    id = pm_start(pm, "/tmp", "sleep 60", "lead", err, sizeof err);
+    pm_tell_end(pm, id, 1);
+    CHECK(pm_stop(pm, id) == 0 && pm_watch_take(pm, "coder", 0, &none) == NULL);
+    t = pm_watch_take(pm, "lead", 0, &shown);
+    CHECK(t && strstr(t, "the user stopped this command") && strstr(shown, "was stopped"));
+    free(t); free(shown);
+    /* ends that nobody hears of do not take the places away */
+    for (int i = 0; i < 40; i++) {
+        id = pm_start(pm, "/tmp", "true", "gone", err, sizeof err);
+        CHECK(id > 0);
+        pm_tell_end(pm, id, 1);
+        for (int k = 0; k < 100 && pm_running_count(pm); k++) { pm_pump(pm); msleep(5); }
+    }
+    pm_free(pm);
+}
+
+static void test_watch(void) {
+    ProcMgr *pm = pm_new();
+    char err[256] = "", *shown = NULL;
+    int id = pm_watch(pm, "/tmp", "echo one; echo two; read x; echo \"got $x\"; printf last; exit 3", "lead", "the build", 60000, err, sizeof err);
+    CHECK(id > 0);
+    /* lines that come together, once, and only for the agent that asked */
+    char *t = told(pm, 1, &shown), *none = NULL;
+    CHECK(t && strstr(t, "the build:\none\ntwo\n") && !strstr(t, "ended"));
+    CHECK(shown && !strcmp(shown, "Monitor: the build, 2 lines"));
+    free(t); free(shown);
+    CHECK(pm_watch_take(pm, "lead", 0, &none) == NULL);
+    CHECK(pm_write_input(pm, id, "it\n") == 0);
+    Sb all; sb_init(&all);
+    for (int i = 0; i < 20 && !strstr(all.s, "ended"); i++) {
+        CHECK(pm_watch_take(pm, "coder", 0, &none) == NULL);
+        if (!(t = told(pm, 0, &shown))) break;
+        sb_add(&all, t);
+        free(t); free(shown);
+    }
+    CHECK(strstr(all.s, "got it\n") && strstr(all.s, "last\n") && strstr(all.s, "exit code 3"));
+    pm_pump(pm);
+    CHECK(pm_watch_take(pm, "lead", 0, &none) == NULL);
+    sb_free(&all);
+    /* a flood is held back; its end is still there to read */
+    id = pm_watch(pm, "/tmp", "i=0; while [ $i -lt 5000 ]; do i=$((i+1)); echo line $i; done; sleep 60", "lead", "flood", 60000, err, sizeof err);
+    char out[256] = "";
+    for (int i = 0; i < 500 && !strstr(out, "line 5000\n"); i++) { msleep(20); pm_pump(pm); pm_output(pm, id, out, sizeof out); }
+    t = told(pm, 1, &shown);
+    CHECK(t && strlen(t) < 9000 && strstr(t, "line 1\n") && strstr(t, "[4900 more lines") && strstr(out, "line 5000\n"));
+    free(t); free(shown);
+    /* who stops it is not told that it stopped */
+    CHECK(pm_stop(pm, id) == 0);
+    pm_pump(pm);
+    CHECK(pm_watch_take(pm, "lead", 0, &none) == NULL);
+    /* the time limit, also for a command that does not want to end */
+    int64_t from = now_ms();
+    CHECK(pm_watch(pm, "/tmp", "trap '' TERM; while :; do sleep 0.1; done", "lead", "slow", 300, err, sizeof err) > 0);
+    t = told(pm, 1, &shown);
+    CHECK(t && strstr(t, "time limit") && now_ms() - from >= 300 && pm_running_count(pm) == 0);
+    free(t); free(shown);
+    /* with its agent */
+    CHECK(pm_watch(pm, "/tmp", "sleep 60", "coder", "x", 60000, err, sizeof err) > 0 && pm_running_count(pm) == 1);
+    pm_stop_watches(pm, "lead");
+    CHECK(pm_running_count(pm) == 1);
+    pm_stop_watches(pm, "coder");
+    CHECK(pm_running_count(pm) == 0);
+    pm_free(pm);
+}
+
 /* ================= terminal.* tools through the engine ================= */
 static void test_terminal_tools(void) {
     fprintf(stderr, "== terminal tools ==\n");
@@ -271,6 +396,9 @@ static void test_task_view(void) {
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     test_procmgr_lifecycle();
+    test_end_told();
+    test_end_with_output_closed();
+    test_watch();
     test_terminal_tools();
     test_task_view();
     test_transcript_detail();

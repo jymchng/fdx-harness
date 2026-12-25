@@ -23,6 +23,7 @@ typedef struct {
     const char *model;
     const char *permission_mode;
     const char *effort;
+    long compact_window;          /* --autocompact, tokens; 0 = not given */
     const char *output_format, *input_format;
     int max_turns;                /* 0 = no limit */
     const char *system, *system_file, *append, *append_file;

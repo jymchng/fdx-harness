@@ -888,39 +888,43 @@ int sandbox_wrap(const Config *c, const char *root, const char *cwd, const char 
     return rc;
 }
 
+static void over(void *ud) { sandbox_done(ud); free(ud); }
+
 ToolResult sandbox_exec(void *ud, ExecSpec *x, const char *file) {
     const SandboxUse *u = ud;
     BoxFiles files = { .write = file, .read = u->env_file };
-    BoxedCommand b;
+    BoxedCommand *b = xcalloc(1, sizeof *b);
     char err[500];
-    if (sandbox_wrap(u->c, u->root, x->cwd, x->argv, &files, &b, err, sizeof err) != 0) {
+    if (sandbox_wrap(u->c, u->root, x->cwd, x->argv, &files, b, err, sizeof err) != 0) {
         ToolResult t = { 0, NULL, NULL, -1 };
+        free(b);
         t.err = xstrdupf("The command was not started: the sandbox cannot be made for it: %s.%s", err,
                          sandbox_strict(u->c) ? "" : " With dangerouslyDisableSandbox the user is asked to run it outside.");
         return t;
     }
     ExecSpec in = *x;
-    in.argv = (const char *const *)b.argv;
+    in.argv = (const char *const *)b->argv;
     in.close_fds = 1;
+    if (!u->pm) in.move = NULL;
     ToolResult t = tool_exec(&in);
     x->total = in.total;
     x->spilled = in.spilled;
-    sandbox_done(&b);
+    x->moved = in.moved;
+    if (in.moved) pm_on_end(u->pm, in.moved - 1, over, b);      /* it goes on, and so does its sandbox */
+    else over(b);
     return t;
 }
 
 /* The tools behind which a command of the project runs. */
 int sandbox_covers(const char *name) {
-    static const char *const RUN[] = { "run", "terminal.start", "test.run", "build.run", "lint.run", "format.run",
+    static const char *const RUN[] = { "run", "terminal.start", "terminal.watch", "test.run", "build.run", "lint.run", "format.run",
                                        "diagnostics.collect", NULL };
     for (int i = 0; RUN[i]; i++) if (!strcmp(RUN[i], name)) return 1;
     return !strcmp(name, "git") || !strncmp(name, "git.", 4);
 }
 
-static void over(void *ud) { sandbox_done(ud); free(ud); }
-
 int sandbox_start(const Config *c, ProcMgr *pm, const char *root, const char *cwd, const char *cmd, const char *agent,
-                  char *err, size_t errn) {
+                  const char *watch, long ms, char *err, size_t errn) {
     const char *const av[] = { "/bin/sh", "-c", cmd, NULL };
     BoxedCommand *b = xcalloc(1, sizeof *b);
     char why[400];
@@ -929,7 +933,7 @@ int sandbox_start(const Config *c, ProcMgr *pm, const char *root, const char *cw
         snprintf(err, errn, "not started: the sandbox cannot be made for it: %s", why);
         return -1;
     }
-    int id = pm_start_argv(pm, cwd, (const char *const *)b->argv, cmd, agent, over, b, err, errn);
+    int id = pm_start_argv(pm, cwd, (const char *const *)b->argv, cmd, agent, watch, ms, over, b, err, errn);
     if (id < 0) over(b);
     return id;
 }

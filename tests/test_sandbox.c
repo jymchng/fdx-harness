@@ -5,6 +5,7 @@
 #define _GNU_SOURCE
 #endif
 #include "../src/agent/sandbox.h"
+#include "../src/engine/engine.h"
 #include "../src/permissions.h"
 #include "../src/trust.h"
 
@@ -46,7 +47,7 @@ static int there(const char *dir, const char *name) {
 static int in_box(const char *cmd) {
     const char *const av[] = { "/bin/bash", "-c", cmd, NULL };
     ExecSpec x = { .argv = av, .cwd = proj, .timeout_ms = 20000, .keep = 4000 };
-    SandboxUse u = { cfg, proj, NULL };
+    SandboxUse u = { cfg, proj, NULL, NULL };
     ToolResult t = sandbox_exec(&u, &x, NULL);
     free(said);
     said = xstrdupf("%s%s", t.out ? t.out : "", t.code < 0 && t.err ? t.err : "");
@@ -263,6 +264,52 @@ static void test_ways_out(void) {
     sh("rm '%s/.claude' && mv '%s/real' '%s/.claude'", proj, proj, proj);
 }
 
+static int adopt(void *pm, pid_t pid, int fd, const char *out, size_t n) { return pm_adopt(pm, "it", "lead", pid, fd, out, n); }
+
+/* All that an agent is told until `last` and shortly after it. */
+static char *told(ProcMgr *pm, const char *last) {
+    Sb all; sb_init(&all);
+    for (int i = 0, after = 0; i < 1000 && after < 10; i++) {
+        char *shown = NULL;
+        pm_pump(pm);
+        char *t = pm_watch_take(pm, "lead", 0, &shown);
+        if (t) sb_add(&all, t);
+        free(t); free(shown);
+        after += strstr(all.s, last) != NULL;
+        msleep(20);
+    }
+    return all.s;
+}
+
+/* The Monitor tool, and a command that moves to the background, stay in it. */
+static void test_goes_on(void) {
+    ProcMgr *pm = pm_new();
+    char err[500] = "", cmd[1400];
+    snprintf(cmd, sizeof cmd, "cat '%s/.ssh/id_x'; echo x > '%s/out1'; echo seen; exit 3", home, home);
+    CHECK(sandbox_start(cfg, pm, proj, proj, cmd, "lead", "the watch", 20000, err, sizeof err) > 0);
+    char *t = told(pm, "exit code 3");
+    CHECK(strstr(t, "the watch:") && strstr(t, "seen\n") && strstr(t, "exit code 3") && !strstr(t, "PRIVATE") && !there(home, "out1"));
+    free(t);
+    /* it closed its output, so only its end tells that it is over: once */
+    volatile int move = 1;
+    snprintf(cmd, sizeof cmd, "exec >&- 2>&-; sleep 0.5; echo x > '%s/out2'; echo x > .claude/settings.json; touch moved; exit 5", home);
+    const char *const av[] = { "/bin/bash", "-c", cmd, NULL };
+    ExecSpec x = { .argv = av, .cwd = proj, .timeout_ms = 20000, .keep = 4000, .move = &move, .adopt = adopt, .adopt_ud = pm };
+    SandboxUse u = { cfg, proj, NULL, pm };
+    char *file = path_join(proj, ".claude/settings.json"), *was = NULL, *is = NULL;
+    size_t n;
+    CHECK(fs_read_file(file, &was, &n) == 0);
+    ToolResult r = sandbox_exec(&u, &x, NULL);
+    CHECK(r.ok && x.moved > 0 && pm_running_count(pm) == 1 && !there(proj, "moved"));
+    tr_free(&r);
+    t = told(pm, "exit code 5");
+    char *first = strstr(t, "this command has ended with exit code 5");
+    CHECK(first && !strstr(first + 1, "has ended") && there(proj, "moved") && !there(home, "out2"));
+    CHECK(fs_read_file(file, &is, &n) == 0 && was && is && !strcmp(was, is));
+    free(t); free(file); free(was); free(is);
+    pm_free(pm);
+}
+
 int main(void) {
     const char *tmp = getenv("TMPDIR");
     snprintf(base, sizeof base, "%.300s/fdxboxXXXXXX", tmp && *tmp ? tmp : "/tmp");
@@ -319,6 +366,7 @@ int main(void) {
         test_files();
         test_reads();
         test_ways_out();
+        test_goes_on();
     }
     free(said);
     free(cfg);

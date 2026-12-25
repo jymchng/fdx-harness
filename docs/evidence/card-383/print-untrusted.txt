@@ -1,0 +1,2 @@
+fdx: warning: the output style 'Diagrams first' of /tmp/demo/.claude/output-styles/diagrams.md is not used, as the folder is not trusted: the default counts (fdx trust grant)
+Hello from the stand-in. You said: hi
