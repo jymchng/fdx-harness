@@ -40,7 +40,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/trust",       "",          "Show, revoke and reset trusted folders", 0 },
     { "/background",  "",          "Move this session to the background (it keeps running)", 0 },
     { "/agents",      "",          "Open the agents view: all sessions", 0 },
-    { "/tasks",       "",          "Show the agent task board", 0 },
+    { "/tasks",       "",          "View and stop what runs in the background", 0 },
     { "/files",       "",          "List project files", 0 },
     { "/diff",        "",          "Review working-tree changes", 0 },
     { "/memory",      "",          "Memory files and notes, auto memory on or off", 0 },
@@ -116,6 +116,7 @@ static const struct { const char *alias, *target; } COMMAND_ALIASES[] = {
     { "/proactive",     "/loop" },
     { "/feedback",      "/bug" },
     { "/quit",          "/exit" },
+    { "/bashes",        "/tasks" },
     { "/detach",        "/exit" },
     { "/settings",      "/config" },
     { "/color",         "/theme" },
@@ -2260,18 +2261,19 @@ void ux_settings_key_help(char *buf, size_t n) {
              "↑/↓ select · ←/→ or Space adjust · / search · r reset row · R reset all · p profiles · ? help · Esc close");
 }
 
-/* Shift+Tab cycle, matching the observed Claude Code cycle
- * (auto -> manual -> accept edits -> plan -> auto). Bypass and dontAsk are
- * reachable with --permission-mode, settings and /permissions. */
+/* Shift+Tab cycle in Claude Code's order, where bypass comes before auto: the
+ * way from auto back to manual does not lead through it. There one has to
+ * start with an option for it; here it is always in the cycle, unless a setting
+ * turns it off. dontAsk: --permission-mode, settings and /permissions. */
 static const UxMode MODE_CYCLE[] = {
-    UX_MODE_MANUAL, UX_MODE_ACCEPT_EDITS, UX_MODE_PLAN, UX_MODE_AUTO
+    UX_MODE_MANUAL, UX_MODE_ACCEPT_EDITS, UX_MODE_PLAN, UX_MODE_BYPASS, UX_MODE_AUTO
 };
 #define MODE_CYCLE_N ((int)(sizeof MODE_CYCLE / sizeof MODE_CYCLE[0]))
 
 UxMode ux_mode_next(UxMode m) {
     for (int i = 0; i < MODE_CYCLE_N; i++)
         if (MODE_CYCLE[i] == m) return MODE_CYCLE[(i + 1) % MODE_CYCLE_N];
-    return UX_MODE_MANUAL;   /* bypass/dontAsk jump back to the cycle */
+    return UX_MODE_MANUAL;   /* dontAsk jumps back to the cycle */
 }
 
 const char *ux_mode_ipc_name(UxMode m) {
@@ -2999,6 +3001,66 @@ void ux_tokens_short(long t, char *buf, size_t n) {
     const char *name = unit == 1 ? "" : unit == 1000 ? "k" : "M";
     if (unit == 1 || !tenth || t / unit >= 100) snprintf(buf, n, "%ld%s", t / unit, name);
     else snprintf(buf, n, "%ld.%ld%s", t / unit, tenth, name);
+}
+
+static int agent_shown(const JVal *a, int64_t since, const char *gone, int *done) {
+    const JVal *ended = j_obj_get(a, "ended_ms");
+    if (!ended) return 1;
+    if (j_as_long(ended, 0) + since >= UX_AGENT_KEEP_MS) return 0;
+    if (!strcmp(j_as_str(j_obj_get(a, "status"), ""), "Completed")) { ++*done; return 0; }
+    char name[80];
+    snprintf(name, sizeof name, "\n%s\n", j_as_str(j_obj_get(a, "name"), ""));
+    return !gone || !strstr(gone, name);
+}
+
+/* Those below `parent`; NULL: those whose own parent has no row. */
+static size_t agent_rows_below(const JVal *list, const char *shown, const char *parent, int depth,
+                               UxAgentRow *out, size_t n, size_t max) {
+    for (size_t i = 0; i < j_arr_len(list) && n < max; i++) {
+        const JVal *a = j_arr_get(list, i);
+        const char *up = j_as_str(j_obj_get(a, "parent"), "");
+        if (!shown[i]) continue;
+        if (parent ? strcmp(up, parent) != 0 : 0) continue;
+        if (!parent) {
+            int has = 0;
+            for (size_t k = 0; k < j_arr_len(list) && !has; k++)
+                has = k != i && shown[k] && !strcmp(j_as_str(j_obj_get(j_arr_get(list, k), "name"), ""), up);
+            if (has) continue;
+        }
+        size_t at = n++;
+        out[at] = (UxAgentRow){ .a = a, .depth = depth, .over = j_obj_get(a, "ended_ms") != NULL };
+        if (depth < 16) n = agent_rows_below(list, shown, j_as_str(j_obj_get(a, "name"), ""), depth + 1, out, n, max);
+        out[at].below = (int)(n - at - 1);
+    }
+    return n;
+}
+
+size_t ux_agent_rows(const JVal *list, int64_t since, const char *gone, UxAgentRow *out, size_t max, int *done) {
+    size_t all = j_arr_len(list);
+    *done = 0;
+    if (!all) return 0;
+    char *shown = xcalloc(all, 1);
+    for (size_t i = 0; i < all; i++) shown[i] = (char)agent_shown(j_arr_get(list, i), since, gone, done);
+    size_t n = agent_rows_below(list, shown, NULL, 0, out, 0, max);
+    free(shown);
+    return n;
+}
+
+void ux_agent_state(const UxAgentRow *r, int64_t since, char *buf, size_t n) {
+    const char *status = j_as_str(j_obj_get(r->a, "status"), "");
+    long s = (long)((j_as_long(j_obj_get(r->a, "ran_ms"), 0) + (r->over ? 0 : since)) / 1000);
+    long tokens = j_as_long(j_obj_get(r->a, "tokens"), 0);
+    char took[32], count[48] = "";
+    if (s < 60) snprintf(took, sizeof took, "%lds", s < 0 ? 0 : s);
+    else if (s < 3600) snprintf(took, sizeof took, "%ldm %lds", s / 60, s % 60);
+    else snprintf(took, sizeof took, "%ldh %ldm", s / 3600, s / 60 % 60);
+    if (tokens > 0) {
+        char t[24];
+        ux_tokens_short(tokens, t, sizeof t);
+        snprintf(count, sizeof count, " · ↓ %s tokens", t);
+    }
+    snprintf(buf, n, "%s%s%s", r->over ? !strcmp(status, "Failed") ? "failed · " : "stopped · "
+                             : !strcmp(status, "Awaiting approval") ? "needs an answer · " : "", took, count);
 }
 
 long ux_estimate_tokens(size_t chars) {

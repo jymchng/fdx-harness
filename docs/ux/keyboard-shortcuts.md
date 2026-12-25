@@ -21,8 +21,8 @@ minor difference · **Adapted** = fdx-architecture variant ·
 | Ctrl+O | toggle transcript viewer (tool detail; expands collapsed; timestamps + model per message) | same overlay (scroll, `?`, `{`/`}`, q/Esc/Ctrl+C exit) | Exact |
 | Ctrl+R | reverse search history (browser: Up/Ctrl+R older, Down newer, Ctrl+S scope everywhere/session/project) | inline search: re-filter from newest, Up/Ctrl+R older, Down newer, Enter/Tab use, Esc restore, Ctrl+S cycles the same scope labels | Equivalent |
 | Ctrl+V / Alt+V | paste clipboard image → `[Image #N]` chip | the same with `wl-paste`, `xclip` or `osascript`; without them it names the package. Alt+V starts a selection | Equivalent |
-| Ctrl+B, Ctrl+X Ctrl+B | background running tasks (tmux users press twice) | the running command or the wait for a subagent goes to the background, the turn goes on; `/tasks`, then `b`, shows the command | Exact |
-| Ctrl+T | toggle task checklist in status area | the same: up to five tasks under the conversation, kept open for the next start; `/todos` shows all, `/tasks` is the board of agents | Exact |
+| Ctrl+B, Ctrl+X Ctrl+B | background running tasks (tmux users press twice) | the running command or the wait for a subagent goes to the background, the turn goes on; `/tasks` shows the command | Exact |
+| Ctrl+T | toggle task checklist in status area | the same: up to five tasks under the conversation, kept open for the next start; `/todos` shows all | Exact |
 | Ctrl+S | stash/restore prompt (incl. mode + pastes) | stash text | Equivalent |
 | Ctrl+Z | suspend process (Unix) | same | Exact |
 | Ctrl+G / Ctrl+X Ctrl+E | open prompt in `$EDITOR` | the draft in `$VISUAL`/`$EDITOR` (fallback `vi`); in the hub the task for a new session | Exact |
@@ -35,7 +35,7 @@ minor difference · **Adapted** = fdx-architecture variant ·
 | Ctrl+Enter / Ctrl+X Ctrl+S | send queued messages now | what runs goes to the background and the model reads them in this turn; an answer that is being written ends. Ctrl+Enter needs a terminal that reports it | Exact |
 | Ctrl+X Enter | queue the draft, also while a suggestion is marked | same | Exact |
 | Ctrl+X Ctrl+K | stop the background subagents, twice within 3 s | same | Exact |
-| Shift+Tab | cycle permission modes | manual → accept edits → plan → auto; bypass and don't ask only with `/permissions mode`, the option or a setting ([modes](mode-mapping.md)) | Adapted |
+| Shift+Tab | cycle permission modes | manual → accept edits → plan → bypass → auto; don't ask only with `/permissions mode`, the option or a setting ([modes](mode-mapping.md)) | Adapted |
 | Alt+T / Option+T | thinking on / off | the same for the session; says so where a model always thinks | Equivalent |
 | Shift+Up / Shift+Down, Ctrl+X then `=` / `-` | effort level | next level up or down, this session only | Equivalent |
 | Alt+P / Option+P | switch model without clearing prompt | model dialog | Equivalent |
@@ -131,7 +131,9 @@ Lists and panels:
 
 | Where | Keys |
 | --- | --- |
-| Agents (`/tasks`) | `Enter` more about it, `V` its conversation, `M` a message, `R` resume, `S` stop, `A` seen, `/` search, `B` commands in the background |
+| Background (`/tasks`) | `Enter` shows one (a subagent's conversation, a command's output), `←` goes back, `x` stops it, `a` opens the board of agents |
+| Subagents below the prompt | `↓` from the last row of the prompt goes in; `↑`/`↓` select, `Enter` opens the conversation, `x` stops one, or takes away the row of one that failed or was stopped, `Esc` goes back. With only commands in the background, `↓` then `Enter` opens `/tasks` |
+| Board of agents (`/tasks`, then `a`) | `Enter` more about it, `V` its conversation, `M` a message, `R` resume, `S` stop, `A` seen, `/` search, `B` commands in the background |
 | Commands in the background | `x` stop, `X` stop all shown, `s`/`a` filter by state or agent, `o` sort, `g` group, `r` refresh |
 | Changes (`/diff`) | `Up`/`Down` or `k`/`j` file, `Enter` its diff, `A` accept, `R` revert, which `Ctrl+X` confirms |
 | Conversations (`/resume`) | type to search, `Space` show, `Ctrl+R` rename, `Ctrl+E` archive, `Tab` agents view ([all](claude-code-session-lifecycle.md#the-list-of-past-conversations)) |

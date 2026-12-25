@@ -83,7 +83,7 @@ Limits are configurable (`[sessions]`, `[ipc]`, `[process]`). See
   resumes its mission on restart - including integrating work that was
   sitting in an agent workspace when the crash happened.
 
-Inside a session, `/tasks` opens the board of agents: `Enter` expands one, `V` shows its conversation, `M` sends it a message, `R` resumes and `S` stops it. See [PHASE3.md](PHASE3.md).
+Inside a session, the subagents have rows below the prompt, `/tasks` lists everything in the background, and `a` there opens the board of agents: `Enter` expands one, `V` shows its conversation, `M` sends it a message, `R` resumes and `S` stops it. See [PHASE3.md](PHASE3.md).
 
 ## Adding a provider
 

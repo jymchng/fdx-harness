@@ -298,10 +298,26 @@ def test_switch_during_a_question(w):
     a.new_session("run: sh -c 'touch made'")
     a.see(CARD)
     subprocess.run([day.BIN, "session", "list"], env=w.env, capture_output=True)
-    a.keys("\x1b[Z" * 3)
+    a.keys("\x1b[Z" * 4)                  # by bypass permissions to auto
     day.time.sleep(1.5)
     a.pump(.5)
     assert not os.path.exists(os.path.join(w.proj, "made")) and not Model.checked, a.text()
+
+
+def test_bypass_by_key(w):
+    """Shift+Tab reaches bypass permissions mode: a command runs unasked, a destructive one asks"""
+    a = w.app()
+    a.new_session("hello")
+    a.see("ANSWER to hello")
+    for pill in ("accept edits on", "plan mode on", "bypass permissions on"):
+        a.keys("\x1b[Z")
+        a.see(pill)
+    a.say("run: sh -c 'touch made'")
+    a.until("the command", lambda: os.path.exists(os.path.join(w.proj, "made")))
+    a.gone("esc to interrupt")
+    a.say("run: rm -rf made")
+    a.see(CARD)
+    assert os.path.exists(os.path.join(w.proj, "made")) and not Model.checked, a.text()
 
 
 def test_stopped_during_the_check(w):

@@ -4736,7 +4736,7 @@ static void cmd_permissions(App *ap, const char *arg) {
             while (*p && *p != ' ' && *p != '\t' && n + 1 < sizeof name) name[n++] = *p++;
             name[n] = 0;
             if (!name[0]) {
-                sys_msg(ap, xstrdupf("Permission mode: %s (Shift+Tab cycles the common modes).\n"
+                sys_msg(ap, xstrdupf("Permission mode: %s (Shift+Tab goes through the modes).\n"
                                      "Set: /permissions mode manual|acceptEdits|plan|auto|dontAsk|bypassPermissions",
                                      ux_mode_label(ap->mode)));
                 return;
@@ -5066,11 +5066,135 @@ static void mcp_fill(App *ap, Panel *p) {
     j_free(all);
 }
 
+/* ---- /tasks: what runs in the background, and what ended there ---- */
+
+static void bg_row(Panel *p, const char *key, const char *text, const char *note, int tone) {
+    char *seen = utf8_visible(text);
+    seen[strcspn(seen, "\n")] = 0;
+    int room = term_w() - 8 - (int)strlen(note);
+    char *cut = ellipsize(seen, room > 12 ? room : 12);
+    panel_add(p, PR_CHOICE, 0, cut, note, tone);
+    snprintf(p->v[p->n - 1].key, sizeof p->v[0].key, "%s", key);
+    free(cut);
+    free(seen);
+}
+
+/* part: 0 at work, 1 scheduled, 2 over */
+static void bg_part(App *ap, Panel *p, int part, const char *head, const JVal *team, const JVal *procs) {
+    UxAgentRow r[FOOT_AGENTS_MAX];
+    int done, begun = 0;
+    int64_t since = now_ms() - ap->cur->agents_at;
+    size_t n = ux_agent_rows(ap->cur->agents, since, NULL, r, FOOT_AGENTS_MAX, &done);
+    for (size_t i = 1; part != 1 && i < j_arr_len(team); i++) {      /* the first is the main one */
+        const JVal *a = j_arr_get(team, i);
+        const char *name = j_as_str(j_obj_get(a, "name"), ""), *st = j_as_str(j_obj_get(a, "status"), "");
+        int works = !strcmp(st, "Working") || !strcmp(st, "Awaiting approval");
+        if (works != (part == 0) || !strcmp(st, "Idle")) continue;
+        char note[120], key[48];
+        snprintf(note, sizeof note, "%s", !strcmp(st, "Completed") ? "done" : works ? "running" : !strcmp(st, "Failed") ? "failed" : "stopped");
+        for (size_t k = 0; k < n && works; k++)
+            if (!strcmp(j_as_str(j_obj_get(r[k].a, "name"), ""), name)) ux_agent_state(&r[k], since, note, sizeof note);
+        if (!begun++) panel_add(p, PR_HEAD, 0, head, NULL, 0);
+        snprintf(key, sizeof key, "agent:%s", name);
+        const char *type = j_as_str(j_obj_get(a, "type"), j_as_str(j_obj_get(a, "role"), "agent"));
+        char *text = xstrdupf("%s%s  %s", works ? "" : !strcmp(st, "Completed") ? "✔ " : "✘ ", type, j_as_str(j_obj_get(a, "task"), ""));
+        bg_row(p, key, text, note, !strcmp(st, "Failed") ? TONE_BAD : TONE_GREY);
+        free(text);
+    }
+    for (size_t i = 0; i < j_arr_len(procs); i++) {
+        const JVal *o = j_arr_get(procs, i);
+        int runs = j_as_bool(j_obj_get(o, "running"), 0), waits = j_as_bool(j_obj_get(o, "waiting"), 0);
+        if ((waits ? 1 : runs ? 0 : 2) != part) continue;
+        long s = j_as_long(j_obj_get(o, "runtime_seconds"), 0), code = j_as_long(j_obj_get(o, "exit_code"), 0);
+        const char *watch = j_as_str(j_obj_get(o, "monitor"), NULL);
+        int cut = j_as_bool(j_obj_get(o, "stopped"), 0);
+        char note[80], took[32];
+        if (s < 60) snprintf(took, sizeof took, "%lds", s);
+        else snprintf(took, sizeof took, "%ldm %lds", s / 60, s % 60);
+        if (waits) snprintf(note, sizeof note, "scheduled");
+        else if (runs || cut || !code) snprintf(note, sizeof note, "%s · %s", runs ? "running" : cut ? "stopped" : "done", took);
+        else snprintf(note, sizeof note, "exit %ld · %s", code, took);
+        if (!begun++) panel_add(p, PR_HEAD, 0, head, NULL, 0);
+        char *text = xstrdupf("%s%s%s", runs || waits ? "" : code ? "✘ " : "✔ ", watch ? "Monitor: " : "",
+                              watch ? watch : j_as_str(j_obj_get(o, "command"), ""));
+        bg_row(p, j_as_str(j_obj_get(o, "proc_id"), ""), text, note, !runs && code && !cut ? TONE_BAD : TONE_GREY);
+        free(text);
+    }
+}
+
+static void bg_command_fill(Panel *p, const JVal *o) {
+    int runs = j_as_bool(j_obj_get(o, "running"), 0), waits = j_as_bool(j_obj_get(o, "waiting"), 0);
+    long s = j_as_long(j_obj_get(o, "runtime_seconds"), 0), code = j_as_long(j_obj_get(o, "exit_code"), 0);
+    const char *watch = j_as_str(j_obj_get(o, "monitor"), NULL), *out = j_as_str(j_obj_get(o, "output"), "");
+    char buf[64];
+    p->title = waits ? "Scheduled prompt" : watch ? "Monitor details" : j_obj_get(o, "mcp") ? "MCP call details" : "Shell details";
+    if (runs) snprintf(buf, sizeof buf, waits ? "scheduled" : "running");
+    else if (j_as_bool(j_obj_get(o, "stopped"), 0)) snprintf(buf, sizeof buf, "stopped");
+    else if (code) snprintf(buf, sizeof buf, "failed (exit code %ld)", code);
+    else snprintf(buf, sizeof buf, "completed (exit code 0)");
+    panel_add(p, PR_LINE, 0, "Status:", buf, runs ? TONE_WARN : code ? TONE_BAD : TONE_GOOD);
+    if (!waits) {
+        if (s < 60) snprintf(buf, sizeof buf, "%lds", s);
+        else if (s < 3600) snprintf(buf, sizeof buf, "%ldm %lds", s / 60, s % 60);
+        else snprintf(buf, sizeof buf, "%ldh %ldm", s / 3600, s / 60 % 60);
+        panel_add(p, PR_LINE, 0, "Runtime:", buf, 0);
+    }
+    if (watch) panel_add(p, PR_LINE, 0, "Description:", watch, 0);
+    panel_add(p, PR_LINE, 0, waits ? "Prompt:" : "Command:", j_as_str(j_obj_get(o, "command"), ""), 0);
+    if (waits) return;
+    size_t len = strlen(out);
+    while (len && out[len - 1] == '\n') len--;
+    if (!len) { panel_add(p, PR_LINE, 0, "Output:", "No output yet", 0); return; }
+    panel_add(p, PR_LINE, 0, "Output:", NULL, 0);
+    size_t from = len;
+    for (int lines = 0; from && lines < 8; from--)       /* the last eight lines */
+        if (out[from - 1] == '\n' && ++lines == 8) break;
+    while (from < len) {
+        size_t n = strcspn(out + from, "\n");
+        if (n > len - from) n = len - from;
+        char *line = xstrndup(out + from, n), *cut = ellipsize(line, term_w() - 6);
+        char *in = xstrdupf("  %s", cut);
+        panel_add(p, PR_LINE, 0, in, NULL, TONE_GREY);
+        free(in); free(cut); free(line);
+        from += n + 1;
+    }
+}
+
+static const JVal *bg_find(const JVal *procs, const char *id) {
+    for (size_t i = 0; i < j_arr_len(procs); i++)
+        if (!strcmp(j_as_str(j_obj_get(j_arr_get(procs, i), "proc_id"), ""), id)) return j_arr_get(procs, i);
+    return NULL;
+}
+
+static void bg_fill(App *ap, Panel *p) {
+    JVal *all = tui_terminal_list(ap->cur);
+    const JVal *procs = j_obj_get(all, "processes");
+    const JVal *one = p->page == BG_COMMAND ? bg_find(procs, p->arg) : NULL;
+    if (p->page == BG_COMMAND && !one) panel_go(p, BG_LIST);         /* a scheduled prompt that was stopped */
+    if (one) bg_command_fill(p, one);
+    else {
+        JVal *resp = tui_team_fetch(ap->cur);
+        const JVal *team = resp && resp->t == J_ARR ? resp : j_obj_get(resp, "agents");
+        p->title = "Background";
+        bg_part(ap, p, 0, "Running", team, procs);
+        bg_part(ap, p, 1, "Scheduled", team, procs);
+        bg_part(ap, p, 2, "Completed", team, procs);
+        j_free(resp);
+        if (!p->n) p->about = xstrdup("Nothing runs in the background.");
+        for (int i = 0; i < p->n; i++)               /* rows come and go: the choice stays on its own */
+            if (p->arg[0] && !strcmp(p->v[i].key, p->arg)) p->sel = i;
+    }
+    j_free(all);
+}
+
 static void panel_fill(App *ap) {
     Panel *p = &ap->panel;
+    if (p->kind == PANEL_BACKGROUND && p->page == BG_LIST && p->sel >= 0 && p->sel < p->n)
+        snprintf(p->arg, sizeof p->arg, "%s", p->v[p->sel].key);
     panel_clear(p);
     if (p->kind == PANEL_HELP) help_fill(p);
     else if (p->kind == PANEL_MCP) mcp_fill(ap, p);
+    else if (p->kind == PANEL_BACKGROUND) bg_fill(ap, p);
     else perm_fill(ap, p);
     panel_settle(p);
     p->at = now_ms();
@@ -5090,9 +5214,20 @@ static void panel_to(App *ap, int page) {
     panel_fill(ap);
 }
 
+/* /tasks. With one command alone, that one. */
+static void bg_open(App *ap) {
+    Panel *p = &ap->panel;
+    panel_open(ap, PANEL_BACKGROUND);
+    if (p->n == 2 && p->v[1].kind == PR_CHOICE && strncmp(p->v[1].key, "agent:", 6)) {
+        snprintf(p->arg, sizeof p->arg, "%s", p->v[1].key);
+        panel_to(ap, BG_COMMAND);
+    }
+}
+
 /* A server that connects says so by itself. */
 static void panel_follow(App *ap) {
     Panel *p = &ap->panel;
+    if (ap->state == ST_PANEL && p->kind == PANEL_BACKGROUND && now_ms() - p->at >= 1000) { panel_fill(ap); return; }
     if (ap->state != ST_PANEL || p->kind != PANEL_MCP || p->page > MCP_SERVER || now_ms() - p->at < 1000) return;
     panel_fill(ap);
 }
@@ -5199,6 +5334,47 @@ static void mcp_enter(App *ap, Panel *p, const PanelRow *r) {
     }
 }
 
+static void board_open(App *ap);
+static void open_subagent_named(App *ap, const char *name);
+
+/* The keys of /tasks that no other panel has. 0: it is one of the common ones. */
+static int bg_key(App *ap, Panel *p, const Key *k) {
+    char key[sizeof p->arg];
+    if (p->page == BG_COMMAND) snprintf(key, sizeof key, "%s", p->arg);
+    else snprintf(key, sizeof key, "%s", p->sel >= 0 && p->sel < p->n ? p->v[p->sel].key : "");
+    const char *agent = !strncmp(key, "agent:", 6) ? key + 6 : NULL;
+    int ch = k->code == K_CHAR ? (int)k->cp : 0;
+    if (p->page == BG_COMMAND && (k->code == K_ESC || k->code == K_ENTER || ch == ' ')) {
+        panel_free(p);
+        ap->state = ST_CONVERSATION;
+        return 1;
+    }
+    if (k->code == K_LEFT && p->page) { panel_to(ap, BG_LIST); return 1; }
+    if (ch == 'x' && key[0]) {
+        int bad = (agent ? tui_team_op(ap->cur, "agent.stop", agent) : tui_terminal_stop(ap->cur, key)) != 0;
+        panel_fill(ap);
+        if (bad) panel_say(p, xstrdup("It does not run any more."), 0);
+        return 1;
+    }
+    if (ch == 'a' && p->page == BG_LIST) { panel_free(p); board_open(ap); return 1; }
+    if (k->code != K_ENTER || p->page || !key[0]) return 0;
+    if (!agent) { snprintf(p->arg, sizeof p->arg, "%s", key); panel_to(ap, BG_COMMAND); return 1; }
+    j_free(ap->team);
+    ap->team = tui_team_fetch(ap->cur);
+    ap->subagent_note[0] = 0;
+    open_subagent_named(ap, agent);
+    if (ap->state == ST_SUBAGENT) { ap->from_prompt = 2; panel_free(p); }
+    else panel_say(p, xstrdup("Its transcript could not be opened."), 1);
+    return 1;
+}
+
+/* Back from the transcript of a subagent. */
+static void subagent_leave(App *ap) {
+    ap->state = ap->from_prompt ? ST_CONVERSATION : ST_TEAM;
+    if (ap->from_prompt == 2) panel_open(ap, PANEL_BACKGROUND);
+    ap->from_prompt = 0;
+}
+
 static void panel_back(App *ap) {
     Panel *p = &ap->panel;
     if (p->page) {
@@ -5213,8 +5389,9 @@ static void panel_back(App *ap) {
 
 static void dispatch_panel(App *ap, Key *k) {
     Panel *p = &ap->panel;
-    PanelDid did = panel_key(p, k->code, k->cp);
     ap->dirty = 1;
+    if (p->kind == PANEL_BACKGROUND && bg_key(ap, p, k)) return;
+    PanelDid did = panel_key(p, k->code, k->cp);
     if (did == PANEL_BACK) panel_back(ap);
     else if (did == PANEL_TAB) panel_fill(ap);
     else if (did == PANEL_ENTER && (p->typing || p->sel >= 0)) {
@@ -6392,11 +6569,7 @@ static void run_command(App *ap, const char *line) {
         hub_enter(ap);
     } else if (!strcmp(cmd, "/tasks")) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
-        j_free(ap->team);
-        ap->team = tui_team_fetch(ap->cur);
-        team_refresh_view(ap);
-        ap->team_sel = 0;
-        ap->state = ST_TEAM;
+        bg_open(ap);
     } else if (!strcmp(cmd, "/files")) {
         size_t n = 0;
         char **files = fs_walk_files(ap->root, &n, 4000);
@@ -7240,8 +7413,66 @@ static void popup_move(App *ap, int by) {
     ap->dirty = 1;
 }
 
+static void open_subagent_named(App *ap, const char *name);
+
+/* The rows of the subagents below the prompt: down from its last row goes in,
+ * then arrows, Enter, x and Esc are theirs. Any other key goes to the prompt. */
+static int agent_rows_key(App *ap, const Key *k) {
+    UxAgentRow r[FOOT_AGENTS_MAX];
+    int done, at = -1;                          /* -1 = main */
+    size_t n = app_agent_rows(ap, r, &done);
+    if (!ap->foot_on) return 0;
+    if (!ui_agent_rows(ap)) {                   /* the count in the mode line */
+        char what[96];
+        int any = app_background(ap, what, sizeof what) || n;
+        if (k->code != K_BTAB && k->code != K_MOUSEMOVE) ap->foot_on = 0;
+        if (any && k->code == K_ENTER) { bg_open(ap); return 1; }
+        return any && (k->code == K_ESC || k->code == K_UP || k->code == K_DOWN);
+    }
+    for (size_t i = 0; i < n; i++)
+        if (!strcmp(j_as_str(j_obj_get(r[i].a, "name"), ""), ap->foot_agent)) at = (int)i;
+    if (!n || (at < 0 && ap->foot_agent[0])) { ap->foot_on = 0; return 0; }     /* it has ended */
+    int up = k->code == K_UP || k->code == CTRL_KEY('p'), down = k->code == K_DOWN || k->code == CTRL_KEY('n');
+    if (up || down) {
+        if (up && at < 0) { ap->foot_on = 0; return 1; }
+        at += down ? 1 : -1;
+        if (at >= (int)n) at = (int)n - 1;
+        snprintf(ap->foot_agent, sizeof ap->foot_agent, "%s", at < 0 ? "" : j_as_str(j_obj_get(r[at].a, "name"), ""));
+        return 1;
+    }
+    if (k->code == K_ESC) { ap->foot_on = 0; return 1; }
+    if (k->code == K_ENTER) {
+        ap->foot_on = 0;
+        if (at < 0) return 1;
+        j_free(ap->team);
+        ap->team = tui_team_fetch(ap->cur);
+        team_refresh_view(ap);
+        ap->team_note[0] = 0;
+        ap->subagent_note[0] = 0;
+        open_subagent_named(ap, ap->foot_agent);
+        if (ap->state == ST_SUBAGENT) ap->from_prompt = 1;
+        else toast(ap, UX_TOAST_ERROR, "Its transcript could not be opened.");
+        return 1;
+    }
+    if (k->code == K_CHAR && k->cp == 'x' && at >= 0) {
+        char *gone = ap->cur->agents_gone;
+        size_t len = strlen(gone), room = sizeof ap->cur->agents_gone;
+        if (!r[at].over) {
+            if (tui_team_op(ap->cur, "agent.stop", ap->foot_agent) != 0)
+                toast(ap, UX_TOAST_ERROR, "The subagent could not be stopped.");
+        } else if (len + strlen(ap->foot_agent) + 3 < room) {
+            snprintf(gone + len, room - len, "\n%s\n", ap->foot_agent);
+            ap->foot_on = 0;
+        }
+        return 1;
+    }
+    if (k->code != K_BTAB && k->code != K_MOUSEMOVE) ap->foot_on = 0;
+    return 0;
+}
+
 static void dispatch_conversation(App *ap, Key *k) {
     if (!ap->cur) { ap->state = ST_AGENTS_HUB; return; }
+    if (ap->popup.kind == POPUP_NONE && !ap->search_active && agent_rows_key(ap, k)) { ap->dirty = 1; return; }
     if (ap->popup.kind != POPUP_NONE || ap->search_active) arrow_only(k);
     Editor *e = &ap->cur->ed;
     int W = term_w();
@@ -7720,7 +7951,7 @@ static void dispatch_conversation(App *ap, Key *k) {
 
     switch (k->code) {
         case K_PGUP: case K_PGDN: {             /* half of what is shown, cp: all of it */
-            int by = (term_h() - rows - 4) / (k->cp ? 1 : 2);
+            int by = (term_h() - rows - ui_agent_rows(ap) - 4) / (k->cp ? 1 : 2);
             if (by < 1) by = 1;
             ap->cur->conv.scroll_off += k->code == K_PGUP ? by : -by;
             if (ap->cur->conv.scroll_off < 0) ap->cur->conv.scroll_off = 0;
@@ -7834,7 +8065,19 @@ static void dispatch_conversation(App *ap, Key *k) {
             return;
         case K_ENTER: if (ed_backslash_newline(e)) return; submit_input(ap); return;
         case K_UP: key_up(ap, e); return;
-        case K_DOWN: key_down(e); return;
+        case K_DOWN: {
+            UxAgentRow r[FOOT_AGENTS_MAX];
+            size_t was = e->cur;
+            int done, last = !e->browsing;
+            key_down(e);
+            char what[96];
+            if (last && was == e->cur && (app_agent_rows(ap, r, &done) || app_background(ap, what, sizeof what))) {
+                ap->foot_on = 1;
+                snprintf(ap->foot_agent, sizeof ap->foot_agent, "%s",
+                         ui_agent_rows(ap) ? j_as_str(j_obj_get(r[0].a, "name"), "") : "");
+            }
+            return;
+        }
         case CTRL_KEY('p'): key_up(ap, e); return;
         case CTRL_KEY('n'): key_down(e); return;
         case K_BSP:
@@ -9246,6 +9489,36 @@ static void open_subagent_named(App *ap, const char *name) {
     ap->dirty = 1;
 }
 
+size_t app_agent_rows(App *ap, UxAgentRow *out, int *done) {
+    TuiSession *t = ap->cur;
+    *done = 0;
+    if (!t || !t->attached || ap->state != ST_CONVERSATION || ap->opening) return 0;
+    return ux_agent_rows(t->agents, now_ms() - t->agents_at, t->agents_gone, out, FOOT_AGENTS_MAX, done);
+}
+
+int app_background(App *ap, char *buf, size_t n) {
+    const TuiSession *t = ap->cur;
+    buf[0] = 0;
+    if (!t || !t->attached || ap->state != ST_CONVERSATION || ap->opening) return 0;
+    const struct { int n; const char *name; } K[] = { { t->bg_commands, "shell" }, { t->bg_monitors, "monitor" }, { t->bg_calls, "MCP call" } };
+    int all = 0;
+    for (int i = 0; i < 3; i++) {
+        size_t len = strlen(buf);
+        if (K[i].n) snprintf(buf + len, n - len, "%s%d %s%s", len ? " · " : "", K[i].n, K[i].name, K[i].n == 1 ? "" : "s");
+        all += K[i].n;
+    }
+    return all;
+}
+
+/* The board of all agents, with messages, notes and rosters. */
+static void board_open(App *ap) {
+    j_free(ap->team);
+    ap->team = tui_team_fetch(ap->cur);
+    team_refresh_view(ap);
+    ap->team_sel = 0;
+    ap->state = ST_TEAM;
+}
+
 static void open_subagent(App *ap) {
     JVal *a = team_selected_agent(ap);
     if (!a) return;
@@ -9362,11 +9635,7 @@ static void run_key_binding(App *ap, const char *action) {
     } else if (!strcmp(action, "model")) {
         app_build_model_popup(ap);
     } else if (!strcmp(action, "tasks")) {
-        j_free(ap->team);
-        ap->team = tui_team_fetch(ap->cur);
-        team_refresh_view(ap);
-        ap->team_sel = 0;
-        ap->state = ST_TEAM;
+        bg_open(ap);
     } else if (!strcmp(action, "paste_yank")) {
         paste_yank(ap);
     }
@@ -10156,8 +10425,9 @@ static void dispatch_key(App *ap, Key *k) {
      * approval dialog (Tab amends) and the hub rename prompt (text input) */
     if (k->code == K_BTAB && ap->state != ST_APPROVAL &&
         !ap->rename_active && !ap->hub_spawn_active && !ap->hub_reply_active && !ap->hub_filter_active) {
-        UxMode next = ux_mode_next(ap->mode);
-        if (app_mode_off(ap, next, ap->cur ? ap->cur->project : ap->root)) next = ux_mode_next(next);
+        UxMode next = ap->mode;
+        do next = ux_mode_next(next);   /* manual is never off */
+        while (app_mode_off(ap, next, ap->cur ? ap->cur->project : ap->root));
         app_set_mode(ap, next);
         return;
     }
@@ -10528,6 +10798,7 @@ static void dispatch_key(App *ap, Key *k) {
             break;
         case ST_RESUME: resume_key(ap, k); break;
         case ST_TEAM: {
+            ap->from_prompt = 0;
             team_refresh_view(ap);
             size_t n = ap->team_view_n;
             if (ap->team_sel >= (int)n) ap->team_sel = (int)n - 1;
@@ -11216,11 +11487,11 @@ static void dispatch_key(App *ap, Key *k) {
                         ap->subagent_stop_armed = 0;
                         snprintf(ap->subagent_note, sizeof ap->subagent_note, "stop cancelled");
                     } else {
-                        ap->state = ST_TEAM;
+                        subagent_leave(ap);
                     }
                     break;
                 case CTRL_KEY('c'): case CTRL_KEY('g'):
-                    ap->state = ST_TEAM;
+                    subagent_leave(ap);
                     break;
                 default: break;
             }
@@ -11840,7 +12111,7 @@ int app_run(App *ap) {
             if (decision == UX_DECIDE_APPROVE) {
                 tui_approve(pending, 0);
                 if (ap->cur == pending)
-                    sys_msg(ap, xstrdupf("Auto-approved by %s mode.", ux_mode_label(ap->mode)));
+                    if (ap->mode != UX_MODE_BYPASS) sys_msg(ap, xstrdupf("Auto-approved by %s mode.", ux_mode_label(ap->mode)));
             } else if (decision == UX_DECIDE_DECLINE) {
                 tui_reject_ex(pending, unasked
                                         ? "it needs an approval, and the settings deny instead of "
@@ -11954,6 +12225,14 @@ int app_run(App *ap) {
                 ap->spin++;
                 ap->dirty = 1;
             }
+        }
+
+        if (now - ap->last_agents_draw >= 1000) {
+            UxAgentRow r[FOOT_AGENTS_MAX];
+            int done;
+            int any = app_agent_rows(ap, r, &done) > 0 || done;
+            if (any || ap->last_agents_draw) ap->dirty = 1;     /* once more when they are gone */
+            ap->last_agents_draw = any ? now : 0;
         }
 
         if (term_check_resize()) { term_clear_screen(); ap->dirty = 1; }

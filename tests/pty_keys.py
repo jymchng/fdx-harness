@@ -9,6 +9,7 @@ keybindings.json.
   send_now_writing    Ctrl+Enter: an answer that is being written ends
   send_now_idle       ... and with nothing at work it sends the draft
   kill_agents         Ctrl+X Ctrl+K twice stops the subagents
+  agent_rows          the subagents below the prompt: down goes in, Enter opens, x stops
   editor              Ctrl+G opens the prompt in the editor, in the hub too
   hub_guard           the left arrow after a deletion asks for a second press
   file                keybindings.json counts at once: actions, null, chords, commands;
@@ -29,7 +30,7 @@ from pty_trust import time_limit
 
 
 class Delegating(day.Model):
-    """`delegate: PROMPT` starts a subagent and waits for it."""
+    """`delegate: PROMPT` starts a subagent and waits for it, `leave: PROMPT` ends the turn at once."""
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers["Content-Length"]))
@@ -40,7 +41,10 @@ class Delegating(day.Model):
         if last["role"] == "user" and "delegate: " in text:
             call = ("Task", {"description": "slow", "prompt": text.split("delegate: ", 1)[1],
                              "subagent_type": "general-purpose"})
-        elif last["role"] == "tool" and text.startswith("spawned "):
+        elif last["role"] == "user" and text.startswith("leave: "):
+            call = ("Task", {"description": "Look around", "prompt": text.split("leave: ", 1)[1],
+                             "subagent_type": "general-purpose"})
+        elif last["role"] == "tool" and text.startswith("spawned ") and "leave: " not in user_texts(messages)[-1]:
             call = ("TaskOutput", {"task_id": text.split()[1], "timeout": 60000})
         if not call:
             self.rfile = io.BytesIO(body)
@@ -107,9 +111,16 @@ def test_background_command(w):
     assert time.time() - began < 6 and not os.path.exists(made), a.text()
     told = tool_texts()[-1]
     assert "moved this command to the background" in told and "proc-" in told and "begun" in told, told
-    a.say("/tasks")
-    a.keys("b")
+    a.see("1 shell · ↓ to manage")
+    a.keys("\x1b[B")
+    a.see("❯ 1 shell")
+    a.keys("\r")
+    a.see("Shell details")              # the only one: at once
     a.see("sleep 7")
+    a.see("begun")
+    a.keys("\x1b[D")
+    a.see("Running")
+    a.see("x to stop")
     a.until("the command going on to its end", lambda: os.path.exists(made))
     # its end begins a turn of its own, once
     a.until("the end at the model", lambda: any("has ended with exit code 0" in t for t in user_texts(day.Model.requests[-1])), 15)
@@ -150,8 +161,11 @@ def test_send_now(w):
     assert "moved this command to the background" in tool_texts()[-1], tool_texts()
     assert "Interrupted" not in a.text() and len(day.Model.requests) > before, a.text()
     a.say("/tasks")
-    a.keys("b")
     a.see("sleep 50")
+    a.keys("x")
+    a.see("stopped")
+    a.keys("\x1b")
+    a.gone("to manage")
 
 
 def test_send_now_writing(w):
@@ -191,6 +205,60 @@ def test_kill_agents(w):
     assert "subagent stopped" not in a.text(), a.text()
     a.keys("\x18\x0b")
     a.see("1 subagent stopped")
+
+
+def test_agent_rows(w):
+    a = start(w)
+    assert "to manage" not in a.text(), a.text()
+    a.say("/subtask run: sleep 50")
+    a.see("↓ to manage", 10)
+    a.see("● main")
+    a.see("◯ ")
+    a.pump(1)
+    before = a.text()
+    a.pump(2.5)                         # its seconds count on while nothing else moves
+    assert a.text() != before, before
+    a.keys("\x1b[B")
+    a.see("x to stop")
+    a.keys("\r")
+    a.see("read-only")
+    a.keys("\x1b")
+    a.see("↓ to manage")
+    a.keys("\x1b[B\x1b[A")               # main
+    a.see("❯ ● main")
+    a.keys("a FIG")                      # any other key is the prompt's
+    a.see("a FIG")
+    a.keys("\x15\x1b[B")
+    a.see("x to stop")
+    a.keys("x")
+    a.see("stopped · ")
+    a.see("x to remove")
+    a.keys("x")
+    a.gone("● main")
+    a.say("still a PEAR")
+    a.see("ANSWER to still a PEAR")
+    a.say("/subtask say a word")
+    a.see("/tasks to see subagents", 15)
+    a.gone("● main")
+
+
+def test_agent_result(w):
+    """The result of a subagent that nobody waits for comes to the model by itself, once."""
+    a = start(w)
+    a.say("leave: say a QUINCE")
+    a.see('Agent "Look around" completed', 20)
+
+    def told():
+        return [m for m in day.Model.requests if any("subagents in the background have ended" in t for t in user_texts(m))]
+    a.until("the result at the model", lambda: told(), 10)
+    assert any("result: ANSWER to say a QUINCE" in t for t in user_texts(told()[0])), user_texts(told()[0])
+    a.gone("esc to interrupt")
+    seen = len(day.Model.requests)
+    a.pump(3)
+    assert len(day.Model.requests) == seen, "it came twice"
+    a.say("delegate: say a MANGO")       # one that the model waits for is not told again
+    a.pump(6)
+    assert a.text().count("completed") == 1, a.text()
 
 
 def test_editor(w):

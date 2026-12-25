@@ -371,7 +371,8 @@ char *pm_watch_take(ProcMgr *m, const char *agent, int settled, char **shown) {
             sb_addf(&s, "%sBackground command `%s%s` ", s.len ? " · " : "", cut, more);
             if (p->stopped) sb_add(&s, "was stopped");
             else if (p->kill_at) sb_add(&s, "was stopped at its time limit");
-            else sb_addf(&s, "ended, exit %d", p->exit_code);
+            else if (p->exit_code) sb_addf(&s, "failed with exit code %d", p->exit_code);
+            else sb_add(&s, "completed (exit code 0)");
             free(cmd); free(cut);
             p->tell_end = 0;
         }
@@ -711,6 +712,14 @@ int pm_running_count(ProcMgr *m) {
     return n;
 }
 
+void pm_counts(ProcMgr *m, int *commands, int *monitors, int *calls) {
+    *commands = *monitors = *calls = 0;
+    pthread_mutex_lock(&m->mx);
+    for (int i = 0; i < m->n; i++)
+        if (m->p[i].running) ++*(m->p[i].watch ? monitors : m->p[i].call ? calls : commands);
+    pthread_mutex_unlock(&m->mx);
+}
+
 JVal *pm_list_json(ProcMgr *m) {
     JVal *arr = j_arr();
     pthread_mutex_lock(&m->mx);
@@ -725,6 +734,7 @@ JVal *pm_list_json(ProcMgr *m) {
         if (p->watch) j_obj_set(o, "monitor", j_str(p->watch->desc));
         if (p->call) j_obj_set(o, "mcp", j_bool(1));
         j_obj_set(o, "running", j_bool(p->running));
+        if (p->stopped) j_obj_set(o, "stopped", j_bool(1));
         j_obj_set(o, "exit_code", j_num(p->exit_code));
         j_obj_set(o, "output_bytes", j_num((double)p->out.len));
         j_obj_set(o, "started_at", j_num((double)p->started));

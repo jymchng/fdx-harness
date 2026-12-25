@@ -214,6 +214,8 @@ int  pm_signal(ProcMgr *m, int id, int sig);
 int  pm_stop(ProcMgr *m, int id);
 int  pm_running_count(ProcMgr *m);
 JVal *pm_list_json(ProcMgr *m);
+/* What runs in the background: commands, monitors, calls of MCP servers. */
+void pm_counts(ProcMgr *m, int *commands, int *monitors, int *calls);
 
 /* ------------------------------------------------------------------ */
 /* prompts for later: CronCreate and /loop                             */

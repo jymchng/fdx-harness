@@ -425,6 +425,10 @@ typedef struct {
     size_t tasks_order_n;
     int64_t last_tasks_refresh;
     int spin;
+    char foot_agent[32];       /* the selected row below the prompt, */
+    int foot_on;               /* when one is; "" = main */
+    int from_prompt;           /* the open transcript came from there; 2: from /tasks */
+    int64_t last_agents_draw;  /* their seconds count on, also when nothing else moves */
     int64_t last_spin;
     int64_t last_flush;
     int64_t last_discover;
@@ -589,6 +593,12 @@ void app_build_files_popup(App *ap);
 void app_build_model_popup(App *ap);
 /* Rebuild the filtered team-panel view (also used by the renderer). */
 void team_refresh_view(App *ap);
+#define FOOT_AGENTS_MAX 64
+/* The subagents of the open session, for the rows below its prompt. */
+size_t app_agent_rows(App *ap, UxAgentRow *out, int *done);
+/* "1 shell · 2 monitors": what the open session runs in the background; how many. */
+int app_background(App *ap, char *buf, size_t n);
+enum { BG_LIST, BG_COMMAND };       /* pages of PANEL_BACKGROUND */
 /* Group label for a team row (parent name or status group). */
 const char *team_group_key(App *ap, JVal *a);
 /* Is this agent marked for a batch action? */

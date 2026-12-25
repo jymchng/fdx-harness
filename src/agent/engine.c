@@ -270,7 +270,7 @@ char *terminal_activity_detail(const char *name, const char *arg,
     if (!name || strncmp(name, "terminal.", 9)) return NULL;
     Sb d; sb_init(&d);
     if (!strcmp(name, "terminal.start") || !strcmp(name, "terminal.watch"))
-        sb_add(&d, ok ? "Running in the background (/tasks to manage)" : "failed to start");
+        sb_add(&d, ok ? "Running in the background (↓ to manage)" : "failed to start");
     else if (!strcmp(name, "terminal.read"))
         sb_addf(&d, "%s", output && *output ? output : "(no output yet)");
     else if (!strcmp(name, "terminal.stop") || !strcmp(name, "terminal.signal"))
@@ -1616,9 +1616,10 @@ static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
                 unused = all;
             }
             result = xstrdupf("spawned %s (workspace %s) - running in the background; "
-                              "use TaskOutput to collect its result%s. Agent id: %s. SendMessage to that id "
+                              "its result comes to you by itself when it is done%s. Agent id: %s. SendMessage to that id "
                               "goes on with this agent, also after it has finished.", nm, ws,
-                              e->print_mode && is_lead(c) ? ", or end your turn: it comes to you when it is done" : "", nm);
+                              is_lead(c) ? ": go on with other work or end your turn. Use TaskOutput only to wait for it"
+                                         : " if you still work then; wait for it with TaskOutput", nm);
             ok = 1;
         }
     } else if (!strcmp(name, "stop_agent")) {

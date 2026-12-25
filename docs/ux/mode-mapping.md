@@ -31,9 +31,10 @@ In the agents view the pill is shortened to `⏵⏵ auto mode`.
 | bypass permissions | `⏵⏵⏵ bypass permissions on (shift+tab to cycle)` |
 | don't ask | `⏵⏵ don't ask mode on (shift+tab to cycle)` |
 
-`bypass permissions` and `don't ask` are outside the Shift+Tab cycle,
-like the reference's non-cycled modes; reach them with
-`--permission-mode`, `permissions.defaultMode` or `/permissions mode`.
+The order is manual, accept edits, plan, bypass permissions, auto. Claude Code
+has bypass at this place only when it was started with an option for it; in fdx
+it is always there, unless a setting turns it off. `don't ask` is outside the
+cycle, as in the reference; reach it with `--permission-mode`, `permissions.defaultMode` or `/permissions mode`.
 
 ## Mapping
 
@@ -42,7 +43,7 @@ like the reference's non-cycled modes; reach them with
 | manual / default prompts | manual | yes - both ask per policy |
 | accept edits | accept edits | yes - same label and behaviour |
 | plan | plan | yes - same label |
-| bypassPermissions (a real Claude mode, not in the observed cycle) | bypass permissions | partly - in fdx destructive commands still ask |
+| bypassPermissions (in Claude Code's cycle only after an option at the start) | bypass permissions | partly - in fdx destructive commands still ask |
 | auto (risk classifier) | auto | yes - a model checks what the rules leave open; destructive calls and protected files still ask |
 | dontAsk | don't ask | yes - both decline whatever would prompt (allow rules still run) |
 

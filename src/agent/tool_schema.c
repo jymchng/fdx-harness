@@ -115,7 +115,8 @@ static const ToolDecl TOOLS[] = {
       "\"path\":{\"type\":\"string\",\"description\":\"Directory path, relative to the project directory (default: the project directory)\"}}}" },
     { "Agent",
       "Start a subagent that works on a separate task in the background. Returns "
-      "the subagent's id at once; collect its result with TaskOutput. Each call "
+      "the subagent's id at once; its result comes to you by itself when it is "
+      "done, so end your turn or go on. Wait with TaskOutput only when you need it first. Each call "
       "starts a new agent that knows only its prompt; SendMessage goes on with "
       "one that is there.",
       "{\"type\":\"object\",\"properties\":{"

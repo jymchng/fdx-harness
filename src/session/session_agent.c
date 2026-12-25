@@ -645,11 +645,9 @@ void sagent_monitors(FdxSession *s) {
     if (!s->print_mode && !sess_attended(s)) return;   /* they wait for a window, as scheduled prompts do */
     char *shown = NULL, *context = NULL, *text = pm_watch_take(s->eng->pm, a->name, 1, &shown);
     engine_monitor_note(a, text, shown, &context);
-    if (s->print_mode) {
-        shown = NULL;
-        text = engine_agents_report(s->eng, &shown);
-        engine_report_note(a, text, shown, &context);
-    }
+    shown = NULL;
+    text = engine_agents_report(s->eng, &shown);
+    engine_report_note(a, text, shown, &context);
     if (!context) return;
     pthread_mutex_lock(&a->mx);
     char *all = a->hook_context ? xstrdupf("%s\n\n%s", a->hook_context, context) : xstrdup(context);
@@ -1252,6 +1250,79 @@ static char *side_report(const Agent *a) {
     return b.s;
 }
 
+/* ---- the rows of the subagents below the prompt ---- */
+
+static struct { int64_t began, ended; } worker_ran[FDX_WORKER_TRACK_MAX];
+static int rows_due;                /* one started or ended */
+
+JVal *sagent_rows_json(FdxSession *s) {
+    JVal *arr = j_arr();
+    AgentMgr *m = &s->mgr;
+    int64_t now = now_ms();
+    for (size_t i = 1; i < m->n && i < FDX_WORKER_TRACK_MAX; i++) {
+        Agent *a = m->a[i];
+        int64_t began = worker_ran[i].began, ended = worker_ran[i].ended;
+        if (!began || (ended && now - ended >= UX_AGENT_KEEP_MS)) continue;
+        JVal *o = j_obj();
+        pthread_mutex_lock(&a->mx);
+        j_obj_set(o, "name", j_str(a->name));
+        j_obj_set(o, "type", j_str(a->def ? a->def->name : agent_role_str(a->role)));
+        if (a->def && a->def->color) j_obj_set(o, "color", j_str(a->def->color));
+        j_obj_set(o, "task", j_str(a->task ? a->task : ""));
+        j_obj_set(o, "status", j_str(agent_status_str(a->status)));
+        int parent = a->parent_id;
+        pthread_mutex_unlock(&a->mx);
+        Agent *p = parent ? mgr_by_id(m, parent) : NULL;
+        if (p) j_obj_set(o, "parent", j_str(p->name));
+        j_obj_set(o, "ran_ms", j_num((double)((ended ? ended : now) - began)));
+        if (ended) j_obj_set(o, "ended_ms", j_num((double)(now - ended)));
+        JVal *used = j_obj();
+        if (a->prov && a->prov->usage) a->prov->usage(a->prov, used);
+        long tokens = j_as_long(j_obj_get(used, "input_tokens"), 0);
+        if (tokens) tokens += j_as_long(j_obj_get(used, "output_tokens"), 0);
+        j_free(used);
+        j_obj_set(o, "tokens", j_num((double)tokens));
+        j_arr_add(arr, o);
+    }
+    return arr;
+}
+
+JVal *sagent_running_json(FdxSession *s) {
+    int commands = 0, monitors = 0, calls = 0;
+    if (s->eng && s->eng->pm) pm_counts(s->eng->pm, &commands, &monitors, &calls);
+    JVal *o = j_obj();
+    j_obj_set(o, "commands", j_num(commands));
+    j_obj_set(o, "monitors", j_num(monitors));
+    j_obj_set(o, "calls", j_num(calls));
+    return o;
+}
+
+/* Told when one starts or ends, or a command in the background does, and every
+ * two seconds while their tokens grow. */
+static void pump_rows(FdxSession *s) {
+    static int64_t last;
+    static long told, ran;
+    int at_work = 0, n[3] = { 0 };
+    if (s->eng && s->eng->pm) pm_counts(s->eng->pm, &n[0], &n[1], &n[2]);
+    long runs = n[0] + 1000L * n[1] + 1000000L * n[2];
+    if (runs != ran) rows_due = 1;
+    ran = runs;
+    for (size_t i = 1; i < s->mgr.n && i < FDX_WORKER_TRACK_MAX; i++)
+        at_work |= worker_ran[i].began && !worker_ran[i].ended;
+    if (!rows_due && (!at_work || now_ms() - last < 2000)) return;
+    last = now_ms();
+    JVal *rows = sagent_rows_json(s);
+    long sum = 0;
+    for (size_t i = 0; i < j_arr_len(rows); i++) sum += j_as_long(j_obj_get(j_arr_get(rows, i), "tokens"), 0);
+    if (!rows_due && sum == told) { j_free(rows); return; }
+    rows_due = 0;
+    told = sum;
+    JVal *pl = j_obj();
+    j_obj_set(pl, "agents", rows);
+    j_obj_set(pl, "running", sagent_running_json(s));
+    sess_publish(s, "session.agents", pl);
+}
+
 /* worker agents: emit lifecycle events with agent attribution (PRD 7.5/14.2) */
 static void pump_worker_status(FdxSession *s) {
     static int last_seen[FDX_WORKER_TRACK_MAX];
@@ -1278,6 +1349,14 @@ static void pump_worker_status(FdxSession *s) {
             case AG_FAILED:  ev = "agent.failed"; break;
             case AG_STOPPED: ev = "agent.interrupted"; break;
             default: ev = NULL; break;
+        }
+        if ((int)st != last_seen[i]) {
+            int64_t now = now_ms();
+            if (st == AG_WORKING && last_seen[i] != AG_WAITING) {
+                worker_ran[i].began = now;
+                worker_ran[i].ended = 0;
+            } else if (ended && last_seen[i] >= 0 && worker_ran[i].began) worker_ran[i].ended = now;
+            if (worker_ran[i].began) rows_due = 1;
         }
         last_seen[i] = (int)st;
         if (ev) {
@@ -1461,4 +1540,5 @@ void sagent_pump(FdxSession *s) {
     if (text_dirty) pump_conversation(s);      /* one coalesced tail frame per burst */
     answer_for_mode(s);
     pump_approval(s);
+    pump_rows(s);
 }

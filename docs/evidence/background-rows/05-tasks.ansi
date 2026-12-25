@@ -1,0 +1,34 @@
+
+[38;5;173m ▟██████▙[39m  [1mfdx [0m[90mv4.0.187[39m
+[38;5;173m █  ✻   █[39m  [90mgpt-6-luna · API Usage Billing[39m
+[38;5;173m ▜██████▛[39m  [90m/work/p[39m
+
+[90m[48;5;237m❯ [39mDo three things at once: (1) start a general-purpose subagent, description 'Read hello.py', prompt
+[90m  [39m'Run sleep 25 in Bash, then read hello.py and say in one line what it does'. (2) start an Explore
+[90m  [39msubagent, description 'List the files', prompt 'Run sleep 35 in Bash, then list the files here'.
+[90m  [39m(3) with Bash run_in_background run: for i in 1 2 3 4 5 6 7 8; do echo tick $i; sleep 5; done .
+[90m  [39mThen end your turn at once, wait for nothing.
+[49m
+[32m● [1m[39mAgent[0m(general-purpose · Read hello.py)
+
+[32m● [1m[39mAgent[0m(Explore · List the files)
+
+[32m● [1m[39mBash[0m(for i in 1 2 3 4 5 6 7 8; do echo tick $i; sleep 5; done)
+[90m  ⎿  [39mRunning in the background (↓ to manage)
+
+● Started both subagents and the background tick loop. I’m ending the turn without waiting for any
+  of them.
+
+[90m✻ Crunched for 6s · done 7:54 PM[39m
+
+
+
+[38;5;147m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+[39m  [1m[38;5;147mBackground[0m
+
+    [1mRunning[0m
+  [38;5;147m❯ general-purpose  Read hello.py[39m [90m· 15s · ↓ 3.6k tokens[39m
+    Explore  List the files [90m· 13s · ↓ 3.3k tokens[39m
+    for i in 1 2 3 4 5 6 7 8; do echo tick $i; sleep 5; done [90m· running · 11s[39m
+
+  [90m↑/↓ to navigate · Enter to view · x to stop · a for the board of agents · Esc to close[39m

@@ -394,9 +394,9 @@ static void test_permissions_and_modes(void) {
 
     /* Shift+Tab cycle follows the observed Claude Code order and wraps */
     UxMode m = UX_MODE_MANUAL;
-    const UxMode cycle[] = { UX_MODE_ACCEPT_EDITS, UX_MODE_PLAN,
+    const UxMode cycle[] = { UX_MODE_ACCEPT_EDITS, UX_MODE_PLAN, UX_MODE_BYPASS,
                              UX_MODE_AUTO, UX_MODE_MANUAL };
-    for (int i = 0; i < 4; i++) { m = ux_mode_next(m); CHECK(m == cycle[i]); }
+    for (int i = 0; i < 5; i++) { m = ux_mode_next(m); CHECK(m == cycle[i]); }
     CHECK(strcmp(ux_mode_label(UX_MODE_MANUAL), "manual") == 0);
     CHECK(strcmp(ux_vim_mode_label(0), "-- INSERT --") == 0);
     CHECK(strcmp(ux_vim_mode_label(1), "-- NORMAL --") == 0);
@@ -1951,6 +1951,35 @@ static void test_side_prompt(void) {
     conv_free(&c);
 }
 
+static void test_agent_rows(void) {
+    const char *js = "[{\"name\":\"a\",\"status\":\"Working\",\"ran_ms\":15000,\"tokens\":24700},"
+        "{\"name\":\"b\",\"status\":\"Failed\",\"ran_ms\":125000,\"ended_ms\":1000},"
+        "{\"name\":\"c\",\"parent\":\"a\",\"status\":\"Working\",\"ran_ms\":1000},"
+        "{\"name\":\"d\",\"parent\":\"c\",\"status\":\"Awaiting approval\",\"ran_ms\":1000},"
+        "{\"name\":\"e\",\"status\":\"Completed\",\"ran_ms\":1000,\"ended_ms\":1000},"
+        "{\"name\":\"f\",\"parent\":\"e\",\"status\":\"Working\",\"ran_ms\":1000}]";
+    JVal *list = j_parse(js, strlen(js));
+    UxAgentRow r[8];
+    char buf[96], order[16] = "";
+    int done;
+    size_t n = ux_agent_rows(list, 1000, "", r, 8, &done);
+    for (size_t i = 0; i < n; i++) strcat(order, j_as_str(j_obj_get(r[i].a, "name"), "?"));
+    CHECK(!strcmp(order, "acdbf"));             /* a tree; f, whose parent is gone, stands alone */
+    CHECK(done == 1);
+    CHECK(r[0].below == 2 && r[2].depth == 2 && r[3].over && r[4].depth == 0);
+    ux_agent_state(&r[0], 1000, buf, sizeof buf);
+    CHECK(!strcmp(buf, "16s \u00b7 \u2193 24.7k tokens"));
+    ux_agent_state(&r[3], 1000, buf, sizeof buf);
+    CHECK(!strcmp(buf, "failed \u00b7 2m 5s"));
+    ux_agent_state(&r[2], 0, buf, sizeof buf);
+    CHECK(!strcmp(buf, "needs an answer \u00b7 1s"));
+    CHECK(ux_agent_rows(list, 1000, "\nb\n", r, 8, &done) == 4);
+    CHECK(ux_agent_rows(list, UX_AGENT_KEEP_MS, "", r, 8, &done) == 4 && done == 0);
+    CHECK(ux_agent_rows(list, 0, "", r, 2, &done) == 2);
+    CHECK(ux_agent_rows(NULL, 0, "", r, 8, &done) == 0);
+    j_free(list);
+}
+
 int main(void) {
     test_side_prompt();
     test_questions_text();
@@ -1986,6 +2015,7 @@ int main(void) {
     test_todo_list_text();
     test_insights_html();
     test_help_scroll();
+    test_agent_rows();
     if (fails == 0) printf("test_ux: all checks passed\n");
     else printf("test_ux: %d FAILURES\n", fails);
     return fails ? 1 : 0;

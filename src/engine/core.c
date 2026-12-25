@@ -839,7 +839,7 @@ static int agent_spawn(Engine *e, Agent *parent, const char *prompt, const JVal 
         child->passed = agents_passed_over(&set, def ? def->name : role);
         child->model = model ? model : pmodel;
         if (child->model == model) model = NULL; else pmodel = NULL;
-        if (ask && e->print_mode) child->report_due = REPORT_AT_END;
+        if (ask) child->report_due = REPORT_AT_END;
         child->effort = ask && ask->effort ? ask->effort : def && def->effort ? def->effort : ask ? ask->above : 0;
         if (def) {
             child->max_turns = def->max_turns;
@@ -937,14 +937,12 @@ int engine_agent_send(Engine *e, Agent *from, const char *to, const char *text,
     if (stopping) { snprintf(err, errn, "%s is still stopping; try again", a->name); return -1; }
     int lead = !from || from == e->mgr->a[0];
     if (mail_send(e, lead ? "main" : from->name, a->name, "message", text, err, errn) != 0) return -1;
-    if (e->print_mode) {
-        pthread_mutex_lock(&a->mx);
-        a->report_due = REPORT_AT_END;
-        pthread_mutex_unlock(&a->mx);
-    }
+    pthread_mutex_lock(&a->mx);
+    a->report_due = REPORT_AT_END;
+    pthread_mutex_unlock(&a->mx);
     *said = busy ? xstrdupf("sent to %s, which reads it at its next step", a->name)
-                 : xstrdupf("%s goes on with its whole conversation, in the background; use TaskOutput to collect "
-                            "its result", a->name);
+                 : xstrdupf("%s goes on with its whole conversation, in the background; its result comes "
+                            "to you when it is done", a->name);
     return 0;
 }
 
@@ -989,7 +987,10 @@ char *engine_agents_report(Engine *e, char **shown) {
                 if (b.len) sb_addch(&b, '\n');
                 subagent_result_text(a, &b);
                 if (a->nch && a->root) sb_addf(&b, "Its changes are in %s\n", a->root);
-                sb_addf(&s, "%sSubagent %s %s", s.len ? " · " : "", a->name, a->status == AG_FAILED ? "failed" : "has finished");
+                char *cut = xstrncut(a->task && *a->task ? a->task : a->name, 60);
+                sb_addf(&s, "%sAgent \"%.*s\" %s", s.len ? " · " : "", (int)strcspn(cut, "\r\n"), cut,
+                        a->status == AG_FAILED ? "failed" : "completed");
+                free(cut);
             }
         }
         pthread_mutex_unlock(&a->mx);

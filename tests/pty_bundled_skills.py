@@ -68,6 +68,9 @@ def test_review(w):
     q = reviews(w)[-1]
     assert q["output_config"]["effort"] == "high" and "At most 3;" in said(q), q.get("output_config")
     assert "Leave out pre-existing bugs" in said(q), said(q)
+    # its report starts a turn of its own; one that comes later would be counted below
+    a.until("the report of the second review", lambda: json.dumps(w.api.requests[-1]["messages"]).count(" reports:") >= 2)
+    a.gone("esc to interrupt")
     n = len(w.api.requests)
     a.say("/code-review --fixx")
     a.see("The skill code-review did not run")

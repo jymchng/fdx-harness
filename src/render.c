@@ -1011,7 +1011,7 @@ int ui_input_rows(App *ap) {
     int H = term_h();
     int header = (ap->state == ST_CONVERSATION && ap->cur && ap->cur->conv.n > 0)
                  ? 0 : ui_header_rows(ap);
-    int budget = H - header - 1 /* footer */ - statusbar_rows(ap) - 2 /* rules */ - 3 /* conversation */;
+    int budget = H - header - 1 /* footer */ - statusbar_rows(ap) - ui_agent_rows(ap) - 2 /* rules */ - 3 /* conversation */;
     if (budget > 11) budget = 11;
     if (budget < 1) budget = 1;
     if (rows > budget) rows = budget;
@@ -1162,6 +1162,108 @@ static void draw_help(App *ap, int y0, int rows) {
     put_text(0, y0 + rows - 1, foot, FG_GRAY, AT_DIM, W);
 }
 
+static int agent_color_of(JVal *a);
+
+/* ---- the subagents of the session, below the mode line ---- */
+
+/* How many of them fit; the others are counted. */
+static int agents_fit(size_t n) {
+    int H = term_h(), most = H < 16 ? 0 : H < 24 ? 2 : H < 32 ? 4 : 6;
+    return n < (size_t)most ? (int)n : most;
+}
+
+/* An empty row, main, theirs, and "+N more". */
+int ui_agent_rows(App *ap) {
+    UxAgentRow r[FOOT_AGENTS_MAX];
+    int done;
+    size_t n = app_agent_rows(ap, r, &done);
+    int fit = agents_fit(n);
+    return fit ? 2 + fit + ((size_t)fit < n) : 0;
+}
+
+static void draw_agent_rows(App *ap, int y) {
+    UxAgentRow r[FOOT_AGENTS_MAX];
+    int done, W = term_w(), at = -1;
+    size_t n = app_agent_rows(ap, r, &done);
+    int fit = agents_fit(n), from = 0;
+    for (size_t i = 0; i < n; i++)
+        if (ap->foot_on && !strcmp(j_as_str(j_obj_get(r[i].a, "name"), ""), ap->foot_agent)) at = (int)i;
+    if (at >= fit) from = at - fit + 1;
+    y++;
+    int on = ap->foot_on && !ap->foot_agent[0];
+    if (on) put_text(0, y, "❯", ux_color(UXC_MENTION), 0, W);
+    put_text(2, y++, "● main", on ? ux_color(UXC_MENTION) : FG_DEFAULT, 0, W - 2);
+    for (int i = from; i < from + fit; i++, y++) {
+        const JVal *a = r[i].a;
+        int sel = i == at, x = 2 + 2 * (r[i].depth < 4 ? r[i].depth : 4);
+        char state[96], more[24] = "";
+        ux_agent_state(&r[i], now_ms() - ap->cur->agents_at, state, sizeof state);
+        if (str_disp_width(state) > W / 2) { char *dot = strstr(state, " · ↓"); if (dot) *dot = 0; }
+        int right = W - str_disp_width(state) - 1;
+        const char *type = j_as_str(j_obj_get(a, "type"), "agent"), *task = j_as_str(j_obj_get(a, "task"), "");
+        if (sel) put_text(0, y, "❯", ux_color(UXC_MENTION), 0, W);
+        put_text(x, y, "◯", r[i].over ? ux_color(UXC_ERROR) : FG_GRAY, 0, W - x);
+        x += 2;
+        char *cut = ellipsize(type, right - x > 1 ? right - x - 1 : 1);
+        put_text(x, y, cut, agent_color_of((JVal *)a), sel ? AT_BOLD : 0, right - x);
+        x += str_disp_width(cut) + 2;
+        free(cut);
+        if (r[i].below) snprintf(more, sizeof more, " (+%d)", r[i].below);
+        int room = right - x - 1 - (int)strlen(more);
+        if (room > 3 && *task) {
+            char *line = xstrdup(task);
+            line[strcspn(line, "\n")] = 0;
+            cut = ellipsize(line, room);
+            put_text(x, y, cut, sel ? ux_color(UXC_MENTION) : FG_DEFAULT, 0, room);
+            x += str_disp_width(cut);
+            free(cut);
+            free(line);
+        }
+        if (more[0] && right - x > (int)strlen(more)) put_text(x, y, more, FG_GRAY, 0, right - x);
+        put_text(right, y, state, r[i].over ? ux_color(UXC_ERROR) : FG_GRAY, 0, W - right);
+    }
+    if ((size_t)fit < n) {
+        char rest[48];
+        snprintf(rest, sizeof rest, "… +%zu more", n - (size_t)fit);
+        put_text(4, y, rest, FG_GRAY, AT_DIM, W - 4);
+    }
+}
+
+/* What the mode line says of them: before "esc to interrupt", like Claude Code. */
+static void agents_hint(App *ap, char *line, size_t size) {
+    UxAgentRow r[FOOT_AGENTS_MAX];
+    char hint[160] = "";
+    int done;
+    size_t n = app_agent_rows(ap, r, &done);
+    if (ap->popup.kind != POPUP_NONE || ap->search_active || ap->esc_arm) return;
+    char what[120], runs[96];
+    int bg = app_background(ap, runs, sizeof runs), rows = agents_fit(n);
+    if (n && !rows) snprintf(what, sizeof what, "%zu subagent%s%s%s", n, n == 1 ? "" : "s", bg ? " · " : "", runs);
+    else snprintf(what, sizeof what, "%s", runs);
+    if (!rows && what[0] && ap->foot_on) {
+        snprintf(line, size, "  ❯ %s · enter to view tasks · esc back", what);
+        return;
+    }
+    if (what[0] && !(rows && ap->foot_on)) snprintf(hint, sizeof hint, " · %s · ↓ to manage", what);
+    else if (n && ap->foot_on) {
+        int over = 0;
+        for (size_t i = 0; i < n; i++)
+            if (!strcmp(j_as_str(j_obj_get(r[i].a, "name"), ""), ap->foot_agent)) over = r[i].over;
+        snprintf(line, size, ap->foot_agent[0] ? "  ↑↓ select · enter to view · x to %s · esc back"
+                                               : "  ↑↓ select · esc back", over ? "remove" : "stop");
+        return;
+    } else if (n) snprintf(hint, sizeof hint, " · ↓ to manage");
+    else if (done) snprintf(hint, sizeof hint, " · /tasks to see subagents");
+    if (!hint[0]) return;
+    char *old = xstrdup(line), *cycle = strstr(old, " (shift+tab to cycle)");
+    if (cycle && str_disp_width(old) + str_disp_width(hint) > term_w())
+        memmove(cycle, cycle + strlen(" (shift+tab to cycle)"), strlen(cycle + strlen(" (shift+tab to cycle)")) + 1);
+    const char *esc = strstr(old, " · esc to interrupt");
+    int upto = esc ? (int)(esc - old) : (int)strlen(old);
+    snprintf(line, size, "%.*s%s%s", upto, old, hint, old + upto);
+    free(old);
+}
+
 /* ---- footer (PRD 10, 13.3): one hint row, Claude-style ---- */
 static void draw_footer(App *ap, int y0) {
     int W = term_w();
@@ -1291,6 +1393,7 @@ static void draw_footer(App *ap, int y0) {
         else snprintf(line, sizeof line, "  %s", hints);
     }
     if (ap->popup.kind == POPUP_HUB) return;        /* the menu says it all */
+    if (is_talk(ap)) agents_hint(ap, line, sizeof line);
     if (ap->state == ST_CONVERSATION) {
         Editor *ve = ap->cur ? &ap->cur->ed : &ap->new_ed;
         if (ve->vim && !(ap->cfg.status.command[0] && ap->cfg.status.hide_vim)) {
@@ -3417,6 +3520,9 @@ static int draw_panel_dialog(App *ap) {
     dlg_air(&d);
     const char *esc = p->page || (p->search && p->ed.buf.len) ? "Esc to go back" : "Esc to close";
     char *keys = p->typing ? xstrdup("Enter to submit · Esc to cancel")
+               : p->kind == PANEL_BACKGROUND
+                   ? xstrdup(p->page ? "← to go back · Esc to close · x to stop" : p->sel < 0 ? "a for the board of agents · Esc to close"
+                             : "↑/↓ to navigate · Enter to view · x to stop · a for the board of agents · Esc to close")
                : p->kind == PANEL_HELP ? xstrdupf("←/→ to switch tabs · %s%s", p->search ? "Type to search · " : "", esc)
                : xstrdupf("%s%s%s%s", p->sel >= 0 ? "↑/↓ to navigate · Enter to select · " : "", p->search ? "Type to search · " : "",
                           p->ntabs ? "←/→ to switch tabs · " : "", esc);
@@ -3788,11 +3894,12 @@ void ui_render(App *ap) {
     (void)W;
 
     int status = statusbar_rows(ap);
-    int footer = 1 + status, panel = ap->help_panel && (ap->state == ST_CONVERSATION || ap->state == ST_AGENTS_HUB || ap->state == ST_NEW_AGENT);
+    int agents = ui_agent_rows(ap);
+    int footer = 1 + status + agents, panel = ap->help_panel && (ap->state == ST_CONVERSATION || ap->state == ST_AGENTS_HUB || ap->state == ST_NEW_AGENT);
     if (panel) {                             /* the keys, but never the prompt itself */
         footer = help_panel(-1, ap);
         if (footer > H - 6) footer = H > 7 ? H - 6 : 1;
-        status = 0;
+        status = agents = 0;
     }
     int input_rows = ui_input_rows(ap);
     int working = (session_working(ap) || ap->compacting) && ap->state == ST_CONVERSATION;
@@ -3895,6 +4002,9 @@ void ui_render(App *ap) {
     seglines_free(&tip);
     if (status) statusbar_draw(ap, H - footer, status);
     if (panel) help_panel(H - footer, ap);
-    else draw_footer(ap, H - 1);
+    else {
+        draw_footer(ap, H - 1 - agents);
+        if (agents) draw_agent_rows(ap, H - agents);
+    }
     term_flip();
 }

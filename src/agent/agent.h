@@ -81,7 +81,7 @@ struct Provider;
 
 enum { MOVE_NO = 0, MOVE_ONCE, MOVE_QUEUED };
 
-/* Agent.report_due in `fdx -p`: the main agent gets the result once its own turn
+/* Agent.report_due of a subagent that the model started: the main agent gets the result once its own turn
  * is over, unless it has collected it before (engine_agents_report) */
 #define REPORT_AT_END 3
 

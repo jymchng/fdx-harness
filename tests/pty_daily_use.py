@@ -416,7 +416,7 @@ def test_background_question(w):
     a.keys("2")
     a.keys("\r")
     a.until("the command", lambda: os.path.exists(os.path.join(w.proj, "made")))
-    a.see("ended, exit 0")
+    a.see("completed (exit code 0)")
     assert "this command has ended" not in a.text(), a.text()       # that is for the model
     a.gone("esc to interrupt")
     n = len(Model.requests)
@@ -1142,7 +1142,7 @@ def test_restricting_settings(w):
     a.keys("\x1b")
     a.gone(CARD)
     a.gone("esc to interrupt")
-    for pill in ("accept edits on", "plan mode on", "manual mode on"):
+    for pill in ("accept edits on", "plan mode on", "bypass permissions on", "manual mode on"):
         a.keys("\x1b[Z")
         a.see(pill)
     a.say("/clear")
@@ -1151,7 +1151,7 @@ def test_restricting_settings(w):
     a.say("/doctor")
     a.see("availableModels (~/.config/fdx/settings.json)")
     a.close()
-    settings(permissions={"denyInsteadOfPrompting": True})
+    settings(permissions={"denyInsteadOfPrompting": True, "disableBypassPermissionsMode": "disable"})
     b = w.app()
     b.new_session("hello again")
     b.see("ANSWER to hello again")
@@ -1160,6 +1160,9 @@ def test_restricting_settings(w):
     b.see("Declined without asking")
     b.gone("esc to interrupt")
     assert CARD not in b.text() and not os.path.exists(os.path.join(w.proj, "two")), b.text()
+    for pill in ("accept edits on", "plan mode on", "auto mode on", "manual mode on"):
+        b.keys("\x1b[Z")
+        b.see(pill)
     b.close()
     settings(sandbox={"enabled": True, "failIfUnavailable": True})
     w.env["PATH"] = no_sandbox(w.base) + ":" + w.env["PATH"]
