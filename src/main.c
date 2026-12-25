@@ -1062,7 +1062,13 @@ static int sign_in(App *ap) {
         else if (ap->signin_sel == 1) {
             char *args[] = { "auth", "login", "codex", NULL };
             term_suspend();
-            auth_cli(3, args);
+            if (auth_cli(3, args) != 0) {       /* the reason, before the screen covers it */
+                printf("\nPress Enter to go back.");
+                fflush(stdout);
+                char ch;
+                ssize_t r;
+                while ((r = read(0, &ch, 1)) > 0 ? ch != '\n' : r < 0 && errno == EINTR) { }
+            }
             term_resume();
         } else {
             ap->signin_step = 1;

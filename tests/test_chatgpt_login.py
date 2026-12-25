@@ -9,6 +9,7 @@ import json
 import os
 import re
 import signal
+import socket
 import socketserver
 import subprocess
 import sys
@@ -198,14 +199,35 @@ def main(tmp):
     assert "falling back to a device code" in out and "ABCD-1234" in out and p.returncode == 0, (out, err)
     assert not any(b.get("code") == "injected" for _, b in asked[before:]), asked[before:]
 
+    # no desktop, or not in front of it: a code at once
+    for name, value in (("SSH_CONNECTION", "192.0.2.1 5 192.0.2.2 22"), ("SSH_TTY", "/dev/pts/9")) + ((("DISPLAY", ""),) if sys.platform != "darwin" else ()):
+        r = subprocess.run([FDX, "auth", "login", "codex"], env={**env, name: value}, cwd=home, stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, timeout=60)
+        assert r.returncode == 0 and "ABCD-1234" in r.stdout and "browser" not in r.stdout.lower(), (name, r)
+
     # tokens go to this machine or to ChatGPT, nowhere else
     env["FDX_AUTH_CHATGPT_ORIGIN"] = "http://127.0.0.1.example.invalid"
     env.update(https_proxy="http://127.0.0.1:1", HTTPS_PROXY="http://127.0.0.1:1")
     rc, out, err = run("login", "codex", "--device-auth")
     assert rc == 1 and "no answer from https://auth.openai.com/" in err, (out, err)
 
+    # another program has the port that ChatGPT comes back to: say so, and go on with a code
+    with socket.socket() as other:
+        try:
+            other.bind(("127.0.0.1", 1455))
+            other.listen()
+        except OSError:
+            pass                                # it is taken already
+        rc, out, err = run("login", "codex")
+    assert "Browser sign-in failed (callback port 1455 is busy (" in out and "falling back to a device code" in out, (out, err)
+    assert rc == 1 and "no answer from https://auth.openai.com/" in err, (out, err)
+
     rc, out, err = run("logout", "codex")
     assert rc == 0 and out == "logged out of chatgpt\n", (out, err)
+    assert "chatgpt" not in run()[1]
+    rc, out, err = run("refresh", "codex")
+    assert rc == 1 and "not signed in to ChatGPT; run `fdx auth login codex`" in err, (out, err)
+    assert run("logout", "codex")[:2] == (0, "no stored credential for chatgpt\n")
 
 
 with tempfile.TemporaryDirectory() as folder:
