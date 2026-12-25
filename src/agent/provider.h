@@ -13,6 +13,9 @@
 #include "config.h"
 #include "../ipc/json.h"
 
+/* What the model gets where the person interrupted it. */
+#define INTERRUPTED_TOLD "[The user interrupted you here.]"
+
 /* What the model has to know about plan mode: off, or where the plan goes. */
 typedef enum { PLAN_OFF, PLAN_ASK, PLAN_ANSWER, PLAN_REPORT } PlanTold;
 

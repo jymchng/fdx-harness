@@ -10,6 +10,8 @@ terminal or left a process behind:
   marks_come_back     'Interrupted' and 'Compacted' are in their places after a
                       restart, the summary behind ctrl+o
   hanging_model       Esc ends a silent request; the queued message goes next
+  interrupted_answer  the model knows what it had said when Esc came, also in the
+                      middle of a call and after a restart
   busy_model          a 429 shows the wait, the attempt and the reason
   resume_memory       the model still knows the conversation after a restart
   pasted_pictures     Ctrl+V and the pasted path of a picture both reach the model
@@ -64,8 +66,8 @@ class Model(http.server.BaseHTTPRequestHandler):
     asks for no sandbox, `again: CMD` in
     the output of a command does it once more), `read: FILE` and
     `write: FILE` do that, `call: TOOL JSON` calls any tool, `hang` says
-    nothing at all, `column` puts a number on each line, `busy` gets a 429, `slowly` streams for a while, `held` waits for Model.release
-    first, the rest is echoed."""
+    nothing at all, `column` puts a number on each line, `busy` gets a 429, `slowly` streams for a while,
+    `half a call` stops in the arguments of one, `held` waits for Model.release first, the rest is echoed."""
     requests = []
     release = threading.Event()
 
@@ -131,6 +133,12 @@ class Model(http.server.BaseHTTPRequestHandler):
                 self.chunk({"role": "assistant", "tool_calls": [call]}, "tool_calls")
             elif re.search(r"\bcolumn$", text):
                 self.chunk({"content": "\n".join("row%d" % i for i in range(1, 9))}, "stop")
+            elif "half a call" in text:
+                self.chunk({"role": "assistant", "content": "I look at it."})
+                self.chunk({"tool_calls": [{"index": 0, "id": "call_6", "type": "function",
+                                            "function": {"name": "bash", "arguments": '{"command": "touch ha'}}]})
+                Model.release.wait(60)
+                return
             elif "slowly" in text:
                 for i in range(100):
                     self.chunk({"content": "part %d " % i})
@@ -548,6 +556,47 @@ def test_hanging_model(w):
     a.see("ANSWER to and then this", 6)
     assert time.time() - start < 6
     a.gone("esc to interrupt", 5)
+
+
+def test_interrupted_answer(w):
+    note = "[The user interrupted you here.]"
+    a = w.app()
+    sid = a.new_session("count slowly")
+    a.see("part 3 ")
+    a.keys("\x1b")
+    a.see("Interrupted")
+    a.gone("esc to interrupt")
+    a.say("half a call")
+    a.see("I look at it.")
+    a.keys("\x1b")
+    a.gone("esc to interrupt")
+    a.say("go on")
+    a.see("ANSWER to go on")
+    a.gone("esc to interrupt")
+    a.say("/stop")
+    a.output_after_exit()
+    old = 0                         # one of the two notes as fdx wrote it before
+    for folder, _, names in os.walk(w.base):
+        for name in names:
+            path = os.path.join(folder, name)
+            data = open(path, "rb").read() if os.path.isfile(path) else b""
+            new = data.replace("Interrupted · What should fdx do instead?".encode(), "Interrupted — completed work is kept.".encode(), 1)
+            if new != data:
+                open(path, "wb").write(new)
+                old += 1
+    assert old, "no saved conversation"
+    b = w.app("--resume", sid)
+    b.see("ANSWER to go on")
+    b.say("one more")
+    b.see("ANSWER to one more")
+    for told in Model.requests[2], Model.requests[3]:
+        said = [m for m in told if m["role"] == "assistant"]
+        assert said[0]["content"].startswith("part 0 part 1 part 2 part 3"), told[1:]
+        assert said[1]["content"].strip() == "I look at it." and "tool_calls" not in said[1], told[1:]
+        for i, then in enumerate(("half a call", "go on")):
+            at = told.index(said[i]) + 1
+            assert told[at]["content"].startswith(note), told[1:]
+            assert then in told[at]["content"] or told[at + 1]["content"] == then, told[1:]
 
 
 def test_busy_model(w):

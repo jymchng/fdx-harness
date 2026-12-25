@@ -40,6 +40,8 @@ char *tools_find_program(const char *root, const char *name);
 /* The folder of this session's long results (NULL: none), which Read and Grep
  * may look at although it is outside the project; for this thread. */
 void tools_set_results(const char *dir);
+/* From now on this log of the session can be read as well: /debug asks for it. */
+void tools_open_log(const char *path);
 /* The call that runs is about this note of the auto memory (a real path that
  * automem_file() gave) and nothing else; NULL: it is an ordinary one. */
 void tools_set_note(const char *file);
