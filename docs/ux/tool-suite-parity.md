@@ -50,7 +50,20 @@ says how the ones that exist work. Code: `src/agent/tool_schema.c`
 - Files are capped at 256 KB; a note reports the real size when truncated.
 - Paths are project-relative (absolute paths inside the project are mapped)
   and symlinks that escape the root are refused.
-- Gaps: images/PDFs are not read; very long lines are not wrapped or capped.
+- PNG, JPEG, GIF and WebP pictures, by content and not by name, up to 3.75 MB,
+  come back as a picture. In the chat completions format, whose tool messages
+  hold only text, it follows in a user message behind all results.
+- PDF files: up to 10 pages (and 10 MB) whole in the Messages API format, else
+  as pictures of the pages. `pages` ("3" or "1-5", at most 20) needs
+  `pdftoppm`. It is found on `PATH`; fdx does not bring it.
+- `.ipynb`: all cells with their outputs, pictures too. `offset` and `limit`
+  count cells there.
+- Other binary files are refused with a hint.
+- A model that takes no pictures gets a sentence instead. If only its provider
+  knows that, fdx learns it from the refusal, takes the pictures out of the
+  history and asks again. A single picture that is refused goes the same way.
+- Gaps: a large picture is not made smaller; very long lines are not wrapped or
+  capped.
 
 ### Edit
 

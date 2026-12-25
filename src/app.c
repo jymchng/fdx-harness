@@ -31,6 +31,8 @@
 #include "agent/model_discovery.h"
 #include "agent/effort.h"
 #include "agent/sysprompt.h"
+#include "agent/media.h"
+#include "permissions.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -807,6 +809,8 @@ static int run_mcp_prompt(App *ap, const char *cmd, const char *arg) {
     return found;
 }
 
+#define IMAGES_MESSAGE_MAX 7000000
+
 int app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment **atts, size_t natt) {
     if (!t) return -1;
     /* expand pasted-text attachments into the prompt (PRD 14.1) */
@@ -821,27 +825,37 @@ int app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment *
     free(emoji);
     JVal *payload = j_arr();
     int images = 0;
+    size_t sent = 0;                    /* one message to the session holds 8 MB */
     int images_ok = config_supports_images(&ap->cfg);
     for (size_t i = 0; i < natt; i++) {
         Attachment *at = atts[i];
         if (at->image) {
-            char *data = NULL; size_t dlen = 0;
-            if (images_ok && fs_read_file(at->path, &data, &dlen) == 0 && data) {
-                char *b64 = base64_encode((unsigned char *)data, dlen);
+            const char *type = NULL;
+            char err[400] = "the current provider does not support image input";
+            char *b64 = images_ok ? media_load_image(at->path, &type, err, sizeof err) : NULL;
+            if (b64 && sent + strlen(b64) > IMAGES_MESSAGE_MAX) {
+                snprintf(err, sizeof err, "the pictures of one message are too large together; send it with the next one");
+                free(b64);
+                b64 = NULL;
+            }
+            if (b64) {
+                sent += strlen(b64);
                 JVal *o = j_obj();
                 j_obj_set(o, "name", j_str(at->id));
                 j_obj_set(o, "kind", j_str("image"));
-                j_obj_set(o, "media_type", j_str(ux_image_media_type(at->path)));
+                j_obj_set(o, "media_type", j_str(type));
                 j_obj_set(o, "data", j_str(b64));
                 j_arr_add(payload, o);
-                free(b64); free(data);
+                free(b64);
                 continue;
             }
-            free(data);
-            sb_addf(&prompt, "\n\n[Image #%s: %s (%zu bytes) - not sent as an image: "
-                    "the current provider does not support image input]",
-                    at->id, at->path, at->bytes);
-            images++;
+            sb_addf(&prompt, "\n\n[Image #%s: %s (%zu bytes) - not sent as an image: %s]",
+                    at->id, at->path, at->bytes, err);
+            if (images_ok) {
+                char said[480];
+                snprintf(said, sizeof said, "Image #%s was not sent: %s", at->id, err);
+                sys_msg_error(ap, said);
+            } else images++;
             continue;
         }
         sb_addf(&prompt, "\n\n--- Pasted text #%s (+%zu lines) ---\n%s\n--- end pasted text ---",
@@ -4902,6 +4916,15 @@ static void submit_input(App *ap) {
         }
         p += strlen("[Pasted text #");
     }
+    /* by the whole chip: a prompt recalled from another run names other pictures */
+    for (size_t i = 0; i < ap->natt; i++) {
+        char ref[160];
+        if (!ap->atts[i]->image) continue;
+        att_ref(ref, sizeof ref, ap->atts[i]);
+        if (!strstr(text, ref)) continue;
+        picked = xrealloc(picked, (npick + 1) * sizeof *picked);
+        picked[npick++] = ap->atts[i];
+    }
 
     /* Persistent per-project history. Paste chips are expanded first so a
      * prompt recalled in a later run keeps the pasted content (attachments
@@ -5147,6 +5170,72 @@ static void paste_insert(App *ap, Editor *e, const char *paste, size_t len) {
     } else {
         ed_insert(e, paste, len);
     }
+}
+
+/* Attach a picture at the cursor. 0 = it cannot be, and the person was told. */
+static int attach_image(App *ap, Editor *e, const char *path) {
+    char err[400] = "";
+    const char *type;
+    const char *project = ap->cur ? ap->cur->project : ap->root;
+    Config *rules = app_rules_of(ap, project);
+    if (perm_read_denied(rules, project, path)) snprintf(err, sizeof err, "a permission rule denies reading it");
+    else free(media_load_image(path, &type, err, sizeof err));
+    free(rules);
+    if (err[0]) {
+        char said[600];
+        snprintf(said, sizeof said, "%.150s was not attached: %s", path_base(path), err);
+        sys_msg_error(ap, said);
+        return 0;
+    }
+    Attachment *at = app_add_image_attachment(ap, path);
+    char ref[160];
+    att_ref(ref, sizeof ref, at);
+    ed_insert(e, ref, strlen(ref));
+    if (!config_supports_images(&ap->cfg))
+        sys_msg(ap, "Image input is not supported by the current provider; "
+                    "it will be sent as a text reference.");
+    return 1;
+}
+
+/* Ctrl+V: the picture on the clipboard. Programs of the system read it. */
+static void paste_clipboard_image(App *ap, Editor *e) {
+    static const char SCRIPT[] =
+        "umask 077; mkdir -p %s && cd %s || exit 1\n"
+        "find . -name 'clipboard-*.png' -mtime +1 -exec rm -f {} + 2>/dev/null\n"
+        "if [ \"$(uname)\" = Darwin ]; then\n"
+        "  osascript -e 'set d to the clipboard as «class PNGf»' "
+        "-e 'set f to open for access POSIX file \"'\"$PWD\"'/%s\" with write permission' "
+        "-e 'write d to f' -e 'close access f' >/dev/null 2>&1\n"
+        "elif [ -n \"$WAYLAND_DISPLAY\" ]; then\n"
+        "  command -v wl-paste >/dev/null || exit 126\n"
+        "  wl-paste -t image/png > %s 2>/dev/null\n"
+        "elif [ -n \"$DISPLAY\" ]; then\n"
+        "  command -v xclip >/dev/null || exit 127\n"
+        "  xclip -selection clipboard -t image/png -o > %s 2>/dev/null\n"
+        "else exit 125; fi\n"
+        "[ -s %s ] || { rm -f %s; exit 124; }\n";
+    char *home = fs_home_dir(), *dir = path_join(home, ".local/state/fdx/images");
+    char name[64], q[PATH_MAX + 64];
+    snprintf(name, sizeof name, "clipboard-%lld.png", (long long)now_ms());
+    sh_quote(q, sizeof q, dir);
+    char *cmd = xstrdupf(SCRIPT, q, q, name, name, name, name, name);
+    int code = -1;
+    ToolResult r = tool_run_command("/", cmd, 5, NULL, &code);
+    if (r.ok) {
+        char *path = path_join(dir, name);
+        attach_image(ap, e, path);
+        free(path);
+    } else {
+        sys_msg(ap, code == 126 ? "To paste a picture with Ctrl+V, install wl-clipboard."
+                  : code == 127 ? "To paste a picture with Ctrl+V, install xclip."
+                  : code == 125 ? "There is no clipboard on this machine. Copy the picture file over and paste its path."
+                  : code == 124 ? "There is no picture on the clipboard."
+                                : "The clipboard could not be read.");
+    }
+    tr_free(&r);
+    free(cmd);
+    free(dir);
+    free(home);
 }
 
 /* ---- key dispatch ---- */
@@ -5707,6 +5796,7 @@ static void dispatch_conversation(App *ap, Key *k) {
         case CTRL_KEY('w'): ed_kill_word(e); return;
         case CTRL_KEY('y'): ed_yank(e); return;
         case CTRL_KEY('_'): ed_undo(e); return;
+        case CTRL_KEY('v'): paste_clipboard_image(ap, e); return;
         case CTRL_KEY('x'): ap->ctrl_x_armed = 1; return;
         case CTRL_KEY('b'):
             /* background: return to the hub; the session keeps running */
@@ -5789,15 +5879,8 @@ static void dispatch_conversation(App *ap, Key *k) {
             const char *paste = term_paste(&len);
             if (paste && len) {
                 char imgpath[1024];
-                if (ux_image_path(paste, imgpath, sizeof imgpath) && fs_exists(imgpath)) {
-                    Attachment *at = app_add_image_attachment(ap, imgpath);
-                    char ref[160];
-                    att_ref(ref, sizeof ref, at);
-                    ed_insert(e, ref, strlen(ref));
-                    sys_msg(ap, "Image input is not supported by the current provider; "
-                                "it will be sent as a text reference.");
-                    return;
-                }
+                if (!ed_shell_mode(e) && ux_image_path(paste, imgpath, sizeof imgpath) && fs_exists(imgpath) &&
+                    attach_image(ap, e, imgpath)) return;
                 paste_insert(ap, e, paste, len);
             }
             return;
@@ -7912,6 +7995,11 @@ static void dispatch(App *ap, Key *k) {
                 }
                 case CTRL_KEY('n'): ap->unopened[0] = 0; hub_compose(ap); break;
                 case K_PASTE: hub_compose(ap); compose_paste(ap); break;
+                case CTRL_KEY('v'):
+                    snprintf(ap->hub_note, sizeof ap->hub_note, "open a session to paste a picture, or name it as @picture.png");
+                    ap->hub_note_err = 0;
+                    ap->dirty = 1;
+                    break;
                 case K_CHAR:
                     /* Text typed here is a task, as in Claude Code's agents
                      * view; only these two keys mean something else, and only
