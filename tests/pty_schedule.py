@@ -104,7 +104,7 @@ def test_closed_window(w):
     b.see("next run")
     b.gone("esc to interrupt")
     b.say("/clear")
-    b.see("wait there")
+    b.see("its scheduled prompts")
     b.see("New conversation")
 
 
