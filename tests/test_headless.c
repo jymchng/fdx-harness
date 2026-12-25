@@ -318,7 +318,7 @@ int main(void) {
         snprintf(cmd, sizeof cmd, "cd %s && %s %s -p 'create notes.txt'", proj, env, fdx);
         run_cmd(cmd, out, sizeof out, &rc);
         CHECK((access(notes, F_OK) == 0) == trusted);
-        CHECK((access(mark, F_OK) == 0) == trusted);
+        CHECK(access(mark, F_OK) == 0);          /* its hook runs either way, as documented */
         /* a command that only looks needs no rule once the project is trusted,
          * and a rule against it reaches the session that decides */
         snprintf(cmd, sizeof cmd, "cd %s && %s %s -p 'run ls -1 | head'", proj, env, fdx);

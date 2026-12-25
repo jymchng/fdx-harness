@@ -419,7 +419,8 @@ commands in its skills run when their `allowed-tools` name them, and its agents
 come before yours. stderr names what of it nobody has approved. It does **not** use
 what would answer a permission question by itself: `allow` rules, added folders and
 the permission mode, also that of an agent; a warning says how many settings those
-are. Deny and ask rules always count.
+are. Deny and ask rules always count. But a hook is a program: a `PreToolUse` hook of
+the project can approve calls, and it can do anything you can.
 
 So in a folder you do not know, do not use `fdx -p`, or use `--bare`: then only what
 the folder forbids counts. Other ways to use less: `--setting-sources user`,

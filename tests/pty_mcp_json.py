@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """fdx - tests of the project's .mcp.json with the real programs: a server of
 it starts only after the person approved it, a changed one asks again, and
-nothing of it starts in a folder that is not trusted.
+nothing of it starts in a folder that got a no, nor in the TUI before trust.
 
 The person, the terminal and the stand-in model come from pty_daily_use.py.
 """
