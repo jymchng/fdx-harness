@@ -465,6 +465,8 @@ static void rewind_key(App *ap, const Key *k) {
     }
     if (!ap->rewind_open) {
         if (back) ap->state = ST_CONVERSATION;
+        else if (k->code == K_HOME) *sel = 0;
+        else if (k->code == K_END) *sel = n ? n - 1 : 0;
         else if (k->code == K_ENTER) rewind_choose(ap);
         return;
     }
@@ -8045,7 +8047,7 @@ static unsigned key_contexts(const App *ap, int *typing) {
         case ST_TRANSCRIPT: return KC_GLOBAL | KC_TRANSCRIPT;
         case ST_HELP: return KC_GLOBAL | KC_HELP;
         case ST_CHANGE_REVIEW: return KC_GLOBAL | KC_DIFF;
-        case ST_REWIND: return KC_GLOBAL | KC_MESSAGES | KC_SELECT;
+        case ST_REWIND: *typing = ap->rewind_open; return KC_GLOBAL | KC_MESSAGES | KC_SELECT;
         case ST_RESUME: *typing = 1; return KC_GLOBAL | KC_SELECT;
         case ST_TASKS: case ST_TEAM: case ST_TRUST_MANAGER: case ST_SUBAGENT:
             *typing = 1;                                    /* letters are their commands */
