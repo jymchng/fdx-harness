@@ -332,15 +332,189 @@ static int is_assignment(const char *s) {
     return *s == '=' || (*s == '+' && s[1] == '=');
 }
 
+/* ---- programs that run their arguments ---- */
+
+typedef struct {
+    const char *name;
+    const char *shorts;         /* options whose value may be the next word */
+    const char *longs;          /* the same, each between spaces */
+    size_t own;                 /* words between the options and the command */
+} Wrapper;
+
+static const Wrapper WRAPPERS[] = {
+    { "sudo", "CDRTUaceghprtu", " close-from chdir chroot command-timeout other-user group host prompt role type user ", 0 },
+    { "doas", "Cau", " ", 0 },
+    { "env", "CSuaP", " chdir split-string unset argv0 ", 0 },
+    { "watch", "nqs", " interval equexit shotsdir ", 0 },
+    { "setsid", "", " ", 0 },
+    { "ionice", "cnpPu", " class classdata pid pgid uid ", 0 },
+    { "flock", "wE", " timeout wait conflict-exit-code ", 1 },
+    { "exec", "a", " ", 0 },
+    { "nohup", "", " ", 0 },
+    { "nice", "n", " adjustment ", 0 },
+    { "timeout", "ks", " kill-after signal ", 1 },
+    { "stdbuf", "eio", " error input output ", 0 },
+    { "time", "fo", " format output ", 0 },
+    { "command", "", " ", 0 },
+    { "builtin", "", " ", 0 },
+    { "busybox", "", " ", 0 },
+    { "xargs", "EIJLPRSadns", " arg-file delimiter max-args max-procs max-chars max-lines process-slot-var ", 0 },
+};
+
+static const Wrapper *wrapper_of(const ShellWord *w) {
+    for (size_t i = 0; i < sizeof WRAPPERS / sizeof *WRAPPERS; i++)
+        if (!strcmp(path_base(w->s), WRAPPERS[i].name)) return &WRAPPERS[i];
+    return NULL;
+}
+
+/* A long option that may be shortened ("--sig" for "--signal"). */
+static int takes_value(const Wrapper *w, const char *name) {
+    char *want = xstrdupf(" %s", name);
+    int is = *name && strstr(w->longs, want) != NULL;
+    free(want);
+    return is;
+}
+
+/* The first word behind the options of the wrapper at k. *split: the value of env -S. */
+static size_t skip_options(const ShellCmd *c, size_t k, const Wrapper *w, const char **split) {
+    int env = !strcmp(w->name, "env"), sudo = !strcmp(w->name, "sudo");
+    for (k++; k < c->nw; k++) {
+        if (sudo && is_assignment(c->w[k].s)) continue;     /* its options go on behind them */
+        if (c->w[k].s[0] != '-') break;
+        const char *o = c->w[k].s, *value = NULL;
+        int splits = 0;
+        if (!strcmp(o, "--")) return k + 1;
+        if (o[1] == '-') {
+            const char *eq = strchr(o, '=');
+            char *name = eq ? xstrndup(o + 2, (size_t)(eq - o - 2)) : xstrdup(o + 2);
+            splits = env && *name && !strncmp("split-string", name, strlen(name));
+            if (eq) value = eq + 1;
+            else if (takes_value(w, name)) value = ++k < c->nw ? c->w[k].s : NULL;
+            free(name);
+        } else {
+            for (o++; *o && !strchr(w->shorts, *o); o++) {}
+            splits = env && *o == 'S';
+            if (*o) value = o[1] ? o + 1 : ++k < c->nw ? c->w[k].s : NULL;
+        }
+        if (splits && split) *split = value;
+    }
+    return k < c->nw ? k : c->nw;
+}
+
+/* What stands at k only runs what follows it: the index of that, else k. */
+static size_t skip_one(const ShellCmd *c, size_t k) {
+    if (k >= c->nw) return c->nw;
+    const char *s = c->w[k].s;
+    size_t next = k;
+    if (is_keyword(&c->w[k]) || is_assignment(s) || !strcmp(s, "noglob") || !strcmp(s, "nocorrect") ||
+        !strcmp(s, "-")) next = k + 1;                              /* zsh */
+    else if (!strcmp(s, "repeat")) next = k + 2;
+    else {
+        const Wrapper *w = wrapper_of(&c->w[k]);
+        if (!w) return k;
+        next = skip_options(c, k, w, NULL);
+        if (!strcmp(w->name, "command"))                            /* -v and -V look a name up */
+            for (size_t i = k + 1; i < next; i++)
+                if (c->w[i].s[1] != '-' && strpbrk(c->w[i].s, "vV")) return k;
+        next += w->own;
+    }
+    return next < c->nw ? next : c->nw;
+}
+
+size_t shell_next_command(const ShellCmd *c, size_t k) { return skip_one(c, k); }
+
+/* ---- commands inside the arguments of others ---- */
+
+static char *joined(const ShellCmd *c, size_t k, size_t end) {
+    Sb b; sb_init(&b);
+    for (; k < end; k++) sb_addf(&b, "%s%s", b.len ? " " : "", c->w[k].s);
+    return b.s ? b.s : xstrdup("");
+}
+
+static void add_line(ShellLine *l, const char *text) {
+    ShellLine in;
+    shell_split(text, &in);
+    l->opaque |= in.opaque;
+    l->c = xrealloc(l->c, (l->n + in.n + 1) * sizeof *l->c);
+    l->r = xrealloc(l->r, (l->nr + in.nr + 1) * sizeof *l->r);
+    for (size_t i = 0; i < in.nr; i++) {
+        in.r[i].cmd += l->n;
+        l->r[l->nr++] = in.r[i];
+    }
+    for (size_t i = 0; i < in.n; i++) l->c[l->n++] = in.c[i];
+    free(in.c);
+    free(in.r);
+}
+
+/* words from..end as a command of their own */
+static void add_words(ShellLine *l, size_t cmd, size_t from, size_t end) {
+    if (from >= end) return;
+    ShellCmd n = { joined(&l->c[cmd], from, end), xmalloc((end - from) * sizeof(ShellWord)), end - from, 0, ';' };
+    size_t off = 0;
+    for (size_t i = from; i < end; i++) {
+        n.w[i - from] = l->c[cmd].w[i];
+        n.w[i - from].s = xstrdup(l->c[cmd].w[i].s);
+        n.w[i - from].off = off;
+        off += strlen(l->c[cmd].w[i].s) + 1;
+    }
+    l->c = xrealloc(l->c, (l->n + 1) * sizeof *l->c);
+    l->c[l->n++] = n;
+}
+
+int shell_find_runs(const char *word) {
+    return !strcmp(word, "-exec") || !strcmp(word, "-execdir") || !strcmp(word, "-ok") || !strcmp(word, "-okdir");
+}
+
+void shell_expand(ShellLine *l) {
+    /* each text that is read here is shorter than the one it comes from */
+    for (size_t i = 0; i < l->n && l->n < SHELL_MAX_LENGTH; i++) {
+        char *text = NULL;
+        size_t k = 0;
+        for (;;) {
+            const ShellCmd *c = &l->c[i];
+            const Wrapper *w = k < c->nw ? wrapper_of(&c->w[k]) : NULL;
+            size_t next = skip_one(c, k);
+            if (w && !strcmp(w->name, "watch")) text = joined(c, next, c->nw);      /* it goes to sh -c */
+            else if (w && !strcmp(w->name, "env")) {
+                const char *split = NULL;
+                size_t rest = skip_options(c, k, w, &split);
+                char *more = split ? joined(c, rest, c->nw) : NULL;
+                if (split) text = xstrdupf("%s %s", split, more);
+                free(more);
+            } else if (w && !strcmp(w->name, "flock") && next < c->nw &&
+                       (!strcmp(c->w[next].s, "-c") || !strcmp(c->w[next].s, "--command")))
+                text = joined(c, next + 1, c->nw);
+            if (text || next == k || next >= c->nw) break;
+            k = next;
+        }
+        const char *b = k < l->c[i].nw ? path_base(l->c[i].w[k].s) : "";
+        if (!text && !strcmp(b, "eval")) text = joined(&l->c[i], k + 1, l->c[i].nw);
+        if (text) add_line(l, text);
+        else if (!strcmp(b, "find"))
+            for (size_t from = k + 1; from < l->c[i].nw; from++) {
+                if (!shell_find_runs(l->c[i].w[from].s)) continue;
+                size_t end = from + 1;
+                while (end < l->c[i].nw && strcmp(l->c[i].w[end].s, ";") &&
+                       (strcmp(l->c[i].w[end].s, "+") || strcmp(l->c[i].w[end - 1].s, "{}"))) end++;
+                add_words(l, i, from + 1, end);
+                from = end;
+            }
+        free(text);
+    }
+}
+
 size_t shell_skip_wrappers(const ShellCmd *c, int all) {
     size_t k = 0;
+    if (all) {
+        for (size_t next; k < c->nw && (next = skip_one(c, k)) != k; k = next) {}
+        return k;
+    }
     while (k < c->nw) {
-        const char *s = c->w[k].s;
-        const char *b = all ? path_base(s) : s;
+        const char *b = c->w[k].s;
         const char *next = k + 1 < c->nw ? c->w[k + 1].s : "";
         if (!strcmp(b, "time") || !strcmp(b, "nohup") || !strcmp(b, "command") ||
             !strcmp(b, "builtin")) {
-            if (next[0] == '-' && !all) return k;      /* command -v looks up */
+            if (next[0] == '-') return k;              /* command -v looks up */
             k++;
         } else if (!strcmp(b, "nice")) {
             k++;
@@ -353,15 +527,6 @@ size_t shell_skip_wrappers(const ShellCmd *c, int all) {
             for (k++; k < c->nw && c->w[k].s[0] == '-'; k++)
                 if (!strcmp(c->w[k].s, "-k") || !strcmp(c->w[k].s, "-s")) k++;
             k++;                                       /* the duration */
-        } else if (all && (is_keyword(&c->w[k]) || is_assignment(s) ||
-                           !strcmp(s, "noglob") || !strcmp(s, "nocorrect") || !strcmp(s, "-"))) {     /* zsh */
-            k++;
-        } else if (all && !strcmp(s, "repeat")) {
-            k += 2;
-        } else if (all && (!strcmp(b, "env") || !strcmp(b, "exec") || !strcmp(b, "sudo") ||
-                           !strcmp(b, "xargs") || !strcmp(b, "setsid") ||
-                           !strcmp(b, "busybox"))) {
-            for (k++; k < c->nw && c->w[k].s[0] == '-'; k++) {}
         } else break;
     }
     return k < c->nw ? k : c->nw;

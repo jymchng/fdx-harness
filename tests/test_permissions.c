@@ -92,6 +92,82 @@ static void test_joined_commands(void) {
     free(pad); free(cmd);
 }
 
+/* What runs its arguments as a command does not hide it from a deny or ask rule,
+ * and a prefix rule for it allows nothing by itself. */
+static void test_behind_wrappers(void) {
+    static const char *const HIT[] = {
+        "rm x", "A=1 rm x", "sudo rm x", "sudo -n rm x", "sudo -u bob rm x", "sudo -nu bob rm x",
+        "sudo --user bob rm x", "sudo --user=bob rm x", "sudo -u bob A=1 -- rm x", "sudo A=1 rm x",
+        "sudo -- rm x", "doas rm x", "doas -u bob rm x", "doas -n rm x", "env rm x", "env A=1 rm x",
+        "env -i A=1 rm x", "env -u HOME rm x", "env --unset HOME rm x", "env -C /tmp rm x", "env - rm x",
+        "env -S 'rm x'", "env -S 'A=1 rm x'", "env --split-string='rm x'", "watch rm x", "watch -n 5 rm x",
+        "watch -n5 -d rm x", "watch --interval 5 rm x", "watch 'ls; rm x'", "setsid rm x", "setsid -f rm x",
+        "setsid --wait rm x", "ionice rm x", "ionice -c 3 rm x", "ionice -c2 -n 0 rm x",
+        "ionice --class idle rm x", "flock /tmp/l rm x", "flock -n /tmp/l rm x", "flock -w 5 /tmp/l rm x",
+        "flock --timeout 5 /tmp/l rm x", "flock /tmp/l -c 'rm x'", "exec rm x", "exec -a n rm x",
+        "exec -c rm x", "nohup rm x", "nohup -- rm x", "nice rm x", "nice -n 5 rm x", "nice -n5 rm x",
+        "nice -5 rm x", "nice --adjustment 5 rm x", "nice --adjustment=5 rm x", "timeout 5 rm x",
+        "timeout -s KILL 5 rm x", "timeout --signal KILL 5 rm x", "timeout --signal=KILL 5 rm x",
+        "timeout -k 1 5 rm x", "timeout --kill-after 1 5 rm x", "timeout --foreground 5 rm x",
+        "stdbuf -oL rm x", "stdbuf -o L rm x", "stdbuf --output L rm x", "stdbuf --output=L rm x",
+        "time rm x", "time -p rm x", "/usr/bin/time -f %e rm x", "/usr/bin/time -o f rm x", "command rm x",
+        "command -p rm x", "command -- rm x", "builtin rm x", "noglob rm x", "xargs rm x", "xargs rm",
+        "xargs -r rm x", "xargs -n 1 rm", "xargs -n1 rm", "xargs -0 rm", "xargs -I {} rm {}",
+        "xargs -I{} rm {}", "xargs -P 4 -n 1 rm", "xargs --max-args 1 rm", "xargs --max-args=1 rm",
+        "xargs -d '\\n' rm", "xargs -a list rm", "find . -exec rm {} \\;", "find . -name a -exec rm {} +",
+        "find . -execdir rm {} ';'", "find . -ok rm {} \\;", "find . -okdir rm {} \\;",
+        "find . -exec echo {} \\; -exec rm {} \\;", "find . -exec sudo -u bob rm {} \\;",
+        "sudo -u bob env A=1 nohup nice -n 5 timeout 5 rm x", "nohup setsid ionice -c 3 rm x",
+        "echo a | xargs -n 1 sudo rm", "time sudo -n timeout 5 rm x", "/usr/bin/sudo rm x",
+        "/usr/bin/env rm x", "/usr/bin/nohup rm x", "eval rm x", "eval 'rm x'", "eval \"ls; rm x\"",
+        "sudo -u bob watch -n 5 'cd /tmp && rm x'", "env -vS 'nice rm x'",
+        "find . -exec sh {} \\; -exec rm {} +", "flock -x /tmp/l --command 'ls; rm x'", "ls; doas rm x",
+        "echo $(doas rm x)", "timeout 5 xargs -I {} -P 2 rm {}", NULL
+    };
+    for (int i = 0; HIT[i]; i++) {
+        if (decide("Bash", "Bash(rm *)", HIT[i]) != PERM_DENY) {
+            fprintf(stderr, "FAIL not denied: %s\n", HIT[i]);
+            fails++;
+        }
+    }
+    CHECK(decide("Bash(sudo *)", "Bash(timeout *)", "sudo -u bob timeout 5 ls") == PERM_DENY);
+    CHECK(decide("Bash", "Bash(sudo *)", "nohup sudo -u bob ls") == PERM_DENY);
+    CHECK(decide("Bash", "Read(./.env)", "sudo -u bob cat .env") == PERM_DENY);
+    CHECK(decide("Bash", "Read(./.env)", "find . -exec cat .env ';'") == PERM_DENY);
+    /* what only names it does not run it; the last ones are documented as not seen */
+    static const char *const NOT[] = {
+        "echo rm x", "grep rm x", "xargs grep rm x", "sudo -u rm ls", "command -v rm", "command -V rm x",
+        "find . -name rm", "flock /tmp/rm ls", "watch -n 5 ls rm", "xargs -I rm echo rm", "/bin/rm x",
+        "sh -c 'rm x'", NULL
+    };
+    for (int i = 0; NOT[i]; i++) {
+        if (decide(NULL, "Bash(rm *)", NOT[i]) != PERM_NONE) {
+            fprintf(stderr, "FAIL denied: %s\n", NOT[i]);
+            fails++;
+        }
+    }
+    /* as documented these need their own exact rule */
+    static const char *const PREFIX[] = {
+        "watch ls", "setsid make", "ionice -c 3 make", "flock /tmp/l make", "/usr/bin/watch ls",
+        "nohup watch ls", "find . -exec ls {} +", "find . -delete", "find . -fprint out",
+        "find . -okdir ls ';'", "find . -files0-from list", "ls; find . -delete", NULL
+    };
+    for (int i = 0; PREFIX[i]; i++) {
+        static const char *const RULE[] = { "Bash(watch *)", "Bash(setsid *)", "Bash(ionice *)", "Bash(flock *)",
+                                            "Bash(/usr/bin/watch *)", "Bash(find *)", "Bash(nohup *)" };
+        for (size_t k = 0; k < sizeof RULE / sizeof *RULE; k++)
+            if (decide(RULE[k], NULL, PREFIX[i]) == PERM_ALLOW) {
+                fprintf(stderr, "FAIL allowed by %s: %s\n", RULE[k], PREFIX[i]);
+                fails++;
+            }
+        char exact[200];
+        snprintf(exact, sizeof exact, "Bash(%s)", PREFIX[i]);
+        CHECK(decide(exact, NULL, PREFIX[i]) == PERM_ALLOW);
+    }
+    CHECK(decide("Bash(find *)", NULL, "find . -name '*.c' -type f") == PERM_ALLOW);
+    CHECK(decide("Bash(find . -delete)", NULL, "ls && find . -delete") == PERM_ALLOW);
+}
+
 /* Plan mode runs these without a question. */
 static void test_read_only(void) {
     static const char *const WRITES[] = {
@@ -797,6 +873,7 @@ int main(void) {
     CHECK(!perm_is_fs_edit_command("make test", NULL));
 
     test_joined_commands();
+    test_behind_wrappers();
     test_read_only();
     test_unasked();
     test_accept_edits();
