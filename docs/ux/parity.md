@@ -32,7 +32,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/agents` | partly | opens the Agents Hub; own subagents are files, `/doctor` lists them |
 | `/autocompact` | partly | on, off or a percentage; no token count (`src/app.c:4229`, golden 44) |
 | `/background` | partly | goes to the hub, the session keeps running; takes no prompt (`src/app.c:4200`) |
-| `/branch` | missing | run: unknown command; card 377 |
+| `/branch` | partly | a copy of the conversation, you are in it; work in the background stays with the original, as its turn does (`pty_branch_fork`, `docs/evidence/card-377`) |
 | `/btw` | partly | a subagent that only reads answers from a copy of the conversation text (`src/app.c:3551`) |
 | `/bug`, `/feedback` | partly | writes a report to a local file, sends nothing (`src/app.c:2765`); meant so |
 | `/cd` | partly | moves the terminal program; the open session keeps its project (`src/app.c:4177`) |
@@ -52,7 +52,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/export` | partly | writes a file, replaces an existing one, no dialog (`src/app.c:3179`) |
 | `/fewer-permission-prompts` | missing | |
 | `/focus` | same | `src/app.c:4049` |
-| `/fork` | missing | run: unknown command; card 377 |
+| `/fork` | partly | a copy as a session in the background; it is not told to make a worktree of its own (`pty_branch_fork`, `docs/evidence/card-377`) |
 | `/goal` | partly | the text goes along with every message; the model does not go on by itself until it is met (`src/app.c:4248`) |
 | `/heapdump` | not for fdx | no JavaScript heap; the command says so |
 | `/help` | same | golden 14 |
@@ -70,7 +70,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/notifications` | same | `src/app.c:4053` |
 | `/output-style` | missing | run: unknown command; card 383 |
 | `/permissions` | partly | shows and adds rules by scope; no dialog (`src/app.c:3355`); also card 373 |
-| `/plan` | missing | run: unknown command; the mode is on Shift+Tab; card 377 |
+| `/plan` | partly | a task, or `open`; the plan is a part of the conversation, not a file, so a change made in the editor is sent as a message (`pty_branch_fork`) |
 | `/plugin`, `/reload-plugins`, `/plugin-authoring` | missing | no plugins in fdx |
 | `/powerup`, `/team-onboarding` | missing | |
 | `/recap` | partly | put together from the conversation, not written by the model (`src/app.c:4355`) |
@@ -170,7 +170,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `--permission-prompt-tool`, `--permission-prompts` | missing | |
 | `--effort` | partly | `ultracode` works as `xhigh`, with a warning (`test_thinking.py` order_of_levels) |
 | `--agent`, `--agents` | same | `test_own_agents.py`, `test_agents` |
-| `--fork-session` | same | `tests/pty_command_line.py`; `/fork` and `/branch`: card 377 |
+| `--fork-session` | same | `tests/pty_command_line.py`, `pty_branch_fork` |
 | `--worktree`, `--tmux` | missing | card 380 |
 | `--bg`, `--background`, `--exec` | missing | `fdx session spawn` starts a session in the background |
 | `--allow-dangerously-skip-permissions` | missing | |
@@ -486,7 +486,7 @@ Each line is one pull request.
 | 371 | MCP over HTTP, `fdx mcp add` |
 | 372 | Thinking and effort |
 | 376 | `Bash` and `Grep` with the documented parameters and limits |
-| 377 | `/plan`, `/branch`, `/fork` |
+| 377 | `/plan`, `/branch`, `/fork` (done) |
 | 378 | Status line from a command (done) |
 | 379 | Settings and variables under their documented names |
 | 380 | Worktrees |

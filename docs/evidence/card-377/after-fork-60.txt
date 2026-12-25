@@ -1,0 +1,40 @@
+ ▟██████▙  fdx 4.0.153
+ █  ✻   █  session-d518451c ✓ · standin-1
+ ▜██████▛  /data/workspace/wt/tmp-fdx-377/cap/demo
+
+> fix the login
+
+● Hello from the stand-in. You said: fix the login
+· Branched: you are in "with a cookie" (d518451c).
+  The original is a2382d39; /resume opens it.
+> only here
+
+● Hello from the stand-in. You said: only here
+· Session running · with a cookie (fork) · fdx session
+  attach 3f9bbe20 · edits this folder
+· Session waits for a prompt · with a cookie (fork 2) · fdx
+  session attach 158a074e · edits this folder · /agents,
+  then Space sends it one
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                               ✓ session-158a074e finished
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

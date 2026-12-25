@@ -1,0 +1,40 @@
+ ▟██████▙  fdx 4.0.153
+ █  ✻   █  session-cafcac5b ✓ · standin-1
+ ▜██████▛  /data/workspace/wt/tmp-fdx-377/cap/demo
+
+> fix the login
+
+● Hello from the stand-in. You said: fix the login
+· Branched: you are in "with a cookie" (cafcac5b).
+  The original is 1bb3d6bc; /resume opens it.
+> only here
+
+● Hello from the stand-in. You said: only here
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

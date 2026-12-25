@@ -7,10 +7,10 @@
 
 
 Details · session-XXXXXXXX
-  proj /tmp/fdx_vis_TMP
+  proj /data/workspace/wt/tmp-fdx-377...
   task hello
   stat DONE · proc READY
   agents · 1
 ❯ lead-1 lead Completed
 
-  ↑↓ session · ? help · j/k agent
+  ↑↓ session · ? help · tab close

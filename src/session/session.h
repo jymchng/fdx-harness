@@ -148,7 +148,7 @@ int  sagent_revert_change(FdxSession *s, int index);
 void sagent_clear_history(FdxSession *s);
 void sagent_save_all(FdxSession *s);
 /* Write the conversation to disk now, also in the middle of a turn. */
-void sagent_flush(FdxSession *s);
+int  sagent_flush(FdxSession *s);              /* 0: not now, something holds it */
 /* Give the model the conversation the screen shows (restore, rewind). The
  * agent must be idle. */
 void sagent_restore_model(FdxSession *s);

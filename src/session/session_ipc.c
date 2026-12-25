@@ -61,7 +61,7 @@ static int role_allows(ClientRole role, const char *method) {
         "schedule.loop", "schedule.stop_loops", "schedule.stop_wakeup", "session.background",
         "agent.send_message", "agent.interrupt", "agent.approve", "agent.reject",
         "agent.revert_change", "agent.rewind", "agent.clear_history", "agent.compact", "session.cancel",
-        "session.rename",
+        "session.rename", "session.copy_terms", "session.adopt_terms",
         "session.set_model",
         "agent.run_skill",
         "session.set_mode",
@@ -194,6 +194,98 @@ static JVal *dirs_payload(void) {
     for (char *d = strtok_r(all, "\n", &save); d; d = strtok_r(NULL, "\n", &save)) j_arr_add(arr, j_str(d));
     free(all);
     return arr;
+}
+
+/* {provider, model, base_url?, dialect?, api_key_env?}: the last three say how
+ * to speak to it, when the client knows. The agent is idle. */
+static void use_model(FdxSession *s, JVal *pl) {
+    const char *base = j_as_str(j_obj_get(pl, "base_url"), "");
+    snprintf(s->cfg.provider, sizeof s->cfg.provider, "%s", j_as_str(j_obj_get(pl, "provider"), ""));
+    snprintf(s->cfg.default_model, sizeof s->cfg.default_model, "%s", j_as_str(j_obj_get(pl, "model"), ""));
+    if (base[0]) snprintf(s->cfg.provider_base_url, sizeof s->cfg.provider_base_url, "%s", base);
+    JVal *dia = j_obj_get(pl, "dialect"), *env = j_obj_get(pl, "api_key_env");
+    if (dia) snprintf(s->cfg.dialect, sizeof s->cfg.dialect, "%s", j_as_str(dia, ""));
+    if (env) snprintf(s->cfg.api_key_env, sizeof s->cfg.api_key_env, "%s", j_as_str(env, ""));
+    if (!s->agent) return;
+    Provider *old = s->agent->prov;
+    Provider *np = provider_new(&s->cfg);
+    provider_adopt_history(np, old);
+    s->agent->prov = np;
+    if (old && old->free) old->free(old);
+}
+
+/* ---- /branch and /fork: what a copy of this session goes on with ---- */
+
+/* only the rules that were added while it ran: the copy reads the others itself */
+static JVal *runtime_rules(const PermRuleSet *set) {
+    JVal *arr = j_arr();
+    for (int i = 0; i < set->n; i++)
+        if (set->v[i].source == PERM_SRC_RUNTIME) j_arr_add(arr, j_str(set->v[i].text));
+    return arr;
+}
+
+static void terms_fill(FdxSession *s, JVal *o) {
+    j_obj_set(o, "provider", j_str(s->cfg.provider));
+    j_obj_set(o, "model", j_str(s->cfg.default_model));
+    j_obj_set(o, "base_url", j_str(s->cfg.provider_base_url));
+    j_obj_set(o, "dialect", j_str(s->cfg.dialect));
+    j_obj_set(o, "api_key_env", j_str(s->cfg.api_key_env));
+    int level, think;
+    session_picks(&level, &think);
+    j_obj_set(o, "effort", j_num(level));
+    j_obj_set(o, "thinking", j_num(think));
+    j_obj_set(o, "mode", j_str(agent_mode_str(session_mode(s))));
+    size_t n = 0;
+    char **v = mgr_always_list(&s->mgr, &n);
+    JVal *grants = j_arr(), *dirs = j_arr();
+    for (size_t i = 0; i < n; i++) j_arr_add(grants, j_str(v[i]));
+    fs_free_list(v, n);
+    j_obj_set(o, "grants", grants);
+    char *all = workdirs_list(WORKDIR_SESSION), *save = NULL;
+    for (char *d = strtok_r(all, "\n", &save); d; d = strtok_r(NULL, "\n", &save)) j_arr_add(dirs, j_str(d));
+    free(all);
+    j_obj_set(o, "dirs", dirs);
+    j_obj_set(o, "deny", runtime_rules(&s->cfg.perm_deny));
+    j_obj_set(o, "ask", runtime_rules(&s->cfg.perm_ask));
+}
+
+static void rules_adopt(PermRuleSet *set, JVal *list) {
+    for (size_t i = 0; i < j_arr_len(list); i++)
+        config_perm_add(set, j_as_str(j_arr_get(list, i), ""), PERM_SRC_RUNTIME);
+}
+
+/* NULL, or why this session does not take them. What restricts comes first. */
+static const char *terms_adopt(FdxSession *s, JVal *pl) {
+    AgentMode mode;
+    if (!s->agent || s->agent->status == AG_WORKING || s->agent->status == AG_WAITING) return "the session is working";
+    if (agent_mode_from_str(j_as_str(j_obj_get(pl, "mode"), ""), &mode) != 0) return "unknown permission mode";
+    rules_adopt(&s->cfg.perm_deny, j_obj_get(pl, "deny"));
+    rules_adopt(&s->cfg.perm_ask, j_obj_get(pl, "ask"));
+    if ((mode == AGM_BYPASS && s->cfg.perm_disable_bypass) || (mode == AGM_AUTO && s->cfg.perm_disable_auto))
+        mode = AGM_MANUAL;
+    const char *model = j_as_str(j_obj_get(pl, "model"), ""), *prov = j_as_str(j_obj_get(pl, "provider"), "");
+    if (*model && *prov) use_model(s, pl);
+    effort_pick((int)j_as_long(j_obj_get(pl, "effort"), EFFORT_NOT));
+    thinking_pick((int)j_as_long(j_obj_get(pl, "thinking"), -1));
+    JVal *grants = j_obj_get(pl, "grants"), *dirs = j_obj_get(pl, "dirs");
+    for (size_t i = 0; i < j_arr_len(grants); i++) mgr_always_add(&s->mgr, j_as_str(j_arr_get(grants, i), ""));
+    for (size_t i = 0; i < j_arr_len(dirs); i++) {
+        char why[400];
+        if (workdirs_add(s->project, j_as_str(j_arr_get(dirs, i), ""), WORKDIR_SESSION, why, sizeof why) < 0)
+            log_msg(LOG_WARN, "folder not added: %s", why);
+    }
+    mgr_set_mode(&s->mgr, mode);
+    if (s->eng) {
+        engine_terms_save(s->eng);
+        epersist_save(s->eng);
+    }
+    JVal *ev = j_obj();
+    j_obj_set(ev, "mode", j_str(agent_mode_str(mode)));
+    sess_publish(s, "session.mode_changed", ev);
+    ev = j_obj();
+    j_obj_set(ev, "added_dirs", dirs_payload());
+    sess_publish(s, "session.dirs_changed", ev);
+    return NULL;
 }
 
 static void session_metadata_fill(FdxSession *s, JVal *o) {
@@ -622,7 +714,6 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
     } else if (!strcmp(method, "session.set_model")) {
         const char *prov = j_as_str(j_obj_get(pl, "provider"), "");
         const char *model = j_as_str(j_obj_get(pl, "model"), "");
-        const char *base = j_as_str(j_obj_get(pl, "base_url"), "");
         const char *source = j_as_str(j_obj_get(pl, "source"), "sdk");
         const char *asked = j_as_str(j_obj_get(pl, "requested"), model);
         char from[sizeof s->cfg.default_model], *why = NULL;
@@ -638,21 +729,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             ok = 0; j_free(resp); resp = NULL;
             respond_error(cl, rid, "blocked", why);
         } else {
-            snprintf(s->cfg.provider, sizeof s->cfg.provider, "%s", prov);
-            snprintf(s->cfg.default_model, sizeof s->cfg.default_model, "%s", model);
-            if (base[0])
-                snprintf(s->cfg.provider_base_url, sizeof s->cfg.provider_base_url, "%s", base);
-            /* optional: how to speak to it, when the client says so */
-            JVal *dia = j_obj_get(pl, "dialect"), *env = j_obj_get(pl, "api_key_env");
-            if (dia) snprintf(s->cfg.dialect, sizeof s->cfg.dialect, "%s", j_as_str(dia, ""));
-            if (env) snprintf(s->cfg.api_key_env, sizeof s->cfg.api_key_env, "%s", j_as_str(env, ""));
-            if (s->agent) {
-                Provider *old = s->agent->prov;
-                Provider *np = provider_new(&s->cfg);
-                provider_adopt_history(np, old);
-                s->agent->prov = np;
-                if (old && old->free) old->free(old);
-            }
+            use_model(s, pl);
             j_obj_set(resp, "provider", j_str(prov));
             j_obj_set(resp, "model", j_str(model));
             if (other) agent_hooks_post_model(&s->mgr, from, model, source, asked);
@@ -785,6 +862,30 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             j_obj_set(resp, "theme", j_str(s->cfg.theme));
             j_obj_set(resp, "overridden", j_bool(0));
             sess_publish(s, "session.theme_changed", theme_event_payload(s->cfg.theme, force));
+        }
+    } else if (!strcmp(method, "session.copy_terms")) {
+        /* the caller copies the saved conversation next */
+        size_t messages = 0;
+        if (s->agent) {
+            pthread_mutex_lock(&s->agent->mx);
+            messages = s->agent->conv.n;
+            /* what the agent says right now: SQLite has it only at its end */
+            Msg *m = messages ? s->agent->conv.msgs[messages - 1] : NULL;
+            if (m && m->type == MSG_AGENT) storage_save_message(s->agent, m);
+            pthread_mutex_unlock(&s->agent->mx);
+        }
+        if (messages && !sagent_flush(s)) {
+            ok = 0; j_free(resp); resp = NULL;
+            respond_error(cl, rid, "busy", "the conversation could not be saved now; try again");
+        } else {
+            terms_fill(s, resp);
+            j_obj_set(resp, "messages", j_num((double)messages));
+        }
+    } else if (!strcmp(method, "session.adopt_terms")) {
+        const char *why = terms_adopt(s, pl);
+        if (why) {
+            ok = 0; j_free(resp); resp = NULL;
+            respond_error(cl, rid, "bad_request", why);
         }
     } else if (!strcmp(method, "session.rename")) {
         const char *name = j_as_str(j_obj_get(pl, "name"), "");
