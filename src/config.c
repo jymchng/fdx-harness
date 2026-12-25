@@ -17,6 +17,7 @@
 #include <strings.h>
 #include <ctype.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <unistd.h>
 #include <sys/stat.h>
 
@@ -1036,7 +1037,7 @@ static const char *const CLAUDE_KEYS[] = {
     "language", "editorMode", "apiKeyHelper", "showTurnDuration", "spinnerVerbs", "prefersReducedMotion",
     "terminalProgressBarEnabled", "verbose",
     "spinnerTipsEnabled",           /* fdx shows no tips */
-    "claudeMdExcludes", "pluginConfigs", "statusLine", "worktree",
+    "claudeMdExcludes", "pluginConfigs", "statusLine", "outputStyle", "worktree",
 };
 
 /* And those that only fdx's own files have. */
@@ -1122,6 +1123,13 @@ static void settings_apply_effort(Config *c, const JVal *o, int source) {
     if ((v = j_obj_get(o, "showThinkingSummaries"))) c->thinking_summaries = j_as_bool(v, 0);
 }
 
+/* The name only: a style file of the project waits for trust (styles.h). */
+static void settings_apply_style(Config *c, const JVal *o, int source) {
+    const JVal *style = j_obj_get(o, "outputStyle");
+    if (settings_may(c, source, PROJECT_PRINT, style))
+        set_text(c->output_style, sizeof c->output_style, "outputStyle", j_as_str(style, ""));
+}
+
 static void settings_apply_worktree(Config *c, const JVal *o) {
     const JVal *w = j_obj_get(o, "worktree"), *links = j_obj_get(w, "symlinkDirectories");
     const char *base = j_as_str(j_obj_get(w, "baseRef"), NULL);
@@ -1153,6 +1161,7 @@ static void settings_apply_claude(Config *c, JVal *o, const SettingsFile *file) 
     JVal *agent = j_obj_get(o, "agent");
     if (settings_may(c, source, PROJECT_TRUSTED, agent))
         set_text(c->agent, sizeof c->agent, "agent", j_as_str(agent, ""));
+    settings_apply_style(c, o, source);
     settings_apply_effort(c, o, source);
     settings_apply_skills(c, o);
     settings_apply_documented(c, o, source);
@@ -1188,6 +1197,7 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     /* its prompt takes the place of fdx's own */
     JVal *kind = j_obj_get(o, "agent");
     if (settings_may(c, source, PROJECT_TRUSTED, kind)) set_text(c->agent, sizeof c->agent, "agent", j_as_str(kind, ""));
+    settings_apply_style(c, o, source);
     /* where requests and the API key go */
     JVal *to = j_obj_get(o, "provider");
     const char *prov = settings_may(c, source, PROJECT_PRINT, to) ? j_as_str(to, "") : "";
@@ -1318,6 +1328,42 @@ int project_trust_level(const char *project, int print) {
     if (!project || !*project) return PROJECT_UNTRUSTED;
     if (trust_is_trusted(project)) return PROJECT_TRUSTED;
     return print && !run_options()->bare && !trust_refused(project) ? PROJECT_PRINT : PROJECT_UNTRUSTED;
+}
+
+void config_project_folders(const char *project, const char *kind, int level, int print,
+                            void (*each)(void *ud, const char *dir, int level), void *ud) {
+    char at[PATH_MAX], root[PATH_MAX], home[PATH_MAX], sub[64];
+    char *h = fs_home_dir();
+    if (!realpath(h, home)) snprintf(home, sizeof home, "%s", h);
+    free(h);
+    if (!project || !realpath(project, at)) return;
+    snprintf(root, sizeof root, "%s", at);
+    for (;;) {
+        char *git = path_join(root, ".git");
+        int found = fs_exists(git);
+        free(git);
+        if (found) break;
+        char *slash = strrchr(root, '/');
+        if (!slash || slash == root) { snprintf(root, sizeof root, "%s", at); break; }
+        *slash = 0;
+    }
+    for (int own = 1;; own = 0) {
+        /* the trust in a folder says nothing of those above it */
+        int here = own || level == PROJECT_UNTRUSTED ? level : print ? project_trust_level(at, 1)
+                 : level != PROJECT_TRUSTED || trust_is_trusted(at) ? level : PROJECT_PRINT;
+        for (int claude = 0; claude <= 1 && strcmp(at, home); claude++) {
+            /* what .claude/ allows has an answer of its own */
+            int said = claude ? trust_claude(at) : TRUST_HOOKS_ON;
+            if (here == PROJECT_TRUSTED && said != TRUST_HOOKS_ON)
+                here = said == TRUST_HOOKS_OFF ? PROJECT_UNTRUSTED : PROJECT_PRINT;
+            snprintf(sub, sizeof sub, "%s/%s", claude ? ".claude" : ".fdx", kind);
+            char *dir = path_join(at, sub);
+            each(ud, dir, here);
+            free(dir);
+        }
+        if (!strcmp(at, root)) break;
+        *strrchr(at, '/') = 0;
+    }
 }
 
 /* Trusting a project covers its hooks, when the question said so and
@@ -1471,6 +1517,7 @@ void config_project_has(const ProjectHooks *ph, Sb *out) {
         { ph->skills, "skill with commands or rules", "skills with commands or rules" },
         { ph->agents, "agent with a permission mode or a name that is taken",
           "agents with permission modes or names that are taken" },
+        { ph->styles, "output style", "output styles" },
         { ph->other, "more setting", "more settings" },
     };
     for (size_t i = 0; i < sizeof PART / sizeof PART[0]; i++) {
@@ -1535,6 +1582,7 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     c->project_held = 0;
     c->project_sends[0] = 0;
     c->agent[0] = 0;
+    c->output_style[0] = 0;
     c->perm_add_dirs[0] = 0;
     c->perm_disable_auto = c->perm_deny_prompts = c->perm_block_reads = c->perm_block_writes = 0;
     c->sandbox_enabled = c->sandbox_required = 0;
@@ -2568,6 +2616,13 @@ int config_theme_save(const char *path, const char *theme) {
     if (!path || !*path || !theme) return -1;
     JVal *root = settings_root_load(path);
     j_obj_set(root, "theme", j_str(theme));
+    return settings_root_store(path, root);
+}
+
+int config_style_save(const char *path, const char *name) {
+    if (!path || !*path || !name) return -1;
+    JVal *root = settings_root_load(path);
+    j_obj_set(root, "outputStyle", j_str(name));
     return settings_root_store(path, root);
 }
 

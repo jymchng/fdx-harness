@@ -16,6 +16,7 @@
 #define _GNU_SOURCE
 #endif
 #include "agents.h"
+#include "styles.h"
 #include "app.h"
 #include "runopts.h"
 #include "engine/engine.h"
@@ -390,6 +391,31 @@ static void hub_fetch_agents(App *ap) {
     if (ap->hub_agent_sel < 0) ap->hub_agent_sel = 0;
 }
 
+/* The person leaves: what becomes of the scheduled prompts. Shown after the
+ * screen is gone (main.c). */
+static void note_scheduled(App *ap, TuiSession *t) {
+    int background, n = tui_scheduled(t, &background);
+    if (n <= 0) return;
+    char *old = ap->sched_note;
+    ap->sched_note = background
+        ? xstrdupf("%s%d scheduled prompt%s of session %s go%s on in the background; /loop stop or /tasks ends %s.\n",
+                   old ? old : "", n, n == 1 ? "" : "s", t->id, n == 1 ? "es" : "", n == 1 ? "it" : "them")
+        : xstrdupf("%s%d scheduled prompt%s of session %s stop%s now; fdx --resume %s brings %s back.\n",
+                   old ? old : "", n, n == 1 ? "" : "s", t->id, n == 1 ? "s" : "", t->id, n == 1 ? "it" : "them");
+    free(old);
+}
+
+/* /background, Ctrl+B: unlike closing the window this is said on purpose. */
+static void send_to_background(App *ap) {
+    int n = ap->cur ? tui_background(ap->cur) : 0;
+    hub_enter(ap);
+    if (n > 0) {
+        snprintf(ap->hub_note, sizeof ap->hub_note, "%d scheduled prompt%s go%s on in the background", n,
+                 n == 1 ? "" : "s", n == 1 ? "es" : "");
+        ap->hub_note_err = 0;
+    }
+}
+
 /* End the attached session instead of detaching from it: the manager stops
  * the session process (kill only if it cannot stop), then the TUI exits.
  * Other sessions in the runtime keep running. */
@@ -398,6 +424,7 @@ static void app_end_current_session(App *ap) {
     if (!t) { ap->state = ST_EXIT; return; }
     char id[16];
     snprintf(id, sizeof id, "%s", t->id);
+    note_scheduled(ap, t);
     pthread_mutex_lock(&ap->smgr_mx);
     if (smgr_stop(&ap->smgr, id, 5000) != 0) smgr_kill(&ap->smgr, id);
     pthread_mutex_unlock(&ap->smgr_mx);
@@ -1704,6 +1731,116 @@ static void app_theme_commit_delete(App *ap) {
 static void perm_scope_path(App *ap, const char *scope, char *buf, size_t n);
 static void profiles_path(char *buf, size_t n);
 
+/* ---- output styles ---- */
+
+#define STYLE_ROW config_setting_count()         /* the row of /config behind the settings */
+
+static const char *app_project(const App *ap) { return ap->cur ? ap->cur->project : ap->root; }
+
+static void app_styles(const App *ap, StyleSet *s) {
+    const char *project = app_project(ap);
+    styles_discover(s, project, project && trust_is_trusted(project) ? PROJECT_TRUSTED : PROJECT_UNTRUSTED, 0, NULL);
+}
+
+static void app_style_now(App *ap, char *buf, size_t n) {
+    if (ap->cur && tui_style(ap->cur, NULL, buf, n) == 0 && buf[0]) return;
+    snprintf(buf, n, "%s", ap->cfg.output_style[0] ? ap->cfg.output_style : "default");
+}
+
+/* Switch to a style, and keep it for this project. */
+static void app_set_style(App *ap, const char *name) {
+    StyleSet s;
+    app_styles(ap, &s);
+    const Style *want = styles_find(&s, name);
+    if (!want) {
+        char *why = styles_missing(&s, name);
+        char *text = styles_held(&s, name) ? xstrdupf("The style was not changed: %s", why)
+                                           : xstrdupf("There is no output style '%s'. /output-style lists them.", name);
+        sys_msg_error(ap, text);
+        free(text);
+        free(why);
+        styles_free(&s);
+        return;
+    }
+    char path[1100], now[FDX_STYLE_NAME_MAX];
+    snprintf(path, sizeof path, "%s/.fdx/settings.local.json", app_project(ap));
+    int saved = config_style_save(path, want->name) == 0;
+    int told = tui_style(ap->cur, want->name, now, sizeof now) == 0;
+    snprintf(ap->cfg.output_style, sizeof ap->cfg.output_style, "%s", want->name);
+    char *shown = utf8_visible(want->name);
+    char *text = xstrdupf("Output style: %s · %s%s", shown,
+                          told ? "from your next message on" : "this session keeps its own until it is restarted",
+                          saved ? " · saved in .fdx/settings.local.json" : " · it could not be saved in .fdx/settings.local.json");
+    if (saved || told) sys_msg(ap, text);
+    else sys_msg_error(ap, text);
+    free(text);
+    free(shown);
+    styles_free(&s);
+    ap->dirty = 1;
+}
+
+/* A style in a list: what it does, and where it comes from unless built in. */
+static char *style_about(const Style *s) {
+    char *desc = utf8_visible(s->desc);
+    char *text = s->source == STYLE_SRC_BUILTIN ? xstrdup(desc)
+               : xstrdupf("%s%s(%s)", desc, *desc ? " " : "", styles_source_label(s->source));
+    free(desc);
+    return text;
+}
+
+static void app_list_styles(App *ap) {
+    StyleSet s;
+    char now[FDX_STYLE_NAME_MAX];
+    app_styles(ap, &s);
+    app_style_now(ap, now, sizeof now);
+    const Style *cur = styles_find(&s, now);
+    Sb b;
+    sb_init(&b);
+    sb_add(&b, "Output styles (/output-style <style> switches):");
+    for (size_t i = 0; i < s.n; i++) {
+        char *name = utf8_visible(s.v[i].name), *about = style_about(&s.v[i]);
+        sb_addf(&b, "\n%s %s%s%s", &s.v[i] == cur ? "✓" : "·", name, *about ? " · " : "", about);
+        free(name);
+        free(about);
+    }
+    for (size_t i = 0; i < s.nheld; i++) {
+        char *name = utf8_visible(s.held[i].name);
+        sb_addf(&b, "\n✗ %s · waits for your trust in its folder (fdx trust grant)", name);
+        free(name);
+    }
+    sys_msg(ap, b.s);
+    sb_free(&b);
+    styles_free(&s);
+}
+
+/* The picker behind the row of /config. */
+static void app_open_styles(App *ap) {
+    StyleSet s;
+    char now[FDX_STYLE_NAME_MAX];
+    app_styles(ap, &s);
+    app_style_now(ap, now, sizeof now);
+    const Style *cur = styles_find(&s, now);
+    char **items = xmalloc(s.n * sizeof *items), **descs = xmalloc(s.n * sizeof *descs);
+    int sel = 0;
+    for (size_t i = 0; i < s.n; i++) {
+        if (&s.v[i] == cur) sel = (int)i;
+        items[i] = utf8_visible(s.v[i].name);
+        descs[i] = style_about(&s.v[i]);
+    }
+    popup_set_owned(ap, POPUP_STYLE, items, descs, s.n);
+    ap->popup.sel = sel;
+    snprintf(ap->popup.notice, sizeof ap->popup.notice, "now %.80s · enter choose · esc", cur ? items[sel] : "default");
+    ap->dirty = 1;
+    styles_free(&s);
+}
+
+static void app_accept_style(App *ap) {
+    char *name = xstrdup(ap->popup.items[ap->popup.sel]);
+    app_popup_close(ap);
+    app_set_style(ap, name);
+    free(name);
+}
+
 static int app_settings_changed_count(App *ap) {
     Popup *p = &ap->popup;
     int changed = 0;
@@ -1763,12 +1900,21 @@ void app_build_settings_popup(App *ap) {
     int confirm_leave = p->confirm_leave;
 
     int matches[16];
-    int n = config_setting_filter(&ap->cfg, query, matches, 16);
+    int n = config_setting_filter(&ap->cfg, query, matches, 15);
+    char style[FDX_STYLE_NAME_MAX], hay[FDX_STYLE_NAME_MAX + 40];
+    app_style_now(ap, style, sizeof style);
+    snprintf(hay, sizeof hay, "output_style Output style %s", style);
+    if (!query[0] || strcasestr(hay, query)) matches[n++] = STYLE_ROW;
     char **items = xmalloc((size_t)(n + 1) * sizeof *items);
     char **descs = xmalloc((size_t)(n + 1) * sizeof *descs);
     for (int i = 0; i < n; i++) {
         int row = matches[i];
         char value[64], desc[128];
+        if (row == STYLE_ROW) {         /* it has a list of its own */
+            items[i] = xstrdup("Output style");
+            descs[i] = utf8_visible(style);
+            continue;
+        }
         config_setting_value(&ap->cfg, row, value, sizeof value);
         snprintf(desc, sizeof desc, "%s · %s", value, config_setting_scope_label(&ap->cfg, row));
         items[i] = xstrdup(config_setting_label(row));
@@ -1808,6 +1954,7 @@ static void app_settings_adjust(App *ap, int delta) {
     Popup *p = &ap->popup;
     if (p->sel < 0 || p->sel >= p->settings_count) return;
     int row = p->settings_rows[p->sel];
+    if (row == STYLE_ROW) { app_open_styles(ap); return; }
     if (!config_setting_adjust(&ap->cfg, row, delta)) return;
     char path[1024], ppath[1024];
     perm_scope_path(ap, "user", path, sizeof path);
@@ -1827,7 +1974,7 @@ static void app_settings_reset(App *ap, int all) {
         config_setting_reset_all(&ap->cfg);
         (void)config_settings_save_all(&ap->cfg, path);
     } else {
-        if (row < 0) return;
+        if (row < 0 || row == STYLE_ROW) return;
         config_setting_reset(&ap->cfg, row);
         (void)config_setting_save(&ap->cfg, row, path);
     }
@@ -2070,13 +2217,14 @@ static int popup_mention_done(App *ap) {
 }
 
 /* 1 when Enter should run the command instead of accepting the menu row:
- * the typed token is already an exact command name (or alias). */
+ * the typed token is already an exact command name (or alias), with or without
+ * arguments: those of "/loop stop" also stand in a description. */
 static int popup_command_done(App *ap) {
     char *token = popup_token(ap);
     int done = 0;
-    if (token[0] && !strchr(token, ' ')) {
+    if (token[0]) {
         char name[160];
-        snprintf(name, sizeof name, "/%s", token);
+        snprintf(name, sizeof name, "/%.*s", (int)strcspn(token, " "), token);
         done = ux_command_find(name) != NULL;
     }
     free(token);
@@ -2445,6 +2593,7 @@ void app_popup_accept(App *ap) {
         return;
     }
     if (ap->popup.kind == POPUP_EFFORT) { app_accept_effort(ap, 0); return; }
+    if (ap->popup.kind == POPUP_STYLE) { app_accept_style(ap); return; }
     if (ap->popup.kind == POPUP_MODEL) {
         app_accept_model_popup(ap, 0);
         return;
@@ -3388,6 +3537,28 @@ void app_doctor_agents(Sb *b, const char *project, int level) {
     agents_free(&set);
 }
 
+void app_doctor_styles(Sb *b, const char *project, int level) {
+    StyleSet set;
+    Sb bad;
+    sb_init(&bad);
+    styles_discover(&set, project, level, 0, &bad);
+    int own = 0;
+    for (size_t i = 0; i < set.n; i++) {
+        if (set.v[i].source == STYLE_SRC_BUILTIN) continue;
+        char *name = utf8_visible(set.v[i].name);
+        sb_addf(b, "%s%s (%s)", own++ ? ", " : "\n· output styles: ", name, styles_source_label(set.v[i].source));
+        free(name);
+    }
+    if (bad.len) sb_add(b, "\n✗ output styles:");
+    for (char *save = NULL, *l = bad.len ? strtok_r(bad.s, "\n", &save) : NULL; l; l = strtok_r(NULL, "\n", &save)) {
+        char *shown = utf8_visible(l);
+        sb_addf(b, "\n  %s", shown);
+        free(shown);
+    }
+    sb_free(&bad);
+    styles_free(&set);
+}
+
 static void cmd_doctor(App *ap) {
     Sb b; sb_init(&b);
     Config *c = app_rules_of(ap, ap->cur ? ap->cur->project : ap->root);
@@ -3395,6 +3566,7 @@ static void cmd_doctor(App *ap) {
     app_doctor_text(&b, &ap->cfg, c, ap->cur ? ap->cur->project : ap->root, ap->smgr.rt.base, app_session_count(ap));
     pthread_mutex_unlock(&ap->smgr_mx);
     app_doctor_agents(&b, ap->cur ? ap->cur->project : ap->root, c->project_level);
+    app_doctor_styles(&b, ap->cur ? ap->cur->project : ap->root, c->project_level);
     free(c);
     sys_msg(ap, b.s);
     sb_free(&b);
@@ -4137,6 +4309,47 @@ static void cmd_init(App *ap) {
     sys_msg(ap, "Created AGENTS.md - edit it to describe the project.");
 }
 
+/* The session keeps the loops, so that they go on without this window. */
+static void cmd_loop(App *ap, const char *arg) {
+    char err[256] = "", when[40], *prompt = NULL;
+    time_t now = time(NULL);
+    if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
+    int stop = !strcmp(arg, "stop") || !strcmp(arg, "off");
+    long seconds = stop ? -1 : sched_loop_args(arg, &prompt);
+    if (!stop && *arg && (seconds <= 0 || !*prompt)) {
+        sys_msg_error(ap, "Usage: /loop <interval, e.g. 5m> <prompt>");
+        free(prompt);
+        return;
+    }
+    JVal *r = tui_loop(ap->cur, seconds, prompt, err, sizeof err);
+    if (!r) sys_msg_error(ap, xstrdupf("/loop: %s", err));
+    else if (stop) {
+        long n = j_as_long(j_obj_get(r, "stopped"), 0);
+        sys_msg(ap, n ? xstrdupf("%ld loop%s stopped.", n, n == 1 ? "" : "s") : "No loop runs.");
+    } else if (seconds > 0) {
+        long got = j_as_long(j_obj_get(r, "seconds"), seconds), unit = got % 86400 == 0 ? 86400 : got % 3600 == 0 ? 3600 : 60;
+        sys_msg(ap, xstrdupf("Every %ld %s%s%s: %s\nTask %s (%s), for 30 days, while a window is open or after /background. /loop stop ends it, /tasks lists it.",
+                             got / unit, unit == 60 ? "minute" : unit == 3600 ? "hour" : "day", got == unit ? "" : "s",
+                             got == seconds ? "" : " (the nearest that a schedule can say)", prompt,
+                             j_as_str(j_obj_get(r, "id"), "?"), j_as_str(j_obj_get(r, "schedule"), "")));
+    } else {
+        JVal *l = j_obj_get(r, "tasks");
+        Sb b;
+        sb_init(&b);
+        for (size_t i = 0; i < j_arr_len(l); i++) {
+            const JVal *t = j_arr_get(l, i);
+            sched_when((time_t)j_as_long(j_obj_get(t, "next"), 0), now, when, sizeof when);
+            sb_addf(&b, "%s  %s  next run %s  %.200s\n", j_as_str(j_obj_get(t, "id"), ""),
+                    j_as_str(j_obj_get(t, "schedule"), ""), when, j_as_str(j_obj_get(t, "prompt"), ""));
+        }
+        sb_add(&b, "Usage: /loop <interval, e.g. 5m> <prompt> · /loop stop");
+        sys_msg(ap, b.s);
+        sb_free(&b);
+    }
+    j_free(r);
+    free(prompt);
+}
+
 static void cmd_memory(App *ap) {
     TuiSession *t = ap->cur;
     if (!t) { sys_msg(ap, "No session attached."); return; }
@@ -4319,7 +4532,9 @@ static void cmd_clear(App *ap, const char *arg) {
         sys_msg_error(ap, "Could not name this conversation, so it was not left.");
         return;
     }
+    int background, scheduled = tui_scheduled(t, &background);
     copy_forget(ap);
+    ap->copy.scheduled = scheduled;
     /* as documented, a name given with --name or /rename goes along */
     if (!arg[0]) snprintf(ap->copy.name, sizeof ap->copy.name, "%s", j_as_str(j_obj_get(terms, "name"), ""));
     j_obj_set(terms, "source", j_str("clear"));
@@ -4328,7 +4543,6 @@ static void cmd_clear(App *ap, const char *arg) {
     ap->copy.was_working = t->status == AG_WORKING || t->status == AG_WAITING;
     snprintf(ap->copy.from, sizeof ap->copy.from, "%s", t->id);
     snprintf(ap->create_project, sizeof ap->create_project, "%s", t->project);
-    ap->loop_active = 0;
     ed_clear(&ap->new_ed);
     ap->unopened[0] = 0;
     ap->send_on_open = 0;
@@ -4355,8 +4569,9 @@ static void clear_started(App *ap, TuiSession *t, int opened) {
                                    "earlier one: %s.", err));
     } else if (opened) {
         if (mode >= 0 && !app_mode_off(ap, (UxMode)mode, t->project)) ap->mode = (UxMode)mode;
-        sys_msg_owned(ap, xstrdupf("New conversation · /resume %s goes back to the earlier one%s", ap->copy.from,
-                                   ap->copy.was_working ? ", which finishes its turn" : ""));
+        sys_msg_owned(ap, xstrdupf("New conversation · /resume %s goes back to the earlier one%s%s", ap->copy.from,
+                                   ap->copy.was_working ? ", which finishes its turn" : "",
+                                   ap->copy.scheduled ? "; its scheduled prompts wait there" : ""));
     }
     copy_forget(ap);
 }
@@ -4623,6 +4838,8 @@ void app_do_command(App *ap, const char *line) {
                         return;
                     }
                 sys_msg_error(ap, "Unknown theme — try /theme for the list.");
+            } else if (!strcmp(key, "output_style") || !strcmp(key, "outputStyle")) {
+                app_set_style(ap, val);
             } else if (!strcmp(key, "model")) {
                 snprintf(ap->cfg.default_model, sizeof ap->cfg.default_model, "%.63s", val);
                 sys_msg(ap, xstrdupf("model = %s", ap->cfg.default_model));
@@ -4644,7 +4861,7 @@ void app_do_command(App *ap, const char *line) {
                 } else if (err[0]) {
                     sys_msg_error(ap, err);
                 } else {
-                    sys_msg_error(ap, "Usage: /config [key=value] — animation, timestamps, auto_scroll, activity, auto_approve_reads, auto_approve_writes, auto_approve_commands, network, permission_mode, theme, model");
+                    sys_msg_error(ap, "Usage: /config [key=value] — animation, timestamps, auto_scroll, activity, auto_approve_reads, auto_approve_writes, auto_approve_commands, network, permission_mode, output_style, theme, model");
                 }
             }
         } else {
@@ -5030,7 +5247,7 @@ void app_do_command(App *ap, const char *line) {
                              real));
         ap->dirty = 1;
     } else if (!strcmp(cmd, "/background")) {
-        hub_enter(ap);                         /* the session keeps running */
+        send_to_background(ap);
     } else if (!strcmp(cmd, "/changelog")) {
         long want = 40;
         if (arg[0]) {
@@ -5116,34 +5333,7 @@ void app_do_command(App *ap, const char *line) {
     else if (!strcmp(cmd, "/btw")) cmd_side_agent(ap, arg, 1);
     else if (!strcmp(cmd, "/memory")) cmd_memory(ap);
     else if (!strcmp(cmd, "/loop")) {
-        if (!arg[0]) {
-            if (ap->loop_active)
-                sys_msg(ap, xstrdupf("Looping every %lds: %s (/loop stop)",
-                                     ap->loop_interval_ms / 1000, ap->loop_prompt));
-            else
-                sys_msg(ap, "Usage: /loop <interval, e.g. 5m> <prompt> · /loop stop");
-            return;
-        }
-        if (!strcmp(arg, "stop") || !strcmp(arg, "off")) {
-            ap->loop_active = 0;
-            sys_msg(ap, "Loop stopped.");
-            return;
-        }
-        char spec[32]; size_t sl = 0;
-        while (arg[sl] && arg[sl] != ' ' && sl + 1 < sizeof spec) { spec[sl] = arg[sl]; sl++; }
-        spec[sl] = 0;
-        const char *prompt = arg + sl;
-        while (*prompt == ' ') prompt++;
-        long ms = 0;
-        if (ux_interval_ms(spec, &ms) != 0 || !*prompt) {
-            sys_msg_error(ap, "Usage: /loop <interval, e.g. 5m> <prompt>");
-            return;
-        }
-        ap->loop_active = 1;
-        ap->loop_interval_ms = ms;
-        ap->loop_next_ms = now_ms() + ms;
-        snprintf(ap->loop_prompt, sizeof ap->loop_prompt, "%s", prompt);
-        sys_msg(ap, xstrdupf("Looping every %lds: %s (/loop stop)", ms / 1000, prompt));
+        cmd_loop(ap, arg);
     }
     else if (!strcmp(cmd, "/findings")) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
@@ -5181,6 +5371,10 @@ void app_do_command(App *ap, const char *line) {
             }
         }
     }
+    else if (!strcmp(cmd, "/output-style")) {
+        if (arg[0]) app_set_style(ap, arg);
+        else app_list_styles(ap);
+    }
     else if (!strcmp(cmd, "/statusline")) {
         int clear = !strcmp(arg, "clear") || !strcmp(arg, "delete") || !strcmp(arg, "remove") ||
                     !strcmp(arg, "remove it") || !strcmp(arg, "off");
@@ -5213,7 +5407,7 @@ void app_do_command(App *ap, const char *line) {
     }
     else if (!strcmp(cmd, "/debug")) cmd_debug(ap);
     else if (!strcmp(cmd, "/cost")) cmd_cost(ap);
-    else if (!strcmp(cmd, "/bg")) hub_enter(ap);
+    else if (!strcmp(cmd, "/bg")) send_to_background(ap);
     else if (!strcmp(cmd, "/recap")) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
         char *text = conv_recap_text(&ap->cur->conv);
@@ -6219,7 +6413,7 @@ static void dispatch_conversation(App *ap, Key *k) {
         case CTRL_KEY('x'): ap->ctrl_x_armed = 1; return;
         case CTRL_KEY('b'):
             /* background: return to the hub; the session keeps running */
-            hub_enter(ap);
+            send_to_background(ap);
             return;
         case K_ALT:
             if (k->cp == 'b') ed_word_left(e);
@@ -9982,25 +10176,6 @@ int app_run(App *ap) {
             sweep_tick(ap);
             ap->dirty = 1;
         }
-        /* /loop: resend the prompt once the session is idle again */
-        if (ap->loop_active && now >= ap->loop_next_ms) {
-            int busy = ap->shell_busy ||
-                       (ap->cur && (ap->cur->status == AG_WORKING ||
-                                    ap->cur->status == AG_WAITING));
-            /* the previous prompt must have been answered: status is
-             * asynchronous, so a short interval could otherwise queue a
-             * second prompt before the session is marked working */
-            Conv *cv = ap->cur ? &ap->cur->conv : NULL;
-            int prompt_pending = cv && cv->n > 0 && cv->msgs[cv->n - 1]->type == MSG_USER;
-            if (ap->cur && !busy && !prompt_pending && !app_pending_approval_session(ap) &&
-                ap->state == ST_CONVERSATION) {
-                app_send_user_message(ap, ap->cur, ap->loop_prompt, NULL, 0);
-                ap->loop_next_ms = now + ap->loop_interval_ms;
-                ap->dirty = 1;
-            } else {
-                ap->loop_next_ms = now + 500;   /* wait for the session to be ready */
-            }
-        }
         sweep_apply(ap);
 
         /* the task manager shows live output while it is open */
@@ -10045,8 +10220,11 @@ int app_run(App *ap) {
     sweeper_free(ap->sweeper);     /* cancels a probe in flight */
     ap->sweeper = NULL;
     /* detach: sessions keep running (Rule 2); nothing else to clean up */
-    for (size_t i = 0; i < ap->nsess; i++)
+    const TuiSession *told = ap->sched_note ? ap->cur : NULL;      /* it was ended just now */
+    for (size_t i = 0; i < ap->nsess; i++) {
+        if (ap->sess[i] != told) note_scheduled(ap, ap->sess[i]);
         tui_detach(ap->sess[i]);
+    }
     j_free(ap->team);
     ap->team = NULL;
     j_free(ap->tasks);

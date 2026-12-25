@@ -16,6 +16,7 @@
 #include "trust.h"
 #include "version.h"
 
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -526,6 +527,7 @@ static const char *popup_group(int kind) {
         case POPUP_EMOJI:    return "emoji";
         case POPUP_AUTOCOMPACT: return "window";
         case POPUP_EFFORT:   return "effort";
+        case POPUP_STYLE:    return "output style";
         default:             return NULL;
     }
 }
@@ -577,7 +579,8 @@ static int draw_popup(App *ap, int y_bottom) {
     int W = term_w();
     ap->popup_hit_n = 0;
     int note_y = y_bottom - 1;
-    if (ap->popup.kind == POPUP_EFFORT) y_bottom--;     /* all its rows and the line below */
+    if (ap->popup.kind == POPUP_EFFORT || ap->popup.kind == POPUP_STYLE ||
+        (ap->popup.kind == POPUP_SETTINGS && ap->popup.notice[0])) y_bottom--;     /* all its rows and the line below */
     int avail = y_bottom - 1;              /* never overwrite the top row */
     if (avail < 2) return 0;
     /* the reference's slash menu is a fixed 5-row window; other pickers get
@@ -1695,7 +1698,8 @@ static void draw_tasks(App *ap, int y0, int rows) {
         }
         char rt[24], status[40];
         task_runtime(runtime, rt, sizeof rt);
-        if (running) snprintf(status, sizeof status, "running %s", rt);
+        if (j_as_bool(j_obj_get(p, "waiting"), 0)) snprintf(status, sizeof status, "scheduled");
+        else if (running) snprintf(status, sizeof status, "running %s", rt);
         else snprintf(status, sizeof status, "done");
         if (ap->tasks_hit_n < 64) {
             ap->tasks_hit_y[ap->tasks_hit_n] = y;
@@ -1704,7 +1708,7 @@ static void draw_tasks(App *ap, int y0, int rows) {
         }
         put_text(0, y, sel ? "› " : "  ", ux_color(UXC_ACCENT), sel ? AT_BOLD : 0, W);
         char rowbuf[700];
-        snprintf(rowbuf, sizeof rowbuf, "proc-%s  %-12s  %s  %s", pid, status,
+        snprintf(rowbuf, sizeof rowbuf, "%s%s  %-12s  %s  %s", isdigit((unsigned char)*pid) ? "proc-" : "", pid, status,
                  agent[0] ? agent : "-", cmd);
         if (sel) sb_add(&ap->pane_copy, rowbuf);
         put_text(2, y, rowbuf, running ? FG_DEFAULT : FG_GRAY, sel ? AT_REV : 0, W - 2);

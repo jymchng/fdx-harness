@@ -1,0 +1,36 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.162[0m
+[1m[36m █  ✻   █  [0m[90msession-01b16970 ✓ · standin-1[39m
+[1m[36m ▜██████▛  [0;2m[90m/tmp/demo[0m
+
+[1m> [0mfix the login
+
+[1m[36m● [0mHello from the stand-in. You said: fix the login
+[2m[90m· Output styles (/output-style <style> switches):[0m
+[2m[90m  · default · Finishes the task and answers briefly[0m
+[2m[90m  · Proactive · Starts at once and decides routine questions
+  itself[0m
+[2m[90m  · Concise · Leads with the result, without preamble or[0m
+[2m[90m  recap[0m
+[2m[90m  · Explanatory · Explains the choices behind the code as it
+  goes[0m
+[2m[90m  · Learning · Explains, and leaves small pieces of code for
+  you to write[0m
+[2m[90m  ✓ Diagrams first · Lead every explanation with a diagram[0m
+[2m[90m  (project)[0m
+[2m[90m· Output style: Diagrams first · from your next message on ·
+  saved in .fdx/settings.local.json[0m
+[36m  ❯ [1m[39mAnimation[0m               setting · on · default
+[90m    [39mTimestamps              [2m[90msetting · off · default[0m
+[90m    [39mAuto-scroll             [2m[90msetting · on · default[0m
+[90m    [39mShow activity           [2m[90msetting · on · default[0m
+[90m    [39mAuto-approve reads      [2m[90msetting · on · default[0m
+[90m    [39mAuto-approve writes     [2m[90msetting · off · default[0m
+[90m    [39mAuto-approve commands   [2m[90msetting · off · default[0m
+[90m    [39mNetwork access          [2m[90msetting · off · default[0m
+[90m    [39mDefault permission mo…  [2m[90msetting · manual · default[0m
+[90m    [39mPersist shell state     [2m[90msetting · off · default[0m
+[90m    [39mOutput style            [2m[90msetting · Diagrams first[0m
+[90m────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab...
