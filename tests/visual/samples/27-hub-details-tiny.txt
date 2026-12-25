@@ -1,8 +1,8 @@
+fdx vX.Y.Z
 
-fdx v4.0.179
-New sessions: Simulated model
-/tmp/fdx_vis_TMP
-1 completed
+
+
+
 
   Completed
 ❯ ∙ hello         I'll keep plann…  Ns

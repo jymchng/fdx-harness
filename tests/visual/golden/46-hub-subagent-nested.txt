@@ -1,13 +1,13 @@
 
- ▟██████▙  fdx v4.0.179
+ ▟██████▙  fdx vX.Y.Z
  █  ✻   █  New sessions: Simulated model · /tmp/fdx_vis_TMP
  ▜██████▛  1 completed
 
-  Your session moved to the background · enter opens it · esc returns to it ·
-  ctrl+c twice exits
-
   Completed
 ❯ ∙ hello                   agent coder-2: Completed  Ns
+
+
+
 
 
 

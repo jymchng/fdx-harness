@@ -1,20 +1,20 @@
- ▟██████▙  fdx X.Y.Z
- █  ✻   █  Agents Hub · 1 session · 1 completed
- ▜██████▛  /tmp/fdx_vis_TMP
+fdx vX.Y.Z
+
+
+
+
   Completed
-  ❯ ✓ session-XXXXXXXX                                  DONE
-      hello
-
-
-
+❯ ∙ hello              Anything else becomes a plan y…  Ns
 
 
 
 Details · session-XXXXXXXX                         tab close
   project  /tmp/fdx_vis_TMP
   task     hello
-  status   DONE · process READY
+  status   done · process READY
   agents · 1                                     alt+a spawn
 ❯ lead-1          lead      Completed
-
+────────────────────────────────────────────────────────────
+❯ describe a task for a new session
+────────────────────────────────────────────────────────────
   ↑↓ session · ? help · alt+j/k agent · alt+s stop
