@@ -16,6 +16,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 #include <unistd.h>
 
 static int fails = 0;
@@ -72,7 +73,7 @@ static int count_entries(const char *dir) {
     int n = 0;
     struct dirent *e;
     while ((e = readdir(d)))
-        if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..")) n++;
+        if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..") && !strstr(e->d_name, ".json.lock")) n++;
     closedir(d);
     return n;
 }
@@ -601,6 +602,71 @@ static void test_cli_masking(void) {
     CHECK(auth_load("gw", &l) == -1);
 }
 
+/* Entries of MCP servers beside the providers, by several writers at once. */
+static void test_section(void) {
+    remove_store();
+    AuthCredential c;
+    memset(&c, 0, sizeof c);
+    snprintf(c.provider, sizeof c.provider, "one");
+    snprintf(c.kind, sizeof c.kind, "api_key");
+    snprintf(c.api_key, sizeof c.api_key, "k");
+    CHECK(auth_store(&c) == 0);
+    for (int i = 0; i < 8; i++)
+        if (fork() == 0) {
+            char key[16];
+            snprintf(key, sizeof key, "s%d", i);
+            JVal *v = j_obj();
+            j_obj_set(v, "n", j_num(i));
+            int bad = 0;
+            for (int k = 0; k < 10; k++) bad |= auth_section_set("mcp", key, v) != 0;
+            _exit(bad);
+        }
+    int st, ok = 0;
+    while (wait(&st) > 0) ok += st == 0;
+    CHECK(ok == 8);
+    for (int i = 0; i < 8; i++) {
+        char key[16];
+        snprintf(key, sizeof key, "s%d", i);
+        JVal *v = auth_section_get("mcp", key);
+        CHECK(j_as_long(j_obj_get(v, "n"), -1) == i);
+        j_free(v);
+    }
+    CHECK(auth_section_set("mcp", "s0", NULL) == 0 && auth_section_set("mcp", "none", NULL) == 0);
+    CHECK(!auth_section_get("mcp", "s0"));
+    CHECK(auth_load("one", &c) == 0 && !strcmp(c.api_key, "k"));
+    CHECK(auth_remove("one") == 0);
+    JVal *kept = auth_section_get("mcp", "s1");
+    CHECK(kept != NULL);
+    j_free(kept);
+    int a = auth_section_lock("x", 100), b = auth_section_lock("x", 50);
+    CHECK(a >= 0 && b < 0);
+    close(a);
+    b = auth_section_lock("x", 100);
+    CHECK(b >= 0);
+    close(b);
+}
+
+/* A helper that never ends must not hold every agent for ever. */
+static void test_helper_that_stays(void) {
+    AuthHeaders h;
+    char command[700], alive[600];
+    snprintf(alive, sizeof alive, "%s/alive", sandbox);
+    setenv("FDX_KEY_HELPER_TIMEOUT_MS", "400", 1);
+    snprintf(command, sizeof command, "echo key; exec >&-; sleep 2; echo x > '%s'", alive);
+    int64_t from = now_ms();
+    auth_headers(&h, "anthropic", NULL, NULL, command, 1, 1);
+    CHECK(now_ms() - from < 1800);
+    CHECK(!h.has_key && strstr(h.problem, "longer than 1 seconds"));
+    auth_headers_free(&h);
+    unsetenv("FDX_KEY_HELPER_TIMEOUT_MS");
+    /* output and end apart, but in time */
+    auth_headers(&h, "anthropic", NULL, NULL, "echo key; exec >&-; sleep 0.2", 1, 1);
+    CHECK(h.has_key && h.from_helper && strstr(h.lines, "x-api-key: key\n"));
+    auth_headers_free(&h);
+    usleep(2200 * 1000);
+    CHECK(access(alive, F_OK) != 0);        /* it was killed */
+}
+
 int main(void) {
     const char *base = getenv("TMPDIR");
     if (!base || !*base) base = access("/data/tmp", W_OK) == 0 ? "/data/tmp" : "/tmp";
@@ -620,6 +686,10 @@ int main(void) {
     test_refresh();
     test_device_login();
     test_cli_masking();
+    test_section();
+    clear_env();
+    remove_store();
+    test_helper_that_stays();
 
     remove_store();
     char dir[600];

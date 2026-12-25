@@ -60,9 +60,9 @@ static int role_allows(ClientRole role, const char *method) {
     static const char *controller_ok[] = {
         "agent.send_message", "agent.interrupt", "agent.approve", "agent.reject",
         "agent.revert_change", "agent.rewind", "agent.clear_history", "agent.compact", "session.cancel",
-        "session.rename", "session.copy_terms", "session.adopt_terms",
+        "session.rename", "session.copy_terms", "session.adopt_terms", "session.leave",
         "session.set_model",
-        "agent.run_skill",
+        "agent.run_skill", "agent.background", "agent.send_now",
         "session.set_mode",
         "session.add_rule",
         "session.add_dir", "session.remove_dir",
@@ -191,6 +191,17 @@ static JVal *runtime_rules(const PermRuleSet *set) {
     for (int i = 0; i < set->n; i++)
         if (set->v[i].source == PERM_SRC_RUNTIME) j_arr_add(arr, j_str(set->v[i].text));
     return arr;
+}
+
+/* The task list, as an array. */
+static JVal *todos_payload(FdxSession *s) {
+    JVal *arr = NULL;
+    if (s->eng) {
+        pthread_mutex_lock(&s->eng->todos_mx);
+        if (s->eng->todos_json) arr = j_parse(s->eng->todos_json, strlen(s->eng->todos_json));
+        pthread_mutex_unlock(&s->eng->todos_mx);
+    }
+    return arr ? arr : j_arr();
 }
 
 static void terms_fill(FdxSession *s, JVal *o) {
@@ -400,10 +411,12 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
     JVal *resp = j_obj();
 
     if (!strcmp(method, "system.hello")) {
+        j_obj_set(resp, "todos", todos_payload(s));
         const char *want = j_as_str(j_obj_get(pl, "role"), "observer");
         pthread_mutex_lock(&s->mx);
         if (!strcmp(want, "controller") && s->controller_cid < 0) {
             s->controller_cid = sc->cid;
+            s->leaving = 0;                 /* somebody is back */
             sc->role = ROLE_CONTROLLER;
             j_obj_set(resp, "role", j_str("controller"));
             log_msg(LOG_INFO, "client %d acquired controller lease", sc->cid);
@@ -513,7 +526,16 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         sagent_interrupt(s);
         j_obj_set(resp, "interrupted", j_bool(1));
 
+    } else if (!strcmp(method, "agent.background")) {
+        j_obj_set(resp, "moved", j_bool(sagent_background(s)));
+
+    } else if (!strcmp(method, "agent.send_now")) {
+        int moved = 0;
+        j_obj_set(resp, "sent", j_num(sagent_send_now(s, &moved)));
+        j_obj_set(resp, "moved", j_bool(moved));
+
     } else if (!strcmp(method, "agent.send_message")) {
+        s->leaving = 0;
         const char *text = j_as_str(j_obj_get(pl, "text"), "");
         /* A sender that cannot be used must fail: without one the message
          * would count as the user's own words. */
@@ -871,13 +893,20 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         } else {
             terms_fill(s, resp);
             j_obj_set(resp, "messages", j_num((double)messages));
+            if (s->eng && s->eng->named) j_obj_set(resp, "name", j_str(s->task));
         }
     } else if (!strcmp(method, "session.adopt_terms")) {
         const char *why = terms_adopt(s, pl);
         if (why) {
             ok = 0; j_free(resp); resp = NULL;
             respond_error(cl, rid, "bad_request", why);
+        } else if (s->eng && s->eng->start_source && !strcmp(j_as_str(j_obj_get(pl, "source"), ""), "clear")) {
+            s->eng->start_source = "clear";     /* for the SessionStart hooks */
         }
+    } else if (!strcmp(method, "session.leave")) {
+        /* the person went on in a new conversation: running work is finished,
+         * then the process stops. A message or somebody who attaches keeps it. */
+        s->leaving = 1;
     } else if (!strcmp(method, "session.rename")) {
         const char *name = j_as_str(j_obj_get(pl, "name"), "");
         if (sagent_rename(s, name) != 0) {
@@ -1348,15 +1377,8 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
 
     } else if (!strcmp(method, "todo.list")) {
         j_free(resp);
-        pthread_mutex_lock(&s->eng->todos_mx);
-        JVal *arr = NULL;
-        if (s->eng->todos_json)
-            arr = j_parse(s->eng->todos_json, strlen(s->eng->todos_json));
-        pthread_mutex_unlock(&s->eng->todos_mx);
-        if (!arr) arr = j_arr();
-        JVal *o = j_obj();
-        j_obj_set(o, "todos", arr);
-        resp = o;
+        resp = j_obj();
+        j_obj_set(resp, "todos", todos_payload(s));
 
     } else if (!strcmp(method, "review.list")) {
         j_free(resp);

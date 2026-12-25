@@ -60,7 +60,7 @@ Print mode in detail: `headless-sdk-reference.md`.
 | `--effort <level>` | how much the model thinks: `low`, `medium`, `high`, `xhigh`, `max` |
 | `--fallback-model <list>` | models to go on with when the model is overloaded or not available |
 | `-v`, `--version`; `-h`, `--help` | |
-| `--verbose` | accepted; `stream-json` output is complete without it |
+| `--verbose` | tool calls with all their input and output, as the setting `verbose`; with `-p` accepted, `stream-json` output is complete without it |
 | `--output-format`, `--input-format`, `--max-turns`, `--allowed-tools`, `--disallowed-tools`, `--max-budget-usd`, `--json-schema`, `--include-partial-messages`, `--no-session-persistence` | only with `-p` ([print mode](headless-sdk-reference.md)): an error in the TUI, where they would do nothing |
 
 `--option value` and `--option=value` are the same.
@@ -185,8 +185,8 @@ fdx has no `ultracode`: `--effort ultracode` warns and works at `xhigh`.
 
 An option that fdx does not know ends the program with a message and exit code
 2 before anything starts, in the TUI, with `-p` and in every command. So does
-an option without its value, and one used where it has no effect. (`--verbose`
-prints a note.)
+an option without its value, and one used where it has no effect. (`-p --verbose`
+without `stream-json` prints a note.)
 
 Options of Claude Code that fdx does not have yet are named as such. For those
 that restrict a run (`--restricted`, `--safe-mode`,
@@ -198,6 +198,40 @@ would do more than was allowed.
 | 0 | done |
 | 1 | it did not work: no such conversation, folder or session; a file or JSON of an option is wrong |
 | 2 | the command line is wrong; nothing was started. With `-p` also a `--resume` value that is no id and no name |
+
+## Settings and variables with Claude Code's names
+
+These work in `~/.claude/settings.json` and `~/.config/fdx/settings.json`, and
+in both kinds of project files unless it says otherwise. `/status` and `/doctor`
+name the files that were read and the keys in them that do nothing in fdx.
+
+| Key | |
+| --- | --- |
+| `autoCompactEnabled`, `autoCompactWindow` | `false` leaves compacting to `/compact`; the window in tokens, from 100000 on |
+| `cleanupPeriodDays` | at the start of `fdx`, delete the saved conversations of this folder that nobody used for so many days. Without the key fdx deletes nothing. Not from project files |
+| `attribution`, `includeCoAuthoredBy` | what the model writes under commits (`commit`) and pull requests (`pr`); `""` or `false`: nothing |
+| `language` | what the model answers in |
+| `editorMode` | `"vim"` |
+| `apiKeyHelper` | a command that prints the API key, for the provider `anthropic`. It runs again after five minutes (`CLAUDE_CODE_API_KEY_HELPER_TTL_MS`) and when the key is refused. From project files only once you agreed to run their hooks |
+| `verbose` | tool calls with all their input and output |
+| `showTurnDuration`, `terminalProgressBarEnabled` | `false` takes away the row "Worked for 1m 6s", or the mark on the tab in ConEmu, Ghostty and iTerm2 |
+| `spinnerVerbs`, `prefersReducedMotion` | other words while the model works; no animation |
+
+| Variable | |
+| --- | --- |
+| `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL` (`SONNET`, `HAIKU`) | address and model for the provider `anthropic`. `FDX_BASE_URL` and `FDX_MODEL` go first |
+| `ANTHROPIC_AUTH_TOKEN` | sent as `Authorization: Bearer`; goes before `ANTHROPIC_API_KEY`, and that before `apiKeyHelper` |
+| `ANTHROPIC_CUSTOM_HEADERS` | `Name: value`, one a line |
+| `MAX_MCP_OUTPUT_TOKENS` | where the result of an MCP tool is cut |
+| `HTTPS_PROXY`, `NO_PROXY` | the way to the model |
+| `DISABLE_AUTO_COMPACT`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | as the two keys |
+
+From the files of a project the addresses, tokens, headers and proxies, and
+`apiKeyHelper`, count once you trusted it. `fdx -p` asks nothing and, like Claude
+Code, uses them in a folder that nobody decided about, too: **such a folder can
+have your key sent to an address that it names.** stderr shows the address. After
+a no to the folder, and with `--bare`, none of them counts. With `--bare`
+`apiKeyHelper` comes from `--settings` only.
 
 ## `fdx doctor`
 

@@ -408,7 +408,7 @@ int cli_parse(int argc, char **argv, CliArgs *a) {
         fprintf(stderr, "fdx: --include-partial-messages needs --output-format stream-json\n");
         return 2;
     }
-    if (a->verbose && !(a->print && a->output_format && !strcmp(a->output_format, "stream-json")))
+    if (a->verbose && a->print && !(a->output_format && !strcmp(a->output_format, "stream-json")))
         fprintf(stderr, "fdx: note: --verbose changes nothing here\n");
     return 0;
 }
@@ -651,8 +651,10 @@ static const struct {
     { "session", "spawn", "--project= --task= --model= --permission-mode= --dangerously-skip-permissions --json", 0 },
     { "session", "logs", "-f --follow -n= --lines=", 0 },
     { "agents", NULL, "--json", 0 },
-    { "mcp", "add", "-s= --scope= -t= --transport= -e= --env= -H= --header= --", 0 },
-    { "mcp", "add-json", "-s= --scope=", 0 },
+    { "mcp", "add", "-s= --scope= -t= --transport= -e= --env= -H= --header= --client-id= --client-secret --callback-port= --", 0 },
+    { "mcp", "add-json", "-s= --scope= --client-secret", 0 },
+    { "mcp", "login", "--no-browser", 0 },
+    { "mcp", "logout", "", 0 },
     { "mcp", "remove", "-s= --scope=", 0 },
     { "mcp", NULL, "--json", 0 },
     { "plugin", NULL, "--json --strict --keep-data -y --yes -s= --scope=", 0 },

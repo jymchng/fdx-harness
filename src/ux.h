@@ -97,6 +97,12 @@ char *ux_terminal_setup_text(const char *term);
 /* The todo checklist rendered for /todos: a box per item and a summary.
  * Takes the todo.list response ({"todos":[...]}). Caller frees. */
 char *ux_todo_list_text(JVal *resp);
+/* The tasks shown under the conversation: at most `max` places in the array
+ * `todos`, in its order. What is being done comes first into the choice, then
+ * what is open, then what was finished last. Returns how many. */
+size_t ux_todo_pick(const JVal *todos, size_t max, size_t *out);
+/* One task as a line: its mark, its text and what it still waits for. */
+char *ux_todo_line(const JVal *todos, size_t i);
 /* One row of the /insights report: a session log on disk. */
 typedef struct {
     char id[64];
@@ -136,7 +142,8 @@ const char *ux_perm_label(UxPermOption o);
 /* Fill out[] with the options shown for one approval and return the count:
  * exec dialogs add the project-allow and switch-to-auto choices, file edits
  * keep the three-option set. exec covers "run"/"test.run" approvals. */
-/* exec: 0 no command, 1 a command, 2 a command where auto mode is turned off */
+/* exec: 0 no command, 1 a command, 2 a command where auto mode is turned off,
+ * 3 a question that is asked each time: yes or no */
 int ux_perm_options(int exec, UxPermOption *out);
 /* True when this approval is an exec-class one (command/Bash). */
 int ux_perm_is_exec(const char *tool, const char *title);
@@ -607,6 +614,10 @@ const char *ux_verb(int agent_status, const char *op);
  * thinking verbs as `tick` advances, like the reference's status spinner.
  * An operation-derived verb always wins, so tool wording stays truthful. */
 const char *ux_verb_rot(int agent_status, const char *op, int tick);
+/* spinnerVerbs: these after fdx's own, or in place of them. They stay the caller's. */
+void ux_verbs_set(const char (*verbs)[24], int n, int only);
+/* "45s", "1m 6s", "2h 5m" */
+void ux_duration(long seconds, char *buf, size_t n);
 
 /* Detects a pasted/dropped image file path (png/jpg/jpeg/gif/webp/bmp),
  * trimming whitespace and matching quotes. Copies the path into out. */
@@ -615,6 +626,8 @@ int ux_image_path(const char *s, char *out, size_t n);
 /* Whether the terminal understands OSC 8 hyperlinks. FDX_HYPERLINKS=0/1
  * overrides; otherwise common terminal programs and tmux are accepted. */
 int ux_hyperlinks_supported(void);
+/* ConEmu, Ghostty from 1.2.0 and iTerm2 from 3.6.6 on show OSC 9;4. */
+int ux_progress_supported(void);
 
 /* Request-status text that must not survive as a completed tool row detail. */
 int ux_transient_activity(const char *s);

@@ -41,6 +41,9 @@ const char *provider_alias_model(const char *provider, const char *alias);
 /* The model that a settings file of Claude Code asks for: used when `provider`
  * serves Claude models under these names. NULL keeps the one there is. */
 const char *provider_claude_model(const char *provider, const char *spec);
+/* ANTHROPIC_BASE_URL, for that provider only, or NULL: it stands in for the
+ * address of the catalog, an address given to fdx itself goes first. */
+const char *provider_env_base(const char *provider);
 /* Wire dialect precedence: explicit dialect > catalog entry for the
  * provider/model > default openai. `explicit_dialect` may be NULL or "". */
 ProviderDialect provider_dialect_resolve(const char *provider, const char *model,

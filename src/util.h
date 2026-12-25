@@ -27,9 +27,6 @@ void sb_add_shell_word(Sb *b, const char *s);
 void shell_path_set(const char *dirs);
 const char *shell_path_line(void);
 
-/* Lower-case SHA-256 of a buffer or file, as 64 hex characters + NUL. */
-void sha256_hex(const void *data, size_t len, char *out);
-int sha256_file(const char *path, char *out);
 
 /* ---- allocation ---- */
 void *xmalloc(size_t n);

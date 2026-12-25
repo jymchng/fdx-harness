@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #endif
 #include "update.h"
+#include "sha256.h"
 #include "util.h"
 #include "ipc/json.h"
 

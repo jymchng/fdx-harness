@@ -586,24 +586,29 @@ static int subagent_terminal(AgentStatus st) {
 
 /* wait for one agent; returns 1 when it reached a terminal state */
 static int subagent_wait_one(Agent *caller, Agent *a, int timeout_ms, Sb *sb) {
-    struct timespec ts;
-    clock_gettime(CLOCK_REALTIME, &ts);
-    ts.tv_sec += timeout_ms / 1000;
-    ts.tv_nsec += (long)(timeout_ms % 1000) * 1000000L;
-    if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
-
+    int64_t end = now_ms() + timeout_ms;
+    int moved = 0;
     pthread_mutex_lock(&a->mx);
     while (!subagent_terminal(a->status)) {
-        if (timeout_ms <= 0) break;
+        int64_t left = end - now_ms();
+        if ((moved = caller && caller->move) || left <= 0) break;
         /* idle with no queued prompt and no running thread: nothing will move */
         if (a->status == AG_IDLE && a->thread_state != 1 && a->nq == 0) break;
-        int rc = pthread_cond_timedwait(&a->cv, &a->mx, &ts);
-        if (rc == ETIMEDOUT) break;
+        if (left > 100) left = 100;     /* cancel and move come without a signal */
+        struct timespec ts;
+        clock_gettime(CLOCK_REALTIME, &ts);
+        ts.tv_nsec += (long)left * 1000000L;
+        if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
+        pthread_cond_timedwait(&a->cv, &a->mx, &ts);
         if (caller && caller->cancel) break;
     }
     int done = subagent_terminal(a->status);
     subagent_result_text(a, sb);
-    if (!done) sb_add(sb, "note: still running (wait timed out)\n");
+    if (!done && moved) {
+        a->report_due = 2;
+        sb_add(sb, "note: still running. The user moved it to the background: do not wait for it, "
+                   "its result comes as a message when it is done\n");
+    } else if (!done) sb_add(sb, "note: still running (wait timed out)\n");
     pthread_mutex_unlock(&a->mx);
     return done;
 }

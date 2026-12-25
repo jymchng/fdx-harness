@@ -155,7 +155,7 @@ def test_detach_keeps_session():
     app = App()
     try:
         start_session(app)
-        app.send("\x07", 1.0)  # Ctrl+G -> hub
+        app.send("\x1b[D", 1.0)  # Ctrl+G -> hub
         assert app.wait_for("Agents Hub", 10), app.screen.text()
         app.send("\x03", 0.2)
         app.send("\x03", 0.5)

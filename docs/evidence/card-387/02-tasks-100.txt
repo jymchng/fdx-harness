@@ -1,0 +1,30 @@
+✻ fdx / Background tasks                                                                   1 running
+filter: all · agent: all · sort: default · group: off
+› proc-1  running 5s    lead-1  echo begun; sleep 90
+    begun
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ↑↓ select · x stop · X stop visible · s status · a agent · o sort · g group · r refresh · esc back

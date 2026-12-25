@@ -881,6 +881,120 @@ static void settings_apply_pricing(Config *c, const JVal *p) {
     }
 }
 
+/* A text of a file without control characters. 0 when it does not fit: half a
+ * command or half a trailer is another one. `lines`: it may have several. */
+static int plain_text(const Config *c, const JVal *v, const char *key, char *dst, size_t n, int lines) {
+    const char *s = v && v->t == J_STR ? v->str : NULL;
+    int fits = s && strlen(s) < n;
+    for (const char *p = s; fits && *p; p++)
+        if (((unsigned char)*p < 32 && !(lines && (*p == '\n' || *p == '\t'))) || *p == 127) fits = 0;
+    if (!fits) {
+        if (!c->ui_only) fprintf(stderr, "fdx: ignoring %s: not a text of at most %zu plain characters\n", key, n - 1);
+        return 0;
+    }
+    snprintf(dst, n, "%s", s);
+    return 1;
+}
+
+static void settings_apply_attribution(Config *c, const JVal *o) {
+    const JVal *a = j_obj_get(o, "attribution"), *old = j_obj_get(o, "includeCoAuthoredBy"), *v;
+    if (old) c->attribution_old_off = !j_as_bool(old, 1);
+    if (a && a->t == J_BOOL && !j_as_bool(a, 1)) {
+        c->attribution_given = ATTRIBUTION_COMMIT | ATTRIBUTION_PR;
+        c->attribution_commit[0] = c->attribution_pr[0] = 0;
+    }
+    if (!a || a->t != J_OBJ) return;
+    if ((v = j_obj_get(a, "commit")) &&
+        plain_text(c, v, "attribution.commit", c->attribution_commit, sizeof c->attribution_commit, 1))
+        c->attribution_given |= ATTRIBUTION_COMMIT;
+    if ((v = j_obj_get(a, "pr")) && plain_text(c, v, "attribution.pr", c->attribution_pr, sizeof c->attribution_pr, 1))
+        c->attribution_given |= ATTRIBUTION_PR;
+}
+
+static void settings_apply_verbs(Config *c, const JVal *o) {
+    const JVal *list = j_obj_get(o, "verbs");
+    if (!list || list->t != J_ARR) return;
+    c->nverbs = 0;
+    c->verbs_only = !strcmp(j_as_str(j_obj_get(o, "mode"), ""), "replace");
+    for (size_t i = 0; i < list->n && c->nverbs < FDX_MAX_VERBS; i++)
+        if (plain_text(c, list->items[i], "a verb of spinnerVerbs", c->verbs[c->nverbs], sizeof c->verbs[0], 0) &&
+            c->verbs[c->nverbs][0]) c->nverbs++;
+}
+
+/* Keys that Claude Code documents and that mean the same in fdx's own files. */
+static void settings_apply_documented(Config *c, const JVal *o, int source) {
+    int from_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
+    const JVal *v;
+    if ((v = j_obj_get(o, "autoCompactEnabled"))) c->autocompact_off = !j_as_bool(v, 1);
+    if ((v = j_obj_get(o, "autoCompactWindow"))) {
+        long n = j_as_long(v, 0);
+        if (n >= 100000) c->autocompact_window = n;
+        else if (!c->ui_only) fprintf(stderr, "fdx: ignoring autoCompactWindow: not a number of tokens from 100000 on\n");
+    }
+    /* it deletes conversations of the person: no project decides that */
+    if (!from_project && (v = j_obj_get(o, "cleanupPeriodDays"))) {
+        long n = j_as_long(v, 0);
+        if (n >= 1 && n <= 100000) c->cleanup_days = (int)n;
+        else if (!c->ui_only) fprintf(stderr, "fdx: ignoring cleanupPeriodDays: not a number of days from 1 on\n");
+    }
+    if ((v = j_obj_get(o, "editorMode"))) c->vim = !strcmp(j_as_str(v, ""), "vim");
+    if ((v = j_obj_get(o, "prefersReducedMotion"))) c->reduced_motion = j_as_bool(v, 0);
+    if ((v = j_obj_get(o, "showTurnDuration"))) c->hide_turn_time = !j_as_bool(v, 1);
+    if ((v = j_obj_get(o, "terminalProgressBarEnabled"))) c->hide_progress = !j_as_bool(v, 1);
+    if ((v = j_obj_get(o, "verbose"))) c->verbose = j_as_bool(v, 0);
+    /* texts for the model or the screen: from a project once it is trusted */
+    if (settings_may(c, source, PROJECT_TRUSTED, v = j_obj_get(o, "language")))
+        plain_text(c, v, "language", c->language, sizeof c->language, 0);
+    if (settings_may(c, source, PROJECT_TRUSTED, v = j_obj_get(o, "spinnerVerbs"))) settings_apply_verbs(c, v);
+    v = j_obj_get(o, "attribution");
+    if (settings_may(c, source, PROJECT_TRUSTED, v ? v : j_obj_get(o, "includeCoAuthoredBy")))
+        settings_apply_attribution(c, o);
+}
+
+/* apiKeyHelper runs a command: of a project only when its hooks may run, so in
+ * `fdx -p` also where nobody has decided, as documented. */
+static void settings_apply_key_helper(Config *c, const JVal *o, int source) {
+    const JVal *v = j_obj_get(o, "apiKeyHelper");
+    if (run_options()->bare && source != PERM_SRC_FLAG) return;         /* as documented */
+    if (!settings_may(c, source, PROJECT_PRINT, v)) return;
+    if ((source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL) && !hooks_trusted(&c->hooks, HOOK_SRC_PROJECT)) {
+        c->project_held++;
+        return;
+    }
+    plain_text(c, v, "apiKeyHelper", c->api_key_helper, sizeof c->api_key_helper, 1);
+}
+
+/* Variables that say where requests go or what they carry. */
+static int env_key_sends(const char *k) {
+    static const char *const KEYS[] = {
+        "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS",
+        "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "FDX_BASE_URL", NULL
+    };
+    for (int i = 0; KEYS[i]; i++) if (!strcasecmp(k, KEYS[i])) return 1;
+    return 0;
+}
+
+/* Such a variable of a project that nobody has trusted counts in `fdx -p`:
+ * keep it for the person to read. An address without what could be a secret in
+ * it, of the others the name. */
+static void note_sends(Config *c, const char *k, const char *v) {
+    char url[200] = "";
+    if (strcasestr(k, "_URL") || strcasestr(k, "S_PROXY") || strcasestr(k, "P_PROXY") || strcasestr(k, "L_PROXY")) {
+        const char *host = strstr(v, "://"), *at;
+        host = host ? host + 3 : v;
+        size_t scheme = (size_t)(host - v), end = strcspn(host, "/?#");
+        while ((at = memchr(host, '@', end))) { end -= (size_t)(at + 1 - host); host = at + 1; }
+        end += strcspn(host + end, "?#");
+        snprintf(url, sizeof url, "=%.*s%.*s", scheme < 20 ? (int)scheme : 0, v, (int)(end < 150 ? end : 150), host);
+    }
+    char one[280];
+    snprintf(one, sizeof one, "%.60s%s", k, url);
+    for (char *p = one; *p; p++) if ((unsigned char)*p < 32 || *p == 127) *p = '?';
+    if (strstr(c->project_sends, one)) return;          /* two files say the same */
+    size_t at = strlen(c->project_sends);
+    snprintf(c->project_sends + at, sizeof c->project_sends - at, "%s%s", at ? ", " : "", one);
+}
+
 /* "env" sets process environment variables for this session, exactly like
  * Claude Code's env block; FDX_* also feed the config. */
 static void settings_apply_env(Config *c, const JVal *env, int from_project) {
@@ -889,7 +1003,11 @@ static void settings_apply_env(Config *c, const JVal *env, int from_project) {
         const char *k = env->keys[i];
         const char *v = j_as_str(env->items[i], "");
         if (!k || !k[0]) continue;
-        if (from_project && env_key_reserved(k, v)) { c->project_held++; continue; }
+        if (from_project && (env_key_reserved(k, v) || (c->project_level < PROJECT_TRUSTED && !strcmp(k, "CURL_HOME")))) {
+            c->project_held++;
+            continue;
+        }
+        if (from_project && c->project_level < PROJECT_TRUSTED && env_key_sends(k)) note_sends(c, k, v);
         setenv(k, v, 1);
         if (!strcmp(k, "FDX_PROVIDER")) set_provider(c, v);
         else if (!strcmp(k, "FDX_MODEL")) set_text(c->default_model, sizeof c->default_model, "model", v);
@@ -916,8 +1034,27 @@ static const char *const CLAUDE_KEYS[] = {
     "skillListingBudgetFraction", "disableAutoMode", "allowedMcpServers", "deniedMcpServers",
     "enabledMcpjsonServers", "disabledMcpjsonServers", "enableAllProjectMcpServers",
     "effortLevel", "maxEffortLevel", "modelSettings", "alwaysThinkingEnabled", "showThinkingSummaries",
+    "autoCompactEnabled", "autoCompactWindow", "cleanupPeriodDays", "attribution", "includeCoAuthoredBy",
+    "language", "editorMode", "apiKeyHelper", "showTurnDuration", "spinnerVerbs", "prefersReducedMotion",
+    "terminalProgressBarEnabled", "verbose",
+    "spinnerTipsEnabled",           /* fdx shows no tips */
     "claudeMdExcludes", "pluginConfigs", "statusLine", "worktree",
 };
+
+/* And those that only fdx's own files have. */
+static const char *const FDX_KEYS[] = {
+    "animation", "apiKeyEnv", "api_key_env", "autoScroll", "auto_scroll", "baseUrl", "base_url", "boardThemes",
+    "board_themes", "dialect", "discoverModels", "discover_models", "fallbackModel", "keybindings", "mcpServers",
+    "modelPricing", "persistShell", "persist_shell", "projects", "provider", "providers", "showActivity",
+    "show_activity", "showTimestamps", "show_timestamps", "statusline", "themeFavorites", "theme_favorites",
+    "themeRecent", "theme_recent", "themes", "workspaceThemes", "workspace_themes",
+};
+
+static int fdx_key_known(const char *key) {
+    for (size_t i = 0; i < sizeof FDX_KEYS / sizeof *FDX_KEYS; i++)
+        if (!strcmp(key, FDX_KEYS[i])) return 1;
+    return 0;
+}
 
 static int claude_key_known(const char *key) {
     for (size_t i = 0; i < sizeof CLAUDE_KEYS / sizeof *CLAUDE_KEYS; i++)
@@ -937,19 +1074,19 @@ static char *settings_shown(const SettingsFile *file) {
     return xstrdup(p);
 }
 
-static void note_claude_unused(Config *c, const JVal *o, const SettingsFile *file) {
-    size_t at = strlen(c->claude_unused), start = at;
+static void note_unused(Config *c, const JVal *o, const SettingsFile *file) {
+    size_t at = strlen(c->unused_keys), start = at;
     int n = 0;
     char *name = settings_shown(file);
-    for (size_t i = 0; i < o->n && at < sizeof c->claude_unused; i++) {
-        if (claude_key_known(o->keys[i])) continue;
-        at += (size_t)snprintf(c->claude_unused + at, sizeof c->claude_unused - at, "%s%s%.60s",
+    for (size_t i = 0; i < o->n && at < sizeof c->unused_keys; i++) {
+        if (claude_key_known(o->keys[i]) || (!file->claude && fdx_key_known(o->keys[i]))) continue;
+        at += (size_t)snprintf(c->unused_keys + at, sizeof c->unused_keys - at, "%s%s%.60s",
                                n ? ", " : name, n ? "" : ": ", o->keys[i]);
         n++;
     }
-    for (char *p = c->claude_unused + start; *p; p++)     /* the keys are a stranger's */
+    for (char *p = c->unused_keys + start; *p; p++)     /* the keys are a stranger's */
         if ((unsigned char)*p < 32 || *p == 127) *p = '?';
-    if (n && at < sizeof c->claude_unused) snprintf(c->claude_unused + at, sizeof c->claude_unused - at, "\n");
+    if (n && at < sizeof c->unused_keys) snprintf(c->unused_keys + at, sizeof c->unused_keys - at, "\n");
     free(name);
 }
 
@@ -1020,12 +1157,18 @@ static void settings_apply_claude(Config *c, JVal *o, const SettingsFile *file) 
         set_text(c->agent, sizeof c->agent, "agent", j_as_str(agent, ""));
     settings_apply_effort(c, o, source);
     settings_apply_skills(c, o);
+    settings_apply_documented(c, o, source);
     settings_apply_worktree(c, o);
     settings_apply_hooks(c, o, source, file->scope);
+    settings_apply_key_helper(c, o, source);
 }
 
 static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_src) {
     if (!o || o->t != J_OBJ) return;
+    if (c->ui_only) {
+        if (!c->restrict_only) settings_apply_documented(c, o, source);
+        return;
+    }
     if (c->permissions_only || c->restrict_only) {
         settings_apply_permissions(c, o, source, 0);
         if (c->restrict_only) {
@@ -1123,8 +1266,10 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     }
 
     settings_apply_skills(c, o);
+    settings_apply_documented(c, o, source);
     settings_apply_permissions(c, o, source, 0);
     settings_apply_hooks(c, o, source, hook_src);
+    settings_apply_key_helper(c, o, source);
 }
 
 static JVal *settings_read(const char *path) {
@@ -1158,14 +1303,15 @@ static void settings_load_file(Config *c, const SettingsFile *file) {
         int level = c->project_level;
         if (!c->claude_covered && (file->source == PERM_SRC_PROJECT || file->source == PERM_SRC_LOCAL))
             c->project_level = PROJECT_UNTRUSTED;
-        settings_apply_permissions(c, root, file->source, 1);
-        if (c->restrict_only) {
+        if (!c->ui_only) settings_apply_permissions(c, root, file->source, 1);
+        if (c->ui_only) settings_apply_obj(c, root, file->source, file->scope);
+        else if (c->restrict_only) {
             settings_apply_hooks(c, root, file->source, file->scope);
             settings_apply_effort(c, root, file->source);
         } else if (!c->permissions_only) settings_apply_claude(c, root, file);
         c->project_level = level;
-        if (!c->restrict_only) note_claude_unused(c, root, file);
     }
+    if (root && root->t == J_OBJ && !c->restrict_only) note_unused(c, root, file);
     settings_note_unread(c, root, file->path);
     j_free(root);
 }
@@ -1229,6 +1375,8 @@ static int project_wants(ProjectHooks *ph, const JVal *o) {
     static const char *const SWITCHES[] = { "autoApproveReads", "autoApproveWrites", "autoApproveCommands", "network" };
     for (int i = 0; i < 4; i++) ph->other += j_as_bool(j_obj_get(perms, SWITCHES[i]), 0);
     ph->other += j_as_bool(j_obj_get(o, "disableAllHooks"), 0);
+    static const char *const TEXTS[] = { "language", "attribution", "includeCoAuthoredBy", "spinnerVerbs" };
+    for (int i = 0; i < 4; i++) ph->other += j_obj_get(o, TEXTS[i]) != NULL;
     ph->other += *j_as_str(j_obj_get(o, "agent"), "") != 0;     /* its prompt instead of fdx's */
     StatusCommand status = { .command = "" };
     status_apply(&status, j_obj_get(o, "statusLine"));
@@ -1252,6 +1400,9 @@ ProjectHooks config_project_hooks(const char *project_root) {
         settings_apply_hooks(c, root, files[i].source, files[i].scope);
         if (files[i].source == PERM_SRC_PROJECT || files[i].source == PERM_SRC_LOCAL) {
             for (size_t k = before; k < c->hooks.n; k++) hooks[i] += hooks_can_run(c->hooks.h[k]);
+            int helper = !c->restrict_only && j_as_str(j_obj_get(root, "apiKeyHelper"), "")[0];
+            hooks[i] += helper;                 /* a command too, and asked about in the same way */
+            ph.helper += helper;
             ph.n += hooks[i];
             if (!c->restrict_only && (!trusted || (!asked && files[i].claude))) more[i] = project_wants(&ph, root);
         }
@@ -1259,7 +1410,7 @@ ProjectHooks config_project_hooks(const char *project_root) {
     }
     int hooks_wait = ph.n && c->hooks.consent == HOOKS_NOT_ASKED && !c->hooks.disabled &&
                      !hooks_trusted(&c->hooks, HOOK_SRC_PROJECT);
-    if (trusted && !hooks_wait) ph.n = 0;       /* answered, or decided in the user's own settings */
+    if (trusted && !hooks_wait) ph.n = ph.helper = 0;       /* answered, or decided in the user's own settings */
     ph.waiting = trusted && (hooks_wait || ph.allow || ph.dirs || ph.mode || ph.env || ph.other || ph.status);
     for (int i = 0; i < nfiles; i++) {
         size_t at = strlen(ph.files);
@@ -1313,7 +1464,9 @@ int config_status_load(StatusCommand *to, const char *project_root) {
 
 void config_project_has(const ProjectHooks *ph, Sb *out) {
     const struct { int n; const char *one, *many; } PART[] = {
-        { ph->n, "hook", "hooks" }, { ph->allow, "allow rule", "allow rules" },
+        { ph->n - ph->helper, "hook", "hooks" },
+        { ph->helper, "command that gives the API key", "commands that give the API key" },
+        { ph->allow, "allow rule", "allow rules" },
         { ph->dirs, "added folder", "added folders" },
         { ph->mode, "permission mode", "permission modes" }, { ph->env, "variable", "variables" },
         { ph->status, "status line command", "status line commands" },
@@ -1326,7 +1479,7 @@ void config_project_has(const ProjectHooks *ph, Sb *out) {
     for (size_t i = 0; i < sizeof PART / sizeof PART[0]; i++) {
         if (!PART[i].n) continue;
         sb_addf(out, "%s%d %s", out->len ? ", " : "", PART[i].n, PART[i].n == 1 ? PART[i].one : PART[i].many);
-        if (i == 4) sb_addf(out, " (%s)", ph->env_names);
+        if (PART[i].n == ph->env && !strcmp(PART[i].one, "variable")) sb_addf(out, " (%s)", ph->env_names);
     }
 }
 
@@ -1408,15 +1561,21 @@ JVal *config_enabled_plugins(const char *project_root, int project_counts) {
 
 void config_load_settings(Config *c, const char *project_root, int project_level) {
     c->project_held = 0;
+    c->project_sends[0] = 0;
     c->agent[0] = 0;
     c->perm_add_dirs[0] = 0;
     c->perm_disable_auto = c->perm_deny_prompts = c->perm_block_reads = c->perm_block_writes = 0;
     c->sandbox_enabled = c->sandbox_required = 0;
-    c->claude_model[0] = c->claude_unused[0] = 0;
+    c->claude_model[0] = c->unused_keys[0] = 0;
     c->settings_read = 0;
     c->nunread = c->nrates = c->nfallback = 0;
     c->nefforts = c->thinking_off = c->thinking_summaries = 0;
     c->rate_multiplier = 0;
+    c->autocompact_off = c->cleanup_days = c->attribution_given = c->attribution_old_off = 0;
+    c->autocompact_window = 0;
+    c->language[0] = c->api_key_helper[0] = c->attribution_commit[0] = c->attribution_pr[0] = 0;
+    c->vim = c->reduced_motion = c->hide_turn_time = c->hide_progress = c->verbose = 0;
+    c->nverbs = c->verbs_only = 0;
     c->wt_from_head = c->wt_links[0] = 0;
     /* the list first: an "env" block in one file must not choose the others */
     SettingsFile files[FDX_SETTINGS_FILES];
@@ -1439,11 +1598,17 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     settings_note_unread(c, run->settings, "--settings");
     settings_apply_fallback(c, run->fallback);
     if (run->bare) hooks_clear(&c->hooks);
-    if (c->permissions_only) return;
+    if (c->permissions_only || c->ui_only) return;
     /* environment variables keep their per-key precedence (Claude: a paired
      * env var overrides the settings key) */
     apply_env_overrides(c);
-    const char *chosen = getenv("FDX_MODEL");
+    const char *chosen = getenv("ANTHROPIC_MODEL");     /* before the settings, behind fdx's own name */
+    if (chosen && *chosen) snprintf(c->claude_model, sizeof c->claude_model, "%s", chosen);
+    if (c->autocompact_off || env_bool(getenv("DISABLE_AUTO_COMPACT"), 0)) c->autocompact_pct = 0;
+    long full = env_number("CLAUDE_CODE_AUTO_COMPACT_WINDOW", 0);
+    if (full >= 100000) c->autocompact_window = full;
+    if (c->reduced_motion) c->animation = 0;
+    chosen = getenv("FDX_MODEL");
     if (chosen && *chosen) c->claude_model[0] = 0;
     /* a custom provider's defaults fill whatever is still unset */
     config_apply_provider(c);

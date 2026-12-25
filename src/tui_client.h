@@ -57,8 +57,10 @@ typedef struct TuiSession {
     int plan_diff;            /* showing the diff against the previous revision */
     char *appr_plan_diff;     /* rendered diff, owned */
     char mode[24];            /* session-owned permission mode */
+    int mode_moved;           /* it changed, and not by this terminal */
     char *dirs;               /* folders added to the session, one a line; NULL = none */
     char *tree;            /* the worktree it went into, or NULL */
+    JVal *todos;           /* its task list, an array; NULL = not known */
     int tree_moved;        /* it changed: the app has to follow */
     char theme[32];           /* session theme from IPC, "" = inherit */
     int theme_override;       /* this session pinned its own theme */
@@ -71,6 +73,7 @@ typedef struct TuiSession {
     unsigned turns_begun;      /* agent.started events seen */
     int max_turns;             /* sent with every message; 0 = no limit */
     int turns, turn_limit;     /* how the last turn ended: answers of the model, TurnLimit */
+    int64_t turn_took;         /* ms of a turn that has just ended, 0 = told */
     int64_t turn_started;      /* ms timestamp of the current run, 0 = idle */
     char *goal;                 /* /goal, sent with every message; NULL = none */
     long turn_output_chars;     /* streamed reply characters this turn */
@@ -123,6 +126,10 @@ int  tui_send(TuiSession *t, const char *text, JVal *attachments, int *queued);
 /* Run a skill as the person: /name args. */
 int  tui_run_skill(TuiSession *t, const char *name, const char *args, char *err, size_t errn);
 int  tui_interrupt(TuiSession *t);
+/* What the agent waits for goes to the background: 1, 0 = nothing can, -1 failed. */
+int  tui_background(TuiSession *t);
+/* The queued messages now: how many there were, -1 failed. */
+int  tui_send_now(TuiSession *t, int *moved);
 void tui_approve(TuiSession *t, int always);
 void tui_approve_ex(TuiSession *t, int always, const char *comment);  /* Tab comment */
 void tui_reject_ex(TuiSession *t, const char *comment);               /* decline w/ comment */
@@ -131,7 +138,9 @@ void tui_reject(TuiSession *t);
 int  tui_refresh_changes(TuiSession *t, int diff_index);
 int  tui_revert_change(TuiSession *t, int index);
 int  tui_rewind(TuiSession *t, int to_msg_id, int code, int *nrev);
-void tui_clear_history(TuiSession *t);
+/* The conversation is left for a new one: its session stops when nothing runs
+ * in it any more. */
+void tui_leave(TuiSession *t, const char *socket_path);
 /* context accounting for /context; owned JVal or NULL (no provider stats) */
 JVal *tui_context_stats(TuiSession *t);
 JVal *tui_context_stats_within(TuiSession *t, int timeout_ms);

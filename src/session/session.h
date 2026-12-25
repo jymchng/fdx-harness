@@ -83,6 +83,7 @@ typedef struct FdxSession {
     int interrupted;                   /* the person stopped this turn */
     int run_queue;                     /* after an interrupt: start queued messages */
     int64_t last_attached;             /* now_ms() when somebody was last attached */
+    int leaving;                       /* /clear left it: it stops when its work is done */
     int print_mode;            /* started for one `fdx -p`: ends when that is gone */
     int64_t print_gone;        /* since when it is */
 
@@ -140,6 +141,8 @@ int  sagent_rename(FdxSession *s, const char *name);
 /* What a status line shows and the provider does not know, into out. */
 void sagent_status_facts(FdxSession *s, JVal *out);
 void sagent_interrupt(FdxSession *s);
+int  sagent_background(FdxSession *s);
+int  sagent_send_now(FdxSession *s, int *moved);
 #define FDX_INTERRUPTED_NOTE "Interrupted — completed work is kept."
 #define FDX_COMPACTED_NOTE   "Compacted (ctrl+o to see full summary)."
 void sagent_notice(FdxSession *s, const char *text, const char *detail);

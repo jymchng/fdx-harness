@@ -24,8 +24,8 @@
  * multi-session). Order = menu order. */
 const UxCmd UX_COMMANDS[] = {
     { "/help",        "",          "Show help and available commands", 0 },
-    { "/keybindings", "",          "Show keyboard shortcuts", 0 },
-    { "/clear",       "",          "Clear conversation and start fresh", 0 },
+    { "/keybindings", "",          "Open keybindings.json in the editor", 0 },
+    { "/clear",       "[name]",    "Start a new conversation; /resume opens this one again", 0 },
     { "/compact",     "[focus]",   "Compact the model history and keep a summary", 0 },
     { "/context",     "",          "Show context usage breakdown", 0 },
     { "/model",       "[name]",    "Show or switch the AI model", 0 },
@@ -34,7 +34,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/status",      "",          "Show session and runtime status", 0 },
     { "/theme",       "[name]",    "Change the color theme", 0 },
     { "/permissions", "",          "Show permission rules and mode", 0 },
-    { "/mcp",         "[reconnect|enable|disable <server>]", "Show MCP servers and turn them on or off", 0 },
+    { "/mcp",         "[login|logout|reconnect|enable|disable <server>]", "Show MCP servers, sign in, turn them on or off", 0 },
     { "/trust",       "",          "Show, revoke and reset trusted folders", 0 },
     { "/background",  "",          "Move this session to the Agents Hub (it keeps running)", 0 },
     { "/agents",      "",          "Open the Agents Hub", 0 },
@@ -66,7 +66,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/init",        "",          "Create a starter AGENTS.md memory file", 0 },
     { "/skills",      "",          "List available skills and their sources", 0 },
     { "/rename",      "<name>",    "Rename this session", 0 },
-    { "/resume",      "",          "Open the session picker", 0 },
+    { "/resume",      "[id|name]", "Open an earlier conversation, or the picker", 0 },
     { "/rewind",      "",          "Restore conversation/code to a checkpoint", 0 },
     { "/changelog",   "[N]",       "Show the project changelog", 0 },
     { "/autocompact", "[on|off|N]", "Toggle automatic context compaction", 0 },
@@ -81,7 +81,6 @@ const UxCmd UX_COMMANDS[] = {
     { "/export",      "[file]",    "Export the conversation to a file", 0 },
     { "/doctor",      "",          "Check runtime and configuration health", 0 },
     { "/hooks",       "",          "View configured hooks", 0 },
-    { "/new",         "",          "Create a new session", 0 },
     { "/exit",        "",          "Detach from fdx (sessions keep running)", 0 },
     { "/stop",        "",          "End this session and exit", 0 },
     { "/heapdump",    "",          "internal", 1 },   /* hidden, CC parity */
@@ -90,11 +89,11 @@ const UxCmd UX_COMMANDS[] = {
 
 /* ---------- command aliases ---------- */
 /* Claude Code alias names that map onto an fdx command with the same
- * behavior. Aliases dispatch like their target but stay out of the menu.
- * /new is deliberately absent: fdx's /new creates a session while CC's
- * /new is an alias of /clear. */
+ * behavior. Aliases dispatch like their target but stay out of the menu. */
 static const struct { const char *alias, *target; } COMMAND_ALIASES[] = {
     { "/reset",         "/clear" },
+    { "/new",           "/clear" },
+    { "/continue",      "/resume" },
     { "/proactive",     "/loop" },
     { "/feedback",      "/bug" },
     { "/quit",          "/exit" },
@@ -121,11 +120,12 @@ const char *ux_keybinding_help(void) {
              "Keybindings:\n"
              "  Enter send · Alt+Enter/Ctrl+J newline · Esc interrupt · Esc Esc clear draft\n"
              "  Ctrl+C interrupt/clear/exit · Ctrl+D exit · Ctrl+R history search\n"
-             "  Ctrl+O transcript · Ctrl+G Agents Hub · Ctrl+S stash · Ctrl+_ undo · Ctrl+V image\n"
-             "  Shift+Tab permission mode · Ctrl+X Ctrl+E external editor · ? help\n"
+             "  Ctrl+O transcript · Ctrl+G editor · ← on an empty prompt Agents Hub · Ctrl+S stash · Ctrl+_ undo · Ctrl+V image\n"
+             "  Shift+Tab permission mode · Ctrl+B run in the background · ? help\n"
+             "  Ctrl+Enter or Ctrl+X Ctrl+S send queued messages now · Ctrl+X Ctrl+K stop subagents\n"
              "  ↑/↓ history · Tab complete · @ mention · / commands · ! shell · # note\n"
              "  PgUp/PgDn scroll · Home/End jump · Ctrl+L redraw\n"
-             "  Override with settings.json \"keybindings\": actions %s",
+             "  Change them in keybindings.json; settings.json \"keybindings\" still moves %s",
              ux_key_action_list());
     return help;
 }
@@ -576,8 +576,8 @@ int ux_hub_hints(int width, int details, char *out, size_t n) {
 int ux_perm_options(int exec, UxPermOption *out) {
     int n = 0;
     out[n++] = UX_PERM_YES;
-    out[n++] = UX_PERM_YES_SESSION;
-    if (exec) {
+    if (exec != 3) out[n++] = UX_PERM_YES_SESSION;
+    if (exec == 1 || exec == 2) {
         out[n++] = UX_PERM_YES_PROJECT;
         if (exec == 1) out[n++] = UX_PERM_YES_AUTO;
     }
@@ -812,33 +812,67 @@ char *ux_terminal_setup_text(const char *term) {
     sb_add(&b, "\nfdx always accepts Alt+Enter and Ctrl+J for a newline, in every terminal.\n");
     return b.s;
 }
+static const char *todo_str(const JVal *it, const char *key) { return j_as_str(j_obj_get(it, key), ""); }
+
+static int todo_rank(const JVal *it) {
+    const char *status = todo_str(it, "status");
+    return !strcmp(status, "in_progress") ? 0 : !strcmp(status, "completed") ? 2 : 1;
+}
+
+size_t ux_todo_pick(const JVal *todos, size_t max, size_t *out) {
+    size_t n = j_arr_len(todos), got = 0;
+    char *in = xcalloc(n + 1, 1);
+    for (int rank = 0; rank < 3; rank++)
+        for (size_t k = 0; k < n && got < max; k++) {
+            size_t i = rank == 2 ? n - 1 - k : k;
+            if (todo_rank(j_arr_get(todos, i)) == rank) { in[i] = 1; got++; }
+        }
+    for (size_t i = 0, k = 0; i < n; i++) if (in[i]) out[k++] = i;
+    free(in);
+    return got;
+}
+
+char *ux_todo_line(const JVal *todos, size_t i) {
+    static const char *const MARK[] = { "◐", "☐", "☑" };
+    const JVal *it = j_arr_get(todos, i), *by = j_obj_get(it, "blockedBy");
+    int rank = todo_rank(it);
+    const char *doing = todo_str(it, "activeForm");
+    Sb b, wait;
+    sb_init(&b);
+    sb_init(&wait);
+    sb_addf(&b, "%s ", MARK[rank]);
+    if (*todo_str(it, "id")) sb_addf(&b, "#%s ", todo_str(it, "id"));
+    sb_add(&b, !rank && *doing ? doing : todo_str(it, "content"));
+    if (*todo_str(it, "owner")) sb_addf(&b, " (%s)", todo_str(it, "owner"));
+    for (size_t k = 0; rank != 2 && k < j_arr_len(by); k++) {
+        const char *id = j_as_str(j_arr_get(by, k), "");
+        for (size_t o = 0; o < j_arr_len(todos); o++) {
+            const JVal *on = j_arr_get(todos, o);
+            if (!strcmp(todo_str(on, "id"), id) && todo_rank(on) != 2) sb_addf(&wait, "%s#%s", wait.len ? ", " : "", id);
+        }
+    }
+    if (wait.len) sb_addf(&b, " · waits for %s", wait.s);
+    sb_free(&wait);
+    for (size_t k = 0; k < b.len; k++) if ((unsigned char)b.s[k] < ' ') b.s[k] = ' ';
+    return b.s;
+}
+
 char *ux_todo_list_text(JVal *resp) {
-    Sb b; sb_init(&b);
-    JVal *arr = resp ? j_obj_get(resp, "todos") : NULL;
-    size_t n = arr ? j_arr_len(arr) : 0;
-    if (n == 0) {
-        sb_add(&b, "No todos. The agent writes them with TodoWrite.");
-        return b.s;
-    }
-    size_t done = 0, active = 0;
+    const JVal *todos = resp ? j_obj_get(resp, "todos") : NULL;
+    size_t n = j_arr_len(todos), count[3] = { 0 };
+    if (!n) return xstrdup("No tasks. The agent writes them with its task tools.");
+    for (size_t i = 0; i < n; i++) count[todo_rank(j_arr_get(todos, i))]++;
+    Sb b;
+    sb_init(&b);
+    sb_addf(&b, "Tasks (%zu/%zu done", count[2], n);
+    if (count[0]) sb_addf(&b, ", %zu in progress", count[0]);
+    sb_add(&b, "):\n");
     for (size_t i = 0; i < n; i++) {
-        JVal *it = j_arr_get(arr, i);
-        const char *status = j_as_str(j_obj_get(it, "status"), "pending");
-        const char *content = j_as_str(j_obj_get(it, "content"), "");
-        if (!strcmp(status, "completed")) { done++; sb_addf(&b, "  ☑ %s\n", content); }
-        else if (!strcmp(status, "in_progress")) { active++; sb_addf(&b, "  ◐ %s\n", content); }
-        else sb_addf(&b, "  ☐ %s\n", content);
+        char *line = ux_todo_line(todos, i);
+        sb_addf(&b, "  %s\n", line);
+        free(line);
     }
-    Sb head; sb_init(&head);
-    sb_addf(&head, "Todos (%zu/%zu done", done, n);
-    if (active) sb_addf(&head, ", %zu in progress", active);
-    sb_add(&head, "):\n");
-    char *h = head.s;
-    Sb out; sb_init(&out);
-    sb_add(&out, h);
-    sb_add(&out, b.s);
-    sb_free(&head); sb_free(&b);
-    return out.s;
+    return b.s;
 }
 static void html_escape(Sb *b, const char *s) {
     for (const char *p = s ? s : ""; *p; p++) {
@@ -2282,12 +2316,27 @@ static const char *THINK_VERBS[] = {
 #define THINK_VERB_TICKS 8
 #define THINK_VERB_N ((int)(sizeof THINK_VERBS / sizeof THINK_VERBS[0]))
 
+static struct { const char (*v)[24]; int n, only; } MORE;
+
 const char *ux_verb_rot(int agent_status, const char *op, int tick) {
     if (op && *op) return ux_verb(agent_status, op);
+    int own = MORE.only && MORE.n ? 0 : THINK_VERB_N, all = own + MORE.n;
     int i = tick / THINK_VERB_TICKS;
-    i %= THINK_VERB_N;
-    if (i < 0) i += THINK_VERB_N;
-    return THINK_VERBS[i];
+    i %= all;
+    if (i < 0) i += all;
+    return i < own ? THINK_VERBS[i] : MORE.v[i - own];
+}
+
+void ux_verbs_set(const char (*verbs)[24], int n, int only) {
+    MORE.v = verbs;
+    MORE.n = n;
+    MORE.only = only;
+}
+
+void ux_duration(long s, char *buf, size_t n) {
+    if (s < 60) snprintf(buf, n, "%lds", s);
+    else if (s < 3600) snprintf(buf, n, "%ldm %lds", s / 60, s % 60);
+    else snprintf(buf, n, "%ldh %ldm", s / 3600, s / 60 % 60);
 }
 
 int ux_image_path(const char *s, char *out, size_t n) {
@@ -2310,6 +2359,15 @@ int ux_image_path(const char *s, char *out, size_t n) {
     memcpy(out, s, len);
     out[len] = 0;
     return 1;
+}
+
+int ux_progress_supported(void) {
+    const char *conemu = getenv("ConEmuANSI"), *term = getenv("TERM_PROGRAM"), *v = getenv("TERM_PROGRAM_VERSION");
+    if (getenv("TMUX")) return 0;                   /* the variables are those of the terminal around it */
+    if (conemu && !strcmp(conemu, "ON")) return 1;
+    int ghostty = term && !strcmp(term, "ghostty"), a = 0, b = 0, c = 0;
+    if ((!ghostty && !(term && !strcmp(term, "iTerm.app"))) || !v || sscanf(v, "%d.%d.%d", &a, &b, &c) < 2) return 0;
+    return ghostty ? a > 1 || (a == 1 && b >= 2) : a > 3 || (a == 3 && (b > 6 || (b == 6 && c >= 6)));
 }
 
 int ux_hyperlinks_supported(void) {

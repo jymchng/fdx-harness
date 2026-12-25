@@ -1,5 +1,6 @@
 /* fdx - pluginset.c: see pluginset.h. */
 #include "pluginset.h"
+#include "sha256.h"
 #include "config.h"
 #include "engine/hooks.h"
 #include "runopts.h"

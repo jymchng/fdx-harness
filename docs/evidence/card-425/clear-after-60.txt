@@ -1,0 +1,36 @@
+ ▟██████▙  fdx 4.0.167
+ █  ✻   █  session-da333acb ○ · standin-1
+ ▜██████▛  /tmp/demo
+
+· New conversation · /resume a299cac1 goes back to the
+  earlier one
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

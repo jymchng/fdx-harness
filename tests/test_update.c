@@ -1,4 +1,5 @@
 /* fdx - tests/test_update.c: pure self-update helpers */
+#include "../src/sha256.h"
 #include "../src/update.h"
 #include "../src/util.h"
 #include <stdio.h>
