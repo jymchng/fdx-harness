@@ -396,6 +396,12 @@ static int copy_replace(const char *src, const char *dest_dir, const char *name,
     return rc;
 }
 
+static int no_mac_files(void) {
+    fprintf(stderr, "fdx update: there are no ready-made files for Macs any more. Build fdx there: "
+                    "git clone https://github.com/jymchng/fdx-harness && make -C fdx-harness\n");
+    return 1;
+}
+
 int update_cli(int argc, char **argv, const char *current_version, const char *auto_mode) {
     int check_only = auto_mode && !strcmp(auto_mode, "check");
     int assume_yes = auto_mode && !strcmp(auto_mode, "true");
@@ -431,6 +437,9 @@ int update_cli(int argc, char **argv, const char *current_version, const char *a
     const char *arch = !strcmp(uts.machine, "x86_64") || !strcmp(uts.machine, "amd64") ? "x64"
                      : !strcmp(uts.machine, "aarch64") || !strcmp(uts.machine, "arm64") ? "arm64" : NULL;
     if (!os || !arch) { fprintf(stderr, "fdx update: unsupported platform %s-%s\n", uts.sysname, uts.machine); return 1; }
+
+    int mac = !strcmp(os, "darwin");
+    if (mac && !requested) return no_mac_files();      /* an older release has some: by name only */
 
     char api[512];
     if (requested)
@@ -479,6 +488,7 @@ int update_cli(int argc, char **argv, const char *current_version, const char *a
         }
     }
     free(json);
+    if (mac && got_release == 1) return no_mac_files();
     if (got_release != 0) {
         fprintf(stderr, "fdx update: %s\n", err);
         return 1;
