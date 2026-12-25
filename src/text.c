@@ -659,60 +659,6 @@ static char **wrap_source_line(const char *s, size_t n, int width_first, int wid
     return lines;
 }
 
-char *text_project_memory(const char *project, const char *readme,
-                          const char *const *entries, size_t n) {
-    Sb b; sb_init(&b);
-    const char *name = project && project[0] ? project : "this project";
-    sb_addf(&b, "# AGENTS.md\n\nNotes for coding agents working in %s.\n\n", name);
-    /* README excerpt: the first non-empty line that is not a heading */
-    if (readme && readme[0]) {
-        const char *p = readme;
-        while (*p) {
-            const char *nl = strchr(p, '\n');
-            size_t len = nl ? (size_t)(nl - p) : strlen(p);
-            size_t st = 0;
-            while (st < len && (p[st] == ' ' || p[st] == '\t')) st++;
-            if (len > st && p[st] != '#') {
-                size_t take = len - st;
-                if (take > 200) take = 200;
-                sb_addf(&b, "%.*s\n\n", (int)take, p + st);
-                break;
-            }
-            if (!nl) break;
-            p = nl + 1;
-        }
-    }
-    int has = 0;
-    for (size_t i = 0; i < n; i++) if (!strcmp(entries[i], "Makefile")) has = 1;
-    if (entries && n) {
-        sb_add(&b, "## Layout\n\n");
-        int shown = 0;
-        for (size_t i = 0; i < n && shown < 15; i++) {
-            const char *e = entries[i];
-            if (!strcmp(e, ".git/") || !strcmp(e, "node_modules/")) continue;
-            sb_addf(&b, "- `%s`\n", e);
-            shown++;
-        }
-        sb_addch(&b, '\n');
-    }
-    sb_add(&b, "## Build & test\n\n");
-    int pkg = 0, cargo = 0, py = 0, go = 0;
-    for (size_t i = 0; i < n; i++) {
-        if (!strcmp(entries[i], "package.json")) pkg = 1;
-        if (!strcmp(entries[i], "Cargo.toml")) cargo = 1;
-        if (!strcmp(entries[i], "pyproject.toml")) py = 1;
-        if (!strcmp(entries[i], "go.mod")) go = 1;
-    }
-    if (has)             sb_add(&b, "- `make` to build, `make test` for the suites\n");
-    else if (pkg)        sb_add(&b, "- `npm install`, then `npm test`\n");
-    else if (cargo)      sb_add(&b, "- `cargo build`, then `cargo test`\n");
-    else if (py)         sb_add(&b, "- `pip install -e .`, then `pytest`\n");
-    else if (go)         sb_add(&b, "- `go build ./...`, then `go test ./...`\n");
-    else                 sb_add(&b, "- (describe how to build and test here)\n");
-    sb_add(&b, "\n## Conventions\n\n- (coding style, review rules, anything an agent must know)\n");
-    return b.s;
-}
-
 void wrap_text(const char *text, int width,
                const char *fp, int ffg, int fattr,
                const char *rp, int rfg, int rattr,

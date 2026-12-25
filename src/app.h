@@ -521,6 +521,7 @@ typedef struct {
     int start_resumed;               /* the options are for a resumed session */
     int start_prompt_kept;           /* the resumed conversation keeps its own system prompt */
     int verbose_asked;               /* --verbose */
+    int64_t last_input;              /* ms of the last key or click */
     int progress_on;                 /* the terminal shows that something runs */
     int start_model;                 /* --model was given; cfg already has it */
 } App;

@@ -111,6 +111,8 @@ char *workdirs_relative(const char *abs, char **dir);
 const char *image_type_of(const char *head, size_t n);
 /* Standard base64 (no line breaks); malloc'd NUL-terminated result. */
 char *base64_encode(const unsigned char *data, size_t len);
+/* The bytes of it (malloc'd), white space skipped; NULL when it is none. */
+unsigned char *base64_decode(const char *text, size_t *len);
 
 /* ---- fuzzy matching ---- */
 int fuzzy_match(const char *pattern, const char *text);  /* 1 = subsequence match */

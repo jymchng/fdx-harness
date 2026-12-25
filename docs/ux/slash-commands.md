@@ -1,11 +1,165 @@
-# fdx UX — Slash Commands
+# Slash commands
 
-Sources: official docs (commands reference + interactive mode, fetched
-live this session) `[DOCS]`; `claude --help` + binary strings
-`[OBSERVED]`; fdx registry `src/ux.c` / dispatch `src/app.c`
-(code-verified) `[FDX]`.
+Type `/` for the menu, letters to filter it, `Tab` to complete and `Enter` to run.
+The table is `UX_COMMANDS` in `src/ux.c`, what they do `app_do_command()` in
+`src/app.c`.
 
-## Dispatch rules (reference) `[DOCS]`
+Marks in the text below: `[DOCS]` Claude Code's documentation, `[OBSERVED]` seen in
+Claude Code, `[FDX]` how fdx does it.
+
+## The commands
+
+### Conversation
+
+| Command | |
+| --- | --- |
+| `/clear [name]` | a new conversation as a new session; the name is for the one you leave. `/resume` goes back ([details](claude-code-session-lifecycle.md#a-new-conversation)) |
+| `/resume [id\|name]` | an earlier conversation, or the list of them ([keys](claude-code-session-lifecycle.md#the-list-of-past-conversations)) |
+| `/rename [name]` | name this session; without a name the small fast model makes one from the conversation ([titles](../settings.md#titles)) |
+| `/rewind` | go back to one of your prompts: code, conversation or both, or a summary; also Esc twice on an empty input. A file changed outside of fdx is left alone ([details](claude-code-session-lifecycle.md#going-back-to-a-prompt)) |
+| `/branch [name]` | go on in a copy; the original stays in `/resume` ([details](claude-code-session-lifecycle.md#copies-of-a-conversation)) |
+| `/fork [prompt]` | a copy as a session in the background: with a prompt it begins, without one it waits |
+| `/compact [focus]` | replace the older turns by a summary of the model; Ctrl+O shows it |
+| `/autocompact [auto\|<tokens>]` | the size at which fdx compacts by itself, from 100k on (`200000`, `500k`, `1M`), saved for the model; also `on`, `off` or a percentage |
+| `/context [all]` | a grid of the context window with hints; `all` lists every tool, file and result. The counts are estimates |
+| `/recap` | the conversation so far in short, put together without the model |
+| `/export [file]` | write the conversation to a new file; one that exists is refused. Without a name you choose: clipboard or file |
+| `/copy [N]` | the Nth latest answer to the clipboard: all of it, or one of its code blocks and quotes. `w` writes the choice into a file |
+| `/focus` | show only the last prompt, a summary of the tools and the answer |
+
+### Work
+
+| Command | |
+| --- | --- |
+| `/plan [open\|task]` | plan mode on; a task starts at once. `open` opens the last plan in `$VISUAL` or `$EDITOR`, and a changed one comes back as a draft |
+| `/goal [condition\|clear]` | works on, turn after turn, until a condition is met, see [below](#goal) |
+| `/loop [<interval>] [<prompt>]` | send a prompt again and again, see [below](#loop) |
+| `/todos` | the whole task list of the agent (Ctrl+T shows the first tasks) |
+| `/tasks` | the board of agents; `b` there shows commands in the background and scheduled prompts |
+| `/subtask <task>` | a subagent works on the task and knows the conversation |
+| `/btw <question>` | a subagent that only reads answers a question on the side |
+| `/diff` | go through the changes: accept or revert files |
+| `/files` | the files of the project |
+| `/code-review [focus]` | the model reviews the changes in the working tree |
+| `/security-review [focus]` | the same for security |
+| `/findings [id\|waive <id>]` | what the reviews of the engine found; waive one |
+
+### Model and rules
+
+| Command | |
+| --- | --- |
+| `/model [name]` | the picker, or switch: a model id, `provider/model`, `opus`, `sonnet`, `haiku`, `fable`, `best`, `default` |
+| `/effort [level\|auto\|status]` | how much the model thinks ([details](cli-reference.md#thinking-and-effort)) |
+| `/output-style [style]` | list the output styles, or switch from the next message on ([details](output-styles.md)) |
+| `/permissions` | rules and mode; `/permissions mode <name>`, `/permissions allow\|deny\|ask [user\|project\|local] <rule>` ([rules](../permissions.md)) |
+| `/sandbox [auto-allow\|regular\|off\|strict\|retry\|status]` | the sandbox for commands, without a word a list ([details](../sandbox.md)) |
+| `/add-dir [path]` | one more folder for the tools; `/add-dir remove <path>` ([details](permission-dialogs.md#added-folders)) |
+| `/trust` | trusted folders: show, trust, revoke |
+
+### Extensions
+
+| Command | |
+| --- | --- |
+| `/mcp [login\|logout\|reconnect\|enable\|disable <server>]` | MCP servers ([details](../mcp.md)) |
+| `/plugin [install\|marketplace\|list ...]` | plugins ([details](plugins.md)) |
+| `/reload-plugins [--force]` | use the plugins as they are now |
+| `/skills` | skills with their source and restrictions ([details](skills-reference.md)) |
+| `/reload-skills` | read them again |
+| `/hooks` | the hooks and what fdx did not understand ([details](hooks-reference.md)) |
+| `/memory` | instruction files and notes: what is loaded, what waits, what is not loaded and why; Enter opens one in your editor. Turns [auto memory](../auto-memory.md) on and off |
+| `/init [focus]` | the model reads the project and writes `CLAUDE.md`, or improves the file that is there. Also `fdx -p /init` |
+
+### Screen and settings
+
+| Command | |
+| --- | --- |
+| `/config [key=val]` | settings panel, profiles, export and import ([details](../settings.md#config)) |
+| `/theme [name]` | colours ([details](../themes.md)) |
+| `/statusline [description\|clear]` | the status line ([details](../settings.md#status-line)) |
+| `/keybindings` | open `keybindings.json` ([keys](keyboard-shortcuts.md#keybindingsjson)) |
+| `/vim [on\|off]` | vim keys in the input |
+| `/terminal-setup` | how to get Shift+Enter in your terminal; changes nothing |
+| `/notifications` | the notices of this session |
+
+### Session and program
+
+| Command | |
+| --- | --- |
+| `/agents` | the Agents Hub |
+| `/background` | go to the hub; the session keeps running. `/bg` is the same |
+| `/cd [dir]` | another project folder for the terminal program; the open session keeps its own |
+| `/exit` | leave fdx; the session keeps running |
+| `/stop` | end this session and leave |
+| `/status` | version, provider and its host, model, where the key comes from (never the key), kind of the session, task, mode, settings files, sandbox; also while the agent works |
+| `/usage` | tokens and cost of the session by model, then of all sessions on this computer by day ([details](../settings.md#usage-by-day)). `/cost` and `/stats` are the same |
+| `/insights` | an HTML report of the sessions on this machine |
+| `/doctor` | runtime folder, model, settings and what in them has no effect |
+| `/debug` | paths and versions for a bug report |
+| `/bug [description]` | write a report to a local file; nothing is sent |
+| `/changelog [N]` | the `CHANGELOG.md` of your project |
+| `/help` | all commands |
+
+Besides these there are your [skills and commands](skills-reference.md), the prompts of
+MCP servers (`/server:prompt`) and `/heapdump`, which is not in the menu and only
+says that fdx has nothing to dump.
+
+### /goal
+
+`/goal npm test exits 0` starts work toward the condition. After each turn another
+model says whether it holds, cannot hold, or a limit you named is reached; "not yet"
+starts the next turn with what is missing. The other model judges by the
+conversation alone, so name a check in the condition. The footer shows
+`/goal active`.
+
+- `/goal` alone: time, turns, tokens and the last answer. `/goal clear` ends it.
+- A goal allows nothing: commands and files are asked about as always. For work
+  without questions choose a [mode or rules](../permissions.md) first.
+- An error you have to mend clears the goal; after others fdx tries three more times.
+- After several turns without any tool call fdx waits for you, and the goal stays.
+- While a subagent or a command runs in the background the goal is not judged. After
+  30 minutes (`CLAUDE_CODE_GOAL_CHECKIN_MINUTES`) fdx asks the model how that is.
+- It comes back with `--resume`, and works as `fdx -p "/goal ..."`.
+- Not in a folder you do not trust, and not with `disableAllHooks`.
+
+### /loop
+
+`/loop 5m check the build` sends the prompt every 5 minutes, between turns, for at
+most 30 days. The interval stands first (`5m`) or last (`every 2 hours`) and becomes
+the nearest one that cron can say. `/loop stop` ends all.
+
+- The session does it while a window is attached or after `/background`. Closing
+  the window stops it, a resume brings it back.
+- Without an interval the model says after each iteration when the next runs, 1
+  minute to 1 hour later, or stops. Esc on an empty prompt ends such a loop while it
+  waits.
+- Without a prompt it takes `.claude/loop.md` (of a trusted project),
+  `~/.claude/loop.md`, or a built-in maintenance prompt.
+- `CLAUDE_CODE_LOOP_KEEPALIVE=1`: one more iteration after 20 minutes when nothing
+  was scheduled. `CLAUDE_CODE_DISABLE_CRON=1`: none of this.
+
+## Other names
+
+The menu shows them next to the command and finds them while you type.
+
+| Name | Command |
+| --- | --- |
+| `/reset`, `/new` | `/clear` |
+| `/continue` | `/resume` |
+| `/undo` | `/rewind` |
+| `/proactive` | `/loop` |
+| `/feedback` | `/bug` |
+| `/quit`, `/detach` | `/exit` |
+| `/settings` | `/config` |
+| `/color` | `/theme` |
+| `/checkup` | `/doctor` |
+| `/allowed-tools` | `/permissions` |
+| `/list-agents`, `/peers` | `/agents` |
+| `/plugins`, `/marketplace` | `/plugin` |
+
+Where a command differs from that of Claude Code, and which are missing:
+[parity.md](parity.md#slash-commands).
+
+## How a command is recognized
 
 - A command is recognized **only at message start**; trailing text becomes
   its arguments.
@@ -37,95 +191,6 @@ live this session) `[DOCS]`; `claude --help` + binary strings
   selection kept visible (no `↑/↓` badge, as in the reference), and the base
   order is alphabetical; scored filtering reorders matches within it
   `[OBSERVED]`+`[FDX]`.
-
-## fdx command registry (verbatim, `UX_COMMANDS`) `[FDX]`
-
-Visible commands (menu order):
-
-```
-/help        Show help and available commands
-/keybindings Show keyboard shortcuts
-/clear       Clear conversation and start fresh
-/compact [focus]         Summarize the model history and keep the summary + recent turns
-/context [all]           Show what fills the context window
-/model [name]            Show or switch the AI model
-/config [key=val]        Settings panel, profile picker, export/import
-/status      Show session and runtime status
-/theme [name]            Change the color theme
-/permissions Show permission rules and mode
-/agents      Open the Agents Hub
-/tasks       Show the agent task board
-/files       List project files
-/diff        Review working-tree changes
-/memory      Memory files and notes: list, open, auto memory on or off
-/rename [name]           Rename this session; without a name fdx makes one
-/resume [id|name]        Open an earlier conversation, or the picker
-/rewind      Go back to a prompt: code, conversation, or a summary
-/plan [open|task]        Turn plan mode on, or open the plan in the editor
-/branch [name]           Go on in a copy of this conversation
-/fork [prompt]           Start a copy of this conversation in the background
-/export [file]           Export the conversation to a file or the clipboard
-/doctor      Check runtime and configuration health
-/sandbox [mode]          Keep the commands of the agent inside the project
-/hooks       View configured hooks
-/exit        Exit fdx (sessions keep running)
-/heapdump    (hidden — runs when typed in full; CC parity)
-```
-
-Argument hints render in the menu's left column exactly as shown above
-(`[focus]`, `[name]`, `[key=val]`, `<name>`, `[file]`) `[FDX]`. After Tab
-accepts a command, the input shows the hint dim after two spaces
-(`/rename  [<name>]`), matching the reference's post-completion hint
-`[OBSERVED]`.
-
-## Aliases `[FDX]`
-
-Claude Code alias names are accepted and dispatch as their target. The menu
-shows them next to the target (`/clear (reset)`) and matches them while
-filtering (`/res` finds `/clear (reset)`) `[OBSERVED]`; `/help` appends
-`(also …)` to the target's line.
-
-| Alias | Target |
-| --- | --- |
-| `/reset`, `/new` | `/clear` |
-| `/continue` | `/resume` |
-| `/quit` | `/exit` |
-| `/settings` | `/config` |
-| `/checkup` | `/doctor` |
-| `/allowed-tools` | `/permissions` |
-| `/list-agents`, `/peers` | `/agents` |
-
-## Reference command ↔ fdx disposition (condensed) `[DOCS]`+`[FDX]`
-
-| Reference command | fdx disposition | Class |
-| --- | --- | --- |
-| `/help` `/keybindings` `/compact` `/config` `/model` `/status` `/exit` `/permissions` `/theme` (`/color`) `/rename` `/export` `/doctor` `/memory` `/tasks` `/agents` `/diff` `/changelog` `/copy` `/background` `/goal` `/subtask` `/btw` | implemented (fdx semantics, CC names/UX) | Exact/Equivalent |
-| `/add-dir <path>` | adds a folder to the session, `/add-dir remove <path>` takes it back; see [permission-dialogs.md](permission-dialogs.md#added-folders) | Equivalent |
-| `/cd <path>` | supported by the session runtime (project root switching) | Equivalent |
-| `/vim [on\|off]` | editor vim layer: counts, `r/c/o/O/gg/G`, char/line visual with `o` swap, registers (`"a`-`"z`, `"+`/`"*`), `.` repeat, text objects (`iw`, `aw`, `i"`, `a(`, …), motions, `x`, `dd`/`dw`, `yy`/`yw`, `p`, `u`, `i`/`a` | Equivalent (subset) |
-| `/clear [name]`, `/resume [id\|name]` | a new conversation as a new session, and the way back ([details](claude-code-session-lifecycle.md#a-new-conversation)) | Equivalent |
-| `/context [all]` | a grid of the context window with a glyph and a colour for each part, and hints where tool results, instruction files or MCP tools take much of it; `all` lists every tool, file and result. Counts are estimates | Equivalent |
-| `/autocompact [auto\|<tokens>]` | the size of the context at which fdx compacts by itself, from 100k on (`200000`, `500k`, `1M`, `200` = 200k); saved for the model under `modelSettings`. `on`, `off`, a percentage and the dialog are fdx's own | Equivalent |
-| `/rewind`, `/undo` | menu of your prompts: restore code, conversation or both, or summarize from there or up to there; also Esc twice on an empty input ([details](claude-code-session-lifecycle.md#going-back-to-a-prompt)) | Equivalent (a file changed outside of fdx is left alone) |
-| `/plan [open\|task]` | turns plan mode on; a task starts at once, also when the mode was on already. `/plan open` opens the plan presented last in `$VISUAL`/`$EDITOR`; a changed plan comes back as a draft in the prompt | Equivalent (no plan file) |
-| `/branch [name]` | goes on in a copy of the conversation; the original stays in `/resume` ([details](claude-code-session-lifecycle.md#copies-of-a-conversation)) | Equivalent |
-| `/fork [prompt]` | a copy as a session in the background: with a prompt it begins, without one it waits | Equivalent (no worktree of its own) |
-| `:emoji:` shortcodes | curated set expanded in agent input (`ux_emoji_expand`); typing `:smi` opens a filtered glyph popup (Tab/Enter complete, Esc cancels), searchable by name/glyph/category with recent-first grouping; unknown codes stay literal | Equivalent |
-| `/usage` (`/cost`, `/stats`) | tokens and cost of the session by model, then of all sessions on this computer by day | Partial: no limits of a plan |
-| `/login` `/logout` `/upgrade` `/teleport` `/remote-control` `/mobile` `/fast` | Anthropic-account / provider-specific — no fdx equivalent (provider-independent runtime) | N/A |
-| `/effort [level\|auto\|status]` | how much the model thinks: a choice of its levels, saved for the model or (`s`, and always `max`) for the session ([details](cli-reference.md#thinking-and-effort)) | Equivalent, no `ultracode` |
-| `/sandbox [auto-allow\|regular\|off\|strict\|retry\|status]` | the sandbox for commands: without a word a list to choose from; saved in `.fdx/settings.local.json`, running sessions follow (README, "Sandbox for commands") | Equivalent, one list instead of tabs |
-| `/loop [<interval>] [<prompt>]` | sends the prompt again and again, between turns, for at most 30 days; the session does it, while a window is attached or after `/background`; closing the window stops it, a resume brings it back. The interval can stand first (`5m`) or last (`every 2 hours`) and becomes the nearest one that cron can say. Without one the model says after each iteration when the next runs, 1 minute to 1 hour later, or stops; Esc on an empty prompt ends such a loop while it waits. Without a prompt: `.claude/loop.md` (of a trusted project), `~/.claude/loop.md`, or a built-in maintenance prompt. `/loop stop` ends all, `/tasks` then `b` shows them. `CLAUDE_CODE_LOOP_KEEPALIVE=1`: one more iteration after 20 minutes when nothing was scheduled; `CLAUDE_CODE_DISABLE_CRON=1`: none of this | Exact |
-| `/output-style [style]` | lists the output styles or switches to one, from the next message on; also a row in `/config` ([details](output-styles.md)) | Equivalent |
-| `/hooks` | read-only listing of the hooks configured in settings.json (see `docs/ux/hooks-reference.md`) | Exact |
-| `/install-github-app` `/ide` `/mcp` `/chrome` | integrations fdx does not have | N/A |
-| `/code-review` `/security-review` `/review` | fdx executes an adversarial review in its engine (`/diff` + review surface); not a bundled-skill clone | Adapted |
-| `/focus` `/recap` `/insights` `/export`-class reporting | `/export` implemented; reporting extras P3 | Partial |
-| `/todos` `/keybindings` `/fork` `/branch` `/notifications` `/bug` `/init` `/import` `/reload-*` | not implemented; tracked in roadmap with notes (`/list-agents`, `/peers` and other CC aliases resolve to their fdx target) | Unsupported |
-
-`[FDX]` fdx additionally registers session-runtime commands the reference
-gains from its background-session CLI: `/files` —
-invoked with the same slash UX.
 
 ## Command execution semantics `[FDX]`
 

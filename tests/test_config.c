@@ -1,5 +1,6 @@
 /* fdx - tests/test_config.c */
 #include "../src/config.h"
+#include "../src/ux.h"
 #include "../src/trust.h"
 #include "../src/runopts.h"
 #include "../src/ipc/json.h"
@@ -30,7 +31,7 @@ static void test_documented_keys(void) {
     static Config c;
 #define ALL "{\"autoCompactEnabled\":false,\"autoCompactWindow\":150000,\"cleanupPeriodDays\":20,\"language\":\"french\"," \
             "\"editorMode\":\"vim\",\"apiKeyHelper\":\"echo k\",\"showTurnDuration\":false,\"prefersReducedMotion\":true," \
-            "\"terminalProgressBarEnabled\":false,\"verbose\":true,\"spinnerTipsEnabled\":false," \
+            "\"terminalProgressBarEnabled\":false,\"preferredNotifChannel\":\"terminal_bell\",\"verbose\":true,\"spinnerTipsEnabled\":false," \
             "\"spinnerVerbs\":{\"mode\":\"replace\",\"verbs\":[\"Humming\",\"bad\\u001b[2J\",\"Doing\"]}," \
             "\"attribution\":{\"commit\":\"By me\"},\"spinnerTipsOverride\":{}}"
     static const char *const MINE[] = { "/tmp/fdx_doc_home/.claude/settings.json", "/tmp/fdx_doc_home/.config/fdx/settings.json" };
@@ -40,7 +41,7 @@ static void test_documented_keys(void) {
         config_defaults(&c);
         config_load_settings(&c, NULL, PROJECT_UNTRUSTED);
         CHECK(c.autocompact_pct == 0 && c.autocompact_window == 150000 && c.cleanup_days == 20);
-        CHECK(c.vim && c.hide_turn_time && c.hide_progress && c.verbose && !c.animation);
+        CHECK(c.vim && c.hide_turn_time && c.hide_progress && c.notif == NOTIF_BELL && c.verbose && !c.animation);
         CHECK(!strcmp(c.language, "french") && !strcmp(c.api_key_helper, "echo k"));
         CHECK(c.nverbs == 2 && c.verbs_only && !strcmp(c.verbs[1], "Doing"));
         CHECK(c.attribution_given == ATTRIBUTION_COMMIT && !strcmp(c.attribution_commit, "By me"));
@@ -941,6 +942,13 @@ int main(void) {
     CHECK(strcmp(c.perm_default_mode, "plan") == 0);
     CHECK(config_setting_set(&c, mode_row, "not-a-mode") == 0);
     CHECK(config_setting_find("nope") == -1);
+    int notif = config_setting_find("notifications");
+    char way[96];
+    config_setting_value(&c, notif, way, sizeof way);
+    CHECK(!strcmp(way, "auto") && config_setting_set(&c, notif, "bell") == 0);
+    CHECK(config_setting_adjust(&c, notif, 1) == 1 && config_setting_adjust(&c, notif, 1) == 1);
+    CHECK(config_setting_diff(&c, notif, 0, NULL, way, sizeof way) == 1 && strstr(way, "auto") && strstr(way, "iterm2"));
+    CHECK(config_setting_set(&c, notif, "auto") == 1);
 
     char err[192];
     CHECK(config_setting_validate(mode_row, "not-a-mode", err, sizeof err) == -1);

@@ -109,8 +109,27 @@ hooks get the reason `clear` when it stops, the `SessionStart` hooks of the new
 conversation the source `clear`.
 
 `/resume` takes what `fdx --resume` takes: an id from any folder, or an exact name
-from this one. A name that several conversations have is an error. A conversation
+from the worktrees of this repository. A name that several conversations have is an error. A conversation
 of a folder you have not trusted is not opened from here.
+
+## The list of past conversations
+
+`/resume` or `fdx --resume` without a value. Enter opens the chosen one.
+
+| Key | |
+| --- | --- |
+| `↑` `↓`, `k` `j` | move |
+| `Space`, `Ctrl+V` | show the conversation; `Esc` goes back to the list |
+| `/`, or any other letter | search in names, ids and branches; `Esc` ends the search |
+| `Ctrl+R` | rename |
+| `Ctrl+E`, `Ctrl+S` | archive or bring back; show or hide the archived ones. A prompt to an archived conversation brings it back, too |
+| `Ctrl+W` | all worktrees of the repository, where it has any |
+| `Ctrl+A` | all projects on this computer |
+| `Ctrl+B` | only conversations whose last prompt was on the git branch of now |
+
+One of another worktree opens there, if you trust that folder. For one of another
+project the list shows the command for a shell and sends it to the clipboard. When
+the folder is gone, the conversation goes on here.
 
 ## Copies of a conversation
 

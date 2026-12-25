@@ -1,5 +1,7 @@
 # fdx Implementation Roadmap (Claude Code UX parity)
 
+> History: a note of a finished stage (December 2026). What fdx does today: [parity.md](../ux/parity.md).
+
 Plan executed in this delivery (Phase 4) + forward backlog. Each shipped
 phase keeps the repo buildable and testable (mission rule).
 

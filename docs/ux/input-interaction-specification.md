@@ -53,9 +53,8 @@ matching the reference `[DOCS]`); render cache rebuilt on width change.
   expands to the full paste in the message payload
   (`app_send_user_message`), conversation renders the chip; deletion
   removes the chip whole; expanding shows a boxed preview.
-- `[Image #N]` chip: Ctrl+V insert → chip + provider-capability notice
-  `[DEVIATION]` (fdx is provider-independent; image passthrough depends on
-  the configured provider).
+- `[Image #N]`: a picture pasted with Ctrl+V or as the path of a file. It goes to
+  the model; when the model takes no pictures, the conversation says so.
 
 ## Autocomplete interaction model (§6.3) `[DOCS]`+`[FDX]`
 
@@ -136,7 +135,8 @@ in the tmux study under `research/fdx/parity-input/`.
 - `Esc` interrupts a running turn (work kept); `Esc Esc` clears the draft
   (saved to history, Up recalls). With an input draft present, the first
   Esc arms the clear and the footer shows `esc again to clear` (the arm
-  expires after 800 ms or on the next key); rewind-menu (reference) is P2.
+  expires after 800 ms or on the next key). On an empty prompt it opens the menu of
+  [/rewind](claude-code-session-lifecycle.md#going-back-to-a-prompt).
 
 ## Functional-integrity notes `[FDX]`
 

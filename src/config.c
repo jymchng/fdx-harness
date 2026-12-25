@@ -1059,6 +1059,11 @@ static void settings_apply_documented(Config *c, const JVal *o, int source) {
     if ((v = j_obj_get(o, "editorMode"))) c->vim = !strcmp(j_as_str(v, ""), "vim");
     if ((v = j_obj_get(o, "prefersReducedMotion"))) c->reduced_motion = j_as_bool(v, 0);
     if ((v = j_obj_get(o, "showTurnDuration"))) c->hide_turn_time = !j_as_bool(v, 1);
+    int notif = ux_notif_find(j_as_str(j_obj_get(o, "preferredNotifChannel"), ""));
+    if (notif >= 0) {
+        c->notif = notif;
+        setting_note_source(c, "preferredNotifChannel", source);
+    }
     if ((v = j_obj_get(o, "terminalProgressBarEnabled"))) c->hide_progress = !j_as_bool(v, 1);
     if ((v = j_obj_get(o, "verbose"))) c->verbose = j_as_bool(v, 0);
     /* texts for the model or the screen: from a project once it is trusted */
@@ -1155,7 +1160,7 @@ static const char *const CLAUDE_KEYS[] = {
     "effortLevel", "maxEffortLevel", "modelSettings", "alwaysThinkingEnabled", "showThinkingSummaries",
     "autoCompactEnabled", "autoCompactWindow", "cleanupPeriodDays", "attribution", "includeCoAuthoredBy",
     "language", "editorMode", "apiKeyHelper", "showTurnDuration", "spinnerVerbs", "prefersReducedMotion",
-    "terminalProgressBarEnabled", "verbose",
+    "terminalProgressBarEnabled", "verbose", "preferredNotifChannel",
     "spinnerTipsEnabled",           /* fdx shows no tips */
     "claudeMdExcludes", "pluginConfigs", "sandbox", "statusLine", "outputStyle", "worktree",
     "autoMemoryEnabled", "autoMemoryDirectory",
@@ -1764,7 +1769,7 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     c->autocompact_window = c->autocompact_fixed = 0;
     c->autocompact_env = 0;
     c->language[0] = c->api_key_helper[0] = c->attribution_commit[0] = c->attribution_pr[0] = 0;
-    c->vim = c->reduced_motion = c->hide_turn_time = c->hide_progress = c->verbose = 0;
+    c->vim = c->reduced_motion = c->hide_turn_time = c->hide_progress = c->verbose = c->notif = 0;
     c->nverbs = c->verbs_only = 0;
     c->wt_from_head = c->wt_links[0] = 0;
     /* the list first: an "env" block in one file must not choose the others */
@@ -1849,7 +1854,8 @@ void config_apply_provider(Config *c) {
 
 /* ---- /config settings rows ---- */
 
-enum { SETTING_BOOL, SETTING_MODE };
+enum { SETTING_BOOL, SETTING_MODE, SETTING_NOTIF };
+#define NOTIF_ROW 10
 typedef struct {
     const char *key;
     const char *label;
@@ -1868,6 +1874,7 @@ static const SettingDef SETTINGS[] = {
     { "network",              "Network access",         "permissions.network",             SETTING_BOOL },
     { "permission_mode",      "Default permission mode", "permissions.defaultMode",         SETTING_MODE },
     { "persist_shell",        "Persist shell state",    "persistShell",                    SETTING_BOOL },
+    { "notifications",        "Local notifications",    "preferredNotifChannel",           SETTING_NOTIF },
 };
 
 static const char *const PERM_MODES[] = {
@@ -1950,6 +1957,13 @@ int config_setting_filter(const Config *c, const char *query, int *rows, int max
     return count;
 }
 
+int config_setting_state(const Config *c, int index) {
+    if (index == NOTIF_ROW) return c->notif;
+    char value[64];
+    config_setting_value(c, index, value, sizeof value);
+    return !strcmp(value, "on");
+}
+
 int config_setting_diff(const Config *c, int index, int beforeValue, const char *beforeMode,
                         char *buf, size_t n) {
     if (!c || index < 0 || index >= config_setting_count()) return 0;
@@ -1957,6 +1971,7 @@ int config_setting_diff(const Config *c, int index, int beforeValue, const char 
     config_setting_value(c, index, after, sizeof after);
     char before[64];
     if (index == 8) snprintf(before, sizeof before, "%s", beforeMode && beforeMode[0] ? beforeMode : "manual");
+    else if (index == NOTIF_ROW) snprintf(before, sizeof before, "%s", ux_notif_name(beforeValue));
     else snprintf(before, sizeof before, "%s", beforeValue ? "on" : "off");
     if (!strcmp(before, after)) return 0;
     if (buf && n) snprintf(buf, n, "%s %s→%s", SETTINGS[index].label, before, after);
@@ -1979,6 +1994,13 @@ int config_setting_validate(int index, const char *value, char *err, size_t n) {
             return -1;
         }
         return 0;
+    }
+    if (index == NOTIF_ROW) {
+        if (ux_notif_find(value) >= 0) return 0;
+        size_t used = err && n ? (size_t)snprintf(err, n, "notifications must be one of: ") : 0;
+        for (int i = 0; err && i < NOTIF_N && used < n; i++)
+            used += (size_t)snprintf(err + used, n - used, "%s%s", i ? ", " : "", ux_notif_name(i));
+        return -1;
     }
     if (strcasecmp(value, "on") && strcasecmp(value, "off") &&
         strcasecmp(value, "true") && strcasecmp(value, "false") &&
@@ -2010,6 +2032,7 @@ void config_setting_value(const Config *c, int index, char *buf, size_t n) {
         snprintf(buf, n, "%s", c->perm_default_mode[0] ? c->perm_default_mode : "manual");
         return;
     }
+    if (index == NOTIF_ROW) { snprintf(buf, n, "%s", ux_notif_name(c->notif)); return; }
     int *value = setting_bool_ptr((Config *)c, index);
     snprintf(buf, n, "%s", value && *value ? "on" : "off");
 }
@@ -2021,6 +2044,10 @@ int config_setting_adjust(Config *c, int index, int delta) {
         if (at < 0) at = 0;
         at = (at + (delta < 0 ? -1 : 1) + config_perm_mode_count()) % config_perm_mode_count();
         snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "%s", PERM_MODES[at]);
+        return 1;
+    }
+    if (index == NOTIF_ROW) {
+        c->notif = (c->notif + (delta < 0 ? NOTIF_N - 1 : 1)) % NOTIF_N;
         return 1;
     }
     int *value = setting_bool_ptr(c, index);
@@ -2036,6 +2063,7 @@ int config_setting_set(Config *c, int index, const char *value) {
         snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "%s", PERM_MODES[at]);
         return 1;
     }
+    if (index == NOTIF_ROW) { c->notif = ux_notif_find(value); return 1; }
     int *target = setting_bool_ptr(c, index);
     if (!target) return 0;
     *target = !strcasecmp(value, "on") || !strcasecmp(value, "true") || !strcmp(value, "1");
@@ -2048,6 +2076,8 @@ int config_setting_reset(Config *c, int index) {
     config_defaults(&defaults);
     if (index == 8) {
         snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "%s", defaults.perm_default_mode);
+    } else if (index == NOTIF_ROW) {
+        c->notif = defaults.notif;
     } else {
         int *target = setting_bool_ptr(c, index);
         int *initial = setting_bool_ptr(&defaults, index);
@@ -2134,7 +2164,7 @@ int config_setting_save(const Config *c, int index, const char *path) {
     JVal *root = load_json_object(path);
     char value[64];
     config_setting_value(c, index, value, sizeof value);
-    JVal *json = SETTINGS[index].kind == SETTING_MODE ? j_str(value) : j_bool(!strcmp(value, "on"));
+    JVal *json = SETTINGS[index].kind != SETTING_BOOL ? j_str(value) : j_bool(!strcmp(value, "on"));
     json_set_dotted(root, SETTINGS[index].json_path, json);
     return save_settings_object(root, path);
 }
@@ -2145,7 +2175,7 @@ int config_settings_save_all(const Config *c, const char *path) {
     for (int i = 0; i < config_setting_count(); i++) {
         char value[64];
         config_setting_value(c, i, value, sizeof value);
-        JVal *json = SETTINGS[i].kind == SETTING_MODE ? j_str(value) : j_bool(!strcmp(value, "on"));
+        JVal *json = SETTINGS[i].kind != SETTING_BOOL ? j_str(value) : j_bool(!strcmp(value, "on"));
         json_set_dotted(root, SETTINGS[i].json_path, json);
     }
     return save_settings_object(root, path);
@@ -2173,7 +2203,7 @@ int config_settings_export_json(const Config *c, char *buf, size_t n) {
             j_arr_add(redacted, j_str(SETTINGS[i].key));
         } else {
             j_obj_set(settings, SETTINGS[i].key,
-                      SETTINGS[i].kind == SETTING_MODE ? j_str(value) : j_bool(!strcmp(value, "on")));
+                      SETTINGS[i].kind != SETTING_BOOL ? j_str(value) : j_bool(!strcmp(value, "on")));
         }
     }
     j_obj_set(root, "settings", settings);
@@ -2372,7 +2402,7 @@ static JVal *settings_obj_from_config(const Config *c) {
         char value[64];
         config_setting_value(c, i, value, sizeof value);
         j_obj_set(settings, SETTINGS[i].key,
-                  SETTINGS[i].kind == SETTING_MODE ? j_str(value) : j_bool(!strcmp(value, "on")));
+                  SETTINGS[i].kind != SETTING_BOOL ? j_str(value) : j_bool(!strcmp(value, "on")));
     }
     return settings;
 }

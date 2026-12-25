@@ -3,7 +3,7 @@
 ```
 fdx [options] [project-dir] [prompt]      the TUI
 fdx -p [options] [prompt]                 one answer, no terminal
-fdx <command> ...                         session, agents, doctor, auth, ...
+fdx <command> ...                         session, mcp, plugin, auth, ... (see Commands)
 ```
 
 `fdx --help` lists the commands. The options live in one table in
@@ -44,6 +44,9 @@ Print mode in detail: `headless-sdk-reference.md`.
 | `--session-id <id>` | the id of the session: a UUID or 8 hex characters |
 | `-n`, `--name <name>` | the name, as `/rename` gives it; `-r <name>` finds it |
 | `--model <model>` | what `/model <model>` does, for this run |
+| `-w`, `--worktree [name]` | work in a git [worktree](../worktrees.md) of its own |
+| `--add-dir <folders...>` | more folders the tools may work in ([added folders](permission-dialogs.md#added-folders)) |
+| `--agent <name>`, `--agents <JSON>` | run as this [agent](subagents.md#a-session-as-an-agent); define agents for this run |
 | `--permission-mode <mode>` | `manual` (`default`), `acceptEdits`, `plan`, `auto`, `dontAsk`, `bypassPermissions`. Each session that this `fdx` starts begins in it, else in `permissions.defaultMode` |
 | `--dangerously-skip-permissions` | `--permission-mode bypassPermissions` |
 | `--system-prompt <text>`, `--system-prompt-file <file>` | instead of fdx's own system prompt |
@@ -103,7 +106,7 @@ was allowed.
   MCP servers of the user and the project. What your own `settings.json` and
   `.fdx/settings.local.json` **forbid** holds all the same: their deny rules, and
   the other settings that restrict. A rule is never lifted; a single value, such
-  as `sandbox.enabled` (README, "Sandbox for commands"), only by the same key in `--settings`.
+  as `sandbox.enabled` ([sandbox](../sandbox.md)), only by the same key in `--settings`.
 - **`--mcp-config`** takes several values, so the prompt goes in front of it or
   behind `--`. fdx connects to local servers only; another entry is left out with
   a warning.
@@ -200,43 +203,63 @@ would do more than was allowed.
 | 1 | it did not work: no such conversation, folder or session; a file or JSON of an option is wrong |
 | 2 | the command line is wrong; nothing was started. With `-p` also a `--resume` value that is no id and no name |
 
-## Settings and variables with Claude Code's names
+## Commands
 
-These work in `~/.claude/settings.json` and `~/.config/fdx/settings.json`, and
-in both kinds of project files unless it says otherwise. `/status` and `/doctor`
-name the files that were read and the keys in them that do nothing in fdx.
+Behind a command, `--help` prints the same text as `fdx --help`.
 
-| Key | |
+| Command | |
 | --- | --- |
-| `autoCompactEnabled`, `autoCompactWindow` | `false` leaves compacting to `/compact`; the size at which fdx compacts, in tokens, from 100000 on; under `modelSettings` for one model |
-| `cleanupPeriodDays` | at the start of `fdx`, delete the saved conversations of this folder that nobody used for so many days. Without the key fdx deletes nothing. Not from project files |
-| `attribution`, `includeCoAuthoredBy` | what the model writes under commits (`commit`) and pull requests (`pr`); `""` or `false`: nothing |
-| `language` | what the model answers in |
-| `editorMode` | `"vim"` |
-| `apiKeyHelper` | a command that prints the API key, for the provider `anthropic`. It runs again after five minutes (`CLAUDE_CODE_API_KEY_HELPER_TTL_MS`) and when the key is refused. From project files only once you agreed to run their hooks |
-| `verbose` | tool calls with all their input and output |
-| `showTurnDuration`, `terminalProgressBarEnabled` | `false` takes away the row "Worked for 1m 6s", or the mark on the tab in ConEmu, Ghostty and iTerm2 |
-| `spinnerVerbs`, `prefersReducedMotion` | other words while the model works; no animation |
+| `fdx session list [--json]`, `fdx agents [--json]` | the sessions that run |
+| `fdx session create [--project DIR] [--task "..."] [--model M] [--permission-mode MODE] [--json]` | start one in the background; also `spawn` |
+| `fdx session attach <id>` | open the terminal program with it |
+| `fdx session stop\|kill\|restart\|inspect <id>` | end it, end it at once, start it again with its conversation, print its data |
+| `fdx session logs <id> [-f] [-n N]` | its log; `-f` follows |
+| `fdx mcp add\|add-json\|remove\|list\|get\|login\|logout\|reset-project-choices` | [MCP servers](../mcp.md) |
+| `fdx plugin list\|details\|validate\|install\|update\|enable\|disable\|uninstall`, `fdx plugin marketplace add\|list\|update\|remove` | [plugins](plugins.md) |
+| `fdx auth set\|login\|refresh\|list\|status\|remove [provider]` | [API keys and sign-ins](auth.md) |
+| `fdx trust list\|status\|grant\|revoke [folder]`, `fdx trust reset` | which folders are trusted; after `revoke`, `fdx -p` uses nothing of the folder, `reset` forgets all answers ([trust](../settings.md#projects-and-trust)) |
+| `fdx purge [folder] [--dry-run] [-y\|-i]`, `fdx purge --all` | delete what fdx keeps about a project, [see below](#fdx-purge) |
+| `fdx update [--check] [--yes] [--version TAG] [--force] [--json]` | get the latest release, or the one you name |
+| `fdx doctor` | see below |
+| `fdx runtime info` | the runtime folder and what was found there |
 
-| Variable | |
+The rest works on the engine of one session ([how it is built](../architecture.md#the-execution-engine)):
+
+```sh
+fdx execution status|start|interrupt|resume <id> ["task"]
+fdx agent list|show|create|message|pause|resume|stop <id> [...]
+fdx task list|create|assign|cancel <id> [...]
+fdx approval list|respond <id> [approval-id approve|reject]
+fdx review list|waive <id> [finding-id]
+fdx integration report <id>
+fdx workspace list <id>
+fdx tool list|exec <id> [tool] [args...]
+```
+
+## `fdx purge`
+
+Deletes what fdx keeps about one project on this computer: its conversations with
+their names, notes, tool results and logs, the prompts typed there, its auto memory,
+and that you trust the folder. It shows the plan and asks first. Without a folder
+you choose one from a list. The project itself is not touched.
+
+| Option | |
 | --- | --- |
-| `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL` (`SONNET`, `HAIKU`) | address and model for the provider `anthropic`. `FDX_BASE_URL` and `FDX_MODEL` go first |
-| `CLAUDE_CODE_SUBAGENT_MODEL` | the model of subagents whose definition names none; with `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` of all of them |
-| `CLAUDE_CODE_DISABLE_1M_CONTEXT` | `1`: the window of every Claude model is 200,000 tokens |
-| `ANTHROPIC_AUTH_TOKEN` | sent as `Authorization: Bearer`; goes before `ANTHROPIC_API_KEY`, and that before `apiKeyHelper` |
-| `ANTHROPIC_CUSTOM_HEADERS` | `Name: value`, one a line |
-| `ENABLE_TOOL_SEARCH` | `true`, `auto`, `auto:N` or `false`: whether the model loads MCP tools when it needs them |
-| `CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH` | where the description of an MCP tool and the instructions of a server are cut |
-| `MAX_MCP_OUTPUT_TOKENS` | where the result of an MCP tool is cut |
-| `HTTPS_PROXY`, `NO_PROXY` | the way to the model |
-| `DISABLE_AUTO_COMPACT`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | as the two keys, before `--autocompact` and the settings; also `200k` or `1M` |
+| `--dry-run` | only show the plan |
+| `-y`, `--yes` | do not ask; needed where there is no terminal |
+| `-i`, `--interactive` | ask about each item |
+| `--all` | everything of all projects |
 
-From the files of a project the addresses, tokens, headers and proxies, and
-`apiKeyHelper`, count once you trusted it. `fdx -p` asks nothing and, like Claude
-Code, uses them in a folder that nobody decided about, too: **such a folder can
-have your key sent to an address that it names.** stderr shows the address. After
-a no to the folder, and with `--bare`, none of them counts. With `--bare`
-`apiKeyHelper` comes from `--settings` only.
+These stay: a session that runs, with the memory it uses; the memory of a repository
+when you name a folder in it or one of its worktrees; a no to a folder or to a part
+of it, and your answers about its MCP servers; servers added with
+`fdx mcp add -s local`; notes in an `autoMemoryDirectory` of your own; the usage by
+day; your settings; everything of Claude Code. Exit code 1: nothing is kept about
+the folder, or something could not be deleted.
+
+## Settings and variables
+
+All keys, files and variables: [settings.md](../settings.md).
 
 ## `fdx doctor`
 
