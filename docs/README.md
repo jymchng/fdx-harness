@@ -96,7 +96,7 @@ Consolidated references first:
 [animation inventory](ux/claude-code-animation-inventory.md),
 [animation timelines](ux/claude-code-animation-timelines.md).
 
-### Planning and reports
+### Planning and reports of finished stages
 
 | Document | What it covers |
 | --- | --- |

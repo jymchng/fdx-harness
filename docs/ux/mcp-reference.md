@@ -1,8 +1,8 @@
 # MCP in Claude Code: reference and fdx replication design
 
-Status: research note for fdx, older than most of the code. What fdx does
-today is in the [mcp.md](../mcp.md) and in `parity.md`; the client is
-`src/agent/mcp.c` and `src/agent/mcp_http.c`, `fdx mcp` is `src/mcp_cli.c`.
+> History: a research note from before fdx had MCP. How fdx does it today is in
+> [mcp.md](../mcp.md).
+
 Evidence tags: **OBSERVED** (seen on this machine), **DOCS** (official
 documentation), **INFERRED** (reasoned from evidence, not directly stated),
 **UNKNOWN** (not established).

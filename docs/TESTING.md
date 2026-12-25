@@ -50,7 +50,7 @@ the docs match the `Makefile` and `tests/visual_capture.py`.
 ## Platforms
 
 CI runs everything on Linux x64. On Linux arm64 it runs all suites,
-`make install-check`, `make mock-check` and `make smoke`; `make visual-check` is
+`make install-check`, `make mock-check` and the smoke scripts; `make visual-check` is
 left out there, because the golden frames are the same on every platform.
 
 fdx supports macOS, but nothing is built or tested on a Mac, and releases have no
@@ -64,7 +64,8 @@ refuses, and the memory figure of `pty_file_picker.py --bench`, read from `/proc
 ## End-to-end
 
 ```sh
-make smoke      # PTY-driven UI flow with on-screen assertions, then @ picker, ! shell-mode, exit and theme hot-reload tests
+make -j3 -k -Otarget smoke      # as CI runs it: three scripts at a time, goes on after a failure
+make smoke      # one after the other: PTY-driven UI flow with on-screen assertions, then @ picker, ! shell-mode, exit and theme hot-reload tests
 python3 tests/pty_hub_typing.py [name…]  # typed text is never lost or a shortcut; cut and simulated answers say so (part of smoke)
 python3 tests/pty_command_line.py [name…]  # fdx "do this", -c/-r with a prompt, names, forks, models; no option is ignored (part of smoke)
 python3 tests/test_documented_settings.py [name…]  # keys and variables under Claude Code's names: address, token, headers, apiKeyHelper, proxy, screen, cleanup (part of mock-check)
@@ -155,7 +156,7 @@ machine load. Screens are documented in
 
 All PTY tests tolerate slow CI machines (waits are generous); unit suites
 are deterministic. If `make smoke` fails once under heavy parallel load,
-re-run it serially before investigating. `test_spawn` waits up to 10 s for
+run it again without `-j` before investigating. `test_spawn` waits up to 10 s for
 a spawned session to answer IPC; a startup timeout has been observed once
 under load and passed standalone and on rerun. Session processes outlive
 the TUI by design (PRD Rule 2) — the test harness stops them explicitly.

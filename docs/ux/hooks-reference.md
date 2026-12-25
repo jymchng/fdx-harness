@@ -149,7 +149,7 @@ These are accepted and listed, and never happen in fdx:
 | `PermissionDenied` | there is no classifier that refuses calls in auto mode |
 | `TeammateIdle` | there are no agent teams |
 | `ConfigChange` | a session reads its settings files only when it starts |
-| `CwdChanged` | every command starts in the project directory |
+| `CwdChanged` | not done: a `cd` of the agent is not told to hooks |
 | `WorktreeCreate`, `WorktreeRemove` | not done: fdx makes worktrees with git only |
 | `Elicitation`, `ElicitationResult` | questions from MCP servers are not supported |
 
