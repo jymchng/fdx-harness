@@ -209,7 +209,7 @@ tests/test_security: tests/test_security.c $(RUNTIME) $(IPC) src/session/manager
 tests/test_stress: tests/test_stress.c $(RUNTIME) $(IPC) src/session/manager.c src/session/respawn.c src/session/actions.c src/log.c src/util.c src/runopts.c src/config.c src/engine/hooks.c src/trust.c src/ux.c src/text.c
 	$(CC) $(CFLAGS) -o $@ tests/test_stress.c $(RUNTIME) $(IPC) src/session/manager.c src/session/respawn.c src/session/actions.c src/log.c src/util.c src/runopts.c src/config.c src/engine/hooks.c src/trust.c src/ux.c src/text.c $(LDLIBS)
 
-SWEEP_TEST_SRC = $(RUNTIME) $(IPC) src/session/manager.c src/session/sweep.c src/session/actions.c src/session/respawn.c src/tui_client.c \
+SWEEP_TEST_SRC = $(RUNTIME) $(IPC) src/session/manager.c src/session/sweep.c src/session/actions.c src/session/respawn.c src/tui_client.c src/form.c \
 	src/conversation.c src/input.c src/ux.c src/text.c src/config.c src/engine/hooks.c src/trust.c src/log.c src/util.c src/runopts.c
 tests/test_sweep: tests/test_sweep.c src/session/sweep.h $(SWEEP_TEST_SRC)
 	$(CC) $(CFLAGS) -o $@ tests/test_sweep.c $(SWEEP_TEST_SRC) $(LDLIBS)
@@ -272,7 +272,7 @@ tests/test_trust: tests/test_trust.c src/trust.c src/ipc/json.c src/util.c src/l
 tests/test_worktree: tests/test_worktree.c src/worktree.c src/trust.c src/ipc/json.c src/util.c src/log.c
 	$(CC) $(CFLAGS) -o $@ tests/test_worktree.c src/worktree.c src/trust.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
 IPC_NOJSON = $(filter-out src/ipc/json.c,$(IPC))
-ENGINE_IPC_SRC = $(RUNTIME) $(IPC_NOJSON) src/session/manager.c src/session/respawn.c src/tui_client.c \
+ENGINE_IPC_SRC = $(RUNTIME) $(IPC_NOJSON) src/session/manager.c src/session/respawn.c src/tui_client.c src/form.c \
 	$(filter-out src/session/session_main.c,$(SESSION_SRC)) src/shellstate.c $(ENGINE_CORE)
 tests/test_engine_ipc: tests/test_engine_ipc.c src/session/session.h $(ENGINE_IPC_SRC)
 	$(CC) $(CFLAGS) -o $@ tests/test_engine_ipc.c $(ENGINE_IPC_SRC) $(LDLIBS)
