@@ -123,7 +123,7 @@ const BundledSkill BUNDLED_SKILLS[] = {
       "Something does not work in this session of fdx. Find out what.\n\n"
       "What the person says: $ARGUMENTS\n\n"
       BUNDLED_FACTS "\n\n"
-      "Read the end of the log first, then search it for error, warn and fail; it can be long, so do not read it whole. "
+      "Read the end of the log first, with Read and an offset, then search it for error, warn and fail with Grep; it can be long, so do not read it whole. "
       "What was not written before now is missing there: if the log says too little, ask the person to do it again and "
       "look once more. Look at the settings files that have to do with it, and at the README of fdx for what is "
       "expected. Then say what happens, what it comes from, with the line of the log that shows it, and how to put it "

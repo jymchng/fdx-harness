@@ -170,6 +170,8 @@ Every merge is a release of its own; the number in brackets is the pull request.
   id and the whole input of every call.
 - Conversations in a folder with an apostrophe in its name, or with a very long
   path, are saved.
+- `/debug` can read the log of the session, and Read the files that fdx keeps of long
+  results. Both are outside the project, and Read refused them.
 - The model learns that it can start a session on another machine over SSH
   (`spawn_ssh`), which its tool could do without saying so. (#368)
 - `/rewind` could go back to a later prompt than the chosen one, or fail, when

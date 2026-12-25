@@ -525,7 +525,7 @@ ToolResult media_read(const char *root, const char *rel, const JVal *in,
     slot->blocks = NULL;
     slot->whole = 0;
     char *abs;
-    if (tools_validate_path(root, rel, &abs) != 0) return tr_err("invalid path '%s'", rel);
+    if (tools_validate_read(root, rel, &abs) != 0) return tr_err("invalid path '%s'", rel);
     char head[8192];
     size_t got = 0;
     off_t size = 0;
