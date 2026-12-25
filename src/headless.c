@@ -167,6 +167,15 @@ static void warn_flag_rules(const char *list, const char *flag, char **v, size_t
             fprintf(stderr, "fdx: warning: %s rule %s is not understood: %s\n", flag, v[i], why);
 }
 
+/* An administrator who lets only the rules of the managed settings allow
+ * something means these too; those that deny stay. */
+static void managed_rules(Run *r) {
+    if (!r->nallow || !managed_flag(managed_settings(0), "allowManagedPermissionRulesOnly")) return;
+    fprintf(stderr, "fdx: warning: --allowed-tools allows nothing on this machine: only the rules of the managed settings do\n");
+    rules_free(r->allow, r->nallow);
+    r->nallow = 0;
+}
+
 static int approval_rule_decision(Run *r) {
     TuiSession *t = r->t;
     const char *tool = t->appr_tool ? t->appr_tool : "";
@@ -1268,6 +1277,7 @@ int headless_main(const char *project, const char *prompt_arg,
             fprintf(stderr, "fdx: warning: no model provider is configured; "
                             "this answer comes from the built-in simulator\n");
     }
+    managed_rules(&r);
     SessionManager mgr;
     if (smgr_init(&mgr, &cfg) != 0) {
         fprintf(stderr, "fdx: runtime directory unavailable "

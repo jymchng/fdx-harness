@@ -74,7 +74,7 @@ static int walk(const char *path, char out[PATH_MAX]) {
         size_t fn = strlen(managed_folder());
         check = !strncmp(next, managed_folder(), fn) && (next[fn] == '/' || !next[fn]);
 #endif
-        if (check && others_write(&st)) { snprintf(out, PATH_MAX, "%s", next); return 1; }
+        if (check && others_write(&st)) { snprintf(out, PATH_MAX, "%.*s", PATH_MAX - 1, next); return 1; }
         if (S_ISLNK(st.st_mode)) {
             char to[PATH_MAX];
             ssize_t len = readlink(next, to, sizeof to - 1);
