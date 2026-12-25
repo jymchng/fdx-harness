@@ -1,0 +1,32 @@
+ ▟██████▙  fdx 4.0.179
+ █  ✻   █  session-71f04295 ✓ · standin-1
+ ▜██████▛  /work/demo
+
+❯ hello
+
+● Hello from the stand-in. You said: hello
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ❯ /add-dir                    Add a folder the tools may work in
+    /agents                     Open the Agents Hub
+    /autocompact                When to compact the context by itself
+    /background                 Move this session to the Agents Hub (it keeps running)
+    /bg                         Send the current session to the background
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ /
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

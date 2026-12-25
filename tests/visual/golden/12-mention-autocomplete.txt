@@ -14,11 +14,11 @@
   │ 3. Report what changed.                                  │
   ╰──────────────────────────────────────────────────────────╯
 
-  ❯ + README.md                      file
-    + notes.txt                      file
-    + src/                           directory
-    + src/main.c                     file
+  ❯ + README.md
+    + notes.txt
+    + src/
+    + src/main.c
 ────────────────────────────────────────────────────────────────────────────────
 ❯ @
 ────────────────────────────────────────────────────────────────────────────────
-  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab/enter accept · esc cl…
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

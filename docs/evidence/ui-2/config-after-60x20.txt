@@ -1,0 +1,20 @@
+  ⎿  Denied
+
+● The command said: Error: Operation denied by the user.
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Config
+
+  ❯ Animation                 on · default
+    Timestamps                off · default
+    Auto-scroll               on · default
+    Show activity             on · default
+    Auto-approve reads        on · default
+    Auto-approve writes       off · default
+    Auto-approve commands     off · default
+    Network access            off · default
+    Default permission mode   manual · default
+    Persist shell state       off · default
+    Local notifications       auto · default
+    Output style              default
+
+  Enter to select · Esc to cancel
