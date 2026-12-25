@@ -61,7 +61,8 @@ static const ToolDecl TOOLS[] = {
       "\"command\":{\"type\":\"string\",\"description\":\"The command to run\"},"
       "\"description\":{\"type\":\"string\",\"description\":\"Short description of what the command does (or a label for the background task)\"},"
       "\"timeout\":{\"type\":\"integer\",\"description\":\"Timeout in milliseconds (default 120000, at most 600000)\"},"
-      "\"run_in_background\":{\"type\":\"boolean\",\"description\":\"Start the command in the background and return a shell id at once\"}},"
+      "\"run_in_background\":{\"type\":\"boolean\",\"description\":\"Start the command in the background and return a shell id at once\"},"
+      "\"dangerouslyDisableSandbox\":{\"type\":\"boolean\",\"description\":\"Run it outside the sandbox, when one is on and has made the command fail. The user is asked\"}},"
       "\"required\":[\"command\"]}" },
     { "BashOutput",
       "Read the output collected so far from a background shell started with "

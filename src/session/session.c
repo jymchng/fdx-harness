@@ -5,6 +5,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "../agent/sandbox.h"
 #include "session.h"
 #include "../runopts.h"
 #include "../agents.h"
@@ -241,6 +242,7 @@ int sess_prepare(FdxSession *s, const char *id, const char *project,
         return -1;
     }
     session_socket_path(&s->rt, s->id, s->socket_path, sizeof s->socket_path);
+    sandbox_hide(s->rt.base);
     return 0;
 }
 

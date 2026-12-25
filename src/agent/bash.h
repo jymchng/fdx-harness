@@ -15,6 +15,8 @@ typedef struct {
     const char *results;        /* folder for long output and the like, or NULL */
     long timeout_ms;            /* what the model asked for, 0: the default */
     volatile int *cancel;
+    ToolRunner run;             /* what runs it, NULL: tool_exec() */
+    void *run_ud;
     char *ended_in;             /* out, malloc'd: the folder it ended in, NULL when it failed */
 } BashCall;
 ToolResult tool_bash(BashCall *b);

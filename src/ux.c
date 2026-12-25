@@ -78,6 +78,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/btw",         "<question>", "Ask a side question in a subagent", 0 },
     { "/export",      "[file]",    "Export the conversation to a file", 0 },
     { "/doctor",      "",          "Check runtime and configuration health", 0 },
+    { "/sandbox",     "[auto-allow|regular|off|strict|retry|status]", "Keep the commands of the agent inside the project", 0 },
     { "/hooks",       "",          "View configured hooks", 0 },
     { "/new",         "",          "Create a new session", 0 },
     { "/exit",        "",          "Detach from fdx (sessions keep running)", 0 },

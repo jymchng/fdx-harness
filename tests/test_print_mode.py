@@ -56,6 +56,7 @@ class World:
         self.top = tempfile.mkdtemp(prefix="fdxprint")
         self.proj, self.home = self.top + "/p", self.top + "/home"
         self.made = self.proj + "/made.txt"
+        self.path = os.environ["PATH"]
         os.makedirs(self.home + "/.config/fdx")
         os.makedirs(self.top + "/run", 0o700)
         os.makedirs(self.proj)
@@ -131,7 +132,7 @@ class World:
 
     def run(self, *flags, calls=(), stdin=""):
         self.calls, self.requests = list(calls), []
-        env = {"PATH": os.environ["PATH"], "HOME": self.home, "XDG_RUNTIME_DIR": self.top + "/run",
+        env = {"PATH": self.path, "HOME": self.home, "XDG_RUNTIME_DIR": self.top + "/run",
                "FDX_RUNTIME_DIR": self.top + "/run", "FDX_PROVIDER": "anthropic", "FDX_MODEL": "x",
                "ANTHROPIC_API_KEY": "none", "FDX_BASE_URL": "http://127.0.0.1:%d" % self.srv.server_port,
                "TMPDIR": self.top, "FDX_PRINT_TIMEOUT_MS": "40000"}
@@ -475,7 +476,7 @@ def test_names():
 
 
 def test_restrictions():
-    """A setting that restricts holds, or is named; one that demands a sandbox stops the run."""
+    """A setting that restricts holds, or is named. The sandbox: test_sandbox_run.py."""
     bypass = ("--permission-mode", "bypassPermissions")
     w = World({"disableAutoMode": "disable"})
     r = w.run("--permission-mode", "auto", "--output-format", "json", calls=[WRITE])
@@ -499,12 +500,8 @@ def test_restrictions():
     box = {"enabled": True}
     w = World({"sandbox": box, "availableModels": ["a"], "theme": "mono"})
     r = w.run()
-    check(r.returncode == 0 and "sandbox.enabled (" in r.stderr and "availableModels (" in r.stderr and
+    check(r.returncode == 0 and "sandbox" not in r.stderr.split("no effect")[1] and "availableModels (" in r.stderr and
           "settings.json)" in r.stderr and "theme" not in r.stderr, repr(r))
-    w.close()
-    w = World({"sandbox": dict(box, failIfUnavailable=True)})
-    r = w.run()
-    check(r.returncode == 1 and "demand a sandbox" in r.stderr and not w.requests, repr(r))
     w.close()
 
 

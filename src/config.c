@@ -690,18 +690,113 @@ static void settings_apply_restrictions(Config *c, const JVal *o, int source) {
     c->perm_block_writes |= j_as_bool(j_obj_get(perms, "blockWritesOutsideWorkingDirectories"), 0);
     if (!from_project)               /* it would keep the person from answering */
         c->perm_deny_prompts |= j_as_bool(j_obj_get(perms, "denyInsteadOfPrompting"), 0);
+    /* a project that is trusted decides about its own commands, as documented */
+    int lifts = (!from_project || c->project_level >= PROJECT_TRUSTED) && !c->restrict_only;
     int on = j_as_bool(j_obj_get(box, "enabled"), c->sandbox_enabled);
     int must = j_as_bool(j_obj_get(box, "failIfUnavailable"), c->sandbox_required);
-    c->sandbox_enabled = on || (from_project && c->sandbox_enabled);
-    c->sandbox_required = must || (from_project && c->sandbox_required);
+    c->sandbox_enabled = on || (!lifts && c->sandbox_enabled);
+    c->sandbox_required = must || (!lifts && c->sandbox_required);
 }
 
-static const char SANDBOX[] = "sandbox.enabled";
+/* ---- "sandbox" ---- */
+
+static void box_path(Config *c, const char *path, int what, int source, int claude) {
+    int of_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
+    BoxSettings *b = &c->box;
+    char *home = fs_home_dir(), *full = NULL;
+    if (!strcmp(path, "~") || !strncmp(path, "~/", 2)) full = xstrdupf("%s/%s", home, path[1] ? path + 2 : "");
+    else if (path[0] == '/') full = xstrdup(path);
+    else if (source == PERM_SRC_USER) {
+        const char *own = getenv("CLAUDE_CONFIG_DIR");
+        full = claude && own && *own ? xstrdupf("%s/%s", own, path)
+             : xstrdupf("%s/%s/%s", home, claude ? ".claude" : ".config/fdx", path);
+    } else if (c->box_root[0]) full = xstrdupf("%s/%s", c->box_root, path);
+    free(home);
+    if (!full) return;
+    size_t len = strlen(full);
+    if (len > 3 && !strcmp(full + len - 3, "/**")) full[len - 3] = 0;
+    char *flat = path_normalize(full);
+    free(full);
+    int allows = what == BOX_ALLOW_WRITE || what == BOX_ALLOW_READ;
+    if (b->npaths == FDX_BOX_PATHS || strlen(flat) >= sizeof b->paths[0].path) {
+        if (!allows) b->overflow = 1;
+    } else {
+        snprintf(b->paths[b->npaths].path, sizeof b->paths[0].path, "%s", flat);
+        b->paths[b->npaths].what = (unsigned char)what;
+        b->paths[b->npaths++].of_project = (unsigned char)of_project;
+    }
+    free(flat);
+}
+
+static void box_paths(Config *c, const JVal *list, int what, int source, int claude) {
+    for (size_t i = 0; i < j_arr_len(list); i++) {
+        const char *s = j_as_str(j_arr_get(list, i), "");
+        if (*s) box_path(c, s, what, source, claude);
+    }
+}
+
+/* What takes something away always counts; what gives something only from the
+ * person's files and those of a project that is trusted. */
+static void settings_apply_sandbox(Config *c, const JVal *o, int source, int claude) {
+    const JVal *box = j_obj_get(o, "sandbox"), *fs = j_obj_get(box, "filesystem"), *net = j_obj_get(box, "network"),
+               *cred = j_obj_get(box, "credentials"), *v;
+    int from_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
+    int gives = !c->restrict_only && (!from_project || c->project_level >= PROJECT_TRUSTED);
+    BoxSettings *b = &c->box;
+    if (!box || box->t != J_OBJ) return;
+    box_paths(c, j_obj_get(fs, "denyWrite"), BOX_DENY_WRITE, source, claude);
+    box_paths(c, j_obj_get(fs, "denyRead"), BOX_DENY_READ, source, claude);
+    v = j_obj_get(cred, "files");
+    for (size_t i = 0; i < j_arr_len(v); i++) {
+        const char *path = j_as_str(j_obj_get(j_arr_get(v, i), "path"), "");
+        b->masks |= !strcmp(j_as_str(j_obj_get(j_arr_get(v, i), "mode"), ""), "mask");
+        if (*path) box_path(c, path, BOX_DENY_READ, source, claude);
+    }
+    v = j_obj_get(cred, "envVars");
+    for (size_t i = 0; i < j_arr_len(v); i++) {
+        const char *name = j_as_str(j_obj_get(j_arr_get(v, i), "name"), "");
+        b->masks |= !strcmp(j_as_str(j_obj_get(j_arr_get(v, i), "mode"), ""), "mask");
+        if (!*name || strchr(name, '=')) continue;
+        if (b->nvars == FDX_BOX_VARS || strlen(name) >= sizeof b->vars[0]) b->overflow = 1;
+        else snprintf(b->vars[b->nvars++], sizeof b->vars[0], "%s", name);
+    }
+    /* "ask": fdx asks for no path, so it stays closed */
+    v = j_obj_get(fs, "ask");
+    for (size_t i = 0; i < j_arr_len(v); i++) {
+        const JVal *e = j_arr_get(v, i);
+        const char *path = e->t == J_OBJ ? j_as_str(j_obj_get(e, "path"), "") : j_as_str(e, "");
+        int write = e->t == J_OBJ && !strcmp(j_as_str(j_obj_get(e, "access"), ""), "write");
+        if (*path) box_path(c, path, write ? BOX_DENY_WRITE : BOX_DENY_READ, source, claude);
+    }
+    b->domains |= j_arr_len(j_obj_get(net, "allowedDomains")) || j_arr_len(j_obj_get(net, "deniedDomains"));
+    if ((v = j_obj_get(box, "allowUnsandboxedCommands"))) {
+        int strict = !j_as_bool(v, 1);
+        if (strict) b->strict = 1;
+        else if (gives && !(from_project && b->strict_of_person)) b->strict = 0;
+        if (strict && !from_project) b->strict_of_person = 1;
+        else if (!strict && !from_project) b->strict_of_person = 0;
+    }
+    if ((v = j_obj_get(box, "autoAllowBashIfSandboxed")) && (gives || !j_as_bool(v, 1))) b->auto_allow = j_as_bool(v, 0);
+    if (!gives) return;
+    box_paths(c, j_obj_get(fs, "allowWrite"), BOX_ALLOW_WRITE, source, claude);
+    box_paths(c, j_obj_get(fs, "allowRead"), BOX_ALLOW_READ, source, claude);
+    v = j_obj_get(box, "excludedCommands");
+    for (size_t i = 0; i < j_arr_len(v); i++) {
+        const char *s = j_as_str(j_arr_get(v, i), "");
+        if (*s && strlen(s) < sizeof b->commands[0] && b->ncommands < FDX_BOX_COMMANDS)
+            snprintf(b->commands[b->ncommands++], sizeof b->commands[0], "%s", s);
+    }
+    b->weak_proc = j_as_bool(j_obj_get(box, "enableWeakerNestedSandbox"), b->weak_proc);
+    b->nested_userns = j_as_bool(j_obj_get(box, "allowNestedUserNamespaces"), b->nested_userns);
+    b->unix_sockets = j_as_bool(j_obj_get(net, "allowAllUnixSockets"), b->unix_sockets);
+    if (from_project) return;           /* as documented for the first; the second fdx keeps for the person, too */
+    b->open_files = j_as_bool(j_obj_get(fs, "disabled"), b->open_files);
+    if ((v = j_obj_get(cred, "preset"))) b->show_credentials = !strcmp(j_as_str(v, ""), "none");
+}
 
 /* The others that Claude Code documents. `off` is the value that restricts
  * nothing ("[]": an empty list; in the other lists it leaves nothing over). */
 static const struct { const char *name, *off, *instead; } UNREAD[] = {
-    { SANDBOX, NULL, "fdx has no sandbox, commands run without one; use deny rules, or run fdx in a container" },
     { "availableModels", NULL, "every model can be chosen" },
     { "availableModelsMatch", NULL, "every model can be chosen" },
     { "enforceAvailableModels", NULL, "every model can be chosen" },
@@ -756,7 +851,6 @@ int config_unread_report(const Config *c, Sb *out) {
     int n = 0;
     for (int i = 0; i < c->nunread && i < FDX_MAX_UNREAD; i++) {
         const UnreadSetting *u = &c->unread[i];
-        if (u->name == SANDBOX && !c->sandbox_enabled) continue;   /* a later file has it off */
         char *file = path_tilde(u->file);
         sb_addf(out, "%s (%s): %s\n", u->name, file, u->instead);
         free(file);
@@ -769,16 +863,11 @@ int config_unread_report(const Config *c, Sb *out) {
     return n;
 }
 
-const char *config_start_refused(const Config *c) {
-    return c->sandbox_enabled && c->sandbox_required
-        ? "the settings demand a sandbox (sandbox.failIfUnavailable) and fdx has none; not started"
-        : NULL;
-}
-
 static void settings_apply_permissions(Config *c, JVal *o, int source, int claude) {
     int from_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
     JVal *v;
     settings_apply_restrictions(c, o, source);
+    settings_apply_sandbox(c, o, source, claude);
     /* Claude Code permission rules. Lists merge across scopes; evaluation
      * (deny -> ask -> allow) lives in permissions.c. */
     JVal *perms = j_obj_get(o, "permissions");
@@ -1036,7 +1125,7 @@ static const char *const CLAUDE_KEYS[] = {
     "language", "editorMode", "apiKeyHelper", "showTurnDuration", "spinnerVerbs", "prefersReducedMotion",
     "terminalProgressBarEnabled", "verbose",
     "spinnerTipsEnabled",           /* fdx shows no tips */
-    "claudeMdExcludes", "pluginConfigs", "statusLine", "worktree",
+    "claudeMdExcludes", "pluginConfigs", "sandbox", "statusLine", "worktree",
 };
 
 /* And those that only fdx's own files have. */
@@ -1538,6 +1627,8 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     c->perm_add_dirs[0] = 0;
     c->perm_disable_auto = c->perm_deny_prompts = c->perm_block_reads = c->perm_block_writes = 0;
     c->sandbox_enabled = c->sandbox_required = 0;
+    memset(&c->box, 0, sizeof c->box);
+    snprintf(c->box_root, sizeof c->box_root, "%s", project_root ? project_root : "");
     c->claude_model[0] = c->unused_keys[0] = 0;
     c->settings_read = 0;
     c->nunread = c->nrates = c->nfallback = 0;
@@ -2448,6 +2539,39 @@ int config_perm_add(PermRuleSet *set, const char *rule, int source) {
     return 0;
 }
 
+static JVal *settings_read_root(const char *path, int *missing);
+
+static int settings_put(const char *path, JVal *root) {
+    char *dump = j_dump(root);
+    j_free(root);
+    if (!dump) return -1;
+
+    char dir[1024];
+    snprintf(dir, sizeof dir, "%s", path);
+    char *slash = strrchr(dir, '/');
+    if (slash) { *slash = 0; if (dir[0]) fs_mkdir_p(dir); }
+
+    FILE *out = fopen(path, "w");
+    if (!out) { free(dump); return -1; }
+    int rc = fprintf(out, "%s\n", dump) < 0 ? -1 : 0;
+    if (fclose(out) != 0) rc = -1;
+    free(dump);
+    return rc;
+}
+
+int config_sandbox_set(const char *path, int on, int auto_allow, int strict) {
+    int missing = 0;
+    JVal *root = settings_read_root(path, &missing);
+    if (!root && missing) root = j_obj();
+    if (!root || root->t != J_OBJ) { j_free(root); return -1; }      /* not a file to write over */
+    JVal *box = j_obj_get(root, "sandbox");
+    if (!box || box->t != J_OBJ) j_obj_set(root, "sandbox", box = j_obj());
+    if (on >= 0) j_obj_set(box, "enabled", j_bool(on));
+    if (auto_allow >= 0) j_obj_set(box, "autoAllowBashIfSandboxed", j_bool(auto_allow));
+    if (strict >= 0) j_obj_set(box, "allowUnsandboxedCommands", j_bool(!strict));
+    return settings_put(path, root);
+}
+
 int config_perm_settings_add(const char *path, const char *list, const char *rule) {
     if (!path || !*path || !list || !rule) return -1;
     if (strcmp(list, "allow") && strcmp(list, "deny") && strcmp(list, "ask")) return -1;
@@ -2481,21 +2605,7 @@ int config_perm_settings_add(const char *path, const char *list, const char *rul
         if (!strcmp(j_as_str(arr->items[i], ""), text)) { j_free(root); return 0; }
     j_arr_add(arr, j_str(text));
 
-    char *dump = j_dump(root);
-    j_free(root);
-    if (!dump) return -1;
-
-    char dir[1024];
-    snprintf(dir, sizeof dir, "%s", path);
-    char *slash = strrchr(dir, '/');
-    if (slash) { *slash = 0; if (dir[0]) fs_mkdir_p(dir); }
-
-    FILE *out = fopen(path, "w");
-    if (!out) { free(dump); return -1; }
-    int rc = fprintf(out, "%s\n", dump) < 0 ? -1 : 0;
-    if (fclose(out) != 0) rc = -1;
-    free(dump);
-    return rc;
+    return settings_put(path, root);
 }
 
 static JVal *settings_root_load(const char *path) {

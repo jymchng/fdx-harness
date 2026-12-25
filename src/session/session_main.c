@@ -11,6 +11,7 @@
 #endif
 #include "../agents.h"
 #include "session.h"
+#include "../agent/sandbox.h"
 #include "../runopts.h"
 #include "../log.h"
 #include "../trust.h"
@@ -169,8 +170,8 @@ int main(int argc, char **argv) {
     if (config_unread_report(&cfg, &unread))
         log_msg(LOG_WARN, "settings that restrict something and have no effect:\n%s", unread.s);
     sb_free(&unread);
-    if (config_start_refused(&cfg)) {
-        log_msg(LOG_ERROR, "%s", config_start_refused(&cfg));
+    if (sandbox_start_refused(&cfg)) {
+        log_msg(LOG_ERROR, "%s", sandbox_start_refused(&cfg));
         return 2;
     }
 

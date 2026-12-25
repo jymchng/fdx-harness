@@ -1,0 +1,329 @@
+/* The sandbox for commands, with real commands in it. Where it cannot run,
+ * the parts that need it are skipped with a message; FDX_NEED_SANDBOX=1 makes
+ * that a failure. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
+#include "../src/agent/sandbox.h"
+#include "../src/permissions.h"
+
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <stdarg.h>
+#include <netinet/in.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+static int fails;
+#define CHECK(x) do { if (!(x)) { fails++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #x); } } while (0)
+
+static char base[400], home[420], proj[440], added[440];
+static Config *cfg;
+static char *said;
+
+static void put(const char *path, const char *text) {
+    char *dir = xstrdup(path);
+    *strrchr(dir, '/') = 0;
+    fs_mkdir_p(dir);
+    free(dir);
+    CHECK(fs_write_file(path, text, strlen(text)) == 0);
+}
+#define PUT(text, ...) do { char *p_ = xstrdupf(__VA_ARGS__); put(p_, text); free(p_); } while (0)
+static int there(const char *dir, const char *name) {
+    char *p = path_join(dir, name);
+    int is = fs_exists(p);
+    free(p);
+    return is;
+}
+
+/* exit code of a command in the sandbox; its output in `said` */
+static int in_box(const char *cmd) {
+    const char *const av[] = { "/bin/bash", "-c", cmd, NULL };
+    ExecSpec x = { .argv = av, .cwd = proj, .timeout_ms = 20000, .keep = 4000 };
+    SandboxUse u = { cfg, proj, NULL };
+    ToolResult t = sandbox_exec(&u, &x, NULL);
+    free(said);
+    said = xstrdupf("%s%s", t.out ? t.out : "", t.code < 0 && t.err ? t.err : "");
+    int code = t.code;
+    tr_free(&t);
+    return code;
+}
+static void sh(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+static void sh(const char *fmt, ...) {
+    char cmd[2000];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(cmd, sizeof cmd, fmt, ap);
+    va_end(ap);
+    CHECK(system(cmd) == 0);
+}
+
+/* the settings: of the person, of the project, and how far it is trusted */
+static void settings(const char *user, const char *project, int level) {
+    PUT(user, "%s/.claude/settings.json", home);
+    PUT(project, "%s/.claude/settings.json", proj);
+    config_load(cfg, NULL);
+    config_load_settings(cfg, proj, level);
+}
+
+static int has(int what, const char *path) {
+    for (int i = 0; i < cfg->box.npaths; i++)
+        if (cfg->box.paths[i].what == what && !strcmp(cfg->box.paths[i].path, path)) return 1;
+    return 0;
+}
+
+static void test_settings(void) {
+    settings("{}", "{}", PROJECT_TRUSTED);
+    CHECK(!cfg->sandbox_enabled && !sandbox_active(cfg) && !sandbox_problem(cfg));      /* off by default */
+    const char *all = "{\"sandbox\":{\"enabled\":true,\"autoAllowBashIfSandboxed\":true,\"excludedCommands\":[\"docker *\"],"
+        "\"network\":{\"allowedDomains\":[\"example.com\"]},\"credentials\":{\"envVars\":[{\"name\":\"A_TOKEN\",\"mode\":\"deny\"}]},"
+        "\"filesystem\":{\"allowWrite\":[\"./out\",\"~/w\",\"//etc/x\"],\"denyWrite\":[\"/a/b/\"],\"denyRead\":[\"secret/**\"],"
+        "\"allowRead\":[\".\"]}}}";
+    char *p = xstrdupf("%s/out", proj), *w = xstrdupf("%s/w", home), *s = xstrdupf("%s/secret", proj);
+    settings("{}", all, PROJECT_TRUSTED);
+    CHECK(cfg->sandbox_enabled && cfg->box.auto_allow && cfg->box.ncommands == 1 && cfg->box.domains && cfg->box.nvars == 1);
+    CHECK(has(BOX_ALLOW_WRITE, p) && has(BOX_ALLOW_WRITE, w) && has(BOX_ALLOW_WRITE, "/etc/x"));
+    CHECK(has(BOX_DENY_WRITE, "/a/b") && has(BOX_DENY_READ, s) && has(BOX_ALLOW_READ, proj));
+    /* one that is not trusted only takes away */
+    settings("{}", all, PROJECT_UNTRUSTED);
+    CHECK(cfg->sandbox_enabled && !cfg->box.auto_allow && !cfg->box.ncommands && cfg->box.nvars == 1);
+    CHECK(!has(BOX_ALLOW_WRITE, p) && has(BOX_DENY_WRITE, "/a/b") && has(BOX_DENY_READ, s) && !has(BOX_ALLOW_READ, proj));
+    const char *on = "{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true,\"allowUnsandboxedCommands\":false}}";
+    const char *off = "{\"sandbox\":{\"enabled\":false,\"failIfUnavailable\":false,\"allowUnsandboxedCommands\":true,"
+                      "\"filesystem\":{\"disabled\":true},\"credentials\":{\"preset\":\"none\"}}}";
+    settings(on, off, PROJECT_UNTRUSTED);
+    CHECK(cfg->sandbox_enabled && cfg->sandbox_required && cfg->box.strict);
+    settings(on, off, PROJECT_PRINT);
+    CHECK(cfg->sandbox_enabled && cfg->sandbox_required && cfg->box.strict);
+    /* a trusted one decides, but not about what is the person's alone */
+    settings(on, off, PROJECT_TRUSTED);
+    CHECK(!cfg->sandbox_enabled && !cfg->sandbox_required && cfg->box.strict);
+    CHECK(!cfg->box.open_files && !cfg->box.show_credentials);
+    settings(off, on, PROJECT_TRUSTED);
+    CHECK(cfg->sandbox_enabled && cfg->box.strict && cfg->box.open_files && cfg->box.show_credentials);
+    free(p); free(w); free(s);
+
+    char *file = xstrdupf("%s/.fdx/settings.local.json", proj);
+    PUT("{\"permissions\":{\"deny\":[\"Read(x)\"]}}", "%s", file);
+    CHECK(config_sandbox_set(file, 1, 0, -1) == 0);
+    char *text = NULL;
+    size_t n = 0;
+    CHECK(fs_read_file(file, &text, &n) == 0 && strstr(text, "Read(x)") && strstr(text, "\"enabled\":true") &&
+          !strstr(text, "allowUnsandboxedCommands"));
+    free(text);
+    PUT("not json", "%s", file);
+    CHECK(config_sandbox_set(file, 1, 0, -1) != 0);             /* nothing is written over */
+    unlink(file);
+    free(file);
+    sh("rmdir '%s/.fdx'", proj);
+}
+
+static void test_excluded(void) {
+    settings("{\"sandbox\":{\"enabled\":true,\"excludedCommands\":[\"docker *\",\"git *\",\"cd *\",\"make\"]}}", "{}", PROJECT_TRUSTED);
+    static const struct { const char *cmd; int out; } T[] = {
+        { "docker ps", 1 }, { "docker ps && docker build .", 1 }, { "make", 1 }, { "git clone u vendor/lib", 1 },
+        { "docker ps 2>&1", 1 },
+        { "make up", 0 }, { "npm ci && docker build .", 0 }, { "cd build && docker ps", 0 }, { "docker ps; id", 0 },
+        { "docker ps $(id)", 0 }, { "docker ps `id`", 0 }, { "(docker ps)", 0 }, { "docker ps > x", 0 }, { "docker ps & id", 0 },
+        { "/usr/bin/docker ps", 0 }, { "sudo docker ps", 0 }, { "D=docker; $D ps", 0 }, { "docker ps | sh", 0 },
+        { "if true; then docker ps; fi", 0 }, { "docker ps\nid", 0 }, { "docker run <<EOF\nx\nEOF", 0 },
+        { "git clone u ~/tools", 0 }, { "git clone u /opt/x", 0 }, { "git worktree add ../x", 0 },
+        { "git -C . clone u /opt/x", 0 }, { "PATH=. docker ps", 0 }, { "", 0 },
+    };
+    for (size_t i = 0; i < sizeof T / sizeof *T; i++)
+        if (sandbox_excluded(cfg, T[i].cmd) != T[i].out) { fails++; printf("FAIL excluded: %s\n", T[i].cmd); }
+}
+
+static void test_missing(void) {
+    char *path = xstrdup(getenv("PATH"));
+    settings("{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true}}", "{}", PROJECT_TRUSTED);
+    setenv("PATH", "/nonexistent", 1);
+    /* another key: the answer for this one is not kept from before */
+    cfg->box.nested_userns = 1;
+#ifdef __linux__
+    const char *why = sandbox_problem(cfg);
+    CHECK(why && strstr(why, "bubblewrap is not installed") && !sandbox_active(cfg));
+    CHECK(sandbox_start_refused(cfg) && strstr(sandbox_start_refused(cfg), "sandbox required but unavailable"));
+    Sb b; sb_init(&b);
+    CHECK(sandbox_start_note(cfg, &b) && strstr(b.s, "commands run without it"));
+    sb_free(&b);
+    cfg->sandbox_required = 0;
+    CHECK(!sandbox_start_refused(cfg));
+#endif
+    setenv("PATH", path, 1);
+    free(path);
+}
+
+static void test_files(void) {
+    char cmd[1200];
+    CHECK(in_box("echo a > new && cat new") == 0 && !strcmp(said, "a\n") && there(proj, "new"));
+    snprintf(cmd, sizeof cmd, "echo a > %s/new", added);
+    CHECK(in_box(cmd) == 0 && there(added, "new"));
+    CHECK(in_box("echo a > $TMPDIR/new && rm $TMPDIR/new") == 0);
+    snprintf(cmd, sizeof cmd, "echo a > %s/new", home);
+    CHECK(in_box(cmd) != 0 && !there(home, "new"));
+    snprintf(cmd, sizeof cmd, "echo a > %s/outside", base);
+    CHECK(in_box(cmd) != 0 && !there(base, "outside"));
+    snprintf(cmd, sizeof cmd, "ln -s %s l && echo a > l/outside", base);        /* through a link of its own */
+    CHECK(in_box(cmd) != 0 && !there(base, "outside"));
+
+    /* settings, hooks and what other programs run */
+    static const char *const NO[] = {
+        "echo '{}' > .claude/settings.json", "echo '{}' > .claude/settings.local.json", "mkdir .claude/skills",
+        "mv .claude .c", "rm -r .claude", "mkdir .fdx/x", "echo '{}' > .fdx/settings.json", "echo '{}' > .mcp.json",
+        "echo x > .git/hooks/pre-commit", "echo x >> .git/config", "git config core.fsmonitor x", "mv .git .g",
+        "mv .git/hooks .git/h", "echo x > .vscode/tasks.json", "mv .vscode v", "echo x > sub/../.claude/x" };
+    for (size_t i = 0; i < sizeof NO / sizeof *NO; i++)
+        if (in_box(NO[i]) == 0) { fails++; printf("FAIL it ran: %s\n", NO[i]); }
+    CHECK(there(proj, ".claude/settings.json") && !there(proj, ".mcp.json") && !there(proj, ".fdx"));   /* nothing stays */
+    CHECK(in_box("git add new && git commit -qm x && git log --oneline | grep -q x") == 0);
+    CHECK(in_box("echo ../../evil > .git/commondir") == 0 && !there(proj, ".git/commondir"));
+
+    /* somebody else's file in the place of an empty one stays */
+    PUT("{}", "%s/.mcp.json", proj);
+    CHECK(in_box("cat .mcp.json") == 0 && there(proj, ".mcp.json"));
+    sh("rm '%s/.mcp.json'", proj);
+}
+
+static void test_reads(void) {
+    char cmd[1200];
+    snprintf(cmd, sizeof cmd, "cat %s/.ssh/id_x", home);
+    CHECK(in_box(cmd) != 0 && !strstr(said, "PRIVATE"));
+    snprintf(cmd, sizeof cmd, "cat %s/.ssh/known_hosts %s/.ssh/id_x.pub", home, home);
+    CHECK(in_box(cmd) == 0 && strstr(said, "host1") && strstr(said, "public1"));
+    snprintf(cmd, sizeof cmd, "cat %s/.config/fdx/auth/credentials.json", home);
+    CHECK(in_box(cmd) != 0 && !strstr(said, "PRIVATE"));
+    snprintf(cmd, sizeof cmd, "cat %s/notes", home);
+    CHECK(in_box(cmd) == 0);
+
+    char *user = xstrdupf("{\"sandbox\":{\"enabled\":true,%s\"filesystem\":{\"denyRead\":[\"%s/sub/*.key\",\"~/notes\",\"%s/deep/**/*.key\",\"%s\"],"
+        "\"allowWrite\":[\"%s/may\",\"%s/may/not/but\"],\"denyWrite\":[\"%s/may/not\",\"%s/keep\"],\"allowRead\":[\"~/.ssh/id_x\"]},"
+        "\"credentials\":{\"envVars\":[{\"name\":\"A_TOKEN\",\"mode\":\"deny\"}]}},"
+        "\"permissions\":{\"deny\":[\"Read(.env)\",\"Edit(/fixed.txt)\"]}}",
+        cfg->box.weak_proc ? "\"enableWeakerNestedSandbox\":true," : "", proj, proj, proj, base, base, base, proj);
+    settings(user, "{\"sandbox\":{\"filesystem\":{\"allowRead\":[\"~/.gnupg\"]}}}", PROJECT_TRUSTED);
+    free(user);
+    CHECK(in_box("cat sub/a.key") != 0 && in_box("cat sub/a.txt") == 0);
+    CHECK(in_box("cat deep/er/one.key") != 0 && in_box("cat deep/er/another-one.key") != 0 && in_box("rm -r deep/er") != 0);
+    CHECK(in_box("cat .env") != 0 && in_box("cat sub/.env") != 0 && !strstr(said, "PRIVATE"));
+    CHECK(in_box("echo x > fixed.txt") != 0 && in_box("rm fixed.txt") != 0 && in_box("cat fixed.txt") == 0);
+    CHECK(in_box("echo x > keep") != 0 && !there(proj, "keep"));
+    CHECK(in_box(cmd) != 0);
+    snprintf(cmd, sizeof cmd, "echo a > %s/may/new", base);
+    CHECK(in_box(cmd) == 0);
+    snprintf(cmd, sizeof cmd, "echo a > %s/may/not/new", base);
+    CHECK(in_box(cmd) != 0);
+    snprintf(cmd, sizeof cmd, "echo a > %s/may/not/but/new", base);
+    CHECK(in_box(cmd) != 0);                                    /* a wish to deny goes first */
+    snprintf(cmd, sizeof cmd, "cat %s/.ssh/id_x", home);
+    CHECK(in_box(cmd) == 0 && strstr(said, "PRIVATE"));         /* the person opened it */
+    snprintf(cmd, sizeof cmd, "cat %s/.gnupg/k", home);
+    CHECK(in_box(cmd) != 0);                                    /* a project cannot */
+    setenv("A_TOKEN", "PRIVATE", 1);
+    CHECK(in_box("echo \"[$A_TOKEN]\"") == 0 && !strcmp(said, "[]\n"));
+}
+
+static void test_ways_out(void) {
+    /* the network, also that of this machine */
+    int s = socket(AF_INET, SOCK_STREAM, 0);
+    struct sockaddr_in a = { .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
+    socklen_t n = sizeof a;
+    CHECK(bind(s, (struct sockaddr *)&a, sizeof a) == 0 && listen(s, 5) == 0 && getsockname(s, (struct sockaddr *)&a, &n) == 0);
+    char cmd[1400];
+    snprintf(cmd, sizeof cmd, "exec 3<>/dev/tcp/127.0.0.1/%d", ntohs(a.sin_port));
+    CHECK(in_box(cmd) != 0);
+    close(s);
+    /* a socket of the file system leads to a program outside */
+    if (system("command -v python3 >/dev/null") == 0) {
+        struct sockaddr_un u = { .sun_family = AF_UNIX };
+        snprintf(u.sun_path, sizeof u.sun_path, "%s/s", base);
+        int l = socket(AF_UNIX, SOCK_STREAM, 0);
+        CHECK(bind(l, (struct sockaddr *)&u, sizeof u) == 0 && listen(l, 5) == 0);
+        snprintf(cmd, sizeof cmd, "python3 -c 'import socket;socket.socket(socket.AF_UNIX).connect(\"%s\")'", u.sun_path);
+        CHECK(in_box(cmd) != 0 && strstr(said, "Operation not permitted"));
+        close(l);
+    }
+    /* what fdx has open does not go along */
+    int fd = open(base, O_RDONLY | O_DIRECTORY);
+    CHECK(fd >= 0 && dup2(fd, 47) == 47);
+    CHECK(in_box("[ ! -e /proc/self/fd/47 ]") == 0);
+    close(fd);
+    close(47);
+    /* no namespaces of its own, in which it could mount */
+    if (system("command -v unshare >/dev/null && unshare -Ur true 2>/dev/null") == 0) CHECK(in_box("unshare -Ur true") != 0);
+    /* a link in the place of what is closed */
+    sh("mkdir '%s/other' && mv '%s/.claude' '%s/real' && ln -s real '%s/.claude'", proj, proj, proj, proj);
+    CHECK(in_box("echo ran") == -1 && strstr(said, "is a link") && !strstr(said, "ran\n"));
+    sh("rm '%s/.claude' && mv '%s/real' '%s/.claude'", proj, proj, proj);
+}
+
+int main(void) {
+    const char *tmp = getenv("TMPDIR");
+    snprintf(base, sizeof base, "%.300s/fdxboxXXXXXX", tmp && *tmp ? tmp : "/tmp");
+    if (!mkdtemp(base)) { perror("mkdtemp"); return 1; }
+    char real[PATH_MAX];
+    CHECK(realpath(base, real) != NULL);
+    snprintf(base, sizeof base, "%.399s", real);
+    snprintf(home, sizeof home, "%s/home", base);
+    snprintf(proj, sizeof proj, "%s/home/proj", base);
+    snprintf(added, sizeof added, "%s/added", base);
+    fs_mkdir_p(proj);
+    fs_mkdir_p(added);
+    setenv("HOME", home, 1);
+    static const char *const GONE[] = { "CLAUDE_CONFIG_DIR", "FDX_SETTINGS", "FDX_AUTH_FILE", "XDG_CONFIG_HOME", "GIT_DIR" };
+    for (size_t i = 0; i < sizeof GONE / sizeof *GONE; i++) unsetenv(GONE[i]);
+    cfg = xmalloc(sizeof *cfg);
+    PUT("PRIVATE", "%s/.ssh/id_x", home);
+    PUT("public1", "%s/.ssh/id_x.pub", home);
+    PUT("host1", "%s/.ssh/known_hosts", home);
+    PUT("PRIVATE", "%s/.gnupg/k", home);
+    PUT("PRIVATE", "%s/.config/fdx/auth/credentials.json", home);
+    PUT("n", "%s/notes", home);
+    PUT("k", "%s/sub/a.key", proj);
+    PUT("t", "%s/sub/a.txt", proj);
+    PUT("k", "%s/deep/er/one.key", proj);
+    PUT("k", "%s/deep/er/another-one.key", proj);
+    PUT("k", "%s/deep/er/x/z.key", proj);
+    PUT("PRIVATE", "%s/.env", proj);
+    PUT("PRIVATE", "%s/sub/.env", proj);
+    PUT("f", "%s/fixed.txt", proj);
+    PUT("{}", "%s/.vscode/tasks.json", proj);
+    PUT("x", "%s/may/not/but/x", base);
+    sh("cd '%s' && git init -q && git config user.name n && git config user.email e", proj);
+
+    test_settings();
+    test_excluded();
+    test_missing();
+
+    char err[200];
+    CHECK(workdirs_add(proj, added, WORKDIR_SESSION, err, sizeof err) == 0);
+    settings("{\"sandbox\":{\"enabled\":true}}", "{}", PROJECT_TRUSTED);
+    const char *why = sandbox_problem(cfg);
+    if (why) {
+        printf("test_sandbox: the full sandbox cannot run here: %s\n", why);
+        settings("{\"sandbox\":{\"enabled\":true,\"enableWeakerNestedSandbox\":true}}", "{}", PROJECT_TRUSTED);
+        if (!getenv("FDX_NEED_SANDBOX")) why = sandbox_problem(cfg);
+        if (!why) printf("test_sandbox: testing with enableWeakerNestedSandbox\n");
+    }
+    if (why) {
+        printf("test_sandbox: SKIPPED what runs in it: %s\n", why);
+        if (getenv("FDX_NEED_SANDBOX")) fails++;
+    } else {
+        test_files();
+        test_reads();
+        test_ways_out();
+    }
+    free(said);
+    free(cfg);
+    workdirs_clear();
+    char *rm = xstrdupf("rm -rf '%s'", base);
+    CHECK(strstr(rm, "/fdxbox") && system(rm) == 0);
+    free(rm);
+    printf(fails ? "test_sandbox: %d FAILED\n" : "test_sandbox: ok\n", fails);
+    return fails != 0;
+}

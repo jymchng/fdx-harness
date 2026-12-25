@@ -730,18 +730,27 @@ void tui_use_dirs(const TuiSession *t) {
     free(now);
 }
 
+/* list NULL: the sandbox instead */
 static int add_rule(FdxIpcClient *c, const char *list, const char *rule) {
     JVal *pl = j_obj();
-    j_obj_set(pl, "list", j_str(list));
-    j_obj_set(pl, "rule", j_str(rule));
+    if (list) j_obj_set(pl, "list", j_str(list));
+    if (list) j_obj_set(pl, "rule", j_str(rule));
     int ok = 0;
     JVal *resp = NULL;
-    int rc = ipc_client_request(c, "session.add_rule", pl, 1500, &ok, &resp);
+    int rc = ipc_client_request(c, list ? "session.add_rule" : "session.reload_sandbox", pl, list ? 1500 : 15000, &ok, &resp);
     j_free(resp);
     return (rc == 0 && ok) ? 0 : -1;
 }
 
+static int tell_rules(TuiSession *t, const char *socket_path, const char *list, const char *rule);
+
 int tui_add_rule(TuiSession *t, const char *socket_path, const char *list, const char *rule) {
+    return tell_rules(t, socket_path, list, rule);
+}
+
+int tui_reload_sandbox(TuiSession *t, const char *socket_path) { return tell_rules(t, socket_path, NULL, NULL); }
+
+static int tell_rules(TuiSession *t, const char *socket_path, const char *list, const char *rule) {
     if (t->cl && t->attached && t->is_controller) return add_rule(t->cl, list, rule);
     /* Not ours: an administrator may restrict a session that another client
      * controls. One of fdx 4.0.136 or older takes a rule from its controller

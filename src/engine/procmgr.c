@@ -37,6 +37,8 @@ typedef struct BgProc {
     Sb out;
     time_t started;
     time_t ended;              /* when it stopped, 0 while running */
+    void (*over)(void *);      /* see pm_start_argv() */
+    void *over_ud;
 } BgProc;
 
 struct ProcMgr {
@@ -58,6 +60,11 @@ static void pm_close_fds(BgProc *p) {
     if (p->fd_in >= 0) { close(p->fd_in); p->fd_in = -1; }
 }
 
+static void pm_over(BgProc *p) {
+    if (p->over) p->over(p->over_ud);
+    p->over = NULL;
+}
+
 static void pm_reap_one(BgProc *p) {
     if (p->pid > 0 && !p->running) {
         int st = 0;
@@ -66,10 +73,12 @@ static void pm_reap_one(BgProc *p) {
             p->exit_code = WIFEXITED(st) ? WEXITSTATUS(st)
                          : WIFSIGNALED(st) ? 128 + WTERMSIG(st) : -1;
             p->pid = -1;
+            pm_over(p);
             /* output is retained for terminal.list / terminal.read until
              * the slot is reclaimed by pm_start */
         } else if (w < 0) {
             p->pid = -1;
+            pm_over(p);
         }
     }
 }
@@ -80,6 +89,7 @@ void pm_free(ProcMgr *m) {
     for (int i = 0; i < m->n; i++) {
         BgProc *p = &m->p[i];
         if (p->running) kill(-p->pid, SIGKILL);
+        pm_over(p);
         pm_close_fds(p);
         sb_free(&p->out);
     }
@@ -91,6 +101,12 @@ void pm_free(ProcMgr *m) {
 
 int pm_start(ProcMgr *m, const char *cwd, const char *cmd, const char *agent,
              char *err, size_t errn) {
+    const char *const av[] = { "/bin/sh", "-c", cmd, NULL };
+    return pm_start_argv(m, cwd, av, cmd, agent, NULL, NULL, err, errn);
+}
+
+int pm_start_argv(ProcMgr *m, const char *cwd, const char *const *argv, const char *cmd, const char *agent,
+                  void (*ended)(void *), void *ud, char *err, size_t errn) {
     pthread_mutex_lock(&m->mx);
     /* reap finished slots first */
     for (int i = 0; i < m->n; i++) {
@@ -142,7 +158,8 @@ int pm_start(ProcMgr *m, const char *cwd, const char *cmd, const char *agent,
         close(outp[0]); close(outp[1]); close(inp[0]); close(inp[1]);
         if (chdir(cwd) != 0) _exit(127);
         setvbuf(stdout, NULL, _IONBF, 0);
-        execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+        if (ended) tools_close_fds();
+        execv(argv[0], (char *const *)argv);
         _exit(127);
     }
     close(outp[1]);
@@ -155,6 +172,8 @@ int pm_start(ProcMgr *m, const char *cwd, const char *cmd, const char *agent,
     p->fd_out = outp[0];
     p->fd_in = inp[1];
     p->running = 1;
+    p->over = ended;
+    p->over_ud = ud;
     p->exit_code = -1;
     sb_init(&p->out);
     m->n++;
@@ -169,9 +188,8 @@ void pm_pump(ProcMgr *m) {
     pthread_mutex_lock(&m->mx);
     for (int i = 0; i < m->n; i++) {
         BgProc *p = &m->p[i];
-        if (p->fd_out < 0) continue;
         char buf[4096];
-        for (;;) {
+        while (p->fd_out >= 0) {
             ssize_t rn = read(p->fd_out, buf, sizeof buf);
             if (rn > 0) {
                 if ((size_t)p->out.len < PM_OUTPUT_CAP)
@@ -191,9 +209,11 @@ void pm_pump(ProcMgr *m) {
                              : WIFSIGNALED(st) ? 128 + WTERMSIG(st) : -1;
                 p->running = 0;
                 p->ended = time(NULL);
+                pm_over(p);
             } else if (w < 0) {
                 p->running = 0;
                 p->ended = time(NULL);
+                pm_over(p);
             }
         }
         /* finished: release stdin, keep output + exit code for listing */
@@ -267,6 +287,7 @@ int pm_stop(ProcMgr *m, int id) {
         p->ended = time(NULL);
         pm_close_fds(p);
         p->pid = -1;
+        pm_over(p);
         rc = 0;
     }
     pthread_mutex_unlock(&m->mx);

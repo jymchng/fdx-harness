@@ -154,6 +154,8 @@ int  tui_set_mode(TuiSession *t, const char *mode);
 /* Add a "deny" or "ask" rule to a running session, attached or not, which
  * decides on its own about calls it never asks for. 0 when it took the rule. */
 int  tui_add_rule(TuiSession *t, const char *socket_path, const char *list, const char *rule);
+/* The session reads "sandbox" of the settings files again. */
+int  tui_reload_sandbox(TuiSession *t, const char *socket_path);
 /* Set the effort of the attached session, a level or "auto"; NULL: only ask. */
 int  tui_effort(TuiSession *t, const char *level, TuiEffort *out);
 /* Alt+T: thinking off or on again for the session, where the model allows it. */

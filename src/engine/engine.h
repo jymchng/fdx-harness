@@ -166,6 +166,10 @@ void pm_free(ProcMgr *m);
 /* start /bin/sh -c cmd in cwd (own process group). Returns proc id >= 0. */
 int  pm_start(ProcMgr *m, const char *cwd, const char *cmd, const char *agent,
               char *err, size_t errn);
+/* The same with an argv in place of /bin/sh. ended(ud) is called once, when it
+ * is over, not when it could not be started; nothing that fdx has open goes along. */
+int  pm_start_argv(ProcMgr *m, const char *cwd, const char *const *argv, const char *cmd, const char *agent,
+                   void (*ended)(void *), void *ud, char *err, size_t errn);
 /* pump output + reap exits; call periodically from the owning thread */
 void pm_pump(ProcMgr *m);
 /* copy the last n bytes of output; returns number of bytes written */

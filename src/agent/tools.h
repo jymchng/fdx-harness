@@ -91,12 +91,19 @@ typedef struct {
     const char *cwd;
     int64_t timeout_ms;
     volatile int *cancel;
+    int close_fds;              /* nothing that fdx has open goes along */
     size_t keep;                /* bytes of its output that come back */
     const char *spill;          /* a file to make for the whole output when it is longer, or NULL */
     size_t total;               /* out: bytes it wrote */
     int spilled;                /* out: the file is there */
 } ExecSpec;
 ToolResult tool_exec(ExecSpec *x);
+/* In a child before exec: close everything above stderr. */
+void tools_close_fds(void);
+/* Another way to run a command; file: one it writes to for fdx, or NULL. While
+ * one is set, tool_run_command() of this thread goes through it. */
+typedef ToolResult (*ToolRunner)(void *ud, ExecSpec *x, const char *file);
+void tools_set_runner(ToolRunner run, void *ud);
 ToolResult tool_run_command(const char *cwd, const char *cmd, int timeout_s,
                             volatile int *cancel, int *exit_code);
 ToolResult tool_git(const char *root, const char *sub); /* "status" | "diff" | "log" */

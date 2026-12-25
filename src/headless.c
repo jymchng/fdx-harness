@@ -17,6 +17,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "agent/sandbox.h"
 #include "agents.h"
 #include "headless.h"
 #include "runopts.h"
@@ -1235,13 +1236,16 @@ int headless_main(const char *project, const char *prompt_arg,
             fprintf(stderr, "fdx: warning: settings that restrict something and have no effect in fdx:\n%s",
                     bad.s);
         sb_free(&bad);
-        if (config_start_refused(&eff)) {
-            fprintf(stderr, "fdx: %s\n", config_start_refused(&eff));
+        if (sandbox_start_refused(&eff)) {
+            fprintf(stderr, "fdx: %s\n", sandbox_start_refused(&eff));
             free(prompt);
             rules_free(r.allow, r.nallow);
             rules_free(r.deny, r.ndeny);
             return 1;
         }
+        Sb box; sb_init(&box);
+        if (sandbox_start_note(&eff, &box)) fprintf(stderr, "fdx: warning: %s\n", box.s);
+        sb_free(&box);
         if (!opts->resume_id && !opts->continue_latest) warn_setting_agent(proj, eff.agent);
         warn_flag_rules("deny", "--disallowed-tools", r.deny, r.ndeny);
         warn_flag_rules("allow", "--allowed-tools", r.allow, r.nallow);

@@ -23,6 +23,7 @@
 #include "provider_http.h"
 #include "../runopts.h"
 #include "bash.h"
+#include "sandbox.h"
 #include "tools.h"
 #include "media.h"
 #include "mcp.h"
@@ -115,6 +116,12 @@ typedef struct {
     const char *typed; /* the command of a Bash call that runs in a->cwd, else NULL */
     char *results;     /* the folder of long results */
 } EngCtx;
+
+/* Where a command runs: there is no sandbox, in it, out of it by
+ * excludedCommands, out of it because the model asks for that. */
+typedef enum { BOX_NONE, BOX_IN, BOX_EXCLUDED, BOX_LEFT } BoxPlace;
+static BoxPlace box_place(EngCtx *c, const char *name, const char *line, const char *r);
+static char *box_note(void *ud);
 
 static void eng_lock(Agent *a) { pthread_mutex_lock(&a->mx); }
 static void eng_unlock(Agent *a) { pthread_mutex_unlock(&a->mx); }
@@ -1437,7 +1444,10 @@ static char *skill_command(void *ud, const char *cmd, int run, char **err) {
     if (u->at < u->n && u->said[u->at++]) return xstrdupf("[not run: %s]", u->said[u->at - 1]);
     eng_op(c, "Running a command of the skill");
     int code = 0;
+    SandboxUse box = { c->cfg, a_root(c), NULL };
+    if (sandbox_active(c->cfg) && !sandbox_excluded(c->cfg, cmd)) tools_set_runner(sandbox_exec, &box);
     ToolResult tr = tool_run_command(a_root(c), cmd, 120, &c->a->cancel, &code);
+    tools_set_runner(NULL, NULL);
     int ok = tr.ok || (code == 1 && exit_one_is_an_answer(cmd));
     record_tool_call(c, "run", cmd, ok ? TI_OK : TI_FAILED, tr.err ? tr.err : tr.out);
     char *out = NULL;
@@ -2018,7 +2028,7 @@ static int eng_worktree_tool(EngCtx *c, const char *name, const char *args, Perm
 }
 
 static const char *bash_cwd(EngCtx *c);
-static ToolResult run_bash(EngCtx *c, const char *cmd, const char *ms);
+static ToolResult run_bash(EngCtx *c, const char *cmd, const char *ms, int boxed);
 
 static int eng_tool_inner(void *ud, const char *name, const char *p, const char *q,
                     const char *r, char **out, size_t *outlen, int *fail) {
@@ -2043,6 +2053,8 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     }
     /* a PreToolUse hook that asks is like an ask rule */
     if (c->hook_says == HOOK_ASK && pd != PERM_DENY) pd = PERM_ASK;
+    /* the line with the cd that has happened is for the rules */
+    BoxPlace place = box_place(c, name, c->typed ? c->typed : p, r);
     int outside = c->cfg->perm_block_reads && cls == PC_EXEC && strncmp(name, "git.", 4) &&
                   perm_may_read_outside(a_root(c), p);
     if (outside && pd != PERM_DENY) pd = PERM_ASK;      /* in every mode */
@@ -2199,6 +2211,18 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         /* a command that only looks at the project is like the read tools */
         if (!allowed && !strcmp(name, "run") && perm_reads_unasked(c->cfg, a_root(c), p)) allowed = 1;
         if (pd == PERM_ALLOW && !destructive) allowed = 1;
+        /* "auto-allow": the sandbox stands in for the question */
+        if (place == BOX_IN && !destructive && !planmode && !agent_mode_is(a, AGM_AUTO) && sandbox_auto_allows(c->cfg))
+            allowed = 1;
+        /* out of it on the model's wish: only a rule, a hook or bypass mode answers that */
+        int leaves_box = place == BOX_LEFT && pd != PERM_ALLOW && !agent_mode_is(a, AGM_BYPASS);
+        if (leaves_box) {
+            char *key = xstrdupf("unsandboxed %s", remember_key ? remember_key : p ? p : "");
+            free(remember_key);
+            remember_key = key;
+            allowed = 0;
+            title = "Execute command unsandboxed";
+        }
         /* its kind accepts edits: the client only knows the mode of the session */
         if (pd == PERM_NONE && !destructive && a->own_mode == AGM_ACCEPT_EDITS && a->mode == AGM_ACCEPT_EDITS &&
             perm_accept_edits(name, target, a_root(c))) allowed = 1;
@@ -2233,6 +2257,9 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
                     sb_addf(&reason, "The agent wants to access the network. "
                                      "Approve once, add an allow rule, or set "
                                      "[permissions] network = true.");
+                } else if (leaves_box) {
+                    sb_add(&reason, "The agent wants to run this command outside the sandbox, with your access to files "
+                                    "and the network.");
                 } else if (outside) {
                     sb_add(&reason, "This command may read files outside the project "
                                     "(permissions.blockReadsOutsideWorkingDirectories).");
@@ -2268,7 +2295,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
             int ok = permission_hook(c, destructive, name, target, pd, &feedback);
             int by_hook = ok >= 0;
             if (ok < 0) ok = request_approval(c, name, title, target, reason.s, preview,
-                                              destructive, pd == PERM_ASK, remember_key, &feedback);
+                                              destructive, pd == PERM_ASK || leaves_box, remember_key, &feedback);
             c->ran_from = now_ms();
             free(preview);
             free(remember_key);
@@ -2328,6 +2355,8 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     tools_set_results(c->results);
     ProcMgr *pm = a->mgr->eng ? engine_procmgr(a->mgr->eng) : NULL;
     ToolResult tr = { 0 };
+    SandboxUse box = { c->cfg, root, NULL };
+    if (place == BOX_IN) tools_set_runner(sandbox_exec, &box);
     tools_set_hidden(c->cfg->perm_deny.n || (c->rules && c->rules->deny.n) ? eng_hidden : NULL, c);
     if (!strcmp(name, "list")) tr = tool_list_dir(root, p);
     else if (!strcmp(name, "read")) tr = media_read(root, p, c->ops.input, &c->media, &a->cancel);
@@ -2357,7 +2386,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     else if (!strcmp(name, "notebook.edit")) tr = notebook_tool(root, p, q);
     else if (!strcmp(name, "delete")) tr = tool_delete_file(root, p);
     else if (!strcmp(name, "run")) {
-        tr = run_bash(c, p ? p : "", q);
+        tr = run_bash(c, p ? p : "", q, place == BOX_IN);
     }
     else if (!strcmp(name, "glob")) {
         JVal *args = p ? j_parse(p, strlen(p)) : NULL;
@@ -2428,7 +2457,8 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         else {
             char err[256];
             const char *cwd = bash_cwd(c);
-            int id = pm_start(pm, cwd ? cwd : root, p ? p : "", a->name, err, sizeof err);
+            int id = place == BOX_IN ? sandbox_start(c->cfg, pm, root, cwd ? cwd : root, p ? p : "", a->name, err, sizeof err)
+                                     : pm_start(pm, cwd ? cwd : root, p ? p : "", a->name, err, sizeof err);
             if (id >= 0) {
                 char buf[32];
                 snprintf(buf, sizeof buf, "proc-%d", id);
@@ -2491,6 +2521,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     }
     else tr = tr_err("unknown tool '%s'", name);
     tools_set_hidden(NULL, NULL);
+    tools_set_runner(NULL, NULL);
 
     if (a->cancel) {
         record_tool_call(c, name, p ? p : "", TI_CANCELLED, "cancelled");
@@ -3222,12 +3253,33 @@ static char *line_there(EngCtx *c, const char *cmd) {
     return line;
 }
 
-static ToolResult run_bash(EngCtx *c, const char *cmd, const char *ms) {
+/* ---- in the sandbox or not ---- */
+
+static char *box_note(void *ud) {
+    EngCtx *c = ud;
+    Sb b; sb_init(&b);
+    sandbox_prompt(c->cfg, &b);
+    if (b.len) return b.s;
+    sb_free(&b);
+    return NULL;
+}
+
+static BoxPlace box_place(EngCtx *c, const char *name, const char *line, const char *r) {
+    if (!sandbox_covers(name) || !sandbox_active(c->cfg)) return BOX_NONE;
+    int typed = !strcmp(name, "run") || !strcmp(name, "terminal.start");
+    if (typed && sandbox_excluded(c->cfg, line)) return BOX_EXCLUDED;
+    if (typed && r && !strcmp(r, "unsandboxed") && !sandbox_strict(c->cfg)) return BOX_LEFT;
+    return BOX_IN;
+}
+
+static ToolResult run_bash(EngCtx *c, const char *cmd, const char *ms, int boxed) {
     const char *root = a_root(c), *off = getenv("CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR");
     const char *cwd = bash_cwd(c);
     char *env = agent_hooks_env_file(c->mgr);       /* what the hooks wrote into $CLAUDE_ENV_FILE */
     BashCall b = { .root = root, .cwd = cwd ? cwd : root, .cmd = cmd, .env_file = env, .results = c->results,
                    .timeout_ms = ms ? atol(ms) : 0, .effort = effort_name(provider_effort_now(c->a->prov)), .cancel = &c->a->cancel };
+    SandboxUse use = { c->cfg, root, env };
+    if (boxed) { b.run = sandbox_exec; b.run_ud = &use; }
     ToolResult t = tool_bash(&b);
     free(env);
     if (b.ended_in && is_lead(c) && !c->answer && !(off && !strcmp(off, "1"))) {
@@ -3962,6 +4014,8 @@ static void *engine_main(void *arg) {
     c.ops.offered = eng_offered;
     c.ops.agent_kinds = eng_agent_kinds;
     if (c.a->def) {
+        c.ops.box_note = box_note;
+        c.ops.box_version = sandbox_version;
         c.ops.agent_prompt = c.a->def->prompt[0] ? c.a->def->prompt : NULL;
         c.ops.no_memory = c.a->def->no_memory;
     }

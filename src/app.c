@@ -15,6 +15,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "agent/sandbox.h"
 #include "agents.h"
 #include "app.h"
 #include "runopts.h"
@@ -674,13 +675,15 @@ static void app_report_rules(App *ap, const char *project) {
         sys_msg_error(ap, text);
         free(text);
     }
+    sb_clear(&b);
+    if (sandbox_start_note(c, &b)) sys_msg_error(ap, xstrdup(b.s));
     sb_free(&b);
     free(c);
 }
 
 const char *app_start_refused(const App *ap) {
     Config *c = app_rules_of(ap, ap->root);
-    const char *why = config_start_refused(c);     /* static text */
+    const char *why = sandbox_start_refused(c);     /* static text */
     free(c);
     return why;
 }
@@ -701,6 +704,11 @@ void app_rules_at_start(App *ap) {
         snprintf(ap->hub_note, sizeof ap->hub_note, "%d restricting setting%s no effect in fdx: "
                  "a session names %s, and /doctor there", m, m == 1 ? " has" : "s have",
                  m == 1 ? "it" : "them");
+        ap->hub_note_err = 1;
+    }
+    sb_clear(&b);
+    if (sandbox_start_note(c, &b) && !ap->hub_note[0]) {
+        snprintf(ap->hub_note, sizeof ap->hub_note, "%s", b.s);
         ap->hub_note_err = 1;
     }
     sb_free(&b);
@@ -2395,6 +2403,7 @@ static void app_toggle_thinking(App *ap) {
                              : e.stop ? "Thinking off · this session only" : "Thinking on · this session only");
 }
 
+static void cmd_sandbox(App *ap, const char *arg);
 static void app_accept_effort(App *ap, int session_only) {
     int level = effort_parse(ap->popup.items[ap->popup.sel]);
     app_popup_close(ap);
@@ -2443,6 +2452,14 @@ void app_popup_accept(App *ap) {
         return;
     }
     if (ap->popup.kind == POPUP_EFFORT) { app_accept_effort(ap, 0); return; }
+    if (ap->popup.kind == POPUP_SANDBOX) {
+        static const char *const DO[] = { "auto-allow", "regular", "off", "strict", "status" };
+        int row = ap->popup.sel;
+        const char *what = row == 3 && strstr(ap->popup.items[3], ": on") ? "retry" : row >= 0 && row < 5 ? DO[row] : "status";
+        app_popup_close(ap);
+        cmd_sandbox(ap, what);
+        return;
+    }
     if (ap->popup.kind == POPUP_MODEL) {
         app_accept_model_popup(ap, 0);
         return;
@@ -3350,6 +3367,8 @@ void app_doctor_text(Sb *b, const Config *c, const Config *rules, const char *pr
     free(home);
     sb_add(b, "\n· settings files: ");
     config_sources_report(rules, project, b);
+    sb_add(b, sandbox_problem(rules) ? "\n✗ sandbox: " : "\n· sandbox: ");
+    sandbox_report(rules, b);
     if (rules->unused_keys[0])
         sb_addf(b, "\n· no effect in fdx, from the settings files:\n%.*s",
                 (int)strlen(rules->unused_keys) - 1, rules->unused_keys);
@@ -3821,6 +3840,8 @@ static void perm_scope_path(App *ap, const char *scope, char *buf, size_t n) {
     }
 }
 
+static void tell_sessions(App *ap, const char *scope, const char *list, const char *rule);
+
 static int app_project_level(const App *ap) {
     return ap->root && trust_is_trusted(ap->root) ? PROJECT_TRUSTED : PROJECT_UNTRUSTED;
 }
@@ -3951,7 +3972,10 @@ static int app_set_mode(App *ap, UxMode mode) {
 /* A deny or ask rule holds at once in every running session it is for: those
  * of this project, or all for a rule of the user. The person hears of each one
  * that did not take it. */
-static void send_rule(App *ap, const char *scope, const char *list, const char *rule) {
+static void send_rule(App *ap, const char *scope, const char *list, const char *rule) { tell_sessions(ap, scope, list, rule); }
+
+/* list NULL: they read the settings of the sandbox again */
+static void tell_sessions(App *ap, const char *scope, const char *list, const char *rule) {
     app_sync_sessions(ap);
     Sb missed; sb_init(&missed);
     for (size_t i = 0; i < ap->nsess; i++) {
@@ -3963,12 +3987,12 @@ static void send_rule(App *ap, const char *scope, const char *list, const char *
         pthread_mutex_lock(&ap->smgr_mx);
         session_socket_path(&ap->smgr.rt, t->id, sock, sizeof sock);
         pthread_mutex_unlock(&ap->smgr_mx);
-        if (tui_add_rule(t, sock, list, rule) != 0 && fs_exists(sock))
+        if ((list ? tui_add_rule(t, sock, list, rule) : tui_reload_sandbox(t, sock)) != 0 && fs_exists(sock))
             sb_addf(&missed, "%ssession-%s", missed.len ? ", " : "", t->id);
     }
     if (missed.len)
-        sys_msg_error(ap, xstrdupf("Did not take the rule: %s. Stop and resume to apply it there.",
-                                   missed.s));
+        sys_msg_error(ap, xstrdupf("Did not take %s: %s. Stop and resume to apply it there.",
+                                   list ? "the rule" : "the sandbox setting", missed.s));
     sb_free(&missed);
 }
 
@@ -4078,6 +4102,65 @@ static void cmd_permissions(App *ap, const char *arg) {
     sb_add(&b, "Prompts offer: 1 Yes · 2 don't ask again · 3 No (esc).");
     sys_msg(ap, b.s);
     sb_free(&b);
+}
+
+/* /sandbox. As documented for Claude Code it writes the project's own file,
+ * here .fdx/settings.local.json; the sessions of the project read it at once. */
+static void app_open_sandbox_popup(App *ap) {
+    Config *c = app_rules_of(ap, ap->cur ? ap->cur->project : ap->root);
+    const char *no = c->sandbox_enabled ? sandbox_problem(c) : NULL;
+    int now = !c->sandbox_enabled ? 2 : c->box.auto_allow ? 0 : 1;
+    char **items = xmalloc(6 * sizeof *items), **descs = xmalloc(6 * sizeof *descs);
+    static const char *const ROW[] = { "Sandbox with auto-allow", "Sandbox with regular permissions", "No sandbox" };
+    static const char *const SAY[] = { "commands in it run without a question", "commands in it follow rules and mode",
+                                       "commands run with your own access" };
+    for (int i = 0; i < 3; i++) {
+        items[i] = xstrdupf("%s%s", ROW[i], i == now ? " (now)" : "");
+        descs[i] = xstrdup(i == now && no ? no : SAY[i]);
+    }
+    items[3] = xstrdupf("Strict sandbox mode: %s", c->box.strict ? "on" : "off");
+    descs[3] = xstrdup(c->box.strict ? "nothing runs outside it" : "the agent may ask to run a command outside it");
+    items[4] = xstrdup("Status");
+    descs[4] = xstrdup("what is in force");
+    free(c);
+    popup_set_owned(ap, POPUP_SANDBOX, items, descs, 5);
+    ap->popup.sel = now;
+}
+
+static void cmd_sandbox(App *ap, const char *arg) {
+    const char *project = ap->cur ? ap->cur->project : ap->root;
+    if (!arg || !*arg) { app_open_sandbox_popup(ap); return; }
+    int on = -1, allow = -1, strict = -1, status = !strcmp(arg, "status");
+    if (!strcmp(arg, "auto-allow")) on = allow = 1;
+    else if (!strcmp(arg, "regular") || !strcmp(arg, "on")) { on = 1; allow = 0; }
+    else if (!strcmp(arg, "off")) on = 0;
+    else if (!strcmp(arg, "strict")) strict = 1;
+    else if (!strcmp(arg, "retry")) strict = 0;
+    else if (!status) {
+        sys_msg_error(ap, "Usage: /sandbox [auto-allow|regular|off|strict|retry|status]");
+        return;
+    }
+    char path[1024];
+    perm_scope_path(ap, "local", path, sizeof path);
+    if (!status && config_sandbox_set(path, on, allow, strict) != 0) {
+        sys_msg_error(ap, xstrdupf("Could not write %s; nothing was changed.", path_tilde(path)));
+        return;
+    }
+    Config *c = app_rules_of(ap, project);
+    Sb b; sb_init(&b);
+    if (on == 1 && sandbox_active(c))
+        sb_addf(&b, "✓ Sandbox enabled with %s\n", allow ? "auto-allow for bash commands" : "regular bash permissions");
+    else if (on == 0 && !c->sandbox_enabled) sb_add(&b, "Sandbox disabled\n");
+    sb_add(&b, "Sandbox: ");
+    sandbox_report(c, &b);
+    if (!status) sb_addf(&b, "\nSaved in %s", path_tilde(path));
+    int bad = sandbox_problem(c) != NULL || (on == 0 && c->sandbox_enabled) || (on == 1 && !c->sandbox_enabled);
+    if (on == 0 && c->sandbox_enabled) sb_add(&b, "\nAnother settings file or --settings keeps it on.");
+    free(c);
+    if (bad) sys_msg_error(ap, xstrdup(b.s));
+    else sys_msg(ap, b.s);
+    sb_free(&b);
+    if (!status) tell_sessions(ap, "local", NULL, NULL);
 }
 
 static void cmd_hooks(App *ap) {
@@ -4731,6 +4814,8 @@ void app_do_command(App *ap, const char *line) {
         config_sources_report(rules, t->project, &files);
         if (rules->unused_keys[0])
             sb_addf(&files, "\nNo effect in fdx:\n%.*s", (int)strlen(rules->unused_keys) - 1, rules->unused_keys);
+        sb_add(&files, "\nSandbox: ");
+        sandbox_report(rules, &files);
         free(rules);
         char msg[4000];
         snprintf(msg, sizeof msg,
@@ -4743,6 +4828,7 @@ void app_do_command(App *ap, const char *line) {
         sys_msg(ap, msg);
     } else if (!strcmp(cmd, "/permissions")) cmd_permissions(ap, arg);
     else if (!strcmp(cmd, "/hooks")) cmd_hooks(ap);
+    else if (!strcmp(cmd, "/sandbox")) cmd_sandbox(ap, arg);
     else if (!strcmp(cmd, "/agents")) {
         hub_enter(ap);
     } else if (!strcmp(cmd, "/tasks")) {
