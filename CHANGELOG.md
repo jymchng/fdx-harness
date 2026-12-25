@@ -31,6 +31,14 @@ Every merge is a release of its own; the number in brackets is the pull request.
   and the kind of the session.
 - `/copy` offers the code blocks and quotes of a reply one by one; `w` writes the
   choice into a file. `/export` without a name asks: clipboard or file.
+- `--worktree "#12"`, or the address of a pull or merge request, starts at that
+  change. Hooks for `WorktreeCreate` and `WorktreeRemove` make worktrees without
+  git. fdx removes old worktrees of subagents and background sessions that hold
+  no work after `cleanupPeriodDays`, and holds those in use with a git lock.
+- More hook events: `Setup` with `--init`, `--maintenance` and `--init-only`,
+  `CwdChanged`, `ConfigChange`, `MessageDisplay`, which can replace what the
+  screen shows of an answer, and `PermissionDenied` for what auto mode refuses
+  in `fdx -p`.
 - `/loop` without an interval: the model says after each iteration when the next
   one runs, 1 minute to 1 hour later, or ends the loop; Esc on an empty prompt
   stops one that waits. Without a prompt it takes `loop.md` or a built-in
@@ -77,6 +85,32 @@ Every merge is a release of its own; the number in brackets is the pull request.
   searches, counted in `/cost`), at most 200 calls a session, and takes
   `allowed_domains` or `blocked_domains`. Where nothing can search, the tool is
   no longer offered.
+- Skills come from every folder up to the root of the repository, and from a
+  folder below once a file there is used; `/folder:name` when the name is taken.
+- `hooks` in the front matter of skills and agents. Those of a skill run from its
+  use to `/clear`, those of an agent while it works. A project's skill follows the
+  rule for its settings files; hooks of its agents always take your trust.
+- `/skills` changes who sees a skill: Space, then Esc saves it as `skillOverrides`
+  in the project's local settings.
+- `model` and `effort` for one `Agent` call.
+- `SendMessage`: the model goes on with a subagent that has finished, with all it
+  knew, or tells one at work something; also after `--resume`. One that you stopped
+  takes messages from you only. `ListAgents` names them.
+- Managed settings: rules for everybody on a machine from
+  `/etc/claude-code/` (macOS: `/Library/Application Support/ClaudeCode/`), as
+  Claude Code documents them: `managed-settings.json`, `managed-settings.d/`,
+  `managed-mcp.json` and `CLAUDE.md`. They win over every file and option, and the
+  keys that count only there work, such as `allowManagedHooksOnly` and
+  `strictKnownMarketplaces`. Only files that nobody but root can change count, and
+  one that cannot be read ends the start with its name. `/status` shows that they
+  are in force.
+- A command that reaches its time limit goes on in the background instead of being
+  stopped; the model gets the file with its output and hears of its end. A
+  subagent's command moves after 3 minutes. `fdx -p` waits for commands in the
+  background, 10 minutes each unless the model asks for more, and prints what the
+  model says about their end; `json` output has the earlier answers in
+  `earlier_results`.
+- `bashOutputMaxChars`: how much of a good command's output the model gets.
 - MCP servers can ask you something during a call, with a form or a link; the hooks
   `Elicitation` and `ElicitationResult` can answer. Only `http://` and `https://`
   links are opened.
@@ -85,6 +119,13 @@ Every merge is a release of its own; the number in brackets is the pull request.
   waits for you: `preferredNotifChannel`, or "Local notifications" in `/config`.
 - `keybindings.json` also has the actions for selected text, pages, the pickers and
   `/diff`.
+- `fdx -p "/name ..."` runs a skill or a command of your own, and `/compact`,
+  `/context`, `/cost`, `/model`, `/effort`, `/config`, `/mcp`, `/output-style` and
+  `/rename`. The first line of `stream-json` names the `slash_commands`, `skills`
+  and `agents`.
+- Skills that come with fdx: `/simplify`, `/verify`, `/run` and
+  `/fewer-permission-prompts`. Yours of the same name replace them;
+  `disableBundledSkills` or `CLAUDE_CODE_DISABLE_BUNDLED_SKILLS=1` turns them off.
 - `WaitForMcpServers` lets the model wait for a server that still connects, when
   tool search is off.
 
@@ -98,6 +139,13 @@ Every merge is a release of its own; the number in brackets is the pull request.
   the page and only its answer goes into the conversation. A long page is read in
   parts of 100,000 characters, a page is kept for 15 minutes, and Esc ends a
   download.
+- `Agent` without a type starts `general-purpose`, which works in the project itself,
+  not `coder` in a copy. 64 subagents may work at once (32 with 4 GB of memory or
+  less), three levels deep; `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` and
+  `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` change that.
+- A project's skill with hooks, and an agent file with hooks, count as something that
+  asks for trust. In a folder nobody has decided about, `fdx -p` runs such hooks of
+  skills and says so on stderr.
 - Documentation: a short README for new users; settings, permissions, sandbox, MCP
   servers, themes, worktrees, auto memory and architecture have pages of their own;
   the pages on the command line, commands, keys, providers, print mode, skills and
@@ -129,14 +177,20 @@ Every merge is a release of its own; the number in brackets is the pull request.
   stops the subagents, Ctrl+G opens the editor, and `←` on an empty prompt opens
   the Agents Hub (before: Ctrl+G and Ctrl+B). `"keybindings": {"hub": "ctrl+g"}`
   in fdx's own settings brings Ctrl+G back.
+- `/code-review` (`/review`) works in the background and takes a level from `low`
+  to `max`, which it remembers, `--fix`, `--comment`, `--max-findings` and a pull
+  request, branch, range or path. Before, it only looked at uncommitted changes.
+- `/security-review` is about the branch against the default branch of `origin`.
+- `/debug` lets the model look for the fault in the log of the session. `/doctor`
+  shows the runtime folder, the settings files and the model.
 - `/undo` and Esc Esc open the menu of `/rewind`; `/undo` no longer takes back
   the last change at once. (#357)
 
 ### Fixed
-- The model learns that it can start a session on another machine over SSH
-  (`spawn_ssh`), which its tool could do without saying so. (#368)
 - Conversations in a folder with an apostrophe in its name, or with a very long
   path, are saved.
+- The model learns that it can start a session on another machine over SSH
+  (`spawn_ssh`), which its tool could do without saying so. (#368)
 - `/rewind` could go back to a later prompt than the chosen one, or fail, when
   fdx had shown notices of its own. A file edited in several turns stayed as it
   was when going back to a later one of them. (#357)

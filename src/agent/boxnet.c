@@ -175,7 +175,11 @@ static int rule_host(const char *rule, char *out, size_t n) {
     return 1;
 }
 
-static int of_project(int source) { return source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL; }
+/* May this source open a host? */
+static int opens(const BoxSettings *b, int source) {
+    if (b->managed_hosts) return source == PERM_SRC_MANAGED;
+    return !(b->only_listed || b->project_adds_none) || (source != PERM_SRC_PROJECT && source != PERM_SRC_LOCAL);
+}
 
 static int listed(const Config *c, const BoxSettings *b, int denies, const char *host, int port) {
     Entry e;
@@ -187,7 +191,7 @@ static int listed(const Config *c, const BoxSettings *b, int denies, const char 
     const PermRuleSet *rules = denies ? &c->perm_deny : &c->perm_allow;
     for (int i = 0; i < rules->n; i++) {
         if (!rule_host(rules->v[i].text, h, sizeof h)) continue;
-        if (!denies && b->only_listed && of_project(rules->v[i].source)) continue;
+        if (!denies && !opens(b, rules->v[i].source)) continue;
         if (!strcmp(h, "*")) return 1;                          /* documented for these rules, both ways */
         if (entry_parse(h, denies, &e) && entry_hits(&e, host, port)) return 1;
         if (denies && strchr(h, '*')) {                         /* "example.*" */
@@ -207,7 +211,8 @@ NetSays boxnet_says(const Config *c, const BoxSettings *b, const char *host, int
     }
     if (listed(c, b, 0, host, port)) return NET_YES;
     if (!b->only_listed) return NET_ASK;
-    snprintf(why, n, "not in sandbox.network.allowedDomains, and the settings of the user allow no others");
+    snprintf(why, n, "not in sandbox.network.allowedDomains, and the %s allow no others",
+             b->managed_hosts ? "managed settings" : "settings of the user");
     return NET_NO;
 }
 
@@ -229,7 +234,7 @@ void boxnet_allowed(const Config *c, const BoxSettings *b, Sb *out, int max) {
     Entry e;
     for (int i = 0; i < b->nhosts + c->perm_allow.n; i++) {
         const PermRule *r = i < b->nhosts ? NULL : &c->perm_allow.v[i - b->nhosts];
-        if (r ? !rule_host(r->text, h, sizeof h) || (b->only_listed && of_project(r->source))
+        if (r ? !rule_host(r->text, h, sizeof h) || !opens(b, r->source)
               : b->hosts[i].denies || (b->only_listed && b->hosts[i].of_project)) continue;
         const char *name = r ? h : b->hosts[i].name;
         if (strcmp(name, "*") ? !entry_parse(name, 0, &e) : !r) continue;

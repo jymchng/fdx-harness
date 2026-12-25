@@ -8,6 +8,7 @@
 #define _GNU_SOURCE
 #endif
 #include "../agent/webtools.h"
+#include "../skills.h"
 #include "../agent/sandbox.h"
 #include "session.h"
 #include "../agent/automem.h"
@@ -48,7 +49,7 @@ static int role_allows(ClientRole role, const char *method) {
         "session.status", "session.info", "session.list_activity",
         "session.subscribe", "session.unsubscribe", "session.get_events_since",
         "agent.get_history", "agent.get_status", "agent.get_activity",
-        "agent.get_changes", "agent.context_stats", "agent.memory", "context.get_files",
+        "agent.get_changes", "agent.context_stats", "agent.memory", "session.skill_hooks", "context.get_files",
         "agent.list", "agent.get", "agent.get_messages",
         "task.list", "task.get",
         "workspace.list",
@@ -75,11 +76,11 @@ static int role_allows(ClientRole role, const char *method) {
         "agent.revert_change", "agent.rewind", "agent.rewind_points", "agent.clear_history", "agent.compact", "session.cancel",
         "session.rename", "session.make_name", "session.about", "session.copy_terms", "session.adopt_terms", "session.leave",
         "session.set_model",
-        "agent.run_skill", "agent.background", "agent.send_now",
+        "agent.run_skill", "agent.background", "agent.send_now", "agent.await_background",
         "session.set_mode",
         "session.add_rule", "session.reload_sandbox",
         "session.add_dir", "session.remove_dir",
-        "session.set_autocompact", "session.set_effort", "session.set_style", "session.set_automemory",
+        "session.set_autocompact", "session.set_effort", "session.set_style", "session.set_skills", "session.set_automemory",
         "session.set_theme",
         "terminal.stop",
         "session.detach", "context.add_file", "context.add_attachment",
@@ -106,6 +107,16 @@ static int role_allows(ClientRole role, const char *method) {
     if (role == ROLE_ADMIN &&
         (!strcmp(method, "system.shutdown") || !strcmp(method, "session.add_rule") ||
          !strcmp(method, "session.reload_sandbox"))) return 1;
+    return 0;
+}
+
+/* Requests that a terminal sends after it has saved a setting itself. */
+static int settings_saved(const char *method) {
+    static const char *const AFTER[] = {
+        "session.add_rule", "session.reload_sandbox", "session.set_model", "session.set_autocompact",
+        "session.set_effort", "session.set_style", "session.set_skills", "session.set_automemory",
+        "session.set_theme", NULL };
+    for (int i = 0; AFTER[i]; i++) if (!strcmp(AFTER[i], method)) return 1;
     return 0;
 }
 
@@ -542,6 +553,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         return;
     }
 
+    if (settings_saved(method)) agent_hooks_config_own();
     Agent *a = s->agent;
     int ok = 1;
     JVal *resp = j_obj();
@@ -549,6 +561,9 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
     if (!strcmp(method, "system.hello")) {
         j_obj_set(resp, "goal", sagent_goal_json(s));
         j_obj_set(resp, "todos", todos_payload(s));
+        char *skill_dirs = skills_nested_list();
+        j_obj_set(resp, "skill_dirs", j_str(skill_dirs));
+        free(skill_dirs);
         const char *want = j_as_str(j_obj_get(pl, "role"), "observer");
         pthread_mutex_lock(&s->mx);
         if (!strcmp(want, "controller") && s->controller_cid < 0) {
@@ -817,6 +832,16 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         automem_turn(j_as_bool(j_obj_get(pl, "on"), 0));
         memory_places(s, resp);
 
+    } else if (!strcmp(method, "agent.await_background")) {
+        /* fdx -p has nothing more to say: what ends from now on begins a turn */
+        int watches = 0, commands = a && s->eng && s->eng->pm ? pm_owes(s->eng->pm, a->name, NULL, &watches) : 0;
+        s->print_waits = s->print_mode;
+        j_obj_set(resp, "commands", j_num(commands));
+        j_obj_set(resp, "watches", j_num(watches));
+        if (a) pthread_mutex_lock(&a->mx);
+        j_obj_set(resp, "working", j_bool(a && (a->status == AG_WORKING || a->status == AG_WAITING || a->nq)));
+        if (a) pthread_mutex_unlock(&a->mx);
+
     } else if (!strcmp(method, "agent.context_stats")) {
         if (a && a->prov) {
             provider_context_stats(a->prov, resp);
@@ -980,6 +1005,12 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
                 sess_publish(s, "session.dirs_changed", evpl);
             }
             j_obj_set(resp, "added_dirs", dirs_payload());
+            /* a folder of the project: nothing to add but its skills */
+            if (add && did == 1 && skills_nested_dir(s->project, path)) {
+                size_t n = strlen(why);
+                snprintf(why + n, sizeof why - n, "; its skills are loaded");
+                if (s->eng) engine_skills_changed(s->eng);
+            }
             if (did) j_obj_set(resp, "note", j_str(why));
         }
     } else if (!strcmp(method, "session.set_effort")) {
@@ -1026,6 +1057,19 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             free(now);
         }
         free(why);
+    } else if (!strcmp(method, "session.set_skills")) {
+        /* {states}: lines as "off NAME", see Config.skill_states; from the next message on */
+        if (config_skill_states_add(&s->cfg,
+                                    j_as_str(j_obj_get(pl, "states"), "")) != 0) {
+            ok = 0; j_free(resp); resp = NULL;
+            respond_error(cl, rid, "bad_request", "too many skillOverrides");
+        }
+    } else if (!strcmp(method, "session.skill_hooks")) {        /* {text}: for /hooks */
+        Sb b; sb_init(&b);
+        hooks_describe_scopes(&s->cfg.hooks, s->agent ? s->agent->hooks : NULL, &b);
+        hooks_describe_scopes(&s->cfg.hooks, s->mgr.skill_hooks, &b);
+        j_obj_set(resp, "text", j_str(b.s ? b.s : ""));
+        sb_free(&b);
     } else if (!strcmp(method, "session.set_autocompact")) {
         int pct = (int)j_as_long(j_obj_get(pl, "pct"), -1);
         const char *of = j_as_str(j_obj_get(pl, "model"), NULL);
@@ -1263,7 +1307,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
     } else if (!strcmp(method, "agent.stop")) {
         const char *name = j_as_str(j_obj_get(pl, "agent"), "");
         char eerr[256];
-        if (engine_agent_stop(s->eng, name, eerr, sizeof eerr) != 0) {
+        if (engine_agent_stop_by_user(s->eng, name, eerr, sizeof eerr) != 0) {
             ok = 0;
             j_free(resp);
             resp = NULL;

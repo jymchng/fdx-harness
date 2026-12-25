@@ -1,0 +1,30 @@
+[1m[36m✻ fdx[0m[32m · session-c8848d59 ✓[39m                                [90m/work
+[39m
+  [1mSkills (4)[0m
+
+  [36m  [33mname-only[39m  /deploy[2m[90m · Deploys the whole service[0m
+  [36m❯ [90moff[39m        [1m/notes[0;2m[90m · Keeps the notes of the week[0m
+  [36m  [32mon[39m         /release[2m[90m · Tags a release and writes its notes[0m
+  [36m  [32mon[39m         /review[2m[90m · Reviews a change before it is merged[0m
+
+    [2m[90m/work/.claude/skills/notes/SKILL.md[0m
+    [90mHidden from the model and from the / menu.[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2m[90m  ↑↓ select · space change · esc save and close[0m

@@ -1,0 +1,86 @@
+$ fdx -p '/hello Ada'
+Hello from the stand-in. You said: Skill: hello
+
+Say hello to Ada.
+[exit code 0]
+
+$ fdx -p '/broken'
+fdx: The skill did not run: broken: Shell command failed for pattern "echo no state here; exit 3": exit 3
+no state here
+
+[exit code 1]
+
+$ fdx -p '/theme'
+fdx: /theme needs the fdx window; it does nothing with -p.
+[exit code 1]
+
+$ fdx -p '/hepl me'
+Hello from the stand-in. You said: /hepl me
+[exit code 0]
+
+$ fdx -p '/context'
+Context · standin-1 · 0 of 200k tokens (0%), estimated
+□ □ □ □ □ □ □ □ □ □
+□ □ □ □ □ □ □ □ □ □   □ Free: 170k (85.0%)
+□ □ □ □ □ □ □ □ □ □   ▨ Kept free for compacting: 30k (15.0%)
+□ □ □ □ □ □ □ □ □ □
+□ □ □ □ □ □ □ □ □ □
+□ □ □ □ □ □ □ □ □ □
+□ □ □ □ □ □ □ □ □ □
+□ □ □ □ □ □ □ □ □ □
+□ □ □ □ □ ▨ ▨ ▨ ▨ ▨
+▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨
+/context all lists the tools, the instruction files and what tools returned.
+[exit code 0]
+
+$ fdx -p '/cost'
+Usage
+  last request  0 input tokens (estimated)
+  context       0 of 200000 tokens (0%)
+  total cost    $0.0000 (estimated)
+[exit code 0]
+
+$ fdx -p '/mcp'
+MCP: no servers configured.
+[exit code 0]
+
+$ fdx -p '/output-style'
+Output styles (/output-style <style> switches):
+✓ default · Finishes the task and answers briefly
+· Proactive · Starts at once and decides routine questions itself
+· Concise · Leads with the result, without preamble or recap
+· Explanatory · Explains the choices behind the code as it goes
+· Learning · Explains, and leaves small pieces of code for you to write
+[exit code 0]
+
+$ fdx -p '/config timestamps=on theme=dark'
+timestamps = on · saved in ~/.config/fdx/settings.json
+theme = dark · saved in ~/.config/fdx/settings.json
+[exit code 0]
+
+$ fdx -p '/config nosuch=1'
+fdx: There is no setting 'nosuch'.
+Usage: /config key=value [key=value ...]
+Keys: animation, timestamps, auto_scroll, activity, auto_approve_reads, auto_approve_writes, auto_approve_commands, network, permission_mode, persist_shell, notifications, theme, output_style, model
+[exit code 1]
+
+$ fdx -p '/rename night shift'
+Session renamed to: night shift
+[exit code 0]
+
+$ fdx -p '/effort status'
+Effort level: auto
+[exit code 0]
+
+$ fdx -p '/model'
+fdx: Usage: /model <name>
+[exit code 1]
+
+$ fdx -p '/compact'
+nothing to compact yet
+[exit code 0]
+
+$ fdx --output-format 'json' -p '/mcp'
+{"type":"result","subtype":"success","result":"MCP: no servers configured.","session_id":"1b45ef73","is_error":false,"permissionMode":"default","usage":{"input_tokens":0,"output_tokens":0,"cache_creation_input_tokens":0,"cache_read_input_tokens":0},"modelUsage":{},"total_cost_usd":0,"duration_api_ms":0,"local_command":"mcp","num_turns":0,"duration_ms":80,"permission_denials":[],"uuid":"6b2e257b-b320-4002-8000-b23bcf000002"}
+[exit code 0]
+

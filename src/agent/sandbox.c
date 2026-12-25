@@ -535,6 +535,8 @@ static int box_items(const Config *c, const BoxSettings *b, const char *root, co
         }
     }
     for (int i = 0; i < c->perm_allow.n; i++) {
+        int src = c->perm_allow.v[i].source;
+        if (b->project_adds_none && (src == PERM_SRC_PROJECT || src == PERM_SRC_LOCAL)) continue;
         char *p = rule_path(c->perm_allow.v[i].text, "Edit", root);
         if (p && !has_pattern(p)) add_real(&l, p, AT_WRITE, 0);
         free(p);
@@ -909,8 +911,10 @@ static const char *problem_of(const Config *c, const Live *now) {
     if (probed != key) {
         char why[300] = "", *bin = NULL;
 #if defined(__linux__)
-        bin = tools_find_program(c->box_root[0] ? c->box_root : "/", "bwrap");
-        if (!bin) snprintf(why, sizeof why, "bubblewrap is not installed (apt install bubblewrap)");
+        if (b->bwrap[0]) bin = access(b->bwrap, X_OK) == 0 ? xstrdup(b->bwrap) : NULL;
+        else bin = tools_find_program(c->box_root[0] ? c->box_root : "/", "bwrap");
+        if (!bin && b->bwrap[0]) snprintf(why, sizeof why, "sandbox.bwrapPath of the managed settings cannot be run");
+        else if (!bin) snprintf(why, sizeof why, "bubblewrap is not installed (apt install bubblewrap)");
 #elif defined(__APPLE__)
         bin = access("/usr/bin/sandbox-exec", X_OK) == 0 ? xstrdup("/usr/bin/sandbox-exec") : NULL;
         if (!bin) snprintf(why, sizeof why, "/usr/bin/sandbox-exec is not there");
@@ -1097,13 +1101,14 @@ ToolResult sandbox_exec(void *ud, ExecSpec *x, const char *file) {
     ExecSpec in = *x;
     in.argv = (const char *const *)b->argv;
     in.close_fds = 1;
-    if (!u->pm) in.move = NULL;
+    if (!u->pm) in.adopt = NULL;
     in.pass_fd = b->pass_fd;
     in.hold = boxnet_asking(b->net);
     ToolResult t = tool_exec(&in);
     x->total = in.total;
     x->spilled = in.spilled;
     x->moved = in.moved;
+    x->moved_why = in.moved_why;
     if (in.moved) {         /* it goes on, and so does its sandbox */
         pm_on_end(u->pm, in.moved - 1, over, b);
         return t;

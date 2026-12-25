@@ -6,6 +6,7 @@
 
 #include "agent.h"
 #include "../engine/hooks.h"
+#include "../worktree.h"
 
 /* One event, from its input to its outcome:
  *     AgentHook h;
@@ -25,6 +26,7 @@ typedef struct AgentHook {
 
 /* 0 when nobody configured a hook for this event: nothing to do, nothing to
  * free. `a` NULL: the session's own agent. */
+int  agent_hooks_wanted(const AgentMgr *m, const Agent *a, HookEvent ev);
 int  agent_hook_begin(AgentHook *h, AgentMgr *m, Agent *a, HookEvent ev, const char *match);
 void agent_hook_set(AgentHook *h, const char *key, JVal *v);        /* takes v over */
 void agent_hook_str(AgentHook *h, const char *key, const char *v);  /* NULL = null */
@@ -35,6 +37,17 @@ int  agent_hook_fire(AgentHook *h);
 void agent_hook_end(AgentHook *h);
 /* Run them without waiting; ends h. */
 void agent_hook_send(AgentHook *h);
+
+/* The hooks of a skill that `a` (NULL: the session's agent) begins to use run
+ * from now on: in the session until the conversation is left, in a subagent as
+ * long as it works. The caller has asked for trust. Text about what is wrong
+ * with them (malloc'd), or NULL. */
+char *agent_hooks_of_skill(AgentMgr *m, Agent *a, const char *name, const JVal *hooks, HookSource src,
+                           const char *const plugin[3]);
+/* The conversation is left: those of its skills end. */
+void agent_hooks_forget_skills(AgentMgr *m);
+/* The hooks in the file of its kind, once before it works. */
+void agent_hooks_of_kind(Agent *a);
 
 /* A line in the agent's transcript; detail may be NULL. */
 void agent_hook_note(Agent *a, const char *summary, const char *detail, int failed);
@@ -77,6 +90,21 @@ void agent_hooks_settle(void);
 char *agent_hooks_env_file(AgentMgr *m);
 /* The folder of this session's long tool results, malloc'd; NULL without a session. */
 char *agent_results_dir(const AgentMgr *m);
+
+/* WorktreeCreate and WorktreeRemove in place of git, of a session (m, a) or
+ * before there is one (m NULL: the hooks of cfg). `from` is where the session
+ * is. 0: nobody configured such a hook. 1: done. -1: err says why not. */
+int agent_hook_tree_make(AgentMgr *m, Agent *a, const Config *cfg, const char *from, const char *name,
+                         Worktree *w, char *err, size_t errn);
+int agent_hook_tree_remove(AgentMgr *m, Agent *a, const Config *cfg, const char *from, const Worktree *w,
+                           char *err, size_t errn);
+/* Open or make the worktree of that name: with the hook, else with git. */
+int agent_tree_open(AgentMgr *m, Agent *a, const char *from, const char *name, const WtOptions *o,
+                    Worktree *w, char *err, size_t errn);
+
+/* fdx itself has just written settings for this session, on the word of the
+ * person: that is no change for ConfigChange. */
+void agent_hooks_config_own(void);
 
 /* Called again and again by the session's main loop: files that changed, a
  * session that waits for the user, a background hook that wakes it. */

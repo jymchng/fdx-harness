@@ -136,12 +136,12 @@ static void test_settings(void) {
     load("{@NoSuchEvent@:[{@hooks@:[]}],"
          "@Stop@:[{@colour@:1,@hooks@:[{@type@:@telepathy@},{@type@:@command@},7,"
          "{@type@:@command@,@command@:@ok.sh@,@shade@:2}]},{}],"
-         "@Setup@:[{@hooks@:[{@type@:@command@,@command@:@s.sh@}]}]}", HOOK_SRC_LOCAL);
+         "@TeammateIdle@:[{@hooks@:[{@type@:@command@,@command@:@s.sh@}]}]}", HOOK_SRC_LOCAL);
     CHECK(hs.n == 2 && !strcmp(hs.h[0]->command, "ok.sh"));
     Sb b; sb_init(&b);
     hooks_describe(&hs, &b);
     static const char *const SAID[] = { "NoSuchEvent", "telepathy", "without \"command\"", "colour",
-                                        "shade", "not an object", "Setup hooks never run", "local settings", NULL };
+                                        "shade", "not an object", "TeammateIdle hooks never run", "local settings", NULL };
     for (int i = 0; SAID[i]; i++)
         if (!HAS(b.s, SAID[i])) { fprintf(stderr, "FAIL no warning about %s\n", SAID[i]); fails++; }
     sb_free(&b);
@@ -152,7 +152,7 @@ static void test_settings(void) {
         CHECK(hook_event_from_name(hook_event_name((HookEvent)e)) == e);
         never += hook_event_never((HookEvent)e) != NULL;
     }
-    CHECK(never == 8);
+    CHECK(never == 1);
 
     hooks_clear(&hs);
     CHECK(hs.n == 0 && hs.nwarnings == 0);
@@ -618,6 +618,74 @@ static void test_background(void) {
     CHECK(!fs_exists(in_dir("survived")));
 }
 
+static HookScope *scope(const char *json, HookScopeKind kind, HookSource src) {
+    JVal *v = j_parse(json, strlen(json));
+    HookScope *sc = hooks_scope(v, kind, "check", src, NULL);
+    j_free(v);
+    return sc;
+}
+
+/* how often the file has got a line, after one event with these scopes */
+static size_t fire_in(HookScope *agent, HookScope *skills, HookEvent ev, const char *match) {
+    HookCall c = { .event = ev, .match = match, .cwd = dir, .input = j_obj(), .scopes = { agent, skills } };
+    HookOutcome out;
+    hooks_fire(&hs, &c, &out);
+    hooks_outcome_free(&out);
+    j_free(c.input);
+    size_t n = 0, len = 0;
+    char *text = NULL;
+    if (fs_read_file(in_dir("ran"), &text, &len) == 0) for (size_t i = 0; i < len; i++) n += text[i] == '\n';
+    free(text);
+    unlink(in_dir("ran"));
+    return n;
+}
+
+#define ONE(ev, cmd, more) "{\"" ev "\":[{\"hooks\":[{\"type\":\"command\",\"command\":\"" cmd "\"" more "}]}]}"
+
+/* hooks of skills and agents, beside those of the settings */
+static void test_scopes(void) {
+    hooks_init(&hs);
+    HookScope *none[2] = { NULL, NULL };
+    CHECK(!hooks_wanted_with(&hs, none, HOOK_PRE_TOOL_USE));
+    HookScope *a = scope(ONE("PreToolUse", "echo a >> ran", ""), HOOKS_OF_SKILL, HOOK_SRC_USER);
+    HookScope *b = scope(ONE("PreToolUse", "echo b >> ran", ",\"once\":true"), HOOKS_OF_SKILL, HOOK_SRC_USER);
+    HookScope *with[2] = { NULL, b };
+    CHECK(hooks_wanted_with(&hs, with, HOOK_PRE_TOOL_USE) && !hooks_wanted_with(&hs, with, HOOK_STOP));
+    a->next = b;
+    CHECK(fire_in(NULL, a, HOOK_PRE_TOOL_USE, "Bash") == 2);
+    CHECK(fire_in(NULL, a, HOOK_PRE_TOOL_USE, "Bash") == 1);        /* the second one was for once */
+    CHECK(!hooks_wanted_with(&hs, with, HOOK_PRE_TOOL_USE));
+    CHECK(fire_in(NULL, NULL, HOOK_PRE_TOOL_USE, "Bash") == 0);
+    a->gone = 1;
+    CHECK(fire_in(NULL, a, HOOK_PRE_TOOL_USE, "Bash") == 0);
+    /* one that fails or blocks stays; an agent's knows no "once" */
+    b = scope(ONE("PreToolUse", "echo b >> ran; exit 1", ",\"once\":true"), HOOKS_OF_SKILL, HOOK_SRC_USER);
+    CHECK(fire_in(NULL, b, HOOK_PRE_TOOL_USE, "Bash") + fire_in(NULL, b, HOOK_PRE_TOOL_USE, "Bash") == 2);
+    b = scope(ONE("PreToolUse", "echo b >> ran; exit 2", ",\"once\":true"), HOOKS_OF_SKILL, HOOK_SRC_USER);
+    CHECK(fire_in(NULL, b, HOOK_PRE_TOOL_USE, "Bash") + fire_in(NULL, b, HOOK_PRE_TOOL_USE, "Bash") == 2);
+    b = scope(ONE("PreToolUse", "echo b >> ran", ",\"once\":true"), HOOKS_OF_AGENT, HOOK_SRC_USER);
+    CHECK(fire_in(b, NULL, HOOK_PRE_TOOL_USE, "Bash") + fire_in(b, NULL, HOOK_PRE_TOOL_USE, "Bash") == 2);
+    /* what a subagent does at its end */
+    b = scope(ONE("Stop", "echo b >> ran", ""), HOOKS_OF_AGENT, HOOK_SRC_USER);
+    CHECK(fire_in(b, NULL, HOOK_SUBAGENT_STOP, "check") == 1 && fire_in(b, NULL, HOOK_STOP, NULL) == 0);
+    b = scope(ONE("Stop", "echo b >> ran", ""), HOOKS_OF_MAIN_AGENT, HOOK_SRC_USER);
+    CHECK(fire_in(b, NULL, HOOK_STOP, NULL) == 1);
+    /* the settings have a say: a project's need trust, and all can be off */
+    b = scope(ONE("Stop", "echo b >> ran", ""), HOOKS_OF_SKILL, HOOK_SRC_PROJECT);
+    CHECK(fire_in(NULL, b, HOOK_STOP, NULL) == 0);
+    hs.trust_project = 1;
+    CHECK(fire_in(NULL, b, HOOK_STOP, NULL) == 1);
+    add("Stop", "", "echo b >> ran", "");                           /* the same one: it runs once */
+    CHECK(fire_in(NULL, b, HOOK_STOP, NULL) == 1);
+    hs.disabled = 1;
+    CHECK(fire_in(NULL, b, HOOK_STOP, NULL) == 0);
+    hooks_init(&hs);
+    Sb text; sb_init(&text);
+    hooks_describe_scopes(&hs, scope(ONE("Stop", "echo b", ",\"once\":true"), HOOKS_OF_SKILL, HOOK_SRC_USER), &text);
+    CHECK(HAS(text.s, "Hooks of the skill check") && HAS(text.s, "command: echo b (once)"));
+    sb_free(&text);
+}
+
 int main(void) {
     snprintf(dir, sizeof dir, "/tmp/fdx-test-hooks-XXXXXX");
     if (!mkdtemp(dir)) { perror("mkdtemp"); return 2; }
@@ -631,6 +699,7 @@ int main(void) {
     test_fields();
     test_trust_and_env();
     test_background();
+    test_scopes();
 
     size_t n = 0;
     char **left = fs_list_dir(dir, &n);

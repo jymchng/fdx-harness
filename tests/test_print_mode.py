@@ -54,6 +54,8 @@ def blocks(message):
 
 
 class World:
+    more = {}                       # variables
+
     def __init__(self, settings=None):
         self.top = tempfile.mkdtemp(prefix="fdxprint")
         self.proj, self.home = self.top + "/p", self.top + "/home"
@@ -304,7 +306,8 @@ def test_added_folder():
     r = w.run("--resume", sid, "--allowed-tools", "Agent", calls=[AGENT, WAIT])
     check("IN-LIB" in json.dumps([q["messages"] for q in w.requests]), "subagent: %r" % r)
     w.sub = [("Write", {"file_path": "own", "content": "x"}), ("Write", {"file_path": lib + "/sub", "content": "x"})]
-    r = w.run("--resume", sid, "--allowed-tools", "Agent", calls=[AGENT, WAIT])
+    coder = ("Agent", dict(AGENT[1], subagent_type="coder"))       # a copy of the project, not the project
+    r = w.run("--resume", sid, "--allowed-tools", "Agent", calls=[coder, WAIT])
     check(any("own" in files for _, _, files in os.walk(w.proj)), "subagent, its own workspace: %r" % r)
     check(not os.path.exists(lib + "/sub"), "a subagent wrote to the added folder and nobody was asked")
     r = w.run(calls=[read])
@@ -365,6 +368,57 @@ def test_long_output():
     w.next_call = two
     w.run()
     check(":77777:77777" in w.results(), "Grep in the file: " + w.results()[-600:])
+    w.close()
+
+
+def test_goes_on_in_the_background():
+    """At its time limit a command goes on; the run waits for it, and the model answers once more."""
+    w = World({"permissions": {"allow": ["Bash"]}})
+    slow = ("Bash", {"command": "echo begun; sleep 4; echo over; touch ended; exit 7", "timeout": 1000})
+    result = "Command did not complete within its 1s timeout and was moved to the background"
+
+    def run(call, *flags):                      # one call, and what comes later is only answered
+        w.next_call = lambda messages: call if len(w.requests) == 1 else None
+        return w.run(*flags)
+
+    def said():
+        return json.dumps(w.requests[-1]["messages"][-1])
+
+    r = run(slow, "--output-format", "json")
+    out = json.loads(r.stdout)
+    file = re.search(r"/[^ ]*/tool-results/[^ ]*\.txt", w.results())
+    check(result in w.results() and file and "at most 10 more minutes" in w.results(), "the result: " + w.results())
+    check(os.path.exists(w.proj + "/ended") and len(w.requests) == 3 and "exit code 7" in said(), "its end: %s %r" % (said()[-900:], r.stderr))
+    check(r.returncode == 0 and out["result"] == "done" and out.get("earlier_results") == ["done"], "json: " + r.stdout)
+    with open(file.group(0)) as f:
+        check(f.read() == "begun\nover\n", "the file")
+    r = run(slow)
+    check(r.stdout == "done\ndone\n", "text: %r" % r.stdout)
+    r = run(slow, "--output-format", "stream-json", "--verbose")
+    lines = [json.loads(x) for x in r.stdout.splitlines()]
+    check([x["type"] for x in lines if x["type"] == "result"] == ["result"] * 2 and
+          len([x for x in lines if x["type"] == "assistant" and x["message"]["content"][0]["type"] == "text"]) == 2, "stream-json: " + r.stdout)
+    # one that it started there
+    os.unlink(w.proj + "/ended")
+    run(("Bash", {"command": "sleep 2; touch ended", "run_in_background": True}))
+    check(os.path.exists(w.proj + "/ended") and "exit code 0" in said() and "stopped after 10 minutes" in w.results(), "run_in_background: " + said()[-600:])
+    # its own limit there
+    run(("Bash", {"command": "sleep 60", "run_in_background": True, "timeout": 1000}))
+    check("was stopped after reaching its background time limit" in said(), "the limit: " + said()[-600:])
+    # nothing moves when that is off
+    for flags, more in ((["--bare"], {}), ([], {"CLAUDE_CODE_DISABLE_BACKGROUND_TASKS": "1"})):
+        w.more = more
+        run(slow, *flags, "--allowed-tools", "Bash")
+        check("timed out after 1 s" in w.results() and result not in w.results() and len(w.requests) == 2, "%s %s: %s" % (flags, more, w.results()))
+    w.more = {}
+    w.close()
+
+
+def test_output_setting():
+    """bashOutputMaxChars: more of a good result, before BASH_MAX_OUTPUT_LENGTH."""
+    w = World({"permissions": {"allow": ["Bash"]}, "bashOutputMaxChars": 100000, "env": {"BASH_MAX_OUTPUT_LENGTH": "5000"}})
+    w.run(calls=[("Bash", {"command": "seq 15000"})])
+    check("14999" in w.results() and "tool-results" not in w.results(), "not whole: " + w.results()[-300:])
     w.close()
 
 
@@ -854,7 +908,7 @@ def test_worktree_option():
         r = w.run("--worktree=" + bad)
         check(r.returncode == 1 and "is no name" in r.stderr and not w.requests, repr(r))
     r = w.run("-w", "#12")
-    check(r.returncode == 2 and "not supported yet" in r.stderr, repr(r))
+    check(r.returncode == 1 and "Failed to fetch PR/MR #12" in r.stderr and not w.requests, repr(r))
     w.close()
     w = World()
     r = w.run("-w", "x")
@@ -935,6 +989,98 @@ def test_worktree_rules():
     w = git_world({"permissions": {"blockWritesOutsideWorkingDirectories": True}})
     r = w.run(calls=[("EnterWorktree", {"name": "one"})])
     check(not os.path.exists(w.trees + "one") and "blockWrites" in w.results(), w.results())
+    w.close()
+
+
+def test_worktree_of_a_change():
+    w = git_world()
+    w.git("clone", "-q", "--bare", w.proj, w.top + "/forge.git")
+    w.git("remote", "add", "origin", w.top + "/forge.git")
+    w.git("checkout", "-qb", "topic")
+    w.git("commit", "-q", "--allow-empty", "-m", "FROM-THE-PULL-REQUEST")
+    w.git("push", "-q", "origin", "topic:refs/pull/12/head")
+    w.git("checkout", "-q", "main")
+    for name in ("#12", "https://github.com/a/b/pull/12"):
+        r = w.run("-w", name, *ALLOW, calls=[("Bash", {"command": "pwd; git log -1 --format=%s"})])
+        check(r.returncode == 0 and "worktrees/pr-12" in w.results() and "FROM-THE-PULL-REQUEST" in w.results(), repr(r))
+    w.close()
+
+
+def tree_hooks(w, create, remove=None):
+    """Hooks of the person that make a worktree without git and take it away."""
+    log = w.top + "/tree-hooks"
+    say = "p=$(cat); printf '%%s\\n' \"$p\" >> %s; " % log
+    hooks = {"WorktreeCreate": [{"hooks": [{"type": "command", "command": say + create}]}]}
+    if remove:
+        hooks["WorktreeRemove"] = [{"hooks": [{"type": "command", "command": say + remove}]}]
+    os.makedirs(w.home + "/.claude", exist_ok=True)
+    with open(w.home + "/.claude/settings.json", "w") as f:
+        json.dump({"hooks": hooks}, f)
+    return lambda: [json.loads(x) for x in open(log)] if os.path.exists(log) else []
+
+
+def test_worktree_hook():
+    w = World()                         # no git at all
+    seen = tree_hooks(w, "echo a banner; mkdir -p %s/trees/one && cp notes %s/trees/one && printf '\\033[32m%s/trees/one\\033[0m\\n\\n'"
+                      % (w.top, w.top, w.top))
+    r = w.run("-w", "one", *ALLOW, calls=[("Bash", {"command": "pwd"}), WRITE,
+                                           ("Write", {"file_path": w.proj + "/notes", "content": "gone"})])
+    check(r.returncode == 0 and w.top + "/trees/one" in w.results(), "%r %s" % (r, w.results()))
+    check(os.path.exists(w.top + "/trees/one/made.txt"), w.results())
+    check("in the main checkout" in w.results() and open(w.proj + "/notes").read() == "THE-NOTES\n", w.results())
+    e = seen()[0]
+    check(e["hook_event_name"] == "WorktreeCreate" and e["name"] == "one" and e["cwd"] == w.proj, "%s" % e)
+    tree_hooks(w, "echo no-svn-here >&2; exit 1")
+    r = w.run("-w", "two")
+    check(r.returncode == 1 and "Error creating worktree" in r.stderr and "no-svn-here" in r.stderr and not w.requests, repr(r))
+    tree_hooks(w, "true")
+    r = w.run("-w", "two")
+    check(r.returncode == 1 and "gave no path" in r.stderr and not w.requests, repr(r))
+    w.close()
+
+
+def test_worktree_hook_tools():
+    w = git_world()
+    make = "n=$(printf %%s \"$p\" | sed 's/.*\"name\":\"\\([^\"]*\\)\".*/\\1/'); mkdir -p \"%s/trees/$n\"; echo \"%s/trees/$n\"" % (w.top, w.top)
+    seen = tree_hooks(w, make, "rmdir %s/trees/one" % w.top)
+    r = w.run(*ALLOW, calls=[("EnterWorktree", {"name": "one"}), ("Bash", {"command": "pwd"}), ("ExitWorktree", {"action": "remove"})])
+    check(w.top + "/trees/one" in w.results() and not os.path.exists(w.trees), w.results())
+    check("discard_changes" in w.results() and os.path.isdir(w.top + "/trees/one"), w.results())
+    r = w.run("--continue", *ALLOW, "--allowed-tools", "ExitWorktree",
+              calls=[("Bash", {"command": "pwd"}), ("ExitWorktree", {"action": "remove", "discard_changes": True})])
+    check("trees/one" in w.results() and "is removed" in w.results() and not os.path.exists(w.top + "/trees/one"), w.results())
+    e = seen()[-1]
+    check(e["hook_event_name"] == "WorktreeRemove" and e["worktree_path"] == w.top + "/trees/one", "%s" % e)
+    # an agent with a worktree gets one of the hook, and it stays
+    os.makedirs(w.proj + "/.claude/agents")
+    with open(w.proj + "/.claude/agents/fixer.md", "w") as f:
+        f.write("---\nname: fixer\ndescription: d\nisolation: worktree\n---\nFix.\n")
+    w.sub = []
+    w.run(*ALLOW, calls=[("Agent", {"description": "d", "prompt": "SUBTASK", "subagent_type": "fixer"}),
+                         ("TaskOutput", {"timeout": 20000})])
+    time.sleep(1)
+    check([x[:6] for x in os.listdir(w.top + "/trees")] == ["agent-"], "%s" % os.listdir(w.top + "/trees"))
+    check([e["hook_event_name"] for e in seen()].count("WorktreeRemove") == 1, "%s" % seen())
+    w.close()
+
+
+def test_worktree_shares():
+    """What git ignores is not in a worktree: its agents, skills and commands are those of the main checkout."""
+    w = git_world({"worktree": {"baseRef": "head"}})
+    for name, text in (("agents/helper.md", "---\nname: helper\ndescription: THE-HELPER\n---\nHelp.\n"),
+                       ("commands/tidy.md", "---\ndescription: THE-TIDY\n---\nTidy up.\n"),
+                       ("skills/neat/SKILL.md", "---\nname: neat\ndescription: THE-NEAT\n---\nNeat.\n")):
+        path = w.proj + "/.claude/" + name
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as f:
+            f.write(text)
+    w.run("-w", "one", calls=[])
+    sent = json.dumps(w.requests)
+    check(all(x in sent for x in ("THE-HELPER", "THE-TIDY", "THE-NEAT")), sent[-3000:])
+    os.makedirs(w.trees + "one/.claude/agents")         # one of its own: only that counts
+    w.run("-w", "one", calls=[])
+    sent = json.dumps(w.requests)
+    check("THE-HELPER" not in sent and "THE-TIDY" in sent, sent[-3000:])
     w.close()
 
 

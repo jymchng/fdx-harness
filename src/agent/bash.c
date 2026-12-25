@@ -27,6 +27,16 @@ long bash_timeout_ms(long asked) {
     return asked <= 0 ? dflt : asked < max ? asked : max;
 }
 
+long bash_background_ms(long asked, int moved, int quick) {
+    long dflt = quick ? 600000 : 1800000, most = 7200000;
+    long set = env_number("BASH_DEFAULT_TIMEOUT_MS", 0), max = env_number("BASH_MAX_TIMEOUT_MS", 0);
+    if (set > dflt) dflt = set;             /* they only raise it */
+    if (max > most) most = max;
+    if (dflt > most) most = dflt;
+    if (moved) asked = asked > dflt ? asked : 0;
+    return asked <= 0 ? dflt : asked < most ? asked : most;
+}
+
 char *bash_quote(const char *s) {
     Sb b; sb_init(&b);
     sb_addch(&b, '\'');
@@ -180,10 +190,45 @@ static char *shorten(char *out, const ExecSpec *x, int ok, size_t keep) {
         sb_addf(&b, "\n\n... [%zu bytes left out] ...\n\n", tail - head);
         sb_add(&b, out + tail);
         if (x->total > keep)
-            sb_addf(&b, "\n(only the first %zu of %zu bytes were kept; BASH_MAX_OUTPUT_LENGTH raises that)\n", len, x->total);
+            sb_addf(&b, "\n(only the first %zu of %zu bytes were kept; bashOutputMaxChars raises that)\n", len, x->total);
     }
     free(out);
     return b.s;
+}
+
+/* Could it have changed the folder for later commands? */
+static int changes_folder(const char *cmd) {
+    static const char *const BY[] = { "cd", "pushd", "popd", "chdir" };
+    ShellLine l;
+    shell_split(cmd, &l);
+    int hit = 0;
+    for (size_t i = 0; i < l.n; i++)
+        for (size_t k = 0; k < l.c[i].nw; k++)
+            for (size_t w = 0; w < sizeof BY / sizeof *BY; w++) hit |= !strcmp(l.c[i].w[k].s, BY[w]);
+    shell_line_free(&l);
+    return hit;
+}
+
+/* What the model hears about a command that goes on in the background. */
+static char *moved_text(const BashCall *b, const ExecSpec *x, const char *out) {
+    int id = x->moved - 1;
+    Sb s; sb_init(&s);
+    if (x->moved_why == MOVED_AT_LIMIT)
+        sb_addf(&s, "Command did not complete within its %lds timeout and was moved to the background. ID: proc-%d.",
+                (long)((x->timeout_ms + 999) / 1000), id);
+    else if (x->moved_why == MOVED_AFTER)
+        sb_addf(&s, "Command was moved to the background (ID: proc-%d) after running for %lds.", id, (long)(x->move_after_ms / 1000));
+    else sb_addf(&s, "The user moved this command to the background. ID: proc-%d.", id);
+    if (x->spilled) sb_addf(&s, " Its output is being written to: %s", x->spill);
+    if (b->goes_on_ms) sb_addf(&s, "\nIt goes on for at most %ld more minutes", (b->goes_on_ms + 59999) / 60000);
+    else sb_add(&s, "\nIt goes on without a time limit");
+    sb_add(&s, ", and you are told when it ends: do not wait or poll. BashOutput reads its output, KillShell stops it. "
+               "Do not start it again.");
+    if (changes_folder(b->cmd))
+        sb_addf(&s, "\nSession cwd remains %s; directory changes made by the backgrounded command do not apply to "
+                    "subsequent commands.", b->cwd);
+    if (out && *out) sb_addf(&s, "\nOutput so far:\n%s", out);
+    return s.s;
 }
 
 ToolResult tool_bash(BashCall *b) {
@@ -209,7 +254,8 @@ ToolResult tool_bash(BashCall *b) {
     size_t keep = bash_output_max();
     char *spill = results ? xstrdupf("%s/bash-%ld-%u.txt", results, (long)getpid(), nth) : NULL;
     ExecSpec x = { .argv = av, .cwd = b->cwd, .timeout_ms = bash_timeout_ms(b->timeout_ms), .cancel = b->cancel,
-                   .keep = keep, .spill = spill, .move = b->move, .adopt = b->adopt, .adopt_ud = b->adopt_ud };
+                   .keep = keep, .spill = spill, .move = b->move,
+                   .move_after_ms = b->move_after_ms, .move_at_limit = b->move_at_limit, .adopt = b->adopt, .adopt_ud = b->adopt_ud };
     ToolResult t = b->run ? b->run(b->run_ud, &x, where) : tool_exec(&x);
     if (!t.ok && t.code == 1 && t.err && !strcmp(t.err, "exit 1") && exit_1_is_fine(b->cmd)) {
         t.ok = 1;
@@ -221,12 +267,9 @@ ToolResult tool_bash(BashCall *b) {
         t.err = xstrdupf("command timed out after %ld s", (long)((x.timeout_ms + 999) / 1000));
     }
     if (t.out && !x.moved) t.out = shorten(t.out, &x, t.ok, keep);
-    if (x.spilled && (!t.ok || x.moved)) unlink(spill);
+    if (x.spilled && !t.ok) unlink(spill);
     if (x.moved) {
-        char *all = xstrdupf("The user moved this command to the background. It goes on as proc-%d, without a "
-                             "time limit, and you are told when it ends: do not wait or poll. BashOutput reads its "
-                             "output, KillShell stops it. Do not start "
-                             "it again.%s%s", x.moved - 1, t.out && *t.out ? "\nOutput so far:\n" : "", t.out ? t.out : "");
+        char *all = moved_text(b, &x, t.out);
         free(t.out);
         t.out = all;
         if (where) unlink(where);       /* the shell looks for it before it writes */

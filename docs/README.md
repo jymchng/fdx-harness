@@ -8,6 +8,7 @@ the repository.
 | Document | |
 | --- | --- |
 | [settings.md](settings.md) | files, keys, variables, what a project may do, instruction files, `/config`, status line, `config.toml` |
+| [managed-settings.md](managed-settings.md) | rules of whoever administers the machine |
 | [auto-memory.md](auto-memory.md) | the notes that the model keeps about a project |
 | [ux/cli-reference.md](ux/cli-reference.md) | options and commands of `fdx` |
 | [ux/slash-commands.md](ux/slash-commands.md) | commands inside fdx |

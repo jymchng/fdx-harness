@@ -38,6 +38,9 @@ const char *ux_command_alias(const char *name);
 /* write the comma-separated alias list of a canonical command into buf
  * (e.g. "/reset"); returns how many aliases it has. */
 int ux_command_aliases(const char *name, char *buf, size_t n);
+/* How long the "/name" is that a prompt begins with. 0 when it is no command:
+ * the word begins with punctuation ("/--") or is a path ("/var/log"). */
+size_t ux_command_word(const char *text);
 /* filtered completion: prefix match first, then substring (Claude Code menu
  * rules). Returns malloc'd array of pointers into the combined registry;
  * caller frees the array only. *n receives the match count (>= matches_shown
@@ -85,9 +88,6 @@ char *ux_statusline_format(const char *tmpl, const char *model, const char *mode
 char *ux_bug_report_text(const char *desc, const char *version, const char *system,
                          const char *project, const char *runtime, const char *log,
                          const char *provider, const char *model, const char *session);
-/* Prompt sent to the agent by /code-review and /security-review; focus may be
- * NULL. Caller frees. */
-char *ux_review_prompt(int security, const char *focus);
 /* /init: what the model is asked, for the files that `project` has. */
 char *ux_init_prompt(const char *project, const char *more);
 /* How to make Shift+Enter send a newline in `term` (TERM_PROGRAM or TERM).
@@ -142,7 +142,8 @@ const char *ux_perm_label(UxPermOption o);
  * exec dialogs add the project-allow and switch-to-auto choices, file edits
  * keep the three-option set. exec covers "run"/"test.run" approvals. */
 /* exec: 0 no command, 1 a command, 2 a command where auto mode is turned off */
-#define UX_PERM_ONLY_ONCE 3     /* in place of exec: a question that is asked each time: yes or no */
+#define UX_PERM_ONLY_ONCE 3     /* in place of exec: a question that is asked each time, or whose yes the
+                                 * organization lets nobody save: yes or no */
 #define UX_PERM_FOR_HOST 4      /* and one about a host that a command wants to reach */
 int ux_perm_options(int exec, UxPermOption *out);
 /* True when this approval is an exec-class one (command/Bash). */
@@ -601,6 +602,9 @@ int ux_mode_from_name(const char *name);
 #define UX_DECIDE_APPROVE  1
 #define UX_DECIDE_DECLINE -1
 int ux_mode_decide(UxMode m, int is_edit, int destructive);
+/* What `fdx -p` answers in auto mode to a call that mode leaves to a person:
+ * the engine tells the PermissionDenied hooks by it. */
+#define UX_AUTO_REFUSED "auto mode does not run this without the answer of a person, and nobody is here"
 
 /* ---------- state-driven spinner & verbs ---------- */
 

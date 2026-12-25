@@ -137,6 +137,42 @@ controls above `[DOCS]`:
 - Names cannot contain control/zero-width/private-use characters, `<`/`>`,
   or odd whitespace; a refused name simply does not appear.
 
+## Skills that come with fdx
+
+`[FDX]` They are written in fdx's own words (`src/bundled_skills.c`) and stand
+behind yours: a skill of the same name replaces one. `/skills` does not list
+them.
+
+| Skill | What it does |
+| --- | --- |
+| `/code-review [level] [flags] [target]`, `/review` | looks for bugs, in an agent of its own in the background; a second one while the first works is waited for |
+| `/security-review [focus]` | the same for security, about the branch against the default branch of `origin`; needs that remote |
+| `/simplify [target]` | cleans up the changed code with four agents and applies the fixes |
+| `/verify`, `/run` | build and start the app, and look whether a change works |
+| `/fewer-permission-prompts` | allows the read-only commands that you are asked about again and again |
+| `/debug [what goes wrong]` | turns on debug logging and reads the log of the session |
+
+The target of `/code-review` is a pull request, a branch, a range such as
+`main...my-feature`, or a path; without one the branch and the uncommitted
+changes. Flags stand between level and target:
+
+- `--fix` applies the findings, `--comment` posts them on the pull request with
+  `gh`, or on a merge request with `glab`;
+- `--max-findings n`, `all` or `default`;
+- `--include-nits` and `--include-pre-existing` show what Fable models and Opus
+  5.5 or later leave out below `max`.
+
+A level from `low` to `max` and `--max-findings` count for later reviews, too,
+until you type another (`~/.config/fdx/code-review.json`); with `fdx -p` they do
+not. Without any the review has the effort of the session. `ultra` would be a
+review in the cloud, which fdx does not have: it runs here and says so. The
+review follows `REVIEW.md` from the default branch.
+
+`"disableBundledSkills": true` in any settings file, or
+`CLAUDE_CODE_DISABLE_BUNDLED_SKILLS=1`, takes them away; `/security-review` can
+still be typed. `skillOverrides` hides a single one, and `Skill(review)` in a
+permission rule means `/code-review`. `--bare` starts without them.
+
 ## Context injection and progressive disclosure
 
 The Agent Skills standard describes three stages `[DOCS]`:
@@ -236,13 +272,14 @@ Claude Code specifics `[DOCS]`:
 | `allowed-tools` | Permission rules that hold until the prompt ends. A deny or an ask rule wins. For a project's skill it takes a trusted directory; `fdx -p` applies it, as documented for Claude Code, unless you said no to the folder. When the model picks a project's skill with this field, fdx asks first, unless a `Skill(name)` rule allows it. |
 | `disallowed-tools` | Deny rules until the prompt ends, also for agents started meanwhile. |
 | `model` | For the prompt a person starts with `/name`, and for the agent of `context: fork`. A model of another provider is named and the session's stays. |
-| `context: fork`, `agent`, `background` | The skill's text is the task of a new agent. `Explore` is the role researcher, `Plan` planner, `general-purpose` (the default) coder; fdx's own role names work too. In the background a skill the person ran sends its report to the session as a message; one the model ran is collected with `wait_agent`. `background: false`, and always in `fdx -p`: the prompt waits. |
+| `context: fork`, `agent`, `background` | The skill's text is the task of a new agent. The kinds are those of [subagents](subagents.md), `general-purpose` without `agent`. In the background a skill the person ran sends its report to the session as a message; one the model ran is collected with `wait_agent`. `background: false`, and always in `fdx -p`: the prompt waits. |
 | `paths` | Globs relative to the project (`*`, `**`, `?`, `{a,b}`), not in command files. |
 | `` !`command` ``, ` ```! ` | See below. |
 | `${CLAUDE_SKILL_DIR}`, `${CLAUDE_PROJECT_DIR}`, `${CLAUDE_SESSION_ID}`, `${CLAUDE_EFFORT}` | In the body; also in the two fields with rules. |
 | `license`, `compatibility`, `metadata` | Accepted, no effect, as documented. |
 | `effort` | The level until the prompt ends, or of the agent of `context: fork`. |
-| `hooks`, `shell: powershell`, a field that does not exist | No effect. `/skills` and the row of the skill name them. |
+| `hooks` | As in the settings files, in YAML, also with `once`. They run from the moment the skill is used until `/clear` or the end of the session; those of a skill that a subagent uses, or that runs in one, as long as it works. A project's skill follows the rule for hooks in settings files: a trusted folder, or `fdx -p` unless you said no to it or the run is `--bare`. One source of skills has at most 1,024 hooks. |
+| `shell: powershell`, a field that does not exist | No effect. `/skills` and the row of the skill name them. |
 
 ### Commands in a body
 
@@ -260,8 +297,29 @@ settings file replaces every command by a note.
 ### Not done
 
 An "already loaded" note for a repeated skill, bringing skills back after a
-compaction, several skills in one message, `skillOverrides`, `/name` in
-`fdx -p`, and skills in the folders above the project.
+compaction, several skills in one message, `/name` in `fdx -p`, and skills of
+added folders outside the project.
+
+### Folders above and below
+
+- **Above:** the skills and commands of each folder from the project up to the
+  repository root. Of two with one name the nearer one counts. What such a skill
+  may do (its commands, `allowed-tools`, `hooks`) takes trust in the folder it
+  is from. Without a repository only the project itself counts. A linked
+  worktree without a `skills` folder uses that of the main checkout.
+- **Below:** the skills of a folder load when a file tool first reads or changes a
+  file there, or with `/add-dir FOLDER`, and stay for the session. One whose name
+  is taken is `/folder:name`; the model is told which one is for which files. A
+  rule that denies `Skill(name)` denies it as well. Not with the sandbox on.
+
+### Who sees a skill
+
+`skillOverrides` in a settings file says for each name `on`, `name-only` (the
+model gets no description), `user-invocable-only` (hidden from the model) or
+`off` (hidden, and refused). `/skills` shows the state; Space changes it, Esc
+saves it in `.fdx/settings.local.json`, and it holds from the next message on.
+Skills of plugins are left to `/plugin`. A project that is not trusted can hide a
+skill, but not show one that you hid.
 
 Behavior:
 
@@ -273,7 +331,8 @@ Behavior:
   frontmatter `name:` is ignored).
 - **Parsing:** top-level fields; scalars are plain, quoted or folded/literal
   blocks (`>`/`|`), lists are separated by commas (tools also by spaces),
-  `[a, b]` or lines with `- `. The lines of nested maps are skipped. `name`
+  `[a, b]` or lines with `- `. `hooks` is read as nested YAML
+  (`src/yaml.c`); the lines of other nested maps are skipped. `name`
   defaults to the directory name; `description` to the first non-empty body
   line. A frontmatter block that is not closed is malformed and the file is
   skipped; a closed but garbage block loads with defaults.

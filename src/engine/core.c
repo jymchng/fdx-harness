@@ -20,6 +20,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <unistd.h>
+#include "../storage.h"
 #include <errno.h>
 #include <signal.h>
 #include <time.h>
@@ -182,11 +183,11 @@ void engine_agent_enter(Agent *a, const char *tree) {
 /* The worktree of an agent whose kind asks for one. The session's id is in
  * its name: the agents of two sessions may have the same names. */
 static int agent_tree(Engine *e, Agent *a, const char *from, char *err, size_t errn) {
-    WtOptions o = { e->cfg->wt_from_head, e->cfg->wt_links };
+    WtOptions o = { .from_head = e->cfg->wt_from_head, .links = e->cfg->wt_links, .lock = 1 };
     Worktree w;
     char name[48];
     snprintf(name, sizeof name, "agent-%s-%d", e->session_id, a->id);
-    if (wt_open(&w, from, name, &o, err, errn) != 0) return -1;
+    if (agent_tree_open(e->mgr, NULL, from, name, &o, &w, err, errn) != 0) return -1;
     free(a->root);
     a->root = xstrdup(w.path);
     if (!wsm_by_agent(&e->wsm, a->name)) wsm_add_tree(&e->wsm, a->name, w.path, w.branch, a->ws_id, sizeof a->ws_id);
@@ -200,7 +201,7 @@ void engine_agent_tree_again(Engine *e, Agent *a) {
     if (!e || !a->def || !a->def->worktree || !a->root || fs_exists(a->root) || wt_place(e->mgr->root, &p) != 0) return;
     /* the same folder: the conversation names it */
     const char *name = path_base(a->root);
-    WtOptions o = { e->cfg->wt_from_head, e->cfg->wt_links };
+    WtOptions o = { .from_head = e->cfg->wt_from_head, .links = e->cfg->wt_links, .lock = 1 };
     if (!wt_ours(p.main, a->root)) return;
     if (wt_open(&w, e->mgr->root, name, &o, err, sizeof err) != 0) log_msg(LOG_WARN, "%s: %s", a->name, err);
 }
@@ -212,7 +213,8 @@ static void agent_trees_end(Engine *e) {
         Worktree w;
         WtWork k;
         char err[400];
-        if (!a->def || !a->def->worktree || !a->root || wt_load(&w, a->root) != 0 || wt_work(&w, &k)) continue;
+        if (!a->def || !a->def->worktree || !a->root || wt_load(&w, a->root) != 0) continue;
+        if (wt_work(&w, &k)) { wt_unlock(&w); continue; }
         if (wt_remove(&w, err, sizeof err) != 0) log_msg(LOG_WARN, "%s: %s", a->name, err);
     }
 }
@@ -476,7 +478,9 @@ static void name_after_kind(Agent *a, const char *kind) {
     pthread_mutex_unlock(&a->mx);
 }
 
-static int agent_create(Engine *e, AgentRole r, const AgentDef *def, const char *from, const char *task,
+/* sub: started by a call of the Agent tool, which has a limit of its own and
+ * none for the whole session, as documented */
+static int agent_create(Engine *e, AgentRole r, const AgentDef *def, const char *from, const char *task, int sub,
                         unsigned caps, char *name_out, size_t n, char *err, size_t errn) {
     pthread_mutex_lock(&e->mx);
     int spawned = e->agents_spawned;
@@ -490,12 +494,17 @@ static int agent_create(Engine *e, AgentRole r, const AgentDef *def, const char 
         if (a->status == AG_WORKING || a->status == AG_WAITING || a->nq) active++;
         pthread_mutex_unlock(&a->mx);
     }
-    int max = e->cfg->agents_max_concurrent;
-    if (active >= max) {
+    int max = sub ? e->cfg->agents_max_subagents : e->cfg->agents_max_concurrent;
+    if (sub && active - (e->mgr->n && e->mgr->a[0]->status == AG_WORKING) >= max) {
+        snprintf(err, errn, "Concurrent subagent limit reached (%d). Wait until one has finished; "
+                 "CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS changes the limit", max);
+        return -1;
+    }
+    if (!sub && active >= max) {
         snprintf(err, errn, "agent limit reached (max_concurrent=%d)", max);
         return -1;
     }
-    if (spawned >= max * 4) {
+    if (!sub && spawned >= max * 4) {
         snprintf(err, errn, "agent limit reached: this session has started %d agents "
                  "(max_concurrent=%d times 4)", spawned, max);
         return -1;
@@ -512,7 +521,7 @@ static int agent_create(Engine *e, AgentRole r, const AgentDef *def, const char 
     char ws_id[64] = "";
     WtPlace place;
     if (kind != WS_NONE) {
-        if (def && wt_place(from, &place) == 0) {
+        if (def && (wt_place(from, &place) == 0 || agent_hooks_wanted(e->mgr, NULL, HOOK_WORKTREE_CREATE))) {
             if (agent_tree(e, a, from, err, errn) != 0) {   /* it asked for one: not in the project instead */
                 log_msg(LOG_WARN, "no worktree for %s: %s", a->name, err);
                 pthread_mutex_lock(&a->mx);
@@ -566,7 +575,7 @@ int engine_agent_create(Engine *e, const char *role, const char *task,
         snprintf(err, errn, "unknown role '%s'", role);
         return -1;
     }
-    return agent_create(e, r, NULL, e->mgr->root, task, caps, name_out, n, err, errn);
+    return agent_create(e, r, NULL, e->mgr->root, task, 0, caps, name_out, n, err, errn);
 }
 
 /* ---- subagent delegation (PRD 3.2D) ------------------------------------
@@ -633,10 +642,10 @@ int engine_agent_wait(Engine *e, Agent *caller, const char *name,
 
     if (all) {
         /* snapshot child names: the manager list may grow while we wait */
-        char names[64][32];
         size_t nn = 0;
         pthread_mutex_lock(&e->spawn_mx);
-        for (size_t i = 0; caller && i < e->mgr->n && nn < 64; i++) {
+        char (*names)[32] = xmalloc((e->mgr->n + 1) * sizeof *names);
+        for (size_t i = 0; caller && i < e->mgr->n; i++) {
             Agent *a = e->mgr->a[i];
             pthread_mutex_lock(&a->mx);
             int pid = a->parent_id;
@@ -645,6 +654,7 @@ int engine_agent_wait(Engine *e, Agent *caller, const char *name,
         }
         pthread_mutex_unlock(&e->spawn_mx);
         if (nn == 0) {
+            free(names);
             sb_addf(&sb, "no subagents spawned by %s\n", caller ? caller->name : "this agent");
             *out = sb.s;
             return 0;
@@ -658,6 +668,7 @@ int engine_agent_wait(Engine *e, Agent *caller, const char *name,
             if (i) sb_addch(&sb, '\n');
             subagent_wait_one(caller, a, left, &sb);
         }
+        free(names);
     } else {
         Agent *a = mgr_by_name(e->mgr, name);
         if (!a) {
@@ -749,7 +760,7 @@ static int may_start(Engine *e, const Agent *parent, const char *kind, char *err
     int ok = 0;
     char list[160] = "";
     for (size_t i = 0; i < only.n; i++) {
-        ok |= !strcasecmp(only.v[i], *kind ? kind : "coder");
+        ok |= !strcasecmp(only.v[i], kind);
         add_name(list, sizeof list, only.v[i]);
     }
     fm_list_free(&only);
@@ -758,7 +769,7 @@ static int may_start(Engine *e, const Agent *parent, const char *kind, char *err
 }
 
 static int agent_spawn(Engine *e, Agent *parent, const char *prompt, const JVal *item,
-                       const char *role, const char *label,
+                       const char *role, const char *label, const SpawnAsk *ask,
                        char *name_out, size_t n, char *err, size_t errn) {
     if (name_out && n) name_out[0] = 0;
     if (!e || !prompt || !*prompt) {
@@ -785,7 +796,8 @@ static int agent_spawn(Engine *e, Agent *parent, const char *prompt, const JVal 
         pown = parent->own_mode;
         pmodel = parent->model ? xstrdup(parent->model) : NULL;
     }
-    if (!may_start(e, parent, role ? role : "", err, errn)) { free(pmodel); return -1; }
+    if (!role || !*role) role = "general-purpose";
+    if (!may_start(e, parent, role, err, errn)) { free(pmodel); return -1; }
     AgentSet set;
     const AgentDef *def = NULL;
     AgentRole r;
@@ -797,12 +809,13 @@ static int agent_spawn(Engine *e, Agent *parent, const char *prompt, const JVal 
         return -1;
     }
     char why[200] = "";
-    char *model = engine_subagent_model(e->cfg, def, pmodel ? pmodel : e->cfg->default_model, why, sizeof why);
+    char *model = engine_subagent_model(e->cfg, def, ask ? ask->model : NULL,
+                                        pmodel ? pmodel : e->cfg->default_model, why, sizeof why);
     char name[32] = "";
     /* serialized: several workers may delegate at the same time */
     pthread_mutex_lock(&e->spawn_mx);
     const char *from = parent ? engine_agent_root(e, parent) : e->mgr->root;
-    int rc = agent_create(e, r, def, from, NULL, caps ? caps : (parent ? CAP_READ : 0),
+    int rc = agent_create(e, r, def, from, NULL, 1, caps ? caps : (parent ? CAP_READ : 0),
                           name, sizeof name, err, errn);
     Agent *child = rc == 0 ? mgr_by_name(e->mgr, name) : NULL;
     if (child) {
@@ -818,6 +831,7 @@ static int agent_spawn(Engine *e, Agent *parent, const char *prompt, const JVal 
         child->passed = agents_passed_over(&set, def ? def->name : role);
         child->model = model ? model : pmodel;
         if (child->model == model) model = NULL; else pmodel = NULL;
+        child->effort = ask && ask->effort ? ask->effort : def && def->effort ? def->effort : ask ? ask->above : 0;
         if (def) {
             child->max_turns = def->max_turns;
             child->skills_due = def->skills.n > 0;
@@ -830,6 +844,7 @@ static int agent_spawn(Engine *e, Agent *parent, const char *prompt, const JVal 
         if (item) agent_push_item(child, item);
         else agent_push_queue(child, prompt);
         pthread_mutex_unlock(&child->mx);
+        storage_save_agent(child);
         engine_start(e->mgr, child);
         JVal *pl = j_obj();
         j_obj_set(pl, "agent", j_str(child->name));
@@ -852,19 +867,90 @@ static int agent_spawn(Engine *e, Agent *parent, const char *prompt, const JVal 
 int engine_agent_spawn(Engine *e, Agent *parent, const char *prompt,
                        const char *role, const char *label,
                        char *name_out, size_t n, char *err, size_t errn) {
-    return agent_spawn(e, parent, prompt, NULL, role, label, name_out, n, err, errn);
+    return agent_spawn(e, parent, prompt, NULL, role, label, NULL, name_out, n, err, errn);
+}
+
+int engine_agent_spawn_asked(Engine *e, Agent *parent, const char *prompt, const JVal *item,
+                             const char *role, const char *label, const SpawnAsk *ask,
+                             char *name_out, size_t n, char *err, size_t errn) {
+    return agent_spawn(e, parent, prompt, item, role, label, ask, name_out, n, err, errn);
 }
 
 int engine_agent_spawn_item(Engine *e, Agent *parent, const JVal *item,
                             const char *role, const char *label,
                             char *name_out, size_t n, char *err, size_t errn) {
-    return agent_spawn(e, parent, j_as_str(j_obj_get(item, "text"), ""), item, role, label,
+    return agent_spawn(e, parent, j_as_str(j_obj_get(item, "text"), ""), item, role, label, NULL,
                        name_out, n, err, errn);
 }
 
 int engine_agent_message(Engine *e, const char *to, const char *text,
                          char *err, size_t errn) {
     return mail_send(e, "user", to, "message", text, err, errn);
+}
+
+/* The subagent a model means: by its name, or the number in it. */
+static Agent *subagent_called(Engine *e, const char *to) {
+    Agent *a = mgr_by_name(e->mgr, to);
+    char *end = NULL;
+    long id = a ? 0 : strtol(to, &end, 10);
+    if (!a && end != to && !*end) a = mgr_by_id(e->mgr, (int)id);
+    return a && a->id >= 0 && a != e->mgr->a[0] ? a : NULL;
+}
+
+/* How long a message waits for the end of a run that was just stopped */
+#define STOPPED_RUN_MS 5000
+
+int engine_agent_send(Engine *e, Agent *from, const char *to, const char *text,
+                      char **said, char *err, size_t errn) {
+    if (!to || !*to || !text || !*text) { snprintf(err, errn, "SendMessage needs `to` and `message`"); return -1; }
+    Agent *a = subagent_called(e, to);
+    if (!a) {
+        snprintf(err, errn, "no subagent '%.40s'; ListAgents names them", to);
+        return -1;
+    }
+    if (a == from) { snprintf(err, errn, "an agent cannot send a message to itself"); return -1; }
+    int busy = 0, stopping = 1, by_user = 0;
+    for (int64_t end = now_ms() + STOPPED_RUN_MS; stopping && now_ms() < end && !(from && from->cancel);) {
+        pthread_mutex_lock(&a->mx);
+        by_user = a->by_user;
+        stopping = !by_user && a->cancel && a->thread_state == 1;
+        busy = a->status == AG_WORKING || a->status == AG_WAITING;
+        pthread_mutex_unlock(&a->mx);
+        if (stopping) usleep(20000);
+    }
+    if (by_user) {
+        snprintf(err, errn, "%s was cancelled by the user and takes no message from you. Only the user can go on "
+                 "with it", a->name);
+        return -1;
+    }
+    if (stopping) { snprintf(err, errn, "%s is still stopping; try again", a->name); return -1; }
+    int lead = !from || from == e->mgr->a[0];
+    if (mail_send(e, lead ? "main" : from->name, a->name, "message", text, err, errn) != 0) return -1;
+    *said = busy ? xstrdupf("sent to %s, which reads it at its next step", a->name)
+                 : xstrdupf("%s goes on with its whole conversation, in the background; use TaskOutput to collect "
+                            "its result", a->name);
+    return 0;
+}
+
+char *engine_agent_list(Engine *e, const Agent *caller) {
+    Sb b;
+    sb_init(&b);
+    pthread_mutex_lock(&e->spawn_mx);
+    for (size_t i = 1; i < e->mgr->n; i++) {
+        Agent *a = e->mgr->a[i], *above = a->parent_id ? mgr_by_id(e->mgr, a->parent_id) : NULL;
+        if (a->id < 0) continue;
+        pthread_mutex_lock(&a->mx);
+        sb_addf(&b, "- %s: %s, %s%s", a->name, agent_kind(a), agent_status_str(a->status),
+                a->by_user ? " by the user (takes no messages)" : "");
+        if (a == caller) sb_add(&b, " (you)");
+        if (above && above != e->mgr->a[0]) sb_addf(&b, ", started by %s", above->name);
+        if (a->task && *a->task) sb_addf(&b, " - %.*s", (int)strcspn(a->task, "\n"), a->task);
+        sb_addch(&b, '\n');
+        pthread_mutex_unlock(&a->mx);
+    }
+    pthread_mutex_unlock(&e->spawn_mx);
+    if (!b.len) sb_add(&b, "No subagents in this session.\n");
+    return b.s;
 }
 
 int engine_agent_pause(Engine *e, const char *name, char *err, size_t errn) {
@@ -881,7 +967,7 @@ int engine_agent_resume(Engine *e, const char *name, char *err, size_t errn) {
     return 0;
 }
 
-int engine_agent_stop(Engine *e, const char *name, char *err, size_t errn) {
+static int agent_stop(Engine *e, const char *name, int by_user, char *err, size_t errn) {
     Agent *a = mgr_by_name(e->mgr, name);
     if (!a) { snprintf(err, errn, "no agent named '%s'", name ? name : ""); return -1; }
 
@@ -915,6 +1001,7 @@ int engine_agent_stop(Engine *e, const char *name, char *err, size_t errn) {
         mgr_cancel(x);
         pthread_mutex_lock(&x->mx);
         x->status = AG_STOPPED;
+        if (by_user) x->by_user = 1;
         x->updated = time(NULL);
         pthread_mutex_unlock(&x->mx);
     }
@@ -939,6 +1026,14 @@ int engine_agent_stop(Engine *e, const char *name, char *err, size_t errn) {
         engev_post(e, "agent.stopped", pl);
     }
     return 0;
+}
+
+int engine_agent_stop(Engine *e, const char *name, char *err, size_t errn) {
+    return agent_stop(e, name, 0, err, errn);
+}
+
+int engine_agent_stop_by_user(Engine *e, const char *name, char *err, size_t errn) {
+    return agent_stop(e, name, 1, err, errn);
 }
 
 /* ---- controller-invoked tools (PRD 14.2 tool.execute) ---- */

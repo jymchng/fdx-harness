@@ -497,6 +497,12 @@ int fuzzy_match(const char *pattern, const char *text) {
 }
 
 /* ---- misc ---- */
+long bash_output_setting(long set) {
+    static long now;
+    if (set >= 0) __atomic_store_n(&now, set, __ATOMIC_RELAXED);
+    return __atomic_load_n(&now, __ATOMIC_RELAXED);
+}
+
 long env_number(const char *name, long dflt) {
     const char *v = getenv(name);
     char *end;
@@ -581,37 +587,45 @@ char *utf8_sanitize(const char *s, size_t n) {
     return out.s;
 }
 
-/* A repository can put anything into this text: nothing of it may act on the
- * terminal or be left out without a word. */
+int utf8_invisible(unsigned cp) {
+    return cp < 0x20 || (cp >= 0x7F && cp < 0xA0) || (cp >= 0x200B && cp <= 0x200F) ||
+           (cp >= 0x202A && cp <= 0x202E) || (cp >= 0x2060 && cp <= 0x206F) || cp == 0xFEFF || cp == 0xAD;
+}
+
 static size_t visible_char(const char *p, unsigned *cp, int *hidden) {
     unsigned char c = (unsigned char)*p;
     size_t len = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
     *cp = len == 1 ? c : c & (0x7Fu >> len);
     for (size_t k = 1; k < len; k++) *cp = *cp << 6 | ((unsigned char)p[k] & 0x3F);
-    *hidden = *cp < 0x20 || (*cp >= 0x7F && *cp < 0xA0) || (*cp >= 0x200B && *cp <= 0x200F) ||
-              (*cp >= 0x202A && *cp <= 0x202E) || (*cp >= 0x2060 && *cp <= 0x206F) || *cp == 0xFEFF || *cp == 0xAD;
+    *hidden = utf8_invisible(*cp);
     return len;
 }
 
 char *name_clean(const char *in) {
     char *clean = utf8_sanitize(in, strlen(in));
     Sb b; sb_init(&b);
-    int chars = 0;
-    for (const char *p = clean; p && *p && chars < 200; ) {
+    int chars = 0, space = 0;
+    for (const char *p = clean; p && *p; ) {
         unsigned cp;
         int hidden;
         size_t len = visible_char(p, &cp, &hidden);
-        hidden |= cp == ' ' || cp == 0x2028 || cp == 0x2029 || (cp >= 0xE0000 && cp <= 0xE0FFF);
-        if (!hidden) sb_addn(&b, p, len);
-        else if (b.len) sb_addch(&b, ' ');
-        chars += !hidden || b.len;
+        if (hidden || cp == ' ' || cp == 0xA0 || cp == 0x2028 || cp == 0x2029 || (cp >= 0xE0000 && cp <= 0xE0FFF))
+            space = b.len > 0;
+        else {
+            if (chars + space >= 200) break;
+            if (space) sb_addch(&b, ' ');
+            sb_addn(&b, p, len);
+            chars += 1 + space;
+            space = 0;
+        }
         p += len;
     }
     free(clean);
-    while (b.len && b.s[b.len - 1] == ' ') b.s[--b.len] = 0;
     return b.s ? b.s : xstrdup("");
 }
 
+/* A repository can put anything into this text: nothing of it may act on the
+ * terminal or be left out without a word. */
 char *utf8_visible(const char *in) {
     char *clean = utf8_sanitize(in, strlen(in));
     Sb b; sb_init(&b);
@@ -802,4 +816,45 @@ int fs_remove_below(const char *dir, const char *name) {
     close(fd);
     errno = why;
     return rc;
+}
+
+static char *hook_note(const char *path) {
+    char *home = fs_home_dir();
+    char *p = home ? xstrdupf("%s/.local/state/fdx/hook-trees/%016llx", home, (unsigned long long)hash_str(path)) : NULL;
+    free(home);
+    return p;
+}
+
+int wt_hook_note(const char *path, const char *main, const char *base) {
+    char *file = strpbrk(path, "\n") || strpbrk(main, "\n") ? NULL : hook_note(path);
+    if (!file) return -1;
+    char *slash = strrchr(file, '/'), *text = xstrdupf("%s\n%s\n%s\n", path, main, base ? base : "");
+    *slash = 0;
+    int rc = fs_mkdir_p(file);
+    *slash = '/';
+    if (rc == 0) rc = fs_write_file(file, text, strlen(text));
+    free(text);
+    free(file);
+    return rc;
+}
+
+int wt_hook_main(const char *path, char *main, size_t n, char *base, size_t basen) {
+    char real[PATH_MAX], *text = NULL, *save = NULL;
+    size_t len = 0;
+    if (!path || !realpath(path, real) || !fs_is_dir(real)) return 0;
+    char *file = hook_note(real);
+    int ok = file && fs_exists(file) && fs_read_file(file, &text, &len) == 0;
+    char *first = ok ? strtok_r(text, "\n", &save) : NULL, *second = first ? strtok_r(NULL, "\n", &save) : NULL;
+    char *third = second ? strtok_r(NULL, "\n", &save) : NULL;
+    ok = second && !strcmp(first, real) && snprintf(main, n, "%s", second) < (int)n;
+    if (ok && base) snprintf(base, basen, "%s", third ? third : "");
+    free(text);
+    free(file);
+    return ok;
+}
+
+void wt_hook_forget(const char *path) {
+    char *file = hook_note(path);
+    if (file) unlink(file);
+    free(file);
 }

@@ -151,7 +151,7 @@ static int answered(const JVal *root, const char *dir) {
 static int entry_of(const JVal *root, const char *project, char *out, size_t n) {
     char main[PATH_MAX];
     if (canonical(project, out, n) != 0) return -1;
-    if (wt_main_of(out, main, sizeof main) && (answered(root, main) || !answered(root, out)))
+    if ((wt_main_of(out, main, sizeof main) || wt_hook_main(out, main, sizeof main, NULL, 0)) && (answered(root, main) || !answered(root, out)))
         return snprintf(out, n, "%s", main) < (int)n ? 0 : -1;
     return 0;
 }

@@ -52,6 +52,8 @@ char *utf8_visible(const char *s);
 /* the name of a session: control and invisible characters are spaces, at most
  * 200 characters, "" when nothing is left */
 char *name_clean(const char *s);
+/* A control character, or one that takes no room or changes the direction. */
+int utf8_invisible(unsigned cp);
 
 /* ---- filesystem ---- */
 int  fs_exists(const char *path);
@@ -125,6 +127,8 @@ int self_exe_path(char *buf, size_t n);
 /* ---- misc ---- */
 int64_t now_ms(void);
 /* A variable that holds a number above 0, else dflt. */
+/* The setting "bashOutputMaxChars" of this process, 0: none. set >= 0 changes it. */
+long bash_output_setting(long set);
 long env_number(const char *name, long dflt);
 void msleep(int ms);
 void now_str(char *buf, size_t n);         /* "%Y-%m-%d %H:%M" */
@@ -149,5 +153,12 @@ int wt_place(const char *path, WtPlace *p);
  * MAIN/.git/worktrees, and what stands there names this folder. So nothing in
  * a downloaded folder alone can make it one. 1 = yes. */
 int wt_main_of(const char *path, char *main, size_t n);
+
+/* Worktrees that a WorktreeCreate hook made need not be git's. fdx notes them in
+ * the person's state folder: the path, the checkout they were made for, and the
+ * commit they began at, "" without git. 1 = noted, and still a folder. */
+int  wt_hook_note(const char *path, const char *main, const char *base);
+int  wt_hook_main(const char *path, char *main, size_t n, char *base, size_t basen);
+void wt_hook_forget(const char *path);
 
 #endif

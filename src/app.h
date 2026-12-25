@@ -34,6 +34,7 @@ typedef enum {
     ST_PLUGIN_ASK,         /* plugins that Claude Code installed: use them here, too? */
     ST_PLUGINS,            /* the /plugin panel */
     ST_TREE_ASK,           /* at the end: keep or remove the worktree */
+    ST_SKILLS,             /* /skills: what the model and the menu see of each */
     ST_TRUST_MANAGER,      /* trusted directories: revoke/reset (settings view) */
     ST_AGENTS_HUB,
     ST_TEAM,               /* in-session agents panel (PRD 15.1) */
@@ -199,6 +200,7 @@ typedef struct {
     size_t nextra_files;
     char *hist_path;     /* persistent prompt history for this project dir */
 
+    char *skill_dirs;                /* TuiSession.skill_dirs that `skills` was read with */
     SkillSet skills;                 /* discovered SKILL.md commands */
 
     SessionManager smgr;             /* discovery + lifecycle (PRD 6) */
@@ -235,6 +237,8 @@ typedef struct {
     char trust_parent[1024];         /* nearest trusted ancestor, for the explanation */
     char **trust_v;                  /* trust manager: trusted directories (owned) */
     size_t trust_n;
+    int skills_sel;
+    unsigned char *skills_state;    /* of ap->skills, while /skills is open */
     int trustm_sel;
     int64_t trustm_reset_ms;         /* when trustm_ask was asked */
     char trustm_ask;                 /* 'r' revoke one / 'R' reset all waits for ctrl+x */

@@ -12,7 +12,8 @@ A later one wins: `~/.claude/settings.json`, `~/.config/fdx/settings.json`,
 `.claude/settings.json`, `.fdx/settings.json`, `.claude/settings.local.json`,
 `.fdx/settings.local.json`, the file that `$FDX_SETTINGS` names, `--settings`.
 Rule lists of all files add up. Environment variables win over the single keys
-they stand for. `--setting-sources` leaves files out
+they stand for. The [managed settings](managed-settings.md) of an organization win over all
+of it. `--setting-sources` leaves files out
 ([options for one run](ux/cli-reference.md#options-for-one-run)). `/status` and
 `/doctor` name the files that were read.
 
@@ -36,6 +37,7 @@ they stand for. `--setting-sources` leaves files out
 | `permissions` | [rules, modes and added folders](permissions.md) |
 | `sandbox` | [the sandbox for commands](sandbox.md) |
 | `hooks`, `disableAllHooks`, `trustProjectHooks` | [hooks](ux/hooks-reference.md) |
+| `disableBundledSkills` | takes away the [skills that come with fdx](ux/skills-reference.md#skills-that-come-with-fdx) |
 | `mcpServers`, `projects` | [MCP servers](mcp.md) |
 | `enabledPlugins` | [plugins](ux/plugins.md) |
 | `outputStyle` | [output styles](ux/output-styles.md) |
@@ -55,7 +57,7 @@ name the files that were read and the keys in them that do nothing in fdx.
 | Key | |
 | --- | --- |
 | `autoCompactEnabled`, `autoCompactWindow` | `false` leaves compacting to `/compact`; the size at which fdx compacts, in tokens, from 100000 on; under `modelSettings` for one model |
-| `cleanupPeriodDays` | at the start of `fdx`, delete the saved conversations of this folder that nobody used for so many days. Without the key fdx deletes nothing. Not from project files |
+| `cleanupPeriodDays` | at the start of `fdx`, delete the saved conversations of this folder that nobody used for so many days. Without the key fdx deletes no conversation. Old [worktrees](worktrees.md) without work in them go after the same time, 30 days without the key. Not from project files |
 | `attribution`, `includeCoAuthoredBy` | what the model writes under commits (`commit`) and pull requests (`pr`); `""` or `false`: nothing |
 | `language` | what the model answers in |
 | `editorMode` | `"vim"` |
@@ -70,6 +72,7 @@ name the files that were read and the keys in them that do nothing in fdx.
 | --- | --- |
 | `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL` (`SONNET`, `HAIKU`) | address and model for the provider `anthropic`. `FDX_BASE_URL` and `FDX_MODEL` go first |
 | `CLAUDE_CODE_SUBAGENT_MODEL` | the model of subagents whose definition names none; with `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` of all of them |
+| `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`, `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` | how many [subagents](ux/subagents.md) work at once, and how deep they may start others |
 | `CLAUDE_CODE_DISABLE_AUTO_MEMORY` | `1`: no [auto memory](auto-memory.md) |
 | `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` | `1`: no [titles](#titles), and the title of the terminal stays as it is |
 | `CLAUDE_CODE_DISABLE_WEB_FETCH` | `1`: the model has no `WebFetch` |
@@ -130,8 +133,9 @@ For `/usage` fdx keeps a small file for each day in `~/.local/share/fdx/usage/`,
 takes `permissions`, `hooks` with their switches, `env`, `model` (when the
 provider is `anthropic`), `theme`, the skill settings and the lists of MCP
 servers; `/doctor` names the keys that have no effect. Skills and commands are
-also found in `.claude/skills` and `.claude/commands` of the project and of your
-home folder. Where both say something in the same place, fdx's own file wins.
+also found in `.claude/skills` and `.claude/commands` of the project, of the folders
+above it up to the root of the repository, and of your home folder; those of a folder
+below count once a file there is used. Where both say something in the same place, fdx's own file wins.
 `$CLAUDE_CONFIG_DIR` stands for `~/.claude`. `~/.claude.json` and credentials are
 never read.
 
@@ -143,11 +147,11 @@ startup, `fdx trust grant`):
 | --- | --- | --- | --- |
 | `deny` and `ask` rules, switches turned off, theme, model | yes | yes | yes |
 | `env`, provider, base URL, key variable, MCP servers of `.fdx` | no | **yes** | yes; a session asks first about a remote server |
-| hooks; commands and `allowed-tools` of skills | no | **yes** | yes |
+| hooks, also those of skills; commands and `allowed-tools` of skills | no | **yes** | yes |
 | servers of `<project>/.mcp.json`, see [mcp.md](mcp.md) | no | **yes** | yes; a session asks first, `fdx -p` does not |
 | [plugins](ux/plugins.md) in `.claude/skills`, or installed for the project | no | no, with a warning | yes; a session asks first about their servers |
 | agents with the name of one of yours or of a built-in one | yours counts | **theirs counts** | theirs counts |
-| `allow` rules, added folders, `autoApprove*`, `network`, `defaultMode`, `trustProjectHooks`, the `permissionMode` of agents, key bindings | no | no, with a warning | yes |
+| `allow` rules, added folders, `autoApprove*`, `network`, `defaultMode`, `trustProjectHooks`, the `permissionMode` and `hooks` of agents, key bindings | no | no, with a warning | yes |
 
 The question says that commands of the project will then run by themselves (hooks,
 MCP servers, commands in skills), and what it brings along, in which files. Trust
@@ -327,9 +331,9 @@ shutdown_timeout_seconds = 5
 heartbeat_interval_seconds = 10
 
 [agents]
-max_concurrent = 5
+max_concurrent = 64           # without it: 64, or 32 with 4 GB of memory or less
 dynamic_spawn = true
-max_delegation_depth = 4
+max_delegation_depth = 3
 
 [orchestration]
 strategy = "dynamic"          # dynamic | lead_workers | specialized | parallel

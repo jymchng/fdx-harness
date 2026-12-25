@@ -1,0 +1,30 @@
+ ▟██████▙  fdx 4.0.171
+ █  ✻   █  session-62437029 ✓ · claude-opus-5-5
+ ▜██████▛  /work
+
+> hello
+
+∴ Thinking
+
+● done
+· 2 skills changed · saved in .fdx/settings.local.json
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

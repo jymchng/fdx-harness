@@ -19,11 +19,13 @@
 #include <fcntl.h>
 #include <errno.h>
 #include <signal.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <poll.h>
 
 #define PM_MAX_PROCS      16
 #define PM_OUTPUT_CAP     (256 * 1024)
+#define PM_FILE_MAX       (64u * 1024 * 1024)
 
 /* What a watched command has written and the model does not know yet. More
  * than this at a time is held back: only its number is told. */
@@ -58,6 +60,10 @@ typedef struct BgProc {
     Watch *watch;              /* its lines go to the model */
     int tell_end;              /* the model is to hear that it ended */
     int stopped;               /* by pm_stop() */
+    int file;                  /* gets the output too, -1: none */
+    size_t in_file;
+    int64_t limit, kill_at;    /* pm_limit(), 0: none; when it was asked to end + 1 s */
+    int moved;                 /* by pm_adopt() */
     volatile int *cancel;      /* no process: a call of an MCP tool, which ends soon after this is set */
     int call;
 } BgProc;
@@ -123,7 +129,31 @@ static void watch_tick(BgProc *p) {
     }
 }
 
+static void file_close(BgProc *p) {
+    if (p->file >= 0) close(p->file);
+    p->file = -1;
+}
+
+static void file_add(BgProc *p, const char *buf, size_t n) {
+    if (p->file >= 0 && n > PM_FILE_MAX - p->in_file) n = PM_FILE_MAX - p->in_file;
+    while (p->file >= 0 && n) {
+        ssize_t w = write(p->file, buf, n);
+        if (w < 0 && errno == EINTR) continue;
+        if (w <= 0) { file_close(p); return; }          /* disk full */
+        buf += w; n -= (size_t)w; p->in_file += (size_t)w;
+    }
+}
+
+/* Its time in the background is over: asked to end, then killed. */
+static void limit_tick(BgProc *p) {
+    int64_t now = now_ms();
+    if (!p->running || !p->limit || now < (p->kill_at ? p->kill_at : p->limit)) return;
+    kill(-p->pid, p->kill_at ? SIGKILL : SIGTERM);
+    p->kill_at = now + 1000;
+}
+
 static void pm_close_fds(BgProc *p) {
+    file_close(p);
     if (p->fd_out >= 0) { close(p->fd_out); p->fd_out = -1; }
     if (p->fd_in >= 0) { close(p->fd_in); p->fd_in = -1; }
 }
@@ -203,6 +233,7 @@ static BgProc *pm_slot(ProcMgr *m, const char *cmd, const char *agent, char *err
     p->id = m->next_id++;
     p->fd_out = -1;
     p->fd_in = -1;
+    p->file = -1;
     snprintf(p->cmd, sizeof p->cmd, "%s", cmd);
     snprintf(p->agent, sizeof p->agent, "%s", agent ? agent : "?");
     p->started = time(NULL);
@@ -332,10 +363,14 @@ char *pm_watch_take(ProcMgr *m, const char *agent, int settled, char **shown) {
                 continue;
             }
             if (p->stopped) sb_add(&b, "the user stopped this command.");
+            else if (p->kill_at)
+                sb_addf(&b, "Background command \"%s%s\" was stopped after reaching its background time limit. If the work "
+                            "still needs it, start it again with run_in_background and a longer timeout.", cut, more);
             else sb_addf(&b, "this command has ended with exit code %d.", p->exit_code);
             sb_add(&b, p->out.len ? " BashOutput shows its output.\n" : " It wrote nothing.\n");
             sb_addf(&s, "%sBackground command `%s%s` ", s.len ? " · " : "", cut, more);
             if (p->stopped) sb_add(&s, "was stopped");
+            else if (p->kill_at) sb_add(&s, "was stopped at its time limit");
             else sb_addf(&s, "ended, exit %d", p->exit_code);
             free(cmd); free(cut);
             p->tell_end = 0;
@@ -375,7 +410,7 @@ void pm_stop_watches(ProcMgr *m, const char *agent) {
 }
 
 int pm_adopt(ProcMgr *m, const char *cmd, const char *agent, pid_t pid, int fd,
-             const char *out, size_t n) {
+             const char *out, size_t n, const char *file) {
     char err[80];
     pthread_mutex_lock(&m->mx);
     BgProc *p = pm_slot(m, cmd, agent, err, sizeof err);
@@ -386,12 +421,37 @@ int pm_adopt(ProcMgr *m, const char *cmd, const char *agent, pid_t pid, int fd,
         p->running = 1;
         sb_init(&p->out);
         if (n) sb_addn(&p->out, out, n);
-        p->tell_end = 1;
+        p->tell_end = p->moved = 1;
+        struct stat st;
+        if (file) p->file = open(file, O_WRONLY | O_APPEND | O_NOFOLLOW | O_CLOEXEC);
+        if (p->file >= 0 && fstat(p->file, &st) == 0) p->in_file = st.st_size < (off_t)PM_FILE_MAX ? (size_t)st.st_size : PM_FILE_MAX;
         m->n++;
         log_msg(LOG_INFO, "command moved to bg proc %d (agent %s)", id, p->agent);
     }
     pthread_mutex_unlock(&m->mx);
     return id;
+}
+
+void pm_limit(ProcMgr *m, int id, long ms) {
+    pthread_mutex_lock(&m->mx);
+    for (int i = 0; i < m->n; i++) if (m->p[i].id == id) m->p[i].limit = now_ms() + ms;
+    pthread_mutex_unlock(&m->mx);
+}
+
+int pm_owes(ProcMgr *m, const char *agent, int *moved, int *watches) {
+    int n = 0, by_move = 0, w = 0;
+    pthread_mutex_lock(&m->mx);
+    for (int i = 0; i < m->n; i++) {
+        const BgProc *p = &m->p[i];
+        if (strcmp(p->agent, agent)) continue;
+        n += p->tell_end != 0;
+        by_move += p->tell_end && p->moved;
+        w += p->watch && !p->watch->told;
+    }
+    pthread_mutex_unlock(&m->mx);
+    if (moved) *moved = by_move;
+    if (watches) *watches = w;
+    return n;
 }
 
 int pm_call(ProcMgr *m, const char *label, const char *agent, volatile int *cancel) {
@@ -451,6 +511,7 @@ void pm_pump(ProcMgr *m) {
         while (p->fd_out >= 0) {
             ssize_t rn = read(p->fd_out, buf, sizeof buf);
             if (rn > 0) {
+                file_add(p, buf, (size_t)rn);
                 if (p->watch) {
                     watch_feed(p->watch, buf, (size_t)rn);
                     if (p->out.len + (size_t)rn > PM_OUTPUT_CAP) {      /* what came last counts */
@@ -465,6 +526,7 @@ void pm_pump(ProcMgr *m) {
                 /* EOF or hard error: process output complete */
                 close(p->fd_out);
                 p->fd_out = -1;
+                file_close(p);
                 break;
             } else break;               /* EAGAIN: no data now */
         }
@@ -486,6 +548,7 @@ void pm_pump(ProcMgr *m) {
         /* finished: release stdin, keep output + exit code for listing */
         if (!p->running && p->fd_in >= 0) { close(p->fd_in); p->fd_in = -1; }
         if (p->watch) watch_tick(p);
+        limit_tick(p);
     }
     pthread_mutex_unlock(&m->mx);
 }
