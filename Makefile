@@ -416,7 +416,7 @@ FUZZ_SECONDS ?= 20
 FUZZ_SEED    ?= 1
 FUZZ_FMT  = src/ipc/json.c src/util.c src/runopts.c src/log.c
 FUZZ_CONF = src/config.c src/managed.c src/trust.c src/engine/hooks.c src/ux.c src/text.c src/permissions.c src/shellwords.c
-FUZZ_HTTP = src/agent/provider_registry.c src/agent/prompt_cache.c src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/effort.c \
+FUZZ_HTTP = src/agent/http_retry.c src/agent/provider_registry.c src/agent/prompt_cache.c src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/effort.c \
 	src/agent/sysprompt.c src/agent/memory.c src/agent/automem.c src/agent/tasks.c src/agent/tool_schema.c src/agent/tool_search.c src/agent/media.c src/agent/tools.c src/agent/grep.c src/agent/weburl.c src/diffutil.c src/auth.c
 FUZZ = json sse ipc mcp config keys shell yaml
 
