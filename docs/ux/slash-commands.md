@@ -60,7 +60,7 @@ Visible commands (menu order):
 /undo        Undo the last file change
 /memory      Show memory files and session notes
 /rename <name>           Rename this session
-/resume      Open the session picker
+/resume [id|name]        Open an earlier conversation, or the picker
 /rewind      Restore conversation/code to a checkpoint
 /plan [open|task]        Turn plan mode on, or open the plan in the editor
 /branch [name]           Go on in a copy of this conversation
@@ -68,7 +68,6 @@ Visible commands (menu order):
 /export [file]           Export the conversation to a file
 /doctor      Check runtime and configuration health
 /hooks       View configured hooks
-/new         Create a new session
 /exit        Exit fdx (sessions keep running)
 /heapdump    (hidden — runs when typed in full; CC parity)
 ```
@@ -88,24 +87,23 @@ filtering (`/res` finds `/clear (reset)`) `[OBSERVED]`; `/help` appends
 
 | Alias | Target |
 | --- | --- |
-| `/reset` | `/clear` |
+| `/reset`, `/new` | `/clear` |
+| `/continue` | `/resume` |
 | `/quit` | `/exit` |
 | `/settings` | `/config` |
 | `/checkup` | `/doctor` |
 | `/allowed-tools` | `/permissions` |
 | `/list-agents`, `/peers` | `/agents` |
 
-`/new` is deliberately not an alias: Claude Code aliases it to `/clear`, while
-fdx's `/new` creates a session.
-
 ## Reference command ↔ fdx disposition (condensed) `[DOCS]`+`[FDX]`
 
 | Reference command | fdx disposition | Class |
 | --- | --- | --- |
-| `/help` `/keybindings` `/clear` `/compact` `/config` `/context` `/model` `/status` `/exit` `/permissions` `/theme` (`/color`) `/rename` `/resume` `/export` `/doctor` `/memory` `/tasks` `/agents` `/diff` `/autocompact` `/changelog` `/copy` `/background` `/goal` `/subtask` `/btw` | implemented (fdx semantics, CC names/UX) | Exact/Equivalent |
+| `/help` `/keybindings` `/compact` `/config` `/context` `/model` `/status` `/exit` `/permissions` `/theme` (`/color`) `/rename` `/export` `/doctor` `/memory` `/tasks` `/agents` `/diff` `/autocompact` `/changelog` `/copy` `/background` `/goal` `/subtask` `/btw` | implemented (fdx semantics, CC names/UX) | Exact/Equivalent |
 | `/add-dir <path>` | adds a folder to the session, `/add-dir remove <path>` takes it back; see [permission-dialogs.md](permission-dialogs.md#added-folders) | Equivalent |
 | `/cd <path>` | supported by the session runtime (project root switching) | Equivalent |
 | `/vim [on\|off]` | editor vim layer: counts, `r/c/o/O/gg/G`, char/line visual with `o` swap, registers (`"a`-`"z`, `"+`/`"*`), `.` repeat, text objects (`iw`, `aw`, `i"`, `a(`, …), motions, `x`, `dd`/`dw`, `yy`/`yw`, `p`, `u`, `i`/`a` | Equivalent (subset) |
+| `/clear [name]`, `/resume [id\|name]` | a new conversation as a new session, and the way back ([details](claude-code-session-lifecycle.md#a-new-conversation)) | Equivalent |
 | `/rewind` | checkpoint picker over user messages: restores the conversation and (toggle) the file changes made since; also opened by fast double Esc on empty input. Code restore covers checkpoints of the running session process | Equivalent |
 | `/plan [open\|task]` | turns plan mode on; a task starts at once, also when the mode was on already. `/plan open` opens the plan presented last in `$VISUAL`/`$EDITOR`; a changed plan comes back as a draft in the prompt | Equivalent (no plan file) |
 | `/branch [name]` | goes on in a copy of the conversation; the original stays in `/resume` ([details](claude-code-session-lifecycle.md#copies-of-a-conversation)) | Equivalent |
@@ -120,7 +118,7 @@ fdx's `/new` creates a session.
 | `/todos` `/output-style` `/keybindings` `/loop` `/fork` `/branch` `/notifications` `/bug` `/init` `/import` `/reload-*` | not implemented; tracked in roadmap with notes (`/list-agents`, `/peers` and other CC aliases resolve to their fdx target) | Unsupported |
 
 `[FDX]` fdx additionally registers session-runtime commands the reference
-gains from its background-session CLI: `/new`, `/files`, `/undo` —
+gains from its background-session CLI: `/files`, `/undo` —
 invoked with the same slash UX.
 
 ## Command execution semantics `[FDX]`

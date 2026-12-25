@@ -277,6 +277,7 @@ smoke: $(BIN) $(BIN_SESSION)
 	python3 tests/pty_command_line.py
 	python3 tests/pty_resume_anywhere.py
 	python3 tests/pty_branch_fork.py
+	python3 tests/pty_new_conversation.py
 	python3 tests/pty_mcp_json.py
 	python3 tests/pty_thinking.py
 	python3 tests/test_print_run.py
