@@ -94,6 +94,7 @@ typedef struct {
     int texts, thoughts;     /* and of this turn so many */
     JVal *forked;            /* what a skill in an agent did, while it runs, or NULL */
     char *stopped;           /* what a hook said that ended this turn, or NULL */
+    JVal *stop;              /* the same as the session told it, until the line for it is out */
     int stopped_early;       /* and it was not at its end */
     int by_itself;           /* this turn began because a command in the background ended, */
     unsigned begun;          /* after so many turns */
@@ -518,13 +519,16 @@ static void emit_forked(Run *r) {
     j_free(all);
 }
 
-/* The hook that ended the turn. */
-static void emit_stopped(Run *r, JVal *stop) {
+/* The hook that ended the turn: the last line before the result. */
+static void emit_stopped(Run *r) {
+    JVal *stop = r->stop;
+    if (!stop) return;
     const char *text = j_as_str(j_obj_get(stop, "content"), "");
     free(r->stopped);
     r->stopped = xstrdup(text);
     r->stopped_early = strcmp(j_as_str(j_obj_get(stop, "event"), ""), "Stop") != 0;
-    if (!r->stream_out) return;
+    r->stop = NULL;
+    if (!r->stream_out) { j_free(stop); return; }
     JVal *o = j_obj(), *use = j_obj_get(stop, "id");
     j_obj_set(o, "type", j_str("system"));
     j_obj_set(o, "subtype", j_str("informational"));
@@ -532,6 +536,7 @@ static void emit_stopped(Run *r, JVal *stop) {
     j_obj_set(o, "level", j_str("warning"));
     if (use) j_obj_set(o, "tool_use_id", j_str(j_as_str(use, "")));
     j_obj_set(o, "prevent_continuation", j_bool(1));
+    j_free(stop);
     emit_line(r, o, 0);
 }
 
@@ -580,7 +585,7 @@ static void take_told(Run *r) {
         const char *ev = j_as_str(j_obj_get(one, "event"), "");
         if (!strcmp(ev, "agent.hook_told")) { emit_hook(r, d); continue; }
         if (!strcmp(ev, "agent.tool_denied")) { emit_denied(r, d); continue; }
-        if (!strcmp(ev, "agent.hook_stopped")) { emit_forked(r); emit_stopped(r, d); continue; }
+        if (!strcmp(ev, "agent.hook_stopped")) { j_free(r->stop); r->stop = j_obj_take(one, "payload"); continue; }
         const char *parent = j_as_str(j_obj_get(d, "parent"), NULL);
         if (parent && (r->forked || !strncmp(parent, "forked-command-", 15))) {
             if (!r->forked) r->forked = j_arr();
@@ -957,6 +962,7 @@ static char *collect_answer(Run *r, size_t base) {
                 add_answer(&last, strcmp(r->o->format, "text") ? text : j_as_str(j_obj_get(m, "shown"), text), &after_tool);
             emit_said(r, (int)j_as_long(j_obj_get(m, "id"), 0), text, thought);     /* what it did not tell */
         }
+        emit_stopped(r);
         j_free(hist);
         if (!last.s) sb_add(&last, "");
         return last.s;
@@ -964,6 +970,7 @@ static char *collect_answer(Run *r, size_t base) {
     j_free(hist);
     take_told(r);
     emit_forked(r);
+    emit_stopped(r);
     return collect_answer_mirror(t, base);
 }
 
@@ -1808,6 +1815,7 @@ int headless_main(const char *project, const char *prompt_arg,
     j_free(r.held);
     j_free(r.earlier);
     j_free(r.forked);
+    j_free(r.stop);
     j_free(r.pictures);
     free(r.stopped);
     rules_free(r.allow, r.nallow);
