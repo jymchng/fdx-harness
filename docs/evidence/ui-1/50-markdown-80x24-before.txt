@@ -1,0 +1,24 @@
+
+  A list
+
+  1. first item
+  2. second item
+    - nested bullet
+    - another bullet
+
+  ▎ A block quote with some text.
+
+● int main(void) {
+      return 0;
+  }
+
+  ┌───────┬───────┐
+  │ col a │ col b │
+  ├───────┼───────┤
+  │ 1     │ 2     │
+  └───────┴───────┘
+· Worked for 1s · done 09:49
+────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

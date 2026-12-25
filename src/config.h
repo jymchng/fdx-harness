@@ -213,6 +213,7 @@ typedef struct Config {
     int  vim;                         /* editorMode: "vim" */
     int  reduced_motion;              /* prefersReducedMotion: no animation, whatever else says */
     int  hide_turn_time;              /* showTurnDuration: false */
+    int  hide_tips;                   /* spinnerTipsEnabled: false */
     int  notif;                       /* preferredNotifChannel: NOTIF_* */
     int  hide_progress;               /* terminalProgressBarEnabled: false */
     int  verbose;                     /* tool calls with all their input and output */
@@ -452,6 +453,10 @@ ProjectHooks config_project_hooks(const char *project_root);
 void config_sources_report(const Config *c, const char *project_root, Sb *out);
 
 /* ---- /config settings rows (shared by the TUI popup and tests) ---- */
+
+/* c->hooks as the settings files and --settings have them, those of a project
+ * also when they do not run (see hooks_trusted()). */
+void config_hooks_load(Config *c, const char *project_root);
 
 /* Number of rows in the interactive settings menu. */
 int config_setting_count(void);

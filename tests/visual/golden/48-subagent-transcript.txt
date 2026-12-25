@@ -19,6 +19,6 @@ From main / lead-1 / coder-2 · note: needs follow-up Completed · Ns · read-on
 
 
 
-read-only content · m message · t retry · / find · y/... 5/5 · wrap off · follow
+read-only content · m message · t retry · / find · y/Y … 5/5 · wrap off · follow
 
   ↑↓/PgUp/PgDn scroll · esc back · read-only

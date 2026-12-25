@@ -1205,7 +1205,7 @@ int main(void) {
     CHECK(tf != NULL);
     fputs("{\"unknown\":{\"nested\":1},\"keep\":\"x\","
           "\"themes\":{\"ocean\":{\"accent\":\"red\",\"mention\":\"blue\"},"
-          "\"bad\":{\"accent\":\"pink\"}},"
+          "\"bad\":{\"accent\":\"teapot\"}},"
           "\"themeFavorites\":[\"ocean\",\"ocean\",\"\",2,\"dark\",\"a\",\"b\",\"c\",\"d\",\"e\"],"
           "\"themeRecent\":[\"dark\",\"nope\"],"
           "\"workspaceThemes\":{\"ws-1\":\"light\",\"\":\"ignored\",\"ws-2\":\"ocean\"},"
@@ -1301,7 +1301,7 @@ int main(void) {
     CHECK(config_themes_preview_json(&tc, theme_import, "replace", tpreview, sizeof tpreview, terr, sizeof terr) == 2);
     CHECK(strstr(tpreview, "ocean: replace"));
     CHECK(config_themes_preview_json(&tc, theme_import, "skip", tpreview, sizeof tpreview, terr, sizeof terr) == 1);
-    CHECK(config_themes_preview_json(&tc, "{\"themes\":{\"bad\":{\"accent\":\"pink\"}}}", "rename",
+    CHECK(config_themes_preview_json(&tc, "{\"themes\":{\"bad\":{\"accent\":\"teapot\"}}}", "rename",
                                      tpreview, sizeof tpreview, terr, sizeof terr) == -1);
     CHECK(strstr(terr, "invalid color") != NULL);
     CHECK(config_themes_preview_json(&tc, "{\"themes\":{\"bad\":{\"nope\":\"red\"}}}", "rename",

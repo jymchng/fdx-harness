@@ -1,7 +1,7 @@
-✻ fdx / Transcript (ctrl+o to close)            lines 66-86 of 86 · ↑↓ PgUp/PgDn
+
 ● I'll read the referenced files and summarise what I find.
-[HH:MM] ⏺ Read README.md  ✓
-  ⎿ Reading README.md
+
+[HH:MM] ● Read(README.md)
   ⇒ args: read README.md
     result:
     # sample
@@ -19,6 +19,6 @@
   - (no obvious top-level definitions found)
 
   Tell me what to do with it — e.g. 'search usage of it' or 'add a comment to
-  README.md'.                                                   notices paused
-
-  ↑↓ scroll · { } prompts · ? help · Q close
+  README.md'.
+────────────────────────────────────────────────────────────────────────────────
+  Showing detailed transcript · ctrl+o to toggle             lines 70-91 of 91

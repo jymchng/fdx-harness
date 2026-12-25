@@ -64,7 +64,8 @@ class Model(http.server.BaseHTTPRequestHandler):
     asks for no sandbox, `again: CMD` in
     the output of a command does it once more), `read: FILE` and
     `write: FILE` do that, `call: TOOL JSON` calls any tool, `hang` says
-    nothing at all, `column` puts a number on each line, `busy` gets a 429, `slowly` streams for a while, the rest is echoed."""
+    nothing at all, `column` puts a number on each line, `busy` gets a 429, `slowly` streams for a while, `held` waits for Model.release
+    first, the rest is echoed."""
     requests = []
     release = threading.Event()
 
@@ -96,6 +97,8 @@ class Model(http.server.BaseHTTPRequestHandler):
         if re.search(r"\bhang\b", text):     # not "change"
             Model.release.wait(60)
             return
+        if "held" in text:
+            Model.release.wait(60)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
@@ -157,7 +160,7 @@ class World:
         self.server.daemon_threads = True
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.env = dict(
-            os.environ, TERM="xterm-256color", HOME=os.path.join(self.base, "home"),
+            os.environ, CLAUDE_CODE_MAX_RETRIES="2", TERM="xterm-256color", HOME=os.path.join(self.base, "home"),
             TMPDIR=os.path.join(self.base, "tmp"), FDX_CONFIG="/dev/null",
             FDX_RUNTIME_DIR=self.rt, FDX_SESSION_BIN=BIN + "-session",
             FDX_TRUST_FILE=trust_env(self.proj, self.rt),
@@ -309,6 +312,70 @@ def test_approval_on_attach(w):
     b.see("ANSWER to")
 
 
+def test_keys_before_the_question(w):
+    """What was typed before a question was on the screen does not answer it."""
+    a = w.app()
+    a.new_session("hello")
+    a.see("ANSWER to hello")
+    a.gone("esc to interrupt")
+    n = len(Model.requests)
+    a.keys("run: touch made  # held")
+    os.write(a.master, b"\r")
+    a.until("the request", lambda: len(Model.requests) > n)
+    os.kill(a.p.pid, signal.SIGSTOP)        # a terminal that is slow just now
+    Model.release.set()                     # only now is there something to ask
+    time.sleep(2)
+    os.write(a.master, b"\rab\r\r\r")
+    time.sleep(0.5)                         # until the terminal has them
+    os.kill(a.p.pid, signal.SIGCONT)
+    a.see(CARD)
+    a.pump(1)
+    assert CARD in a.text() and "❯ 1. Yes" in a.text(), a.text()
+    assert not os.path.exists(os.path.join(w.proj, "made")), "approved unseen"
+    a.keys("\r")
+    a.gone(CARD)
+    a.until("the command", lambda: os.path.exists(os.path.join(w.proj, "made")))
+
+
+def test_long_command_scrolls(w):
+    """All of a command can be read before it is approved."""
+    a = w.app()
+    a.new_session("hello")
+    a.see("ANSWER to hello")
+    a.say("run: touch " + " ".join("word%03d" % i for i in range(600)))
+    a.see(CARD)
+    seen = set(re.findall(r"word\d{3}", a.text()))
+    assert "more lines not shown here" in a.text() and "5. No" in a.text(), a.text()
+    for _ in range(30):
+        a.keys("\x1b[6~")
+        seen |= set(re.findall(r"word\d{3}", a.text()))
+    assert len(seen) == 600, "%d of 600 words" % len(seen)
+    assert "❯ 1. Yes" in a.text(), a.text()
+    a.keys("\x1b")
+    a.gone(CARD)
+
+
+def test_blanks_in_a_command(w):
+    """The question shows the command as it will run, with every blank."""
+    a = w.app()
+    a.new_session("hello")
+    a.see("ANSWER to hello")
+    a.say('run: touch "a   b" "c     d"')
+    a.see(CARD)
+    a.see(' touch "a   b" "c     d"')
+    a.keys("\x1b")
+    a.gone(CARD)
+    # nothing acts on the terminal or the writing direction, or is left out
+    a.say("call: bash " + json.dumps({"command": "touch a\tb\u202ec\rd\x1b[2Je\x07f\u200bg\u00a0h\u0301\ntouch  second",
+                                      "description": "Make two\nfiles\u202e"}))
+    a.see(CARD)
+    a.see(" Bash command\n Make two files<202E>\n")
+    a.see(" touch a<0009>b<202E>c<000D>d<001B>[2Je<0007>f<200B>g<00A0>h<0301>")
+    a.see("\n touch  second")
+    a.keys("\x1b")
+    a.gone(CARD)
+
+
 def go_between(w, sid, needle, seconds, both=False):
     """Stand between the clients and a session: a request that contains needle
     is held back for a while, as on a busy machine; with both, it goes on at
@@ -457,10 +524,10 @@ def test_marks_come_back(w):
     wanted = ["part 3 ", "Interrupted", "ANSWER to go on", "Compacted", "ANSWER to after it"]
     found = re.findall("|".join(wanted), b.text())
     assert found == wanted, "%s\n%s" % (found, b.text())
-    summary = b.text().split("full summary).", 1)[1].split("> after it")[0].strip()
+    summary = b.text().split("full summary).", 1)[1].split("❯ after it")[0].strip()
     assert not summary, "the summary shows without ctrl+o: " + summary
     b.keys("\x0f")
-    b.until("the summary", lambda: b.text().split("full summary).", 1)[-1].split("> after it")[0].strip())
+    b.until("the summary", lambda: b.text().split("full summary).", 1)[-1].split("❯ after it")[0].strip())
     # notices are for the person: the model never gets them
     b.keys("\x0f")
     b.say("one more")
@@ -474,8 +541,8 @@ def test_hanging_model(w):
     a.new_session("please hang")
     a.until("the request", lambda: Model.requests)
     a.say("and then this")
-    a.see("Message queued")
-    assert a.text().count("Message queued") == 1, a.text()
+    a.see("Queued ·")
+    assert a.text().count("Queued ·") == 1, a.text()
     start = time.time()
     a.keys("\x1b")
     a.see("ANSWER to and then this", 6)
@@ -489,7 +556,7 @@ def test_busy_model(w):
     a.see("ANSWER to hello")
     a.gone("esc to interrupt")
     a.say("busy please")
-    a.see("attempt 2/3 · HTTP 429")
+    a.see("attempt 1/2 · HTTP 429")
     a.see("HTTP 429: slow down", 20)
     a.gone("attempt ")
 

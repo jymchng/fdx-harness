@@ -39,12 +39,13 @@ void tui_free(TuiSession *t) {
     conv_free(&t->conv);
     ed_free(&t->ed);
     free(t->terminal_sequence);
+    j_free(t->run_retries);
     j_free(t->run_told);
     free(t->appr_tool);
     free(t->appr_title);
     free(t->appr_target);
     free(t->appr_reason);
-    free(t->appr_preview);
+    free(t->appr_preview); free(t->appr_about);
     free(t->appr_plan);
     free(t->appr_plan_diff);
     free(t->goal);
@@ -84,12 +85,12 @@ static void approval_clear(TuiSession *t) {
     form_free(t->form);
     t->form = NULL;
     free(t->appr_tool); free(t->appr_title); free(t->appr_target); free(t->appr_reason);
-    free(t->appr_preview);
+    free(t->appr_preview); free(t->appr_about);
     free(t->appr_plan);
     free(t->appr_plan_diff);
     t->appr_plan_diff = NULL;
     t->plan_diff = 0;
-    t->appr_tool = t->appr_title = t->appr_target = t->appr_reason = t->appr_preview = t->appr_plan = NULL;
+    t->appr_tool = t->appr_title = t->appr_target = t->appr_reason = t->appr_preview = t->appr_about = t->appr_plan = NULL;
     t->appr_kind[0] = 0;
     t->appr_pending = 0;
 }
@@ -97,13 +98,14 @@ static void approval_clear(TuiSession *t) {
 static void approval_show(TuiSession *t, JVal *pl) {
     free(t->appr_tool);
     free(t->appr_title); free(t->appr_target); free(t->appr_reason);
-    free(t->appr_preview);
+    free(t->appr_preview); free(t->appr_about);
     free(t->appr_plan);
     t->appr_tool = xstrdup(j_as_str(j_obj_get(pl, "tool"), ""));
     t->appr_title = xstrdup(j_as_str(j_obj_get(pl, "title"), ""));
     t->appr_target = xstrdup(j_as_str(j_obj_get(pl, "target"), ""));
     t->appr_reason = xstrdup(j_as_str(j_obj_get(pl, "reason"), ""));
     t->appr_preview = xstrdup(j_as_str(j_obj_get(pl, "preview"), ""));
+    t->appr_about = xstrdup(j_as_str(j_obj_get(pl, "about"), ""));
     t->asked_at = 0;
     snprintf(t->appr_kind, sizeof t->appr_kind, "%s",
              j_as_str(j_obj_get(pl, "kind"), "tool"));
@@ -124,6 +126,7 @@ static void approval_show(TuiSession *t, JVal *pl) {
     t->appr_no_bypass = j_as_bool(j_obj_get(pl, "no_bypass"), 0);
     t->appr_no_auto = j_as_bool(j_obj_get(pl, "no_auto"), 0);
     t->appr_pending = 1;
+    t->appr_seq++;
     /* a subagent that asks does not stop the turn shown here */
     if (!j_as_bool(j_obj_get(pl, "worker"), 0)) t->status = AG_WAITING;
 }
@@ -404,10 +407,9 @@ static void mirror_activity(TuiSession *t, int id, const char *summary, const ch
                  : !strcmp(status, "failed") ? ACT_FAIL : ACT_PENDING;
     if (!summary || !*summary) summary = "Working";
     /* Prefer the activity detail (a result preview); the operation is the
-     * fallback while the model is still working. Request status must not
-     * survive under a completed tool row. */
+     * fallback while the call runs, never below one that is over. */
     const char *shown = detail && *detail ? detail
-        : op && *op && !(as != ACT_RUNNING && ux_transient_activity(op)) ? op : NULL;
+        : op && *op && as == ACT_RUNNING ? op : NULL;
     Msg *m = id ? mirror_row(t, id) : mirror_running_activity(t);
     if (m) {
         conv_set_activity(m, summary, shown, as);
@@ -462,6 +464,10 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             t->retry_note[0] = 0;
             t->text_open = 0;
             changed = 1;
+        } else if (!strcmp(ev, "agent.message.restarted")) {
+            for (size_t i = t->conv.n; i > 0 && t->mirror_msg_id == (int)j_as_long(j_obj_get(pl, "message_id"), -1); i--)
+                if (t->conv.msgs[i - 1]->type == MSG_AGENT) { msg_restart(t->conv.msgs[i - 1]); break; }
+            changed = 1;
         } else if (!strcmp(ev, "agent.message.completed")) {
             t->text_open = 0;
             changed = 1;
@@ -482,15 +488,15 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             }
             free(text);
             if (queued) {
-                conv_add_system(&t->conv, "Message queued — the agent reads it after its current step.")->mirrored = 1;
+                conv_add_system(&t->conv, FDX_QUEUED_NOTE)->mirrored = 1;
                 changed = 1;
             }
         } else if (!strcmp(ev, "agent.activity") && !*j_as_str(j_obj_get(pl, "description"), "") &&
-                   (!strncmp(j_as_str(j_obj_get(pl, "operation"), ""), "retrying ", 9) ||
-                    t->retry_note[0])) {
+                   (op_waits(j_as_str(j_obj_get(pl, "operation"), "")) || t->retry_note[0])) {
             const char *op = j_as_str(j_obj_get(pl, "operation"), "");
             snprintf(t->retry_note, sizeof t->retry_note, "%s",
-                     strncmp(op, "retrying ", 9) ? "" : op);
+                     op_waits(op) ? op : "");
+            t->retry_at = now_ms();
             changed = 1;
         } else if (!strcmp(ev, "agent.activity") && !*j_as_str(j_obj_get(pl, "description"), "")) {
             /* Only the operation changed and no activity exists yet: nothing
@@ -525,16 +531,20 @@ int tui_pump(TuiSession *t, int timeout_ms) {
                 t->turn_output_chars = 0;
             }
             if (t->status == AG_DONE && t->turn_started) t->turn_took = now_ms() - t->turn_started;
-            if (t->status != AG_WORKING && t->status != AG_WAITING)
+            if (t->status != AG_WORKING && t->status != AG_WAITING) {
+                if (t->turn_started) t->had_turn = 1;
                 t->turn_started = 0;                 /* spinner must stop with the work */
+            }
             if (t->task[0] == 0) {
                 /* first message becomes the tile task text */
             }
             const char *notice = j_as_str(j_obj_get(pl, "notice"), "");
             if (*notice) conv_add_system(&t->conv, notice)->mirrored = 1;
             else if (t->status == AG_STOPPED && t->asked_stop)      /* of an earlier fdx */
-                conv_add_system(&t->conv, "Interrupted — completed work is kept.");
+                conv_add_system(&t->conv, "Interrupted · What should fdx do instead?");
             t->asked_stop = 0;
+            if (*notice) conv_before_queued(&t->conv);
+            if (!t->turn_started) conv_drop_system(&t->conv, FDX_QUEUED_NOTE);
             changed = 1;
         } else if (!strcmp(ev, "session.status")) {
             snprintf(t->state, sizeof t->state, "%s",
@@ -592,6 +602,11 @@ int tui_pump(TuiSession *t, int timeout_ms) {
         } else if (t->run_told && !strcmp(ev, "agent.spawned")) {
             const char *said = j_as_str(j_obj_get(pl, "passed_over"), "");
             if (*said) fprintf(stderr, "fdx: warning: %s\n", said);        /* nobody sees the row */
+        } else if (t->run_told && !strcmp(ev, "agent.api_retry")) {
+            if (!t->run_retries) t->run_retries = j_arr();
+            j_arr_add(t->run_retries, pl);
+            pl = NULL;
+            changed = 1;
         } else if (t->run_told && (!strcmp(ev, "agent.told") || !strcmp(ev, "agent.tool_denied") ||
                                    !strcmp(ev, "agent.hook_told") || !strcmp(ev, "agent.hook_stopped"))) {
             JVal *told = j_obj();
@@ -1145,6 +1160,7 @@ JVal *tui_summarize(TuiSession *t, const char *focus, int at, int later, char *e
 static int effort_request(TuiSession *t, const char *level, int turn_thinking, TuiEffort *out) {
     memset(out, 0, sizeof *out);
     if (!t || !t->cl || !t->attached) return -1;
+    t->effort_known = 1;
     JVal *pl = j_obj(), *resp = NULL;
     if (level) j_obj_set(pl, "level", j_str(level));
     if (turn_thinking) j_obj_set(pl, "toggle_thinking", j_bool(1));
@@ -1157,6 +1173,7 @@ static int effort_request(TuiSession *t, const char *level, int turn_thinking, T
         out->from = (int)j_as_long(j_obj_get(resp, "from"), 0);
         out->can_stop = j_as_bool(j_obj_get(resp, "can_stop"), 0);
         out->stop = j_as_bool(j_obj_get(resp, "stop"), 0);
+        snprintf(t->effort, sizeof t->effort, "%s", !out->levels ? "" : out->level ? effort_name(out->level) : "auto");
     }
     j_free(resp);
     return rc == 0 && ok ? 0 : -1;
@@ -1221,6 +1238,7 @@ int tui_set_model(TuiSession *t, const Config *c, const char *source, const char
                   char *err, size_t errn) {
     if (errn) err[0] = 0;
     if (!t->cl || !t->attached) return -1;
+    t->effort_known = 0;
     JVal *pl = j_obj();
     j_obj_set(pl, "provider", j_str(c->provider));
     j_obj_set(pl, "model", j_str(c->default_model));

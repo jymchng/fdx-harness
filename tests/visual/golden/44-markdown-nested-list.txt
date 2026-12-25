@@ -2,7 +2,7 @@
  █  ✻   █  session-XXXXXXXX ✓
  ▜██████▛  /tmp/fdx_vis_TMP
 
-> markdown demo
+❯ markdown demo
 
 ● Markdown demo
 
@@ -19,6 +19,6 @@
 
 
 ────────────────────────────────────────────────────────────────────────────────
-> Try "how does this project work?"
+❯
 ────────────────────────────────────────────────────────────────────────────────
   ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

@@ -59,6 +59,7 @@ typedef struct FdxSession {
     /* agent -> protocol event bridge state */
     int delta_msg_id;                  /* currently streamed agent message */
     size_t delta_sent;
+    int delta_restarts;                /* how often its text had begun anew by then */
     int delta_open;
     int row_told;                      /* a row of this turn has been published */
     char retry_told[256];              /* what was said of a wait before any row */
@@ -140,7 +141,7 @@ void sagent_status_facts(FdxSession *s, JVal *out);
 void sagent_interrupt(FdxSession *s);
 int  sagent_background(FdxSession *s);
 int  sagent_send_now(FdxSession *s, int *moved);
-#define FDX_INTERRUPTED_NOTE "Interrupted — completed work is kept."
+#define FDX_INTERRUPTED_NOTE "Interrupted · What should fdx do instead?"
 #define FDX_SUMMARIZED_BEFORE "Summarized conversation up to the prompt you chose (ctrl+o to see the summary)."
 #define FDX_COMPACTED_NOTE   "Compacted (ctrl+o to see full summary)."
 void sagent_notice(FdxSession *s, const char *text, const char *detail);

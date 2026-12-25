@@ -1,0 +1,32 @@
+  src/
+
+  Task: MARKDOWN
+
+  Here is how I would proceed:
+
+  1. Inspect the relevant files (reference them with @, e.g. @src/main.c).
+  2. Make the changes (I will ask for your approval before writing).
+  3. Run the project's checks and report the results.
+> BASH
+· Message queued — the agent reads it after its current step.
+● fdx is running on the simulated backend, so I paused after planning. Say 'read @file', 'create
+  file.txt', 'search term' or 'run make' to see real executed steps.
+
+  I'll start by looking at the project so the plan is grounded in the real code.
+⏺ Listed .  ✓
+  ⎿ Inspecting project structure
+
+● .git/
+  README.md
+  src/
+
+  Task: BASH
+  ❯ /add-dir [path|remove <path>]    command · Add a folder the tools may work in
+    /agents (list-agents, peers)     command · Open the Agents Hub
+    /autocompact [auto|500k]         command · When to compact the context by itself
+    /background                      command · Move this session to the Agents Hub (it keeps runni…
+    /bg                              command · Send the current session to the background
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> / 
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab/enter accept · esc close

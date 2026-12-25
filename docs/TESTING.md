@@ -42,7 +42,7 @@ the docs match the `Makefile` and `tests/visual_capture.py`.
 | test_hooks | the hook runner: settings, matchers, exit codes, JSON answers, hooks that hang, trust. Each event in the real program: `tests/hooks_events.py` |
 | test_taskboard / test_workspace / test_toolreg / test_approvals / test_orchestrator / test_subagents / test_engine_ipc | execution engine (subagents: spawn/wait, delegation depth, capability inheritance) |
 | test_permissions_engine | allow/ask/deny rules applied to real tool calls through the engine |
-| test_provider_retry | provider HTTP retry policy: 429/5xx retry-then-success, exhaustion, fail-fast 401, cancel during backoff (against the mock Messages API) |
+| test_provider_retry | provider HTTP retry policy: 429/5xx retry-then-success, exhaustion, fail-fast 401, cancel during backoff, waits and time limits, answers that break off or never come (against the mock Messages API) |
 | test_auth | credential store: roundtrip, 0600/0700 permissions, atomic rewrites, provider validation, masking, remove, env > file precedence, malformed/expired JSON, OAuth exchange stub + token paste, and no secret in any captured CLI output |
 | test_memory | which instruction files are loaded, in which order, at the start or with a file that is used, their imports, rules with `paths:`, and what is held back and why |
 | test_automem | auto memory: where the notes are, what is written and refused, the limits, what of Claude Code is read |
@@ -82,7 +82,7 @@ python3 tests/test_webtools.py [name…]  # WebFetch with its question, WebSearc
 python3 tests/pty_automem.py [name…]    # auto memory: saved, recalled, over the limit, /memory, off (part of smoke)
 python3 tests/pty_daily_use.py [name…]  # a day of real use: crash, hang, 429, resume, late attach, idle stop (part of smoke)
 python3 tests/hooks_events.py [name…]  # every hook event in the real program: what it is told, what its answer does (part of smoke)
-python3 tests/test_run_options.py [name…]  # system prompt, settings, MCP, tools, --bare and --max-turns of one run (part of smoke)
+python3 tests/test_run_options.py [name…]  # system prompt, settings, MCP, tools, --bare, --safe-mode, --debug and --max-turns of one run (part of smoke)
 python3 tests/test_own_agents.py [name…]  # kinds of subagents: files, --agents, --agent, never more than the parent (part of smoke)
 python3 tests/test_agent_messages.py [name…]  # SendMessage, ListAgents, model and effort of one Agent call, limits (part of smoke)
 python3 tests/test_skill_scope.py [name…]  # hooks in skills and agent files, skills above and below the folder, skillOverrides (part of smoke)
@@ -104,7 +104,7 @@ make shell-check # PTY regression: Ctrl+L during a running ! shell must not cras
 The smoke test reconstructs the visible screen from the ANSI stream and
 asserts: hub contents, session creation, `/help` output, file mentions,
 the Claude Code-style permission card (numbered options), tool blocks
-(`⏺` header, `⎿` result), `!` shell commands with arguments, quotes, a pipe and stderr, footer
+(`●` header, `⎿` result), `!` shell commands with arguments, quotes, a pipe and stderr, footer
 hints and the status panel. Its escape
 emulator buffers incomplete sequences so read boundaries cannot corrupt
 frames; leaked session processes are cleaned up with

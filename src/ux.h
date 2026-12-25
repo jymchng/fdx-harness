@@ -550,6 +550,7 @@ const char *ux_vim_mode_label(int mode); /* 0 insert, 1 normal, 2 visual */
 /* "register a" / "clipboard" / "" for the footer. */
 void ux_vim_register_label(char reg, char *buf, size_t n);
 const char *ux_mode_pill(UxMode m);
+int ux_mode_color(UxMode m);        /* FG_* of the pill */
 /* Display form of mixed text for a prompt/row: bidi-isolated when it contains
  * RTL, then clipped to width. Owned; the logical buffer is never touched. */
 char *ux_bidi_clip(const char *s, int width);    /* "⏵⏵ accept edits on" style pill or NULL */
@@ -619,6 +620,7 @@ const char *ux_verb(int agent_status, const char *op);
  * An operation-derived verb always wins, so tool wording stays truthful. */
 const char *ux_verb_rot(int agent_status, const char *op, int tick);
 /* spinnerVerbs: these after fdx's own, or in place of them. They stay the caller's. */
+const char *ux_tip(int n);     /* a hint for the row under the spinner */
 void ux_verbs_set(const char (*verbs)[24], int n, int only);
 /* "45s", "1m 6s", "2h 5m" */
 void ux_duration(long seconds, char *buf, size_t n);
@@ -761,6 +763,7 @@ size_t ux_theme_get(void);
 /* resolve a slot to an FG_* constant honoring the active theme and
  * terminal color availability (term_has_color is consulted in term.c) */
 int ux_color(UxColorSlot slot);
+uint32_t ux_ground(int bg);     /* BG_* of text.h as a TERM_COLOR_*, 0 = none */
 
 /* The parts of the grid of /context. */
 enum { P_SYSTEM, P_TOOLS, P_MCP, P_MEMORY, P_SKILLS, P_MESSAGES, P_FREE, P_BUFFER, P_N };
@@ -780,6 +783,12 @@ void ux_tokens_short(long tokens, char *buf, size_t n);
 long ux_estimate_tokens(size_t chars);
 /* "↓ 123 tokens" / "↓ 1.2k tokens". */
 void ux_token_counter(long tokens, char *buf, size_t n);
+/* How an agent's operation begins that says why nothing happens. */
+#define OP_RETRY "retrying "
+#define OP_WAIT  "Waiting for API response · "
+int op_waits(const char *op);
+/* Such a line `gone_ms` after it was written: its "in 217s" counts down, "3m 37s" to 0. */
+void ux_countdown(const char *op, long gone_ms, char *buf, size_t n);
 /* " · <cwd> · N exports" state suffix for the shell badge. */
 void ux_shell_state_suffix(const char *cwd, int exports, char *buf, size_t n);
 /* Notice shown after an opt-in shell restore. */

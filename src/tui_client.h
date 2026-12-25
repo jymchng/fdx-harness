@@ -43,17 +43,19 @@ typedef struct TuiSession {
     int text_open;
 
     /* pending approval payload (agent.approval_required) */
-    char *appr_tool, *appr_title, *appr_target, *appr_reason, *appr_preview;
+    char *appr_tool, *appr_title, *appr_target, *appr_reason, *appr_preview, *appr_about;
     int appr_destructive;
     char *terminal_sequence;  /* a hook's, to be written to the terminal */
     JVal *run_told;           /* for `fdx -p`, which sets it: what the session tells of the run, in its order;
                                * each has "event", such as "agent.told" */
+    JVal *run_retries;        /* and agent.api_retry, until it has been given out */
     int appr_by_rule;          /* an ask rule wants the person's own answer */
     int appr_once;            /* no "don't ask again" */
     int appr_unsandboxed;      /* as that, but an allow rule may answer */
     int appr_no_bypass;        /* the session's settings turn bypass mode off */
     int appr_no_auto;          /* and auto mode */
     int appr_pending;
+    unsigned appr_seq;         /* counts the questions of this session */
     char appr_kind[16];        /* "tool" or "plan" */
     struct Form *form;        /* the question of an MCP server, kinds "form" and "link" */
     char *appr_plan;          /* plan text for plan approvals */
@@ -81,6 +83,9 @@ typedef struct TuiSession {
     int64_t turn_took;         /* ms of a turn that has just ended, 0 = told */
     int64_t asked_at;          /* ms when the open question came, -1 = the person was told, 0 = none */
     int idle_long;             /* session.idle: a minute has passed since */
+    int had_turn;              /* a turn has ended in this view */
+    char effort[16];           /* of the model in use, "" = it has none; for the row above the input */
+    int effort_known;          /* it has been asked */
     int64_t turn_started;      /* ms timestamp of the current run, 0 = idle */
     char *goal;                 /* the active /goal of the session, NULL = none */
     int64_t goal_since;         /* ms */
@@ -94,6 +99,7 @@ typedef struct TuiSession {
     int exited_cleanly;       /* session.shutdown seen: leave it stopped */
     int asked_stop;             /* the person interrupted this turn here */
     char retry_note[160];     /* "retrying in 3s · attempt 2/3 · HTTP 429", for the status row */
+    int64_t retry_at;         /* and when it was true (ux_countdown) */
     int lost;                 /* the process went away while we were attached */
     int lost_told;            /* ... and the conversation says so */
 } TuiSession;

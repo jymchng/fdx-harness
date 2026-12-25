@@ -1,24 +1,24 @@
-✻ fdx / Permission Required
+
+  1. Inspect the project structure and the relevant files.
+  2. Create plan-demo.txt with a short summary.
+  3. Report what changed.
+
+────────────────────────────────────────────────────────────────────────────────
  Ready to code?
+
+ Here is the plan:
 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
  ## Plan for: plan write a demo file
 
  1. Inspect the project structure and the relevant files.
  2. Create plan-demo.txt with a short summary.
  3. Report what changed.
+
 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
 
  Would you like to proceed?
  ❯ 1. Yes, manually approve edits
    2. Yes, and accept edits
    3. No, keep planning
- Tab comment · e edit · PgUp/PgDn scroll
 
-
-
-
-
-                                                                notices paused
-                                                ! session-XXXXXXXX needs input
-
-  Esc to cancel · Tab to amend · Enter to confirm
+ Esc to cancel · Tab to amend · e to edit the plan

@@ -1,0 +1,30 @@
+ ▟██████▙  fdx 4.0.172
+ █  ✻   █  session-b0e0ffe7 ✓ · stand-in
+ ▜██████▛  /home/user/proj
+
+> are you crowded
+
+● The whole answer.
+· Worked for 10s · done 08:36
+> in a tunnel
+
+● The whole answer.
+· Worked for 3s · done 08:36
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

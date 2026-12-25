@@ -65,7 +65,7 @@ name the files that were read and the keys in them that do nothing in fdx.
 | `autoMemoryEnabled`, `autoMemoryDirectory` | [auto memory](auto-memory.md) |
 | `preferredNotifChannel` | how fdx [calls you](#notifications) |
 | `verbose` | tool calls with all their input and output |
-| `showTurnDuration`, `terminalProgressBarEnabled` | `false` takes away the row "Worked for 1m 6s", or the mark on the tab in ConEmu, Ghostty and iTerm2 |
+| `showTurnDuration`, `spinnerTipsEnabled`, `terminalProgressBarEnabled` | `false` takes away the row "✻ Worked for 1m 6s · done 8:27 AM", the tip under the spinner, or the mark on the tab in ConEmu, Ghostty and iTerm2 |
 | `spinnerVerbs`, `prefersReducedMotion` | other words while the model works; no animation |
 
 | Variable | |
@@ -77,6 +77,7 @@ name the files that were read and the keys in them that do nothing in fdx.
 | `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` | `1`: no [titles](#titles), and the title of the terminal stays as it is |
 | `CLAUDE_CODE_DISABLE_WEB_FETCH` | `1`: the model has no `WebFetch` |
 | `CLAUDE_CODE_GOAL_CHECKIN_MINUTES` | how long work in the background may keep a [`/goal`](ux/slash-commands.md#goal) waiting, 30 without it; `0`: no check-ins and no tries after an error |
+| `MCP_PROTOCOL_NEGOTIATION`, `MCP_SDK_GENERATION` | `legacy`, or `v1`: no MCP server is asked for protocol revision 2026-07-28; `auto`: every one is ([MCP](mcp.md)) |
 | `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS` | after how long an MCP call goes on in the background ([MCP](mcp.md)) |
 | `CLAUDE_CODE_DISABLE_1M_CONTEXT` | `1`: the window of every Claude model is 200,000 tokens |
 | `ANTHROPIC_AUTH_TOKEN` | sent as `Authorization: Bearer`; goes before `ANTHROPIC_API_KEY`, and that before `apiKeyHelper` |
@@ -84,7 +85,11 @@ name the files that were read and the keys in them that do nothing in fdx.
 | `ENABLE_TOOL_SEARCH` | `true`, `auto`, `auto:N` or `false`: whether the model loads MCP tools when it needs them |
 | `CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH` | where the description of an MCP tool and the instructions of a server are cut |
 | `MAX_MCP_OUTPUT_TOKENS` | where the result of an MCP tool is cut |
-| `HTTPS_PROXY`, `NO_PROXY` | the way to the model |
+| `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | the proxy for every request that fdx itself makes: [A company's network](ux/provider-reference.md#a-companys-network) |
+| `NODE_EXTRA_CA_CERTS`, `CLAUDE_CODE_CLIENT_CERT`, `CLAUDE_CODE_CLIENT_KEY`, `CLAUDE_CODE_CLIENT_KEY_PASSPHRASE` | certificates to believe, and the one to show: same place |
+| `CLAUDE_CODE_MAX_RETRIES`, `CLAUDE_CODE_RETRY_WATCHDOG`, `API_TIMEOUT_MS`, `CLAUDE_STREAM_IDLE_TIMEOUT_MS` | how often a failed request is sent again and how long one is waited for: [Transient failures and retries](ux/provider-reference.md#transient-failures-and-retries), with the rarer ones |
+| `DEBUG`, `CLAUDE_CODE_DEBUG_LOG_LEVEL`, `CLAUDE_CODE_DEBUG_LOGS_DIR` | the log of a session, how much of it and where: [`--debug`](ux/cli-reference.md) |
+| `CLAUDE_CODE_SAFE_MODE` | `1`: as [`--safe-mode`](ux/cli-reference.md), without your and the project's additions |
 | `DISABLE_AUTO_COMPACT`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | as the two keys, before `--autocompact` and the settings; also `200k` or `1M` |
 
 From the files of a project the addresses, tokens, headers and proxies, and

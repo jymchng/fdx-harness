@@ -302,10 +302,10 @@ int ux_command_ghost_extra(const char *token) {
 const char *ux_perm_label(UxPermOption o) {
     switch (o) {
         case UX_PERM_YES:         return "Yes";
-        case UX_PERM_YES_SESSION: return "Yes, and don't ask again (session)";
-        case UX_PERM_YES_PROJECT: return "Yes, and don't ask again (this project)";
+        case UX_PERM_YES_SESSION: return "Yes, and don't ask again this session";
+        case UX_PERM_YES_PROJECT: return "Yes, and don't ask again in this project";
         case UX_PERM_YES_AUTO:    return "Yes, and switch to auto mode";
-        case UX_PERM_NO:          return "No, tell fdx what to do differently (esc)";
+        case UX_PERM_NO:          return "No";
         default:                  return "?";
     }
 }
@@ -2347,7 +2347,7 @@ const char *ux_verb(int agent_status, const char *op) {
  * THINK_VERB_TICKS frames so a 240 ms spinner does not flicker words. */
 static const char *THINK_VERBS[] = {
     "Thinking", "Pondering", "Brewing", "Cogitating",
-    "Noodling", "Musing", "Percolating", "Ruminating",
+    "Baking", "Composing", "Percolating", "Ruminating",
 };
 #define THINK_VERB_TICKS 8
 #define THINK_VERB_N ((int)(sizeof THINK_VERBS / sizeof THINK_VERBS[0]))
@@ -2361,6 +2361,31 @@ const char *ux_verb_rot(int agent_status, const char *op, int tick) {
     i %= all;
     if (i < 0) i += all;
     return i < own ? THINK_VERBS[i] : MORE.v[i - own];
+}
+
+const char *ux_tip(int n) {
+    static const char *const TIPS[] = {
+        "Use plan mode to prepare for a complex request before making changes. Press shift+tab to get there.",
+        "Run fdx --continue or fdx --resume to resume a session",
+        "Press ctrl+o to see every tool call with all of its output",
+        "Type @ to name a file of the project",
+        "Start a line with ! to run a shell command yourself",
+        "Press esc twice on an empty prompt to go back to an earlier message",
+        "Press ctrl+b to send what runs to the background",
+        "Use /btw to ask a side question while fdx works",
+    };
+    return TIPS[(unsigned)n % (sizeof TIPS / sizeof *TIPS)];
+}
+
+int ux_mode_color(UxMode m) {
+    switch (m) {
+        case UX_MODE_ACCEPT_EDITS: return ux_color(UXC_ACCENT) == FG_DEFAULT ? FG_MAGENTA : FG_VIOLET;
+        case UX_MODE_PLAN:         return ux_color(UXC_PLAN);
+        case UX_MODE_AUTO:         return ux_color(UXC_WARNING);
+        case UX_MODE_BYPASS:
+        case UX_MODE_DONT_ASK:     return ux_color(UXC_ERROR);
+        default:                   return FG_GRAY;
+    }
 }
 
 void ux_verbs_set(const char (*verbs)[24], int n, int only) {
@@ -2650,24 +2675,19 @@ const char *ux_hist_scope_label(int scope) {
 typedef struct { int slot[UXC_SLOT_COUNT]; } Theme;
 
 static const Theme THEMES[] = {
-    { /* dark: CC-like accents */
-      .slot = { FG_DEFAULT, FG_GRAY, FG_CYAN, FG_GREEN, FG_RED, FG_YELLOW,
-                FG_YELLOW, FG_BLUE, FG_CYAN } },
-    { /* light: blue accent reads better on light backgrounds */
-      .slot = { FG_DEFAULT, FG_GRAY, FG_BLUE, FG_GREEN, FG_RED, FG_YELLOW,
-                FG_YELLOW, FG_BLUE, FG_BLUE } },
-    { /* dark-daltonized: green->yellow accents for deuteranopia */
-      .slot = { FG_DEFAULT, FG_GRAY, FG_CYAN, FG_YELLOW, FG_RED, FG_YELLOW,
-                FG_YELLOW, FG_CYAN, FG_CYAN } },
-    { /* light-daltonized */
-      .slot = { FG_DEFAULT, FG_GRAY, FG_BLUE, FG_YELLOW, FG_RED, FG_YELLOW,
-                FG_YELLOW, FG_BLUE, FG_BLUE } },
-    { /* dark-ansi: pure 16-color, accent = default fg */
-      .slot = { FG_DEFAULT, FG_GRAY, FG_DEFAULT, FG_GREEN, FG_RED, FG_YELLOW,
-                FG_YELLOW, FG_DEFAULT, FG_DEFAULT } },
-    { /* light-ansi */
-      .slot = { FG_DEFAULT, FG_GRAY, FG_DEFAULT, FG_GREEN, FG_RED, FG_YELLOW,
-                FG_YELLOW, FG_DEFAULT, FG_DEFAULT } },
+    /* text, dim, accent, success, error, warning, permission, plan, mention */
+    { .slot = { FG_DEFAULT, FG_GRAY, FG_ORANGE, FG_GREEN, FG_RED, FG_YELLOW,            /* dark */
+                FG_PERIWINKLE, FG_TEAL, FG_PERIWINKLE } },
+    { .slot = { FG_DEFAULT, FG_GRAY, FG_ORANGE, FG_GREEN, FG_RED, FG_YELLOW,            /* light */
+                FG_INDIGO, FG_TEAL, FG_INDIGO } },
+    { .slot = { FG_DEFAULT, FG_GRAY, FG_ORANGE, FG_BLUE, FG_RED, FG_YELLOW,             /* dark-daltonized */
+                FG_PERIWINKLE, FG_TEAL, FG_PERIWINKLE } },
+    { .slot = { FG_DEFAULT, FG_GRAY, FG_ORANGE, FG_BLUE, FG_RED, FG_YELLOW,             /* light-daltonized */
+                FG_INDIGO, FG_TEAL, FG_INDIGO } },
+    { .slot = { FG_DEFAULT, FG_GRAY, FG_DEFAULT, FG_GREEN, FG_RED, FG_YELLOW,           /* dark-ansi */
+                FG_BLUE, FG_CYAN, FG_BLUE } },
+    { .slot = { FG_DEFAULT, FG_GRAY, FG_DEFAULT, FG_GREEN, FG_RED, FG_YELLOW,           /* light-ansi */
+                FG_BLUE, FG_CYAN, FG_BLUE } },
 };
 
 static const char *THEME_NAMES[] = {
@@ -2711,6 +2731,7 @@ int ux_theme_is_custom(size_t idx) { return idx >= builtin_theme_count() && idx 
 
 static const char *const THEME_COLOR_NAMES[] = {
     "default", "gray", "cyan", "green", "red", "yellow", "blue", "magenta",
+    "periwinkle", "indigo", "orange", "pink", "violet", "teal",
 };
 
 const char *ux_theme_color_name(int color) {
@@ -2840,6 +2861,17 @@ int ux_theme_apply_name(const char *name) {
     return idx;
 }
 
+/* The ground of a row (BG_*) as a TERM_COLOR_*: grey for what the person said,
+ * green and red for the lines of a change. The ansi themes have none. */
+uint32_t ux_ground(int bg) {
+    static const uint8_t DARK[] = { 0, 237, 22, 52 }, LIGHT[] = { 0, 254, 194, 224 }, DARK_CB[] = { 0, 237, 17, 52 },
+                         LIGHT_CB[] = { 0, 254, 153, 224 };
+    static const uint8_t *const OF[] = { DARK, LIGHT, DARK_CB, LIGHT_CB };
+    if (bg <= BG_NONE || bg > BG_REMOVED) return 0;
+    if (g_theme >= 4 && g_theme < builtin_theme_count()) return 0;
+    return TERM_COLOR_256 | OF[g_theme < 4 ? g_theme : 0][bg];
+}
+
 void ux_theme_set(size_t idx) {
     if (idx < ux_theme_count()) g_theme = idx;
 }
@@ -2935,6 +2967,21 @@ void ux_tokens_short(long t, char *buf, size_t n) {
 
 long ux_estimate_tokens(size_t chars) {
     return (long)((chars + 3) / 4);
+}
+
+int op_waits(const char *op) {
+    return op && (!strncmp(op, OP_RETRY, strlen(OP_RETRY)) || !strncmp(op, OP_WAIT, strlen(OP_WAIT)));
+}
+
+void ux_countdown(const char *op, long gone_ms, char *buf, size_t n) {
+    const char *in = strstr(op, " in ");
+    char *end = NULL;
+    long left = in ? strtol(in + 4, &end, 10) : 0;
+    if (!in || end == in + 4 || *end != 's') { snprintf(buf, n, "%s", op); return; }
+    left -= gone_ms / 1000;
+    if (left < 0) left = 0;
+    if (left < 60) snprintf(buf, n, "%.*s%ld%s", (int)(in + 4 - op), op, left, end);
+    else snprintf(buf, n, "%.*s%ldm %ld%s", (int)(in + 4 - op), op, left / 60, left % 60, end);
 }
 
 void ux_token_counter(long tokens, char *buf, size_t n) {

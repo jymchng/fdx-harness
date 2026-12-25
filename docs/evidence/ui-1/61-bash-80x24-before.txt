@@ -1,0 +1,24 @@
+· Worked for 3s · done 09:49
+> MISS
+⏺ Read missing.txt · 1 failed  ✗
+  ⎿ Error: cannot read file: missing.txt
+    … +1 lines (ctrl+o to expand)
+
+● That is done.
+· Worked for 3s · done 09:49
+> BASH
+> QUIET
+· Message queued — the agent reads it after its current step.
+● I'll run it.
+⏺ Ran `seq 1 8`  ✓
+⏺ Ran `true`  ✓
+
+● That is done.
+· Worked for 5s · done 09:49
+> FAIL
+✶ Cogitating… (0s)
+────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────
+
+  ⏸ manual mode on (shift+tab to cycle) · esc to interrupt · 1 background task

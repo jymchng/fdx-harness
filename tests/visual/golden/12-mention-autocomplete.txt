@@ -1,12 +1,11 @@
 
-  Here is the plan I would like to run:
-
   Plan for: plan write a demo file
 
   1. Inspect the project structure and the relevant files.
   2. Create plan-demo.txt with a short summary.
   3. Report what changed.
-⏺ Rejected the plan  ✓
+
+● Rejected the plan
   ╭──────────────────────────────────────────────────────────╮
   │ ## Plan for: plan write a demo file                      │
   │                                                          │
@@ -14,11 +13,12 @@
   │ 2. Create plan-demo.txt with a short summary.            │
   │ 3. Report what changed.                                  │
   ╰──────────────────────────────────────────────────────────╯
-  ❯ + README.md                      file
-    + notes.txt                      file
-    + src/                           directory
-    + src/main.c                     file
+
+  ❯ + README.md
+    + notes.txt
+    + src/
+    + src/main.c
 ────────────────────────────────────────────────────────────────────────────────
-> @
+❯ @
 ────────────────────────────────────────────────────────────────────────────────
-  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab/enter accept · esc ...
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

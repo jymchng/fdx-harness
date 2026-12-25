@@ -88,6 +88,23 @@ static int redirect_output(const char *id) {
     return 0;
 }
 
+static void hook_line(const char *line) { log_msg(LOG_DEBUG, "%s", line); }
+
+/* --debug. What MCP servers say on stderr goes there too: they inherit ours. */
+static void start_debug_log(const char *id) {
+    char *path = run_debug_path(id), *dir = xstrdup(path), *slash = strrchr(dir, '/');
+    if (slash && slash > dir) { *slash = 0; fs_mkdir_p(dir); }
+    if (log_debug_start(path, run_options()->debug) != 0) log_msg(LOG_WARN, "no debug log in %s", path);
+    else {
+        int fd = open(path, O_WRONLY | O_APPEND | O_CLOEXEC);
+        if (fd >= 0) { dup2(fd, STDERR_FILENO); close(fd); }
+        hooks_debug_line = hook_line;
+        log_msg(LOG_DEBUG, "startup: fdx %s, session %s", FDX_VERSION, id);
+    }
+    free(dir);
+    free(path);
+}
+
 int main(int argc, char **argv) {
     const char *id = NULL, *project = NULL, *task = NULL, *rtdir = NULL, *loglevel = NULL;
     const char *options = NULL;
@@ -155,6 +172,7 @@ int main(int argc, char **argv) {
             return 2;
         }
     }
+    if (run_options()->debug) start_debug_log(id);
 
     const RunOptions *run = run_options();
     if (managed_start() != 0 || managed_options(run->agents != NULL, run->mcp != NULL, run->strict_mcp && !run->bare,
@@ -177,6 +195,16 @@ int main(int argc, char **argv) {
     if (cfg.project_held)
         log_msg(LOG_WARN, "%d project setting(s) not used: the directory is not trusted",
                 cfg.project_held);
+    if (log_debug_on()) {
+        Sb from;
+        sb_init(&from);
+        config_sources_report(&cfg, rpath, &from);
+        log_msg(LOG_DEBUG, "startup: settings files: %s", from.s);
+        sb_free(&from);
+        log_msg(LOG_DEBUG, "startup: provider %s, model %s, %zu hook(s)%s", cfg.provider, cfg.default_model, cfg.hooks.n,
+                cfg.hooks.disabled ? ", switched off" : "");
+        for (size_t i = 0; i < cfg.hooks.nwarnings; i++) log_msg(LOG_WARN, "hooks: %s", cfg.hooks.warning[i]);
+    }
     agents_announce(rpath, cfg.project_level, print_mode);
     if (managed_settings(0)->notes) log_msg(LOG_WARN, "managed settings: %s", managed_settings(0)->notes);
     Sb unread; sb_init(&unread);

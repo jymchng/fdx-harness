@@ -199,34 +199,6 @@ static int web_lookup(const char *host, int64_t deadline, Sb *addrs) {
     return rc;
 }
 
-/* The proxy that curl would take from the environment for this address, or
- * NULL. curl does not read HTTP_PROXY in capitals: a web server sets it. */
-static const char *web_proxy(const WebUrl *u) {
-    const char *names[] = { u->https ? "https_proxy" : "http_proxy",
-                            u->https ? "HTTPS_PROXY" : NULL, "all_proxy", "ALL_PROXY" };
-    const char *proxy = NULL;
-    for (size_t i = 0; i < sizeof names / sizeof names[0] && !(proxy && *proxy); i++)
-        if (names[i]) proxy = getenv(names[i]);
-    if (!proxy || !*proxy) return NULL;
-    const char *no = getenv("no_proxy");
-    if (!no || !*no) no = getenv("NO_PROXY");
-    size_t hn = strlen(u->host);
-    for (const char *p = no ? no : ""; *p; ) {
-        size_t n = strcspn(p, ", ");
-        const char *e = p;
-        size_t en = n;
-        if (en == 1 && *e == '*') return NULL;
-        if (en > 1 && e[0] == '[' && e[en - 1] == ']') { e++; en -= 2; }
-        while (en && *e == '.') { e++; en--; }
-        while (en && e[en - 1] == '.') en--;
-        if (en && en <= hn && !strncasecmp(u->host + hn - en, e, en) &&
-            (en == hn || (!u->literal && u->host[hn - en - 1] == '.'))) return NULL;
-        p += n;
-        p += strspn(p, ", ");
-    }
-    return proxy;
-}
-
 int web_url_pin(const WebUrl *u, int64_t deadline, Sb *pin, const char **proxy) {
     if (!web_url_public(u)) return 1;
     /* A proxy from the environment is the user's: it is used, and it looks
@@ -234,7 +206,7 @@ int web_url_pin(const WebUrl *u, int64_t deadline, Sb *pin, const char **proxy) 
      * at an internal address is refused all the same; when it finds nothing
      * within three seconds, the proxy is asked. SOCKS proxies without
      * the h leave the lookup to curl, so there the rule is as without one. */
-    *proxy = web_proxy(u);
+    *proxy = net_proxy(u->url);
     int proxy_looks_up = *proxy && strncasecmp(*proxy, "socks4://", 9) &&
                          strncasecmp(*proxy, "socks5://", 9) && strncasecmp(*proxy, "socks://", 8);
     if (u->literal) return 0;

@@ -55,6 +55,7 @@ typedef struct Msg {
     struct Conv *conv;            /* where it was added */
     int unsent;                   /* session: an activity that changed since its last event */
     unsigned long sent;           /* and a hash of what that said, 0 = none yet */
+    int restarts;                 /* times its text began anew */
     int from_id;                  /* terminal: its id in the session, 0 = not known */
 } Msg;
 
@@ -110,8 +111,14 @@ Msg *conv_add_agent(Conv *c);
 Msg *conv_add_activity(Conv *c, const char *summary, const char *detail, ActStatus st);
 Msg *conv_add_error(Conv *c, const char *text);
 Msg *conv_add_thinking(Conv *c, const char *text);
+/* Behind a message that waits for the running step. */
+#define FDX_QUEUED_NOTE "Queued · ctrl+x ctrl+s to send now"
+void conv_drop_system(Conv *c, const char *text);      /* take these notices away again */
+void conv_before_queued(Conv *c);      /* the last message goes above those that wait */
 Msg *conv_add_system(Conv *c, const char *text);
 void msg_append(Msg *m, const char *text, size_t n);
+/* Its text is void and begins anew. */
+void msg_restart(Msg *m);
 void conv_set_activity(Msg *m, const char *summary, const char *detail, ActStatus st);
 /* Classify the detail lines set by the last conv_set_activity call. */
 void conv_set_activity_kind(Msg *m, ActDetailKind kind);

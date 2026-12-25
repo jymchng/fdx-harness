@@ -28,6 +28,8 @@ struct JVal {
 /* parse; NULL on error. len excludes NUL (string must be NUL-terminated or
  * len-bounded copy). */
 JVal *j_parse(const char *s, size_t len);
+/* The same; when it fails, *at is where in the text (a byte). */
+JVal *j_parse_at(const char *s, size_t len, size_t *at);
 void  j_free(JVal *v);
 char *j_dump(const JVal *v);                      /* malloc'd compact JSON */
 void  j_escape_sb(Sb *sb, const char *s, size_t n); /* append escaped string body */

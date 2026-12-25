@@ -50,7 +50,7 @@ typedef enum {
     ST_EXIT
 } AppState;
 
-enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS, POPUP_PROFILES, POPUP_SHELL, POPUP_JOB_OUTPUT, POPUP_EMOJI, POPUP_AUTOCOMPACT, POPUP_EFFORT, POPUP_STYLE, POPUP_SANDBOX, POPUP_MEMORY, POPUP_COPY, POPUP_EXPORT };
+enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS, POPUP_PROFILES, POPUP_SHELL, POPUP_JOB_OUTPUT, POPUP_EMOJI, POPUP_AUTOCOMPACT, POPUP_EFFORT, POPUP_STYLE, POPUP_SANDBOX, POPUP_MEMORY, POPUP_COPY, POPUP_EXPORT, POPUP_STATUS, POPUP_USAGE };
 
 /* one rewind checkpoint (a user message); the label is a one-line excerpt */
 typedef struct {
@@ -116,6 +116,10 @@ typedef struct {
     char profile_preview[512];
     char **payload; size_t npayload;    /* POPUP_COPY, POPUP_EXPORT: the text of each row */
 } Popup;
+/* rows to read, not to choose from */
+static inline int popup_is_text(const Popup *p) {
+    return p->kind == POPUP_JOB_OUTPUT || p->kind == POPUP_STATUS || p->kind == POPUP_USAGE;
+}
 
 /* One row of the Agents Hub: either a lifecycle section header (selectable,
  * collapsible) or a session. */
@@ -308,7 +312,10 @@ typedef struct {
     Sb sel_pair;               /* custom surround pair prompt */
     int sel_pair_active;
     char pane_copy_kind[24];
-    int appr_plan_off;         /* plan dialog scroll offset (lines) */
+    int appr_plan_off;         /* scroll offset of the text of the question (rows) */
+    TuiSession *appr_shown;    /* the question on the screen: its session and number; only compared */
+    unsigned appr_shown_seq;
+    int appr_fresh;            /* it was not drawn before: keys typed until then are not its answer */
     int appr_plan_edited;      /* the user edited the plan before deciding */
     int diff_sel, diff_open, diff_off;
     int diff_ask;                    /* reverting the selected file waits for ctrl+x */
@@ -433,6 +440,7 @@ typedef struct {
     /* transcript overlay (Ctrl+O) */
     int transcript_off;
     int focus;                        /* focus view: last prompt, tools, reply */
+    int help_panel;                   /* `?` at the prompt: the keys stand below it */
     int help_off;                     /* first visible row of the help overlay */
     int transcript_help;
     /* `!` shell mode (TUI-local execution, output added to the session) */

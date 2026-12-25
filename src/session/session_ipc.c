@@ -1558,8 +1558,11 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
                !strcmp(method, "mcp.enable")) {
         const char *server = j_as_str(j_obj_get(pl, "server"), "");
         char merr[420] = "";
-        int mrc;
-        if (!strcmp(method, "mcp.reconnect"))
+        int mrc, all = -1;
+        Sb names; sb_init(&names);
+        if (!strcmp(method, "mcp.reconnect") && !strcmp(server, "all")) all = mcp_reconnect_all(s->mcp, &names);
+        if (all >= 0) mrc = 0;
+        else if (!strcmp(method, "mcp.reconnect"))
             mrc = mcp_reconnect(s->mcp, server, 0, merr, sizeof merr);
         else
             mrc = mcp_set_disabled(s->mcp, server, !strcmp(method, "mcp.disable"), 0,
@@ -1569,6 +1572,10 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         j_obj_set(resp, "ok", j_bool(mrc == 0));
         if (mrc != 0) {
             j_obj_set(resp, "error", j_str(merr));
+        } else if (all >= 0) {
+            char *said = all ? xstrdupf("connecting again: %s", names.s) : xstrdup("no server has failed or needs a sign-in");
+            j_obj_set(resp, "message", j_str(said));
+            free(said);
         } else if (!strcmp(method, "mcp.reconnect")) {
             j_obj_set(resp, "message", j_str("reconnected"));
         } else {
@@ -1584,6 +1591,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             else
                 j_obj_set(resp, "error", j_str(perr));
         }
+        sb_free(&names);
 
     } else if (!strcmp(method, "tool.get_invocations")) {
         long limit = j_as_long(j_obj_get(pl, "limit"), 50);

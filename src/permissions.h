@@ -127,6 +127,7 @@ typedef struct Approval {
     char *target;   /* the command line or path */
     char *reason;   /* human explanation */
     char *preview;  /* optional content/diff of the pending write */
+    char *about;    /* what the model says a command does, or NULL */
     int destructive;
     int by_rule;    /* an ask rule wants the person's answer, in every mode; or: */
 #define APPROVAL_PERSON 3       /* an MCP tool that wants a person each time: nothing is remembered */
