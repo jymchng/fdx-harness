@@ -57,7 +57,7 @@ Visible commands (menu order):
 /tasks       Show the agent task board
 /files       List project files
 /diff        Review working-tree changes
-/memory      Show memory files and session notes
+/memory      Memory files and notes: list, open, auto memory on or off
 /rename <name>           Rename this session
 /resume [id|name]        Open an earlier conversation, or the picker
 /rewind      Go back to a prompt: code, conversation, or a summary

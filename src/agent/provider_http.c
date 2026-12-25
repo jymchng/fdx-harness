@@ -22,6 +22,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "automem.h"
 #include "provider_http.h"
 #include "bash.h"
 #include "provider_registry.h"
@@ -2463,7 +2464,7 @@ static void refresh_tools(HttpCtx *h, AgentOps *ops, int within) {
  * and other texts of the command line may be in force. */
 static void refresh_system(HttpCtx *h, const AgentOps *ops, const char *root) {
     unsigned version = h->subagent ? 0 : run_prompt_version();
-    unsigned dirs = workdirs_version();
+    unsigned dirs = workdirs_version() + automem_version();
     /* a style that leaves out a part of it: only where nothing is cached yet */
     int coding = h->subagent ? h->system_coding : sysprompt_coding(ops->agent_prompt);
     if (h->system && !strcmp(h->system_root, root) && h->system_version == version && h->system_dirs == dirs &&

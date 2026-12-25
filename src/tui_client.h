@@ -90,6 +90,9 @@ typedef struct TuiSession {
 
 /* Make `style` the output style of the attached session, from its next message
  * on (NULL: only ask), and fill in the one that counts. -1: no answer. */
+/* What /memory shows (session_ipc.c: memory_places()); on >= 0 turns auto
+ * memory on or off for the session. NULL: no answer. */
+JVal *tui_memory(TuiSession *t, int on);
 int tui_style(TuiSession *t, const char *style, char *now, size_t n);
 
 /* what session.set_effort answers */

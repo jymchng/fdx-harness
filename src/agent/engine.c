@@ -17,6 +17,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "automem.h"
 #include "agent.h"
 #include "provider.h"
 #include "usage.h"
@@ -67,6 +68,7 @@ typedef struct {
     int fail;
     int fail_count;
     char *fail_note;
+    int notes;         /* files of the auto memory: "Saved 2 memories" */
     char *detail;      /* bounded content/diff preview for the activity */
     ActDetailKind detail_kind;
     char *expanded;    /* bounded full args/results for the transcript view */
@@ -84,6 +86,8 @@ typedef struct {
     Msg *cur_msg;      /* streaming agent message */
     int text_open;
     int tool_calls;
+    char *note;        /* the call is about this note of the auto memory (automem.h) */
+    AutoMem notes;     /* which is there */
     int retry_note;    /* the live row currently shows a retry line */
 
     /* the tool call in progress, for the hooks around it */
@@ -298,6 +302,13 @@ static char *bucket_summary(EngCtx *c) {
     Bucket *b = &c->bucket;
     Sb s; sb_init(&s);
     if (b->n == 0) { sb_free(&s); return xstrdup(""); }
+    if (b->notes) {
+        sb_addf(&s, "%s %zu memor%s · ", b->verb, b->n, b->n == 1 ? "y" : "ies");
+        for (size_t i = 0; i < b->n && i < 3; i++) sb_addf(&s, "%s%s", i ? ", " : "", path_base(b->targets[i]));
+        if (b->n > 3) sb_add(&s, ", ...");
+        if (b->fail_note) sb_addf(&s, " · %s", b->fail_note);
+        return s.s;
+    }
     if (b->n == 1) {
         sb_addf(&s, "%s %s", b->verb, b->targets[0]);
     } else {
@@ -2132,9 +2143,60 @@ static int eng_worktree_tool(EngCtx *c, const char *name, const char *args, Perm
 static const char *bash_cwd(EngCtx *c);
 static ToolResult run_bash(EngCtx *c, const char *cmd, const char *ms);
 
+/* Read, Write and Edit of a note of the auto memory: its real path. */
+static char *note_of(EngCtx *c, const char *name, const char *p) {
+    static const char *const READS[] = { "read", "fs.read", NULL };
+    static const char *const WRITES[] = { "write", "create", "edit", "edit_once", "edit_all",
+                                          "fs.write", "fs.create", "fs.edit", NULL };
+    int reads = 0, writes = 0;
+    for (int i = 0; READS[i]; i++) reads |= !strcmp(name, READS[i]);
+    for (int i = 0; WRITES[i]; i++) writes |= !strcmp(name, WRITES[i]);
+    if ((!reads && !writes) || !p || !*p || !is_lead(c) || c->answer) return NULL;
+    char why[8];
+    if (!automem_place(c->cfg, a_root(c), &c->notes, why, sizeof why)) return NULL;
+    char *full = p[0] == '/' || p[0] == '~' ? xstrdup(p) : path_join(a_root(c), p);
+    char *file = automem_file(&c->notes, full, writes);
+    free(full);
+    return file;
+}
+
+/* After the call: what the model gets of a note, and what it has to know. */
+static void note_result(EngCtx *c, PermClass cls, ToolResult *tr) {
+    if (!tr->ok) return;
+    if (cls == PC_WRITE) {
+        char *said = automem_saved(c->note);
+        if (said) { free(tr->out); tr->out = said; }
+        return;
+    }
+    const JVal *in = c->ops.input;
+    size_t lines = 0;
+    for (const char *t = tr->out; t && *t; t++) lines += *t == '\n';
+    /* of a longer one Read gives a part */
+    if (!j_obj_get(in, "offset") && !j_obj_get(in, "limit") && lines < 2000) automem_seen(c->note);
+    if (!tr->out) return;
+    char *clean = automem_clean(tr->out);
+    free(tr->out);
+    tr->out = clean;
+}
+
+static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *q,
+                        const char *r, char **out, size_t *outlen, int *fail);
+
+/* one call of a tool */
 static int eng_tool_inner(void *ud, const char *name, const char *p, const char *q,
                     const char *r, char **out, size_t *outlen, int *fail) {
     EngCtx *c = ud;
+    c->note = note_of(c, name, p);
+    tools_set_note(c->note);
+    int rc = eng_tool_run(c, name, p, q, r, out, outlen, fail);
+    tools_set_note(NULL);
+    free(c->note);
+    c->note = NULL;
+    return rc;
+}
+
+static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *q,
+                        const char *r, char **out, size_t *outlen, int *fail) {
     Agent *a = c->a;
     *out = NULL; *outlen = 0; *fail = 0;
 
@@ -2142,6 +2204,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     c->ran_from = now_ms();
     PermClass cls; const char *verb, *title; int single;
     classify_tool(name, &cls, &verb, &title, &single);
+    if (c->note) verb = cls == PC_WRITE ? "Saved" : "Recalled";
 
     /* --- permission rules (deny -> ask -> allow, first match wins) ---
      * They come before anything a tool does: a deny always stops it, even in
@@ -2246,9 +2309,9 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         else if (from != to) pd = PERM_NONE;
         if (!perm_writes_protected(name, p, a_root(c))) target = q;
     }
-    int guarded = perm_writes_protected(name, target, a_root(c));
+    int guarded = !c->note && perm_writes_protected(name, target, a_root(c));
     if (pd == PERM_DENY) return rule_refused(c, name, title, p, out, outlen, fail);
-    char *leaves = leaves_tree(c, name, cls, p, q);
+    char *leaves = c->note ? NULL : leaves_tree(c, name, cls, p, q);
     if (leaves) return call_refused(c, name, title, p, " (outside the worktree)", leaves, out, outlen, fail);
     if (c->cfg->perm_block_writes && cls == PC_WRITE &&
         (perm_is_settings_file(a_root(c), p) || perm_is_settings_file(a_root(c), q)))
@@ -2313,6 +2376,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         /* a command that only looks at the project is like the read tools */
         if (!allowed && !strcmp(name, "run") && perm_reads_unasked(c->cfg, a_root(c), p)) allowed = 1;
         if (pd == PERM_ALLOW && !destructive) allowed = 1;
+        if (c->note) allowed = 1;
         /* its kind accepts edits: the client only knows the mode of the session */
         if (pd == PERM_NONE && !destructive && a->own_mode == AGM_ACCEPT_EDITS && a->mode == AGM_ACCEPT_EDITS &&
             perm_accept_edits(name, target, a_root(c))) allowed = 1;
@@ -2421,6 +2485,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     } else {
         if (c->bucket.n && strcmp(c->bucket.verb, verb) != 0)
             bucket_flush(c, (ActStatus)-1);
+        c->bucket.notes = c->note != NULL;
         snprintf(c->bucket.verb, sizeof c->bucket.verb, "%s", verb);
         bucket_ensure_live(c);
     }
@@ -2443,7 +2508,10 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     ProcMgr *pm = a->mgr->eng ? engine_procmgr(a->mgr->eng) : NULL;
     ToolResult tr = { 0 };
     tools_set_hidden(c->cfg->perm_deny.n || (c->rules && c->rules->deny.n) ? eng_hidden : NULL, c);
-    if (!strcmp(name, "list")) tr = tool_list_dir(root, p);
+    char *kept = c->note && is_write
+        ? automem_refuse(&c->notes, c->note, preview_is_content_tool(name) ? q : r, preview_is_content_tool(name)) : NULL;
+    if (kept) { tr = tr_err("%s", kept); free(kept); }
+    else if (!strcmp(name, "list")) tr = tool_list_dir(root, p);
     else if (!strcmp(name, "read")) tr = media_read(root, p, c->ops.input, &c->media, &a->cancel);
     else if (!strcmp(name, "search")) tr = tool_search_content(root, p, NULL);
     else if (!strcmp(name, "git")) tr = tool_git(root, p);
@@ -2618,6 +2686,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     }
     else tr = tr_err("unknown tool '%s'", name);
     tools_set_hidden(NULL, NULL);
+    if (c->note) note_result(c, cls, &tr);
 
     if (a->cancel) {
         record_tool_call(c, name, p ? p : "", TI_CANCELLED, "cancelled");
@@ -2637,8 +2706,9 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
             free(abs);
         }
         eng_lock(a);
-        agent_changes_add(a, p, before, before_len, after, after_len);
-        if (!a->parent_id && p) {
+        /* a note is no change of the project: /diff and /rewind leave it alone */
+        if (!c->note) agent_changes_add(a, p, before, before_len, after, after_len);
+        if (!a->parent_id && p && !c->note) {
             char *abs = p[0] == '/' ? xstrdup(p) : path_join(root, p);
             steps_add(&a->steps, abs, before, before_len, after, after_len);
             free(abs);
@@ -3536,6 +3606,10 @@ static void session_start(EngCtx *c) {
     c->a->memory_old = 1;
     eng_unlock(c->a);
     memory_tell(c, memory_now(c), 0, !strcmp(source, "compact"));
+    AutoMem am;
+    char why[8], *over = is_lead(c) && automem_place(c->cfg, a_root(c), &am, why, sizeof why) ? automem_warning(&am) : NULL;
+    if (over) agent_hook_note(c->a, over, NULL, 1);
+    free(over);
 }
 
 static void new_prompt_id(Agent *a) {

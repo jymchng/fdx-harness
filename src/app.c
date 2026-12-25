@@ -1973,6 +1973,8 @@ static void app_open_styles(App *ap) {
     styles_free(&s);
 }
 
+static void app_accept_memory(App *ap);
+
 static void app_accept_style(App *ap) {
     char *name = xstrdup(ap->popup.items[ap->popup.sel]);
     app_popup_close(ap);
@@ -2778,6 +2780,7 @@ void app_popup_accept(App *ap) {
     }
     if (ap->popup.kind == POPUP_EFFORT) { app_accept_effort(ap, 0); return; }
     if (ap->popup.kind == POPUP_STYLE) { app_accept_style(ap); return; }
+    if (ap->popup.kind == POPUP_MEMORY) { app_accept_memory(ap); return; }
     if (ap->popup.kind == POPUP_MODEL) {
         app_accept_model_popup(ap, 0);
         return;
@@ -4465,16 +4468,112 @@ static int stop_wakeup(App *ap) {
     return n > 0;
 }
 
+/* ---- /memory ----
+ * A list: the switch of auto memory, the instruction files, also those that
+ * are not there yet, and the notes. The path of a file is its description. */
+
+static void memory_row(char ***items, char ***descs, size_t *n, const char *what, const char *path) {
+    char *shown = path_tilde(path), *safe = utf8_visible(shown);
+    int known = strcmp(shown, safe) != 0;              /* a name that cannot be shown is not opened by it */
+    for (size_t i = 0; i < *n; i++) known |= !strcmp((*descs)[i], shown);
+    free(safe);
+    if (known) { free(shown); return; }
+    *items = xrealloc(*items, (*n + 1) * sizeof **items);
+    *descs = xrealloc(*descs, (*n + 1) * sizeof **descs);
+    (*items)[*n] = fs_exists(path) ? xstrdup(what) : xstrdupf("%s (new)", what);
+    (*descs)[(*n)++] = shown;
+}
+
+static void app_open_memory(App *ap, const JVal *resp, int sel) {
+    const JVal *mem = j_obj_get(resp, "auto"), *files = j_obj_get(resp, "files"), *notes = j_obj_get(mem, "notes");
+    int on = j_as_bool(j_obj_get(mem, "on"), 0);
+    char **items = xmalloc(sizeof *items), **descs = xmalloc(sizeof *descs);
+    size_t n = 1;
+    items[0] = xstrdupf("Auto memory: %s", on ? "on" : "off");
+    descs[0] = on ? xstrdup("enter turns it off") : utf8_visible(j_as_str(j_obj_get(mem, "why"), ""));
+    const char *moved = getenv("CLAUDE_CONFIG_DIR");
+    char *home = fs_home_dir(), *std = path_join(home, ".claude");
+    const struct { const char *what, *dir, *name; } FIRST[] = {
+        { "User instructions", moved && *moved ? moved : std, "CLAUDE.md" },
+        { "Project instructions", ap->cur->project, "CLAUDE.md" },
+        { "Local instructions", ap->cur->project, "CLAUDE.local.md" },
+    };
+    for (size_t i = 0; i < sizeof FIRST / sizeof *FIRST; i++) {
+        char *path = path_join(FIRST[i].dir, FIRST[i].name);
+        memory_row(&items, &descs, &n, FIRST[i].what, path);
+        free(path);
+    }
+    free(std);
+    free(home);
+    for (size_t i = 0; i < j_arr_len(files); i++)
+        memory_row(&items, &descs, &n, "Loaded", j_as_str(j_arr_get(files, i), ""));
+    for (size_t i = 0; i < j_arr_len(notes); i++) {
+        const char *path = j_as_str(j_arr_get(notes, i), "");
+        memory_row(&items, &descs, &n, strcmp(path_base(path), "MEMORY.md") ? "Memory" : "Memory index", path);
+    }
+    popup_set_owned(ap, POPUP_MEMORY, items, descs, n);
+    ap->popup.sel = sel < (int)n ? sel : 0;
+    snprintf(ap->popup.notice, sizeof ap->popup.notice, "enter opens a file in your editor · esc");
+    ap->dirty = 1;
+}
+
+/* Enter on a row. ← and → on the switch do the same. */
+static void app_accept_memory(App *ap) {
+    int sel = ap->popup.sel;
+    if (sel == 0) {
+        int on = !strstr(ap->popup.items[0], ": on");
+        char *home = fs_home_dir(), *path = path_join(home, ".config/fdx/settings.json");
+        int saved = config_automem_save(path, on) == 0;
+        free(path);
+        free(home);
+        JVal *resp = tui_memory(ap->cur, on);
+        const JVal *mem = j_obj_get(resp, "auto");
+        app_popup_close(ap);
+        if (!resp) sys_msg_error(ap, "The session did not answer.");
+        else {
+            int is = j_as_bool(j_obj_get(mem, "on"), 0);
+            char *why = utf8_visible(j_as_str(j_obj_get(mem, "why"), ""));
+            sys_msg_owned(ap, xstrdupf("Auto memory: %s%s%s%s", is ? "on" : "off", is || !on ? "" : " · ",
+                                       is || !on ? "" : why,
+                                       saved ? " · saved in ~/.config/fdx/settings.json" : " · it could not be saved"));
+            free(why);
+            app_open_memory(ap, resp, 0);
+        }
+        j_free(resp);
+        return;
+    }
+    const char *shown = ap->popup.descs[sel];
+    char *home = fs_home_dir();
+    char *path = !strncmp(shown, "~/", 2) ? path_join(home, shown + 2) : xstrdup(shown);
+    free(home);
+    app_popup_close(ap);
+    int made = !fs_exists(path);
+    char *dir = xstrdup(path), *cut = strrchr(dir, '/');
+    if (cut) *cut = 0;
+    if (made && (fs_mkdir_p(dir) != 0 || fs_write_file(path, "", 0) != 0)) {
+        char *said = xstrdupf("Could not make %s.", path);
+        sys_msg_error(ap, said);
+        free(said);
+    } else {
+        int rc = run_editor(ap, path);
+        if (made && fs_size(path) == 0) { unlink(path); made = 0; }        /* nothing was written */
+        sys_msg_owned(ap, xstrdupf("%s %s%s · instruction files are read again after /compact or in a new conversation",
+                                   made ? "Made" : "Opened", path, rc ? "; the editor ended with an error" : ""));
+    }
+    free(dir);
+    free(path);
+}
+
 static void cmd_memory(App *ap) {
     TuiSession *t = ap->cur;
     if (!t) { sys_msg(ap, "No session attached."); return; }
     Sb b; sb_init(&b);
-    int ok = 0;
-    JVal *resp = NULL;
-    if (ipc_client_request(t->cl, "agent.memory", j_obj(), 3000, &ok, &resp) == 0 && ok)
-        sb_add(&b, j_as_str(j_obj_get(resp, "text"), ""));
+    JVal *resp = tui_memory(t, -1);
+    if (resp) sb_add(&b, j_as_str(j_obj_get(resp, "text"), ""));
     else sb_add(&b, "The session did not say which memory files it has loaded.\n");
-    j_free(resp);
+    const JVal *mem = j_obj_get(resp, "auto");
+    const char *warning = j_as_str(j_obj_get(mem, "warning"), "");
+    if (*warning) sb_addf(&b, "\n%s.\n", warning);
     char path[1024];
     snprintf(path, sizeof path, "%s/.local/state/fdx/notes-%s.md",
              fs_home_dir(), t->id);
@@ -4489,6 +4588,8 @@ static void cmd_memory(App *ap) {
     free(data);
     sys_msg(ap, b.s);
     sb_free(&b);
+    if (resp) app_open_memory(ap, resp, 0);
+    j_free(resp);
 }
 
 static void app_run_skill(App *ap, const Skill *sk, const char *arg) {
@@ -5221,6 +5322,10 @@ void app_do_command(App *ap, const char *line) {
         Config *rules = app_rules_of(ap, t->project);
         Sb files; sb_init(&files);
         config_sources_report(rules, t->project, &files);
+        JVal *mem = tui_memory(t, -1);
+        const char *over = j_as_str(j_obj_get(j_obj_get(mem, "auto"), "warning"), "");
+        if (*over) sb_addf(&files, "\n%s", over);
+        j_free(mem);
         if (rules->unused_keys[0])
             sb_addf(&files, "\nNo effect in fdx:\n%.*s", (int)strlen(rules->unused_keys) - 1, rules->unused_keys);
         free(rules);
@@ -6140,6 +6245,7 @@ static void dispatch_conversation(App *ap, Key *k) {
             case K_LEFT:
                 if ((ap->popup.kind == POPUP_AUTOCOMPACT || ap->popup.kind == POPUP_EFFORT) && ap->popup.sel > 0) { ap->popup.sel--; ap->dirty = 1; return; }
                 if (ap->popup.kind == POPUP_SETTINGS) { app_settings_adjust(ap, -1); return; }
+                if (ap->popup.kind == POPUP_MEMORY && ap->popup.sel == 0) { app_accept_memory(ap); return; }
                 if (ap->popup.kind == POPUP_THEME && ap->popup.theme_mode == 1) {
                     int role = ap->popup.theme_role;
                     ap->popup.theme_slots[role] = (ap->popup.theme_slots[role] + 7) % 8;
@@ -6150,6 +6256,7 @@ static void dispatch_conversation(App *ap, Key *k) {
             case K_RIGHT:
                 if ((ap->popup.kind == POPUP_AUTOCOMPACT || ap->popup.kind == POPUP_EFFORT) && ap->popup.sel < (int)ap->popup.n - 1) { ap->popup.sel++; ap->dirty = 1; return; }
                 if (ap->popup.kind == POPUP_SETTINGS) { app_settings_adjust(ap, 1); return; }
+                if (ap->popup.kind == POPUP_MEMORY && ap->popup.sel == 0) { app_accept_memory(ap); return; }
                 if (ap->popup.kind == POPUP_THEME && ap->popup.theme_mode == 1) {
                     int role = ap->popup.theme_role;
                     ap->popup.theme_slots[role] = (ap->popup.theme_slots[role] + 1) % 8;

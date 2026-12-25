@@ -1057,6 +1057,17 @@ static int effort_request(TuiSession *t, const char *level, int turn_thinking, T
     return rc == 0 && ok ? 0 : -1;
 }
 
+JVal *tui_memory(TuiSession *t, int on) {
+    if (!t || !t->cl || !t->attached) return NULL;
+    JVal *pl = j_obj(), *resp = NULL;
+    if (on >= 0) j_obj_set(pl, "on", j_bool(on));
+    int ok = 0;
+    if (ipc_client_request(t->cl, on >= 0 ? "session.set_automemory" : "agent.memory", pl, 3000, &ok, &resp) == 0 && ok)
+        return resp;
+    j_free(resp);
+    return NULL;
+}
+
 int tui_style(TuiSession *t, const char *style, char *now, size_t n) {
     if (!t || !t->cl || !t->attached) return -1;
     JVal *pl = j_obj(), *resp = NULL;

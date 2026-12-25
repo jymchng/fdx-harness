@@ -259,6 +259,9 @@ typedef struct Config {
      * of their keys were left out because of it */
     char agent[257];                 /* "agent": what a session runs as, or "" */
     char output_style[FDX_STYLE_NAME_MAX];   /* "outputStyle", or "" (styles.h) */
+    int auto_memory_off;             /* autoMemoryEnabled: false (agent/automem.h) */
+    char auto_memory_dir[1024];      /* autoMemoryDirectory of fdx's own files */
+    char auto_memory_claude[1024];   /* and of those of Claude Code: read, never written */
     int project_level;
     char project_sends[900];       /* PROJECT_PRINT: its variables that say where requests go, with the address */
     int claude_covered;            /* the trust covers what .claude/ allows, too (trust_hooks()) */
@@ -432,6 +435,7 @@ long config_window_parse(const char *text, int thousands);
 int config_theme_save(const char *path, const char *theme);
 /* Persists (or clears, when tmpl is empty) the footer status-line template,
  * atomically and preserving unknown keys. */
+int config_automem_save(const char *path, int on);      /* autoMemoryEnabled */
 int config_style_save(const char *path, const char *name);      /* "outputStyle" */
 int config_statusline_save(const char *path, const char *tmpl);
 /* Read "statusLine" from the settings files; the last one that has it and may

@@ -1038,6 +1038,7 @@ static const char *const CLAUDE_KEYS[] = {
     "terminalProgressBarEnabled", "verbose",
     "spinnerTipsEnabled",           /* fdx shows no tips */
     "claudeMdExcludes", "pluginConfigs", "statusLine", "outputStyle", "worktree",
+    "autoMemoryEnabled", "autoMemoryDirectory",
 };
 
 /* And those that only fdx's own files have. */
@@ -1132,6 +1133,18 @@ static void settings_apply_style(Config *c, const JVal *o, int source) {
         set_text(c->output_style, sizeof c->output_style, "outputStyle", j_as_str(style, ""));
 }
 
+/* Any file may turn it off. A project turns it on, or chooses the folder, only
+ * when it is trusted, and no folder while reads outside of it are blocked. */
+static void settings_apply_automem(Config *c, const JVal *o, int source, int claude) {
+    JVal *on = j_obj_get(o, "autoMemoryEnabled"), *dir = j_obj_get(o, "autoMemoryDirectory");
+    if (on) c->auto_memory_off = !settings_switch(c, source, on, !c->auto_memory_off);
+    int from_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
+    if (!settings_may(c, source, PROJECT_TRUSTED, dir)) return;
+    if (from_project && c->perm_block_reads) return;
+    if (claude) set_text(c->auto_memory_claude, sizeof c->auto_memory_claude, "autoMemoryDirectory", j_as_str(dir, ""));
+    else set_text(c->auto_memory_dir, sizeof c->auto_memory_dir, "autoMemoryDirectory", j_as_str(dir, ""));
+}
+
 static void settings_apply_worktree(Config *c, const JVal *o) {
     const JVal *w = j_obj_get(o, "worktree"), *links = j_obj_get(w, "symlinkDirectories");
     const char *base = j_as_str(j_obj_get(w, "baseRef"), NULL);
@@ -1164,6 +1177,7 @@ static void settings_apply_claude(Config *c, JVal *o, const SettingsFile *file) 
     if (settings_may(c, source, PROJECT_TRUSTED, agent))
         set_text(c->agent, sizeof c->agent, "agent", j_as_str(agent, ""));
     settings_apply_style(c, o, source);
+    settings_apply_automem(c, o, source, 1);
     settings_apply_effort(c, o, source);
     settings_apply_skills(c, o);
     settings_apply_documented(c, o, source);
@@ -1203,6 +1217,7 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     JVal *kind = j_obj_get(o, "agent");
     if (settings_may(c, source, PROJECT_TRUSTED, kind)) set_text(c->agent, sizeof c->agent, "agent", j_as_str(kind, ""));
     settings_apply_style(c, o, source);
+    settings_apply_automem(c, o, source, 0);
     /* where requests and the API key go */
     JVal *to = j_obj_get(o, "provider");
     const char *prov = settings_may(c, source, PROJECT_PRINT, to) ? j_as_str(to, "") : "";
@@ -1588,6 +1603,7 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     c->project_sends[0] = 0;
     c->agent[0] = 0;
     c->output_style[0] = 0;
+    c->auto_memory_off = c->auto_memory_dir[0] = c->auto_memory_claude[0] = 0;
     c->perm_add_dirs[0] = 0;
     c->perm_disable_auto = c->perm_deny_prompts = c->perm_block_reads = c->perm_block_writes = 0;
     c->sandbox_enabled = c->sandbox_required = 0;
@@ -2660,6 +2676,13 @@ int config_style_save(const char *path, const char *name) {
     if (!path || !*path || !name) return -1;
     JVal *root = settings_root_load(path);
     j_obj_set(root, "outputStyle", j_str(name));
+    return settings_root_store(path, root);
+}
+
+int config_automem_save(const char *path, int on) {
+    if (!path || !*path) return -1;
+    JVal *root = settings_root_load(path);
+    j_obj_set(root, "autoMemoryEnabled", j_bool(on));
     return settings_root_store(path, root);
 }
 

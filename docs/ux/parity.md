@@ -65,7 +65,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/list-agents` | partly | alias of `/agents` |
 | `/loop` | same | with an interval, or paced by the model; `loop.md` or a maintenance prompt; kept by the session (`pty_schedule`, `test_schedule`) |
 | `/mcp` | partly | list, sign in and out, reconnect, enable, disable, as commands: no menu for one server; `mcp_login_in_session`, goldens 41 and 42 |
-| `/memory` | partly | lists what is loaded, what waits, what is not loaded and why, and the notes; no editing, no auto memory |
+| `/memory` | partly | lists what is loaded, what waits, what is not loaded and why; auto memory on and off; opens a file in the editor. No "Open auto-memory folder": its files are in the list |
 | `/model` | partly | picker, also for this session only; no effort slider (goldens 13 and 37) |
 | `/notifications` | same | `src/app.c:4053` |
 | `/output-style` | partly | lists and switches; saved in `.fdx/settings.local.json`; not in `-p`, where the setting counts ([Output styles](output-styles.md), `pty_output_style`) |
@@ -334,9 +334,9 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | The question about imports from outside the project | same | asked for a trusted folder; `fdx trust revoke` forgets the answer |
 | `.claude/rules/` with `paths` | same | `memory_glob()` |
 | `claudeMdExcludes` | same | those of a project count when it is trusted |
-| `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`, `CLAUDE_CODE_DISABLE_CLAUDE_MDS` | missing | |
+| `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD`, `CLAUDE_CODE_DISABLE_CLAUDE_MDS` | missing | the second one turns auto memory off, and nothing else |
 | Warning in `/status` about large files | partly | in `/memory`, for each file |
-| Auto memory | missing | no card yet |
+| Auto memory: `MEMORY.md` and one file for each memory, 200 lines or 25 KB of the index at the start, saved without a question | partly | fdx keeps its own under `~/.local/state/fdx/memory/`, reads those of Claude Code and never writes them. Only in a trusted folder, not for subagents, nothing is saved unless the model does it in its turn. Refuses text that looks like a password or key. `src/agent/automem.c`, `tests/test_automem.c`, `tests/pty_automem.py` |
 | Memory for the whole organization | missing | |
 
 A `#` at the start of a message is fdx's own: a note for the session.
@@ -397,7 +397,9 @@ managed settings, and `/doctor` names the keys without effect.
 | `fallbackModel` | same | `test_print_mode.py` fallback |
 | `modelPricing` | partly | read from the settings of the person, fdx has no managed ones (`test_config`, `test_prompt_cache`) |
 | `outputStyle` | same | `test_output_styles.py` |
-| `autoMemoryEnabled`, `autoMemoryDirectory`, `claudeMd` | missing | |
+| `autoMemoryEnabled` | same | `test_automem.c` |
+| `autoMemoryDirectory` | partly | fdx writes to the one in fdx's own settings files, and only reads the one in those of Claude Code; no folder that holds the home folder or the project, or settings |
+| `claudeMd` | missing | |
 | `claudeMdExcludes` | same | `take_settings()` in `src/agent/memory.c` |
 | `agent` | same | in a project only when it is trusted; `test_own_agents.py` |
 | `subagentPromptCacheTtl` | missing | |
@@ -456,6 +458,7 @@ is likely to set.
 | `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_CUSTOM_HEADERS`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL` | same | for the provider `anthropic`; `test_documented_settings.py` |
 | `BASH_DEFAULT_TIMEOUT_MS`, `BASH_MAX_TIMEOUT_MS`, `BASH_MAX_OUTPUT_LENGTH`, `CLAUDE_ENV_FILE` | same | `src/agent/bash.c` |
 | `CLAUDE_CONFIG_DIR` | partly | settings, skills and commands; fdx writes nothing there |
+| `CLAUDE_CODE_DISABLE_AUTO_MEMORY` | same | `test_automem.c`, `tests/pty_automem.py` off |
 | `CLAUDE_CODE_EFFORT_LEVEL`, `CLAUDE_CODE_SUBAGENT_EFFORT`, `MAX_THINKING_TOKENS`, `CLAUDE_CODE_DISABLE_THINKING`, `CLAUDE_CODE_MAX_OUTPUT_TOKENS` | same | `test_thinking.py` |
 | `MCP_TIMEOUT`, `MCP_TOOL_TIMEOUT` | partly | default 30 s for remote servers and with `-p`, 5 s for a command in a session |
 | `DISABLE_AUTO_COMPACT`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | same | `test_config` |
@@ -496,7 +499,7 @@ Each line is one pull request.
 | 364 | System prompt, settings and tools from the command line |
 | 365 | Usage, cost, JSON schema, budget and fallback model for `-p` |
 | 368 | Own subagents |
-| 369 | Memory: nested files, rules, imports (done; auto memory has no card yet) |
+| 369 | Memory: nested files, rules, imports (done; auto memory too) |
 | 370 | More working folders |
 | 371 | MCP over HTTP, `fdx mcp add` |
 | 372 | Thinking and effort |

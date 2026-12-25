@@ -528,6 +528,7 @@ static const char *popup_group(int kind) {
         case POPUP_AUTOCOMPACT: return "window";
         case POPUP_EFFORT:   return "effort";
         case POPUP_STYLE:    return "output style";
+        case POPUP_MEMORY:   return "memory";
         default:             return NULL;
     }
 }
@@ -579,7 +580,7 @@ static int draw_popup(App *ap, int y_bottom) {
     int W = term_w();
     ap->popup_hit_n = 0;
     int note_y = y_bottom - 1;
-    if (ap->popup.kind == POPUP_EFFORT || ap->popup.kind == POPUP_STYLE ||
+    if (ap->popup.kind == POPUP_EFFORT || ap->popup.kind == POPUP_STYLE || ap->popup.kind == POPUP_MEMORY ||
         (ap->popup.kind == POPUP_SETTINGS && ap->popup.notice[0])) y_bottom--;     /* all its rows and the line below */
     int avail = y_bottom - 1;              /* never overwrite the top row */
     if (avail < 2) return 0;
