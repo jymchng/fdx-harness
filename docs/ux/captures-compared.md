@@ -4,7 +4,7 @@ Every screen that was captured from Claude Code 2.1.336
 (`research/claude-code/captures`, 01 to 51), and what `fdx` shows in the same
 place. `fdx` was started in tmux at 100x32, 80x24 and 60x20 with a new home
 folder and a local model stand-in, so every row was looked at on a real screen.
-The screens are in [evidence/ui-rest](../evidence/ui-rest/README.md); how single
+The screens that changed last are in [evidence/ui-rest](../evidence/ui-rest/README.md); how single
 elements compare is in
 [fdx-vs-claude-code-side-by-side.md](fdx-vs-claude-code-side-by-side.md).
 
@@ -19,7 +19,7 @@ The reference captures hold no colours, so colours are not compared here.
 
 | Capture | fdx | What differs, and why |
 | --- | --- | --- |
-| 01 theme | different | Asked at the very first start, with the sample below it. Still missing: `Auto (match terminal)`, as fdx does not ask the terminal for its background. On purpose: the logo is one of three rows, no picture; without the height for all rows it is left out |
+| 01 theme | different | Asked at the very first start, with the sample below it. Still missing: `Auto (match terminal)`, as fdx does not ask the terminal for its background, and colours for the syntax of the sample. On purpose: the logo is one of three rows, no picture; without the height for all rows it is left out |
 | 02, 03, 04, 20 login | on purpose | The same question. A Claude subscription can only be used by Claude Code itself; in its place stands a ChatGPT account |
 | 22 key in the environment | same | |
 | 23 security notes | on purpose | No page of its own. What it warns of stands in the question about the folder, where the decision is made |

@@ -1,7 +1,3 @@
-  On the simulated backend you can ask me to:
-
-  - list the files — inspect the project structure
-  - read @path/file.c — read and outline a file
   - search term — find text across the project
   - create notes.txt — create a file (with approval)
   - add a comment to @src/main.c — edit a file (with approval)
@@ -10,13 +6,17 @@
 
   Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
 
+❯ /mcp disable visual-mcp
   ⎿  MCP disable: disabled for this project
+
+❯ /mcp enable visual-mcp
   ⎿  MCP enable: enabled for this project
+
+❯ /mcp prompt visual-mcp prompt_0
   ⎿  prompt prompt_0 on visual-mcp
      topic* the topic current: -
      usage: /mcp prompt visual-mcp prompt_0 topic=... (missing 1 required; add
      cancel to abort)
-
 
 ────────────────────────────────────────────────────────────────────────────────
 ❯

@@ -1907,6 +1907,7 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
                 if (!*said) break;
             }
             char *all = xstrdupf("%s%s%s", said, more ? "\n" : "", more ? m->act.detail : "");
+            for (size_t n = strlen(all); n > 1 && all[n - 1] == '\n'; n--) all[n - 1] = 0;    /* the empty row comes from the next one */
             char *first = xstrdupf("%s%s", tsbuf, turn ? "" : "  ⎿  ");
             char *rest = xstrdupf("%*s%s", (int)strlen(tsbuf), "", turn ? "" : "     ");
             SegLines text;

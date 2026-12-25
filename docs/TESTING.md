@@ -139,15 +139,15 @@ editor) and `shell` (a command line, and whether it runs without a question). Th
 program is saved as `crash-fuzz_<name>-<pid>`; run the harness with that file as
 its only argument to see it again, mend the fault, and add the file to the seeds.
 
-## Visual regression (mission section 20 — 78 screen entries)
+## Visual regression (mission section 20 — 79 screen entries)
 
 ```sh
 make visual         # (re)capture goldens + invariant samples
-make visual-check   # verify (CI): 72 golden byte-diffs + 6 live invariants
+make visual-check   # verify (CI): 73 golden byte-diffs + 6 live invariants
 ```
 
 `tests/visual_capture.py` drives the real fdx binary in a PTY (80×24 main
-run + 60×20 narrow run + 40×16 tiny run) through all 78 entries: initial
+run + 60×20 narrow run + 40×16 tiny run) through all 79 entries: initial
 screen, empty conversation, user message, assistant streaming, long
 response, tool invocation/execution/completion/failure, permission
 request, command and mention autocomplete, model selector, help view,

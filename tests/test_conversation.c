@@ -684,7 +684,7 @@ static void test_command_row(void) {
     msg_append(a, "done", 4);
     conv_add_system(&c, FDX_COMMAND_ROW "compact the plan\nCompacted.");
     conv_add_system(&c, FDX_COMMAND_ROW "goal");
-    conv_add_system(&c, "No goal set");
+    conv_add_system(&c, "No goal set\n");
     static const char *const ROWS[] = { "● done", "", "❯ /compact the plan", "  ⎿  Compacted.", "", "❯ /goal", "  ⎿  No goal set" };
     SegLine **lines = NULL;
     size_t n = conv_build_lines(&c, 60, NULL, 0, &lines);

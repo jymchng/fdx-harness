@@ -1,24 +1,24 @@
-▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
-  Keyboard shortcuts
+
+ ▟██████▙  fdx vX.Y.Z
+ █  ✻   █  New sessions: Simulated model · /tmp/fdx_vis_TMP
+ ▜██████▛  1 completed
+
+  Your session moved to the background · enter opens it · esc returns to it ·
+  ctrl+c twice exits
+
+  Completed
+❯ ∙ hello                   Edited src/main.c.  Ns
 
 
-  any text     a task for a new session
-  Up/Down      move the session selection
-  Enter/Right  open the selected session
-  Space        reply in place (composer)
-  Tab          details pane
-  Alt+J/K      select agent (details)
-  Alt+S        stop agent (details, press twice)
-  Alt+A        spawn subagent (details)
-  Ctrl+F       filter by name, task, project, state or section
-  Alt+P        model for new sessions from this window
-  Ctrl+S       compact / section view
-  Ctrl+R       rename the selected session
-  Ctrl+X       stop the selected session (press twice)
-  Ctrl+N       new session
-  Alt+T        trusted directories (also /trust)
-  Alt+D        detach (the session keeps running)
-  Ctrl+C       quit the TUI (press twice)
-↑↓ PgUp/PgDn scroll · rows 1-17 of 20 · ? close                 notices paused
 
-  ? or esc close
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+❯ describe a task for a new session
+────────────────────────────────────────────────────────────────────────────────
+  ctrl+f to find            ctrl+j for newline       alt+p to switch model
+  alt+↑/↓ to jump groups    esc to go back           alt+d to detach
+  ctrl+s to switch views    ? to close               alt+t for trusted folders
+  tab for details           ctrl+r to rename         ctrl+g to edit in $EDITOR
+  space to reply            ctrl+x to stop           /help for all keys
