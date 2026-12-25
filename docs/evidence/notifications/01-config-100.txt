@@ -1,0 +1,34 @@
+ ▟██████▙  fdx 4.0.171
+ █  ✻   █  session-1c3bf316 ○ · standin-1
+ ▜██████▛  /data/workspace/wt/tmp-fdx-387/capq/p
+
+· New conversation · /resume 3e08fe36 goes back to the earlier one
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ❯ Animation                        setting · on · default
+    Timestamps                       setting · off · default
+    Auto-scroll                      setting · on · default
+    Show activity                    setting · on · default
+    Auto-approve reads               setting · on · default
+    Auto-approve writes              setting · off · default
+    Auto-approve commands            setting · off · default
+    Network access                   setting · off · default
+    Default permission mode          setting · bypassPermissions · user
+    Persist shell state              setting · off · default
+    Local notifications              setting · auto · default
+    Output style                     setting · default
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵⏵ bypass permissions on · ↑↓ select · tab/enter accept · esc close
