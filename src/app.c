@@ -881,7 +881,7 @@ void app_rules_at_start(App *ap) {
     if (app_mode_off(ap, ap->mode, project)) ap->mode = UX_MODE_MANUAL;
     if (run_options()->safe) {
         if (ap->cur) sys_msg(ap, "Safe mode: " SAFE_MODE_OFF ".");
-        else snprintf(ap->hub_note, sizeof ap->hub_note, "Safe mode: customizations are off; /doctor in a session names them");
+        else snprintf(ap->hub_note, sizeof ap->hub_note, "Safe mode: /doctor in a session names what is off");
     }
     if (ap->cur) { app_report_rules(ap, project); return; }
     Config *c = app_rules_of(ap, project);
