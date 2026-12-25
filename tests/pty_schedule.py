@@ -8,6 +8,7 @@ waits for the next minute."""
 import json
 import os
 import re
+import sqlite3
 import sys
 import time
 
@@ -239,6 +240,40 @@ def test_refusals(w):
     a.see("CronDelete: no scheduled task '12345678'")
     ask(a, "ScheduleWakeup", delay_seconds=60)
     a.see("ced loop runs in this session; CronCreate schedules a prompt")
+
+
+def test_from_long_ago(w):
+    """A state that only the database of an old release has: said once, nothing catches up, no looser mode."""
+    a = w.app()
+    sid = a.new_session("hello")
+    a.see("ANSWER to")
+    a.gone("esc to interrupt")
+    a.say("/stop")
+    a.output_after_exit()
+    path = os.path.join(w.env["HOME"], ".local/share/fdx/engine/engine.db")
+    if not os.path.exists(path):
+        print("     (no SQLite in this build)")
+        return
+    now = int(time.time())
+    terms = {"permission_mode": "acceptEdits", "goal": "all is GREEN", "crons": [
+        {"id": "0000000a", "prompt": "feed the CAT", "recurring": False, "created": now - 90000, "next": now - 3600, "schedule": "0 9 * * *"},
+        {"id": "0000000b", "prompt": "water the PLANTS", "recurring": True, "created": now - 90000, "next": now - 3600, "schedule": "0 5 * * *"}]}
+    db = sqlite3.connect(path)
+    with db:
+        assert db.execute("UPDATE engine_snapshots SET doc = ?, old = 1 WHERE session_id = ?",
+                          (json.dumps(terms), sid + "/terms")).rowcount == 1
+    db.close()
+    before = len(Model.requests)
+    for _ in range(2):
+        b = w.app("--resume", sid)
+        b.see("Scheduled prompts from an old state are back")
+        b.pump(2)
+        shown = " ".join(b.text().split())
+        assert shown.count("are back") == 1 and '"water the PLANTS" (next ' in shown and "CAT" not in shown, shown
+        assert "all is GREEN" in shown and "acceptEdits" in shown and "accept edits on" not in shown, shown
+        assert len(Model.requests) == before, "it worked on its own"
+        b.say("/stop")
+        b.output_after_exit()
 
 
 def test_turned_off(w):

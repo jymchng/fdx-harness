@@ -85,9 +85,10 @@ void engine_free(Engine *e) {
     mail_free(&e->mail);
     pthread_mutex_lock(&e->todos_mx);
     free(e->todos_json);
+    free(e->old_note);
     free(e->initial_prompt);
     free(e->agent);
-    e->initial_prompt = e->agent = NULL;
+    e->initial_prompt = e->agent = e->old_note = NULL;
     e->todos_json = NULL;
     pthread_mutex_unlock(&e->todos_mx);
     pthread_mutex_destroy(&e->todos_mx);
