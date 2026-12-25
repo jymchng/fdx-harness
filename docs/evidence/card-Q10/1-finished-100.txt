@@ -1,0 +1,30 @@
+ ▟██████▙  fdx 4.0.171
+ █  ✻   █  session-d78c3145 ✓ · claude-opus-5-5
+ ▜██████▛  /work
+
+> hello
+
+∴ Thinking
+
+● done
+> find the login code
+
+∴ Thinking
+
+● I look.
+⏺ Spawning subagent Explore · Find the login code  ✓
+
+● I look.
+⏺ Waiting for subagent all  ✓
+
+● done
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
