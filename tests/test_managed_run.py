@@ -111,6 +111,31 @@ def test_hooks():
     w.close()
 
 
+def test_skills():
+    """skillOverrides of the organization hold, and a skill's own hooks keep to its hook settings."""
+    def skill(w, name, more=""):
+        os.makedirs("%s/.claude/skills/%s" % (w.proj, name))
+        with open("%s/.claude/skills/%s/SKILL.md" % (w.proj, name), "w") as f:
+            f.write("---\ndescription: About %s\n%s---\nWork.\n" % (name, more))
+    mark = "hooks:\n  PreToolUse:\n    - hooks:\n        - type: command\n          command: touch %s\n"
+    use = ("Skill", {"skill": "shown"})
+    shown = '{"skillOverrides": {"closed": "on"}}'
+    for only in (False, True):
+        w = World({"skillOverrides": {"closed": "off"}, "allowManagedHooksOnly": only}, dict(OWN, skillOverrides={"closed": "on"}))
+        skill(w, "shown", mark % (w.proj + "/skill-ran"))
+        skill(w, "closed")
+        w.run(*ALL, "--settings", shown, calls=[use, bash("true")])
+        sent = json.dumps(w.requests[0])
+        assert "About shown" in sent and "About closed" not in sent, sent[:3000]
+        assert os.path.exists(w.proj + "/skill-ran") == (not only), only
+        w.close()
+    w = World({"hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "touch org-ran"}]}]}}, dict(OWN, disableAllHooks=True))
+    skill(w, "shown", mark % (w.proj + "/skill-ran"))
+    w.run(*ALL, calls=[use, bash("true")])
+    assert os.path.exists(w.proj + "/org-ran") and not os.path.exists(w.proj + "/skill-ran")
+    w.close()
+
+
 def test_sandbox():
     w = World({"sandbox": {"enabled": True, "failIfUnavailable": True, "allowUnsandboxedCommands": False}},
               {"sandbox": {"enabled": False, "allowUnsandboxedCommands": True}})
