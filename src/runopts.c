@@ -53,6 +53,8 @@ int run_options_set(const char *json) {
         n.effort = effort_parse(j_as_str(j_obj_get(n.doc, "effort"), ""));
         n.compact_window = j_as_long(j_obj_get(n.doc, "compactWindow"), 0);
         n.no_save = j_as_bool(j_obj_get(n.doc, "noSave"), 0);
+        n.setup = text_of(n.doc, "setup");
+        n.init_only = j_as_bool(j_obj_get(n.doc, "initOnly"), 0);
     }
     free(G.text);
     j_free(G.doc);

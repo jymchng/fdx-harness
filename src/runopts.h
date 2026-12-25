@@ -33,6 +33,8 @@ typedef struct RunOptions {
     int effort;               /* --effort, EFFORT_* or 0 */
     long compact_window;      /* --autocompact, tokens or 0 */
     int no_save;              /* --no-session-persistence */
+    const char *setup;        /* --init, --maintenance: "init", "maintenance" or NULL */
+    int init_only;            /* --init-only: the hooks of the start and nothing else */
     const JVal *agents;       /* --agents: name -> definition, checked, or NULL */
     const char *prompt_tool;  /* --permission-prompt-tool: mcp__server__tool, or NULL */
     int hook_events, subagent_text;     /* --include-hook-events, --forward-subagent-text */

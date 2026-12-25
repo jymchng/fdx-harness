@@ -3,12 +3,14 @@
 #define _GNU_SOURCE
 #endif
 #include "agent_hooks.h"
+#include "bash.h"
 #include "provider.h"
 #include "provider_http.h"
 #include "sysprompt.h"
 #include "../engine/engine.h"
 #include "../events.h"
 #include "../log.h"
+#include "../managed.h"
 #include "../permissions.h"
 #include "../runopts.h"
 #include "../shellwords.h"
@@ -46,15 +48,32 @@ char *agent_results_dir(const AgentMgr *m) {
     return d;
 }
 
-static char *env_path(const AgentMgr *m) {
-    char *dir = session_dir(m), *p = dir ? path_join(dir, "env.sh") : NULL;
+static char *env_path(const AgentMgr *m, const char *name) {
+    char *dir = session_dir(m), *p = dir ? path_join(dir, name) : NULL;
     free(dir);
     return p;
 }
 
+#define ENV_SESSION "env.sh"
+#define ENV_CWD     "env-cwd.sh"        /* CwdChanged: until the next one */
+
 char *agent_hooks_env_file(AgentMgr *m) {
-    char *p = env_path(m);
-    if (p && fs_size(p) > 0) return p;
+    char *p = env_path(m, ENV_SESSION), *here = env_path(m, ENV_CWD);
+    int some = p && fs_size(p) > 0;
+    if (here && fs_size(here) > 0) {
+        char *both = NULL, *q1 = bash_quote(p), *q2 = bash_quote(here);
+        char *text = some ? xstrdupf(". %s\n. %s\n", q1, q2) : NULL;
+        if (some && (both = env_path(m, "env-both.sh")) && fs_size(both) <= 0 && fs_write_file(both, text, strlen(text)) != 0) {
+            free(both);
+            both = NULL;
+        }
+        free(q1); free(q2); free(text);
+        free(p);
+        if (both) { free(here); return both; }
+        return here;
+    }
+    free(here);
+    if (some) return p;
     free(p);
     return NULL;
 }
@@ -207,10 +226,11 @@ int agent_hook_begin(AgentHook *h, AgentMgr *m, Agent *a, HookEvent ev, const ch
     if (a && a != primary(m) && (!a->def || a->def->source == AGENT_SRC_BUILTIN))
         h->call.alias = agent_role_str(a->role);
     /* these may leave variables for the commands of the session */
-    if ((ev == HOOK_SESSION_START || ev == HOOK_FILE_CHANGED) && h->own[2] &&
-        fs_mkdir_p(h->own[2]) == 0) {
+    if ((ev == HOOK_SETUP || ev == HOOK_SESSION_START || ev == HOOK_FILE_CHANGED || ev == HOOK_CWD_CHANGED) &&
+        h->own[2] && fs_mkdir_p(h->own[2]) == 0) {
         chmod(h->own[2], 0700);
-        h->call.env_file = h->own[3] = env_path(m);
+        h->call.env_file = h->own[3] = env_path(m, ev == HOOK_CWD_CHANGED ? ENV_CWD : ENV_SESSION);
+        if (ev == HOOK_CWD_CHANGED && h->own[3]) unlink(h->own[3]);     /* those of the folder before */
     }
     return 1;
 }
@@ -259,6 +279,9 @@ static void watch_replace(const JVal *paths);
 /* What the outcome says beyond the event itself. */
 static void pass_on(AgentHook *h) {
     HookOutcome *o = &h->o;
+    HookEvent ev = h->call.event;
+    /* as documented, nobody reads the message of these */
+    int quiet = ev == HOOK_SETUP || ev == HOOK_CONFIG_CHANGE || ev == HOOK_MESSAGE_DISPLAY;
     char *label = label_of(&h->call);
     HookConsent said = h->m->cfg ? h->m->cfg->hooks.consent : HOOKS_UNTRUSTED;
     if (o->untrusted && said != HOOKS_DECIDED && h->m->eng && !h->m->eng->hooks_untrusted_told) {
@@ -273,7 +296,7 @@ static void pass_on(AgentHook *h) {
         agent_hook_note(h->a, s, o->errors, 1);
         free(s);
     }
-    if (o->system_message) {
+    if (o->system_message && !quiet) {
         char *s = xstrdupf("%s hook says: %.*s", label, (int)strcspn(o->system_message, "\n"),
                            o->system_message);
         agent_hook_note(h->a, s, strchr(o->system_message, '\n') ? o->system_message : NULL, 0);
@@ -298,6 +321,63 @@ void agent_hook_end(AgentHook *h) {
     j_free(h->call.input);
     for (int i = 0; i < 4; i++) free(h->own[i]);
     memset(h, 0, sizeof *h);
+}
+
+/* ---- worktrees ---- */
+
+static int tree_begin(AgentHook *h, AgentMgr *m, Agent *a, const Config *cfg, const char *from, HookEvent ev) {
+    if (m) return agent_hook_begin(h, m, a, ev, NULL);
+    memset(h, 0, sizeof *h);
+    if (!hooks_wanted(&cfg->hooks, ev)) return 0;
+    HookCommon cm = { .cwd = from };
+    h->call = (HookCall){ .event = ev, .cwd = from, .project = from, .input = hooks_input(ev, &cm) };
+    return 1;
+}
+
+/* What the hook said, in one line */
+static void tree_failed(const HookOutcome *o, const char *otherwise, char *err, size_t errn) {
+    const char *why = o->reason ? o->reason : o->errors ? o->errors : otherwise;
+    size_t k = 0;
+    for (; *why && k + 1 < errn; why++) err[k++] = *why == '\n' ? ' ' : *why;
+    if (errn) err[k] = 0;
+}
+
+int agent_hook_tree_make(AgentMgr *m, Agent *a, const Config *cfg, const char *from, const char *name,
+                         Worktree *w, char *err, size_t errn) {
+    AgentHook h;
+    if (!tree_begin(&h, m, a, cfg, from, HOOK_WORKTREE_CREATE)) return 0;
+    agent_hook_str(&h, "name", name);
+    hooks_fire(m ? &m->cfg->hooks : &cfg->hooks, &h.call, &h.o);        /* as documented, only the path counts */
+    const char *path = j_as_str(j_obj_get(h.o.specific, "worktreePath"), "");
+    int rc = -1;
+    if (h.o.blocked || h.o.failed) tree_failed(&h.o, "the WorktreeCreate hook failed", err, errn);
+    else if (!*path) snprintf(err, errn, "the WorktreeCreate hook gave no path");
+    else rc = wt_adopt(w, path, h.call.cwd, from, err, errn) == 0 ? 1 : -1;
+    agent_hook_end(&h);
+    return rc;
+}
+
+int agent_hook_tree_remove(AgentMgr *m, Agent *a, const Config *cfg, const char *from, const Worktree *w,
+                           char *err, size_t errn) {
+    AgentHook h;
+    if (!tree_begin(&h, m, a, cfg, from, HOOK_WORKTREE_REMOVE)) return 0;
+    agent_hook_str(&h, "worktree_path", w->path);
+    hooks_fire(m ? &m->cfg->hooks : &cfg->hooks, &h.call, &h.o);
+    int there = fs_exists(w->path), rc = there ? -1 : 1;
+    if (there && (h.o.blocked || h.o.failed)) tree_failed(&h.o, "the WorktreeRemove hook failed", err, errn);
+    else if (there) snprintf(err, errn, "the WorktreeRemove hook left the folder there");
+    if (!there) wt_hook_forget(w->path);
+    agent_hook_end(&h);
+    return rc;
+}
+
+int agent_tree_open(AgentMgr *m, Agent *a, const char *from, const char *name, const WtOptions *o,
+                    Worktree *w, char *err, size_t errn) {
+    if (wt_name_ok(name)) {
+        int made = agent_hook_tree_make(m, a, NULL, from, name, w, err, errn);
+        if (made) return made > 0 ? 0 : -1;
+    }
+    return wt_open(w, from, name, o, err, errn);
 }
 
 /* Hooks that are not waited for finish on a thread of their own. The session
@@ -691,6 +771,110 @@ static void watch_look(AgentMgr *m) {
     }
 }
 
+/* ---- settings, skills and agents that change ---- */
+
+typedef struct { char *path; const char *source; Watched is; int changed; } ConfFile;
+static struct {
+    ConfFile *v;
+    int n, cap, begun;
+    int own;                /* fdx wrote settings for this session: agent_hooks_config_own() */
+} g_conf;                   /* the main loop's; own: under g_mx */
+
+#define CONF_MAX 4000
+
+static void conf_see(const char *path, const char *source) {
+    Watched now = { .path = (char *)path };
+    look(&now);
+    ConfFile *f = NULL;
+    for (int i = 0; i < g_conf.n && !f; i++) if (!strcmp(g_conf.v[i].path, path)) f = &g_conf.v[i];
+    if (!f) {
+        if (!now.there || g_conf.n == CONF_MAX) return;
+        if (g_conf.n == g_conf.cap)
+            g_conf.v = xrealloc(g_conf.v, (size_t)(g_conf.cap = g_conf.cap ? g_conf.cap * 2 : 64) * sizeof *g_conf.v);
+        f = &g_conf.v[g_conf.n++];
+        *f = (ConfFile){ .path = xstrdup(path), .source = source, .is = now, .changed = g_conf.begun };
+        f->is.path = NULL;
+    } else if (f->is.there != now.there || (now.there && (f->is.sec != now.sec || f->is.nsec != now.nsec ||
+                                                          f->is.size != now.size || f->is.ino != now.ino))) {
+        now.path = NULL;
+        f->is = now;
+        f->changed = 1;
+    }
+}
+
+static void conf_folder(const char *dir, const char *end, const char *source, int depth) {
+    size_t n = 0;
+    char **names = depth < 6 && fs_is_dir(dir) ? fs_list_dir(dir, &n) : NULL;
+    for (size_t i = 0; i < n; i++) {
+        if (names[i][0] == '.') continue;
+        names[i][strcspn(names[i], "/")] = 0;
+        char *p = path_join(dir, names[i]);
+        size_t len = strlen(names[i]), el = strlen(end);
+        if (len > el && !strcmp(names[i] + len - el, end)) conf_see(p, source);
+        else if (depth >= 0 && fs_is_dir(p)) conf_folder(p, end, source, depth + 1);
+        free(p);
+    }
+    fs_free_list(names, n);
+}
+
+static void conf_look(AgentMgr *m) {
+    const char *root = m->root ? m->root : ".";
+    SettingsFile files[FDX_SETTINGS_FILES];
+    int n = config_settings_files(root, files);
+    for (int i = 0; i < n; i++)
+        conf_see(files[i].path, files[i].source == PERM_SRC_PROJECT ? "project_settings"
+                                : files[i].source == PERM_SRC_LOCAL ? "local_settings" : "user_settings");
+    char *file = path_join(managed_dir(), "managed-settings.json"), *more = path_join(managed_dir(), "managed-settings.d");
+    conf_see(file, "policy_settings");
+    conf_folder(more, ".json", "policy_settings", -1);
+    free(file);
+    free(more);
+    static const char *const IN[] = { "skills", "commands", "agents" };
+    char *home = fs_home_dir(), *moved = getenv("CLAUDE_CONFIG_DIR"),
+         *mine = moved && *moved ? xstrdup(moved) : home ? path_join(home, ".claude") : NULL, *own = home ? path_join(home, ".config/fdx") : NULL,
+         *theirs = path_join(root, ".claude"), *ours = path_join(root, ".fdx");
+    const char *const DIRS[] = { mine, own, theirs, ours };
+    for (int d = 0; d < 4; d++) {
+        for (int i = 0; DIRS[d] && i < 3; i++) {
+            char *dir = path_join(DIRS[d], IN[i]);
+            conf_folder(dir, ".md", "skills", 0);
+            free(dir);
+        }
+    }
+    free(home); free(mine); free(own); free(theirs); free(ours);
+}
+
+void agent_hooks_config_own(void) {
+    pthread_mutex_lock(&g_mx);
+    g_conf.own = 1;
+    pthread_mutex_unlock(&g_mx);
+}
+
+/* A change is told of at the look after the one that saw it: until then the
+ * terminal has said whether it wrote the file for this very session. */
+static void conf_tick(AgentMgr *m) {
+    pthread_mutex_lock(&g_mx);
+    int own = g_conf.own;
+    g_conf.own = 0;
+    pthread_mutex_unlock(&g_mx);
+    if (own) conf_look(m);
+    for (int i = 0; i < g_conf.n; i++) {
+        ConfFile *f = &g_conf.v[i];
+        if (!f->changed) continue;
+        f->changed = 0;
+        if (own && strcmp(f->source, "policy_settings") && strcmp(f->source, "skills")) continue;
+        AgentHook h;
+        if (g_conf.begun && agent_hook_begin(&h, m, NULL, HOOK_CONFIG_CHANGE, f->source)) {
+            agent_hook_str(&h, "source", f->source);
+            agent_hook_str(&h, "file_path", f->path);
+            agent_hook_send(&h);        /* a session reads them at its start: there is nothing to hold back */
+        }
+    }
+    conf_look(m);
+    if (!g_conf.begun) for (int i = 0; i < g_conf.n; i++) g_conf.v[i].changed = 0;
+    g_conf.begun = 1;
+}
+
 /* ---- the session as a whole ---- */
 
 #define TELL_MAX (64 * 1024)
@@ -732,9 +916,12 @@ void agent_hooks_start(AgentMgr *m) {
     g_stopping = 0;
     watch_drop(1);
     pthread_mutex_unlock(&g_mx);
-    char *env = env_path(m);
-    if (env) unlink(env);           /* the hooks of this start write it again */
-    free(env);
+    static const char *const ENV[] = { ENV_SESSION, ENV_CWD };
+    for (int i = 0; i < 2; i++) {
+        char *env = env_path(m, ENV[i]);
+        if (env) unlink(env);       /* the hooks of this start write it again */
+        free(env);
+    }
     if (m->cfg) watch_matchers(m, &m->cfg->hooks);
     for (size_t i = 0; m->cfg && i < m->cfg->hooks.nwarnings; i++)
         log_msg(LOG_WARN, "hooks: %s", m->cfg->hooks.warning[i]);
@@ -783,6 +970,7 @@ void agent_hooks_tick(AgentMgr *m) {
     if (now - looked >= WATCH_EVERY_MS) {
         looked = now;
         if (agent_hooks_wanted(m, a, HOOK_FILE_CHANGED)) watch_look(m);
+        if (agent_hooks_wanted(m, a, HOOK_CONFIG_CHANGE)) conf_tick(m);
     }
     int others = mgr_working_count(m) > 0;          /* an agent in the background */
     pthread_mutex_lock(&a->mx);

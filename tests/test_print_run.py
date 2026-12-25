@@ -592,6 +592,7 @@ def told(w):
     """What a program that reads stream-json sees beside the answer."""
     hooks = {"SessionStart": [{"hooks": [{"type": "command", "command": "echo one; sleep 2.3; echo two"}]}],
              "PreToolUse": [{"hooks": [{"type": "command", "command": "echo so >&2; exit 3"}]}],
+             "Setup": [{"hooks": [{"type": "command", "command": "echo set up"}]}],
              "Stop": [{"hooks": [{"type": "command", "command": "exit 0"}]}]}
     with open(w.d + "/hooks.json", "w") as f:
         json.dump({"hooks": hooks}, f)
@@ -625,6 +626,9 @@ def told(w):
     check([e["subtype"] for e in lines if e.get("hook_event") == "Stop"] == ["hook_started", "hook_response"], "Stop", lines)
     use, res = blocks(lines, "tool_use")[0][0], blocks(lines, "tool_result")[0][0]
     check(use < lines.index(pre[0]) < lines.index(pre[1]) < res, "the lines come in their order", [e.get("subtype", e["type"]) for e in lines])
+
+    rc, lines, err = stream("-p", "hello", "--init", "--settings", w.d + "/hooks.json")
+    check([e["stdout"] for e in lines if e.get("subtype") == "hook_response" and e["hook_event"] == "Setup"] == ["set up\n"], "Setup always", lines, err)
 
     # agents
     ask = "call: Agent " + json.dumps({"description": "d", "prompt": bash("echo inner")})

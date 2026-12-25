@@ -42,6 +42,8 @@ typedef struct {
     const char *prompt_tool;      /* --permission-prompt-tool */
     int hook_events, subagent_text, replay;     /* what stream-json also has */
     int no_prompts;               /* --permission-prompts none */
+    const char *setup;                  /* --init, --maintenance */
+    int init_only;
     const char *agent, *agents;   /* a name; JSON, or with -p also a file */
     Sb allowed, disallowed;       /* comma separated tool rules */
     Sb add_dirs;                  /* folders of --add-dir, resolved, one a line */
