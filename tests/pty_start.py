@@ -177,8 +177,8 @@ def test_sign_in_with_chatgpt(w):
         a = w.app()
         a.see("Select login method:")
         a.keys("2")
-        a.see("device code: HTTP 503")
         a.see("Press Enter to go back.")
+        assert b"device code: HTTP 503" in a.raw, a.raw[-600:]       # below it, on the normal screen
         answers["refuse"] = False
         a.keys("\r")
         a.see("Select login method:")
