@@ -123,7 +123,7 @@ def run():
     cfg.close()
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
-    env = dict(os.environ, TERM="xterm-256color", FDX_PROVIDER="mock", FDX_CONFIG=cfg.name, FDX_RUNTIME_DIR=rtdir,
+    env = dict(os.environ, TERM="xterm-256color", FDX_PROVIDER="mock", FDX_START_VIEW="agents", FDX_CONFIG=cfg.name, FDX_RUNTIME_DIR=rtdir,
                FDX_TRUST_FILE=trust_env(proj, rtdir), VISUAL="", EDITOR="",
                FDX_SESSION_BIN=os.path.abspath(BIN + "-session"))
     env.pop("NO_COLOR", None)
@@ -177,11 +177,11 @@ def run():
 
     pump(0.8)
     # Two independent sessions in the hub.
-    send("\x0e", 0.5, "New Session")
-    send("first session\r", 3.0, "session-")
-    send("\x1b[D", 0.6, "Agents")
-    send("\x0e", 0.5, "New Session")
-    send("second session\r", 3.0, "session-")
+    send("\x0e", 0.5, "a new session")
+    send("first session\r", 3.0, "Task: ")
+    send("\x1b[D", 0.6, "a new session")
+    send("\x0e", 0.5, "a new session")
+    send("second session\r", 3.0, "Task: ")
 
     # Pin the visible (second) session to a light palette.
     send("/theme session=dark\r", 1.0, "Session theme override")

@@ -339,6 +339,7 @@ def test_link(w):
             f.write('#!/bin/sh\necho "$1" >> %s\n' % opened)
         os.chmod(os.path.join(tools, name), 0o755)
     w.env.pop("SSH_CONNECTION", None)
+    w.env.pop("BROWSER", None)
     url = "https://example.test/sign-in?state=1"
     a = asks(w, {"ask": {"mode": "url", "message": "Please sign in", "url": url, "elicitationId": "e1"}},
              PATH=tools + ":" + w.env["PATH"], DISPLAY=":99")
@@ -405,9 +406,9 @@ def test_long_call(w):
     a.see("ANSWER to")
     assert "goes on in the background as proc-1" in last_result(), last_result()
     a.say("/tasks")
-    a.see("fdx / Agents")
+    a.see("  Agents ")
     a.keys("b")
-    a.see("fdx / Background tasks")
+    a.see("  Background tasks")
     a.see("MCP one__tool_0")
     a.see("1 running")
     a.keys("\x1b")

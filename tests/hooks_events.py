@@ -1047,7 +1047,7 @@ def test_old_trust_says_no(w):
     assert "do not run" not in a.text(), "told again"
     a.close()
     b = w.app()                              # asked once
-    b.see("Agents Hub")
+    b.see("a new session")
     b.pump(0.5)
     assert ASKED not in b.text()
     r = ask(w, "hello")                      # a no holds for `fdx -p` too
@@ -1102,7 +1102,7 @@ def test_old_trust_and_claude_settings(w):
     assert "used from" not in r.stderr and "ANSWER to" in r.stdout, r
     assert not os.path.exists(h.log)
     b = w.app()
-    b.see("Agents Hub")
+    b.see("a new session")
     assert ASKED not in b.text()
     b.close()
     old_trust(w)                             # nobody was asked: `fdx -p` uses it and says so
@@ -1134,7 +1134,7 @@ def test_yes_to_hooks_covers_no_claude_settings(w):
     assert h.wait("Stop")                    # that no is not about the hooks
     a.close()
     b = w.app()                              # asked once
-    b.see("Agents Hub")
+    b.see("a new session")
     b.pump(0.5)
     assert ASKED not in b.text()
     r = ask(w, "run: touch made")
@@ -1153,14 +1153,14 @@ def test_old_trust_and_restricting_settings(w):
     r = ask(w, "hello")
     assert "used from" not in r.stderr, r.stderr
     a = w.app()
-    a.see("Agents Hub")
+    a.see("a new session")
     assert ASKED not in a.text()
 
 
 def test_old_trust_without_hooks(w):
     old_trust(w)
     a = w.app()
-    a.see("Agents Hub")
+    a.see("a new session")
     assert ASKED not in a.text()
 
 

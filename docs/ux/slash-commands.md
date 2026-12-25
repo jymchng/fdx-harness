@@ -14,8 +14,8 @@ Claude Code, `[FDX]` how fdx does it.
 | Command | |
 | --- | --- |
 | `/clear [name]` | a new conversation as a new session; the name is for the one you leave. `/resume` goes back ([details](claude-code-session-lifecycle.md#a-new-conversation)) |
-| `/resume [id\|name]` | an earlier conversation, or the picker |
-| `/rename <name>` | name this session |
+| `/resume [id\|name]` | an earlier conversation, or the list of them ([keys](claude-code-session-lifecycle.md#the-list-of-past-conversations)) |
+| `/rename [name]` | name this session; without a name the small fast model makes one from the conversation ([titles](../settings.md#titles)) |
 | `/rewind` | go back to one of your prompts: code, conversation or both, or a summary; also Esc twice on an empty input. A file changed outside of fdx is left alone ([details](claude-code-session-lifecycle.md#going-back-to-a-prompt)) |
 | `/branch [name]` | go on in a copy; the original stays in `/resume` ([details](claude-code-session-lifecycle.md#copies-of-a-conversation)) |
 | `/fork [prompt]` | a copy as a session in the background: with a prompt it begins, without one it waits |
@@ -23,8 +23,8 @@ Claude Code, `[FDX]` how fdx does it.
 | `/autocompact [auto\|<tokens>]` | the size at which fdx compacts by itself, from 100k on (`200000`, `500k`, `1M`), saved for the model; also `on`, `off` or a percentage |
 | `/context [all]` | a grid of the context window with hints; `all` lists every tool, file and result. The counts are estimates |
 | `/recap` | the conversation so far in short, put together without the model |
-| `/export [file]` | write the conversation to a file; an existing one is replaced |
-| `/copy [N]` | the Nth latest answer to the clipboard |
+| `/export [file]` | write the conversation to a new file; one that exists is refused. Without a name you choose: clipboard or file |
+| `/copy [N]` | the Nth latest answer to the clipboard: all of it, or one of its code blocks and quotes. `w` writes the choice into a file |
 | `/focus` | show only the last prompt, a summary of the tools and the answer |
 
 ### Work
@@ -88,13 +88,13 @@ Claude Code, `[FDX]` how fdx does it.
 
 | Command | |
 | --- | --- |
-| `/agents` | the Agents Hub |
+| `/agents` | the agents view |
 | `/background` | go to the hub; the session keeps running. `/bg` is the same |
 | `/cd [dir]` | another project folder for the terminal program; the open session keeps its own |
 | `/exit` | leave fdx; the session keeps running |
 | `/stop` | end this session and leave |
-| `/status` | session, task, mode, settings files, sandbox |
-| `/cost` | tokens and cost by model |
+| `/status` | version, provider and its host, model, where the key comes from (never the key), kind of the session, task, mode, settings files, sandbox; also while the agent works |
+| `/usage` | tokens and cost of the session by model, then of all sessions on this computer by day ([details](../settings.md#usage-by-day)). `/cost` and `/stats` are the same |
 | `/insights` | an HTML report of the sessions on this machine |
 | `/doctor` | runtime folder, model, settings, and what is wrong with them: files that are no JSON, rules, hooks, MCP servers and skills that cannot work |
 | `/debug [what goes wrong]` | the model looks for the fault in the log of this session |
@@ -205,7 +205,7 @@ Where a command differs from that of Claude Code, and which are missing:
 - Commands execute real operations through the TUI→session IPC or the
   runtime manager (no simulated success): `/model` switches the
   provider-runtime model (persisted), `/theme` switches + persists the
-  palette, `/export` writes a file, `/doctor` probes the runtime dir
+  palette, `/export` writes a new file, `/doctor` probes the runtime dir
   and checks settings files, rules, hooks, MCP servers and skills, `/context` reports the session's live context
   breakdown (system prompt, memory files, tool declarations, history,
   prompt-cache usage and window), `/compact` asks the model for a summary of

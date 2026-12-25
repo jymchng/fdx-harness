@@ -48,6 +48,25 @@ not stop `/bin/rm x`, `sh -c 'rm x'`, or a runner such as `npx`, `docker exec` o
 [sandbox](sandbox.md), or let a `PreToolUse` [hook](ux/hooks-reference.md) look at
 the whole command.
 
+**Files outside the project.** Read, Grep, Glob, LS, Write, Edit and NotebookEdit ask
+before they touch a file outside the project and its [added
+folders](ux/permission-dialogs.md). Bypass answers that itself, and in
+[auto mode](ux/auto-mode.md) the classifier does; accept edits does not. In `fdx -p` the call is refused, and the answer names the rule
+that would allow it.
+
+| `allow` rule | Outside the project |
+|---|---|
+| `Read`, `Edit` | every file |
+| `Read(*)`, `Edit(*)`, `Read(docs/**)` | none: a pattern without `//` or `~/` is about the project |
+| `Read(//srv/data/**)`, `Edit(~/notes/**)` | that folder. `Read(...)` is also for Grep, Glob and LS, `Edit(...)` also for Write and NotebookEdit |
+
+A symbolic link counts by its own path and by the file it leads to: `allow` needs a
+rule for both, `deny` and `ask` for one. fdx does not write through a link out there
+and names the target instead. If a path leads elsewhere by the time the file is
+opened, nothing is read. The keys, credentials and settings of fdx, `settings.json`
+and `settings.local.json` in any `.fdx` or `.claude`, `/proc` and `/dev` stay closed
+whatever the rules and answers say, and a search leaves them out.
+
 ```json
 {
   "permissions": {
@@ -77,10 +96,10 @@ one, never lift yours:
 
 | Setting | Effect in fdx |
 |---|---|
-| `disableAutoMode: "disable"` (also under `permissions`) | no auto mode: not at the start, not with `Shift+Tab`, `/permissions mode` or a permission card |
+| `disableAutoMode: "disable"` (also under `permissions`) | no [auto mode](ux/auto-mode.md): not at the start, not with `Shift+Tab`, `/permissions mode` or a permission card |
 | `permissions.denyInsteadOfPrompting` (not from a project) | what would ask is refused and the turn goes on; the model has no `AskUserQuestion` and `ExitPlanMode` |
-| `permissions.blockReadsOutsideWorkingDirectories` | a command that may read outside the project, or that fdx cannot follow, asks in every mode, whatever the rules allow; the file tools never leave the project |
-| `permissions.blockWritesOutsideWorkingDirectories` | the file tools never leave the project; with this they do not change a `settings.json` or `settings.local.json` in `.fdx` or `.claude` either. It does not limit commands |
+| `permissions.blockReadsOutsideWorkingDirectories` | a command that may read outside the project, or that fdx cannot follow, asks in every mode, whatever the rules allow; the file tools are refused outside the project |
+| `permissions.blockWritesOutsideWorkingDirectories` | the file tools write nothing outside the project, and do not change a `settings.json` or `settings.local.json` in `.fdx` or `.claude` either. It does not limit commands |
 | `allowedMcpServers`, `deniedMcpServers` | entries `{"serverName": "x"}`, `{"serverCommand": ["cmd", "arg"]}` and `{"serverUrl": "https://*.example.com/*"}`; the lists of all files count together, a denied server never starts, and an empty allow list leaves none |
 | `disabledMcpServers` in your own settings | the server stays off, whatever a project's `enabledMcpServers` or `mcpServers` says |
 | `disabledMcpjsonServers` | these servers of a `.mcp.json` never start; wins over every approval |

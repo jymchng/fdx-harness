@@ -5,6 +5,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "../agent/classifier.h"
 #include "../agent/sandbox.h"
 #include "session.h"
 #include "../runopts.h"
@@ -18,6 +19,9 @@
 #include "../util.h"
 #include "../worktree.h"
 #include "sidecar.h"
+#include "titles.h"
+#include "../usagelog.h"
+#include "../agent/usage.h"
 #include "../log.h"
 
 #include <stdlib.h>
@@ -357,6 +361,7 @@ static int sess_choose_agent(FdxSession *s, int restored) {
         if (why[0]) agent_hook_note(s->agent, why, NULL, 1);
         if (model && strcmp(model, s->cfg.default_model) != 0) {
             snprintf(s->cfg.default_model, sizeof s->cfg.default_model, "%s", model);
+            s->cfg.project_model = own->source == AGENT_SRC_PROJECT;
             Provider *old = s->agent->prov;
             s->agent->prov = provider_new(&s->cfg);
             if (old && old->free) old->free(old);
@@ -435,6 +440,8 @@ static AgentMode start_mode(const Config *c) {
     return mode;
 }
 
+int sess_by_agent;
+
 static void sess_spawn_initial_task(FdxSession *s) {
     const char *text = s->first_prompt;
     if (!text || !s->agent) return;
@@ -443,6 +450,8 @@ static void sess_spawn_initial_task(FdxSession *s) {
     pthread_mutex_unlock(&s->agent->mx);
     storage_save_message(s->agent, m);
     sagent_flush(s);
+    if (s->eng) autolog_said(s->eng->autolog, sess_by_agent ? SAID_ELSEWHERE : SAID_PERSON, text, NULL);
+    sagent_prompted(s, text);
     agent_push_queue(s->agent, text);
     engine_start(&s->mgr, s->agent);
     JVal *pl = j_obj();
@@ -551,6 +560,7 @@ int sess_run(FdxSession *s) {
 
     /* persistence namespace: this session's conversation lives under its id */
     storage_set_namespace(s->id);
+    if (!run_options()->no_save) usage_on_request(usagelog_note);
     storage_open(s->project);
     mgr_init(&s->mgr, s->project, &s->cfg);
     int restored = 0;
@@ -563,7 +573,7 @@ int sess_run(FdxSession *s) {
         storage_save_agent(s->agent);
     } else {
         s->agent = s->mgr.a[0];       /* restored: identity + history survive */
-        restored = 1;
+        restored = s->titled = 1;
         log_msg(LOG_INFO, "restored conversation (%zu messages) for %s",
                 s->agent->conv.n, s->id);
     }
@@ -592,6 +602,7 @@ int sess_run(FdxSession *s) {
         if (engine_restored)
             log_msg(LOG_INFO, "engine state restored: mission in progress, "
                               "unfinished tasks are re-assignable");
+        if (s->eng->old_note && s->agent) sagent_notice(s, s->eng->old_note, NULL);
         if (sess_choose_agent(s, restored) != 0) return 5;
         if (!restored) engine_terms_save(s->eng);    /* the mode, for the next start */
         if (why && !restored && !s->print_mode) agent_hook_note(s->agent, "Choosing the output style", why, 0);
@@ -779,6 +790,7 @@ int sess_run(FdxSession *s) {
         if (busy) mgr_cancel(s->agent);
     }
     mgr_reap_finished(&s->mgr);
+    titles_stop(s);
     if (s->eng) agent_hooks_stop(&s->mgr, s->leaving ? "clear" : "other");     /* before what they use goes */
     sagent_save_all(s);
     if (s->eng && s->eng->pm) pm_end_calls(s->eng->pm);
@@ -819,6 +831,7 @@ void sess_free(FdxSession *s) {
     mgr_free(&s->mgr);
     free(s->clients);
     free(s->first_prompt);
+    j_free(s->taken);
     if (s->lock_fd >= 0) session_lock_release(s->lock_fd);
     runtime_dir_destroy(&s->rt);
     pthread_mutex_destroy(&s->mx);

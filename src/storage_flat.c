@@ -138,6 +138,7 @@ void storage_save_attachment(Agent *a, Msg *m, Attachment *at) {
     pthread_mutex_unlock(&MX);
 }
 void storage_save_summary(Agent *a) { storage_save_agent(a); }   /* the file is written in one go */
+void storage_delete_message(Agent *a, int id) { (void)id; storage_save_agent(a); }
 void storage_clear_agent(Agent *a) {
     if (a && a->mgr) G_MGR = a->mgr;
     pthread_mutex_lock(&MX);
@@ -353,50 +354,87 @@ static int read_session_summary(const char *path, const char *id, StoredSession 
 int storage_list_sessions(const char *project_root, StoredSession **out, size_t *n) {
     if (out) *out = NULL;
     if (n) *n = 0;
-    if (!project_root || !out || !n) return -1;
+    if (!out || !n) return -1;
 
-    char *home = fs_home_dir();
-    char dir[1024];
-    snprintf(dir, sizeof dir, "%s/.local/share/fdx/sessions", home);
+    char *home = fs_home_dir(), *dir = path_join(home, ".local/share/fdx/sessions"), want[17] = "";
     free(home);
-
-    char prefix[32];
-    snprintf(prefix, sizeof prefix, "%016llx-",
-             (unsigned long long)hash_str(project_root));
-    size_t plen = strlen(prefix);
+    if (project_root) snprintf(want, sizeof want, "%016llx", (unsigned long long)hash_str(project_root));
 
     size_t cnt = 0;
     char **names = fs_list_dir(dir, &cnt);
-    if (!names) return 0;
-
     StoredSession *v = NULL;
     size_t nv = 0, cap = 0;
-    for (size_t i = 0; i < cnt; i++) {
+    for (size_t i = 0; names && i < cnt; i++) {
+        /* <16 hex characters of the project>-<id>.fdx */
         const char *nm = names[i];
         size_t l = strlen(nm);
-        if (l <= plen + 4 || strncmp(nm, prefix, plen) != 0) continue;
-        if (strcmp(nm + l - 4, ".fdx") != 0) continue;
-        char id[64];
-        size_t idl = l - plen - 4;
-        if (idl == 0 || idl >= sizeof id) continue;
-        memcpy(id, nm + plen, idl);
-        id[idl] = 0;
+        if (l <= 17 + 4 || nm[16] != '-' || strcmp(nm + l - 4, ".fdx") != 0) continue;
+        if (project_root && strncmp(nm, want, 16) != 0) continue;
+        char id[64], hash[17], *root = NULL;
+        if (l - 17 - 4 >= sizeof id) continue;
+        snprintf(id, sizeof id, "%.*s", (int)(l - 17 - 4), nm + 17);
 
-        char path[1300];
-        snprintf(path, sizeof path, "%s/%s", dir, nm);
+        char *path = path_join(dir, nm);
         StoredSession s;
-        if (read_session_summary(path, id, &s, NULL) != 0) continue;
+        int ok = read_session_summary(path, id, &s, &root) == 0;
+        free(path);
+        if (ok && !project_root) {
+            snprintf(hash, sizeof hash, "%016llx", (unsigned long long)hash_str(root ? root : ""));
+            ok = root && !strncmp(hash, nm, 16);
+        }
+        if (ok) snprintf(s.project, sizeof s.project, "%s", project_root ? project_root : root);
+        free(root);
+        if (!ok) continue;
         if (nv == cap) {
             cap = cap ? cap * 2 : 8;
             v = xrealloc(v, cap * sizeof *v);
         }
         v[nv++] = s;
     }
-    fs_free_list(names, cnt);
+    if (names) fs_free_list(names, cnt);
+    free(dir);
     if (nv > 1) qsort(v, nv, sizeof *v, cmp_stored);
     *out = v;
     *n = nv;
     return (int)nv;
+}
+
+char *storage_read_text(const char *project_root, const char *id, size_t max) {
+    char *home = fs_home_dir();
+    char *path = xstrdupf("%s/.local/share/fdx/sessions/%016llx-%s.fdx", home,
+                          (unsigned long long)hash_str(project_root), id);
+    FILE *f = fopen(path, "rb");
+    free(path);
+    free(home);
+    char line[512];
+    if (!f) return NULL;
+    if (!fgets(line, sizeof line, f) || strncmp(line, "FDXSESSION1", 11) != 0) { fclose(f); return NULL; }
+    Sb b;
+    sb_init(&b);
+    /* every record says how many bytes follow it: 0, 1 or 2 texts */
+    while (fgets(line, sizeof line, f) && strncmp(line, "END", 3) != 0) {
+        int x, type; long t;
+        size_t len = 0, more = 0;
+        char word[64];
+        if (line[0] == 'P') { free(read_project(f, line)); continue; }
+        if (sscanf(line, "M %d %d %ld %zu", &x, &type, &t, &len) == 4) {
+            char *content = read_payload(f, len);
+            fgetc(f);
+            conv_text_add(&b, type, content);
+            free(content);
+            continue;
+        }
+        if (sscanf(line, "A %d %d %ld %ld %zu %zu", &x, &type, &t, &t, &len, &more) == 6) {
+            free(read_payload(f, len));
+            fgetc(f);
+            len = more;
+        } else if (sscanf(line, "S %d %zu", &x, &len) != 2 && sscanf(line, "D %zu", &len) != 1 &&
+                   sscanf(line, "X %63s %zu %zu", word, &more, &len) != 3) continue;
+        free(read_payload(f, len));
+        fgetc(f);
+    }
+    fclose(f);
+    return conv_text_end(&b, max);
 }
 
 size_t storage_find_projects(const char *id, char ***out) {

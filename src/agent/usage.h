@@ -29,6 +29,10 @@ void usage_begin(UsageSum *own, const Config *c, const char *url, const char *mo
 void usage_end(UsageSum *own, const Config *c, const char *url, const char *model,
                const PromptCacheUsage *u, int answered, long ms);
 
+/* Called after every request that was answered; usd is below 0 when the price or
+ * what was used is not known. */
+void usage_on_request(void (*told)(const char *model, const PromptCacheUsage *u, double usd));
+
 /* Has this process spent `cap` USD? Also yes when a request was made whose
  * cost is not known: then nobody can say that it has not. */
 int usage_spent(double cap);

@@ -1,14 +1,14 @@
-✻ fdx · session-XXXXXXXX ✓  /tmp/fdx_vis_TMP
-
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Workspace trust
 
   Current project:
     /tmp/fdx_vis_TMP
     trusted
-  Trust is per canonical directory. A trusted parent does not trust a nested p
+  Trust is for one directory, not for the projects in it.
 
   Trusted directories:
   ❯ /tmp/fdx_vis_TMP
+
 
 
 

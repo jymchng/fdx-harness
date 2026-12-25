@@ -14,9 +14,10 @@ Print mode in detail: `headless-sdk-reference.md`.
 
 | Command | What happens |
 | --- | --- |
-| `fdx` | the Agents Hub |
+| `fdx` | a new conversation with its prompt |
+| `fdx agents` | the agents view: all sessions. Piped, or with `--json`, it prints them |
 | `fdx "fix the login bug"` | a new session starts with that message |
-| `fdx ~/code` | the hub, with `~/code` as the project (a form of fdx's own) |
+| `fdx ~/code` | a new conversation in `~/code` (a form of fdx's own) |
 | `fdx ~/code "fix the login bug"` | both |
 | `fdx -c "and the tests?"` | the latest conversation here goes on with that message |
 | `fdx -r <id or name> "and the tests?"` | the same for a chosen conversation |
@@ -31,6 +32,13 @@ Print mode in detail: `headless-sdk-reference.md`.
   piped in is added to it.
 - A folder that is not trusted is asked about first. The prompt is sent after
   the answer Yes.
+- Those who want the agents view at the start set `"startView": "agents"` or
+  `FDX_START_VIEW=agents`.
+- A conversation in which nothing was sent leaves no session behind.
+- **Login.** Without any provider fdx asks which one to use, and `fdx -p` ends with
+  `Not logged in` and code 1. For `ANTHROPIC_API_KEY` in the environment the
+  terminal asks once and keeps the answer, never the key, in
+  `~/.local/state/fdx/env-keys`; `fdx -p` uses the key without asking.
 - `/command` and `!command` work as a first message as they do in the input.
 
 ## Options
@@ -39,7 +47,7 @@ Print mode in detail: `headless-sdk-reference.md`.
 | --- | --- |
 | `-p`, `--print` | answer on stdout and exit |
 | `-c`, `--continue` | the latest saved conversation of this folder |
-| `-r`, `--resume [id or name]` | that conversation; without a value the picker (with `-p`: the latest) |
+| `-r`, `--resume [id, name or file]` | that conversation; without a value the picker (with `-p`: the latest) |
 | `--fork-session` | with `-c` or `-r`: go on in a copy with an id of its own |
 | `--session-id <id>` | the id of the session: a UUID or 8 hex characters |
 | `-n`, `--name <name>` | the name, as `/rename` gives it; `-r <name>` finds it |
@@ -240,6 +248,7 @@ Behind a command, `--help` prints the same text as `fdx --help`.
 | `fdx plugin list\|details\|validate\|install\|update\|enable\|disable\|uninstall`, `fdx plugin marketplace add\|list\|update\|remove` | [plugins](plugins.md) |
 | `fdx auth set\|login\|refresh\|list\|status\|remove [provider]` | [API keys and sign-ins](auth.md) |
 | `fdx trust list\|status\|grant\|revoke [folder]`, `fdx trust reset` | which folders are trusted; after `revoke`, `fdx -p` uses nothing of the folder, `reset` forgets all answers ([trust](../settings.md#projects-and-trust)) |
+| `fdx purge [folder] [--dry-run] [-y\|-i]`, `fdx purge --all` | delete what fdx keeps about a project, [see below](#fdx-purge) |
 | `fdx update [--check] [--yes] [--version TAG] [--force] [--json]` | get the latest release, or the one you name |
 | `fdx doctor` | see below |
 | `fdx runtime info` | the runtime folder and what was found there |
@@ -256,6 +265,27 @@ fdx integration report <id>
 fdx workspace list <id>
 fdx tool list|exec <id> [tool] [args...]
 ```
+
+## `fdx purge`
+
+Deletes what fdx keeps about one project on this computer: its conversations with
+their names, notes, tool results and logs, the prompts typed there, its auto memory,
+and that you trust the folder. It shows the plan and asks first. Without a folder
+you choose one from a list. The project itself is not touched.
+
+| Option | |
+| --- | --- |
+| `--dry-run` | only show the plan |
+| `-y`, `--yes` | do not ask; needed where there is no terminal |
+| `-i`, `--interactive` | ask about each item |
+| `--all` | everything of all projects |
+
+These stay: a session that runs, with the memory it uses; the memory of a repository
+when you name a folder in it or one of its worktrees; a no to a folder or to a part
+of it, and your answers about its MCP servers; servers added with
+`fdx mcp add -s local`; notes in an `autoMemoryDirectory` of your own; the usage by
+day; your settings; everything of Claude Code. Exit code 1: nothing is kept about
+the folder, or something could not be deleted.
 
 ## Settings and variables
 

@@ -1,0 +1,40 @@
+[31m● [1m[39mBash[0m(python3 -m unittest)
+[90m  ⎿  [31mError: Exit code 1[39m
+[90m     [31m.FF[39m
+[90m     [31m======================================================================[39m
+[90m     … +21 lines (ctrl+o to expand)[39m
+
+[32m● [1m[39mUpdate[0m(calc.py)
+[90m  ⎿  [39mAdded 1 line, removed 1 line
+[90m         3 [39m
+[90m         4 [39m
+[90m         5 [39m def mean(values):
+[90m      [48;5;52m   6 [39m-    return sum(values) / (len(values) - 1)
+[90m[49m      [48;5;22m   6 [39m+    return sum(values) / len(values)
+[90m[49m         7 [39m
+[90m         8 [39m
+[90m         9 [39m def total(prices, discount=0):
+
+[32m● [1m[39mUpdate[0m(calc.py)
+[90m  ⎿  [39mAdded 1 line, removed 1 line
+[90m         8 [39m
+[90m         9 [39m def total(prices, discount=0):
+[90m        10 [39m     """Sum of the prices, less a discount in percent."""
+[90m      [48;5;52m  11 [39m-    return sum(prices) * (1 - discount)
+[90m[49m      [48;5;22m  11 [39m+    return sum(prices) * (1 - discount / 100)
+[49m
+[32m● [1m[39mBash[0m(python3 -m unittest)
+[90m  ⎿  [39m...
+[90m     [39m----------------------------------------------------------------------
+[90m     [39mRan 3 tests in 0.000s
+[90m     … +2 lines (ctrl+o to expand)[39m
+
+● Fixed mean() to divide by the number of values and total() to interpret the discount as a
+  percentage. All 3 tests pass with python3 -m unittest.
+
+[90m✻ Worked for 2s · done 12:26 PM[39m
+
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m❯ [7m [0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[39m

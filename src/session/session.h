@@ -74,6 +74,10 @@ typedef struct FdxSession {
     time_t created_at;
     int max_clients;
     int interrupted;                   /* the person stopped this turn */
+    int accepted;                      /* message id of the prompt taken last */
+    size_t queue_told, edit_told;      /* agent.queue: what the clients know */
+    char take_id[64];                  /* agent.take_queued: the last one, */
+    JVal *taken;                       /* and its answer, for whoever asks again */
     int run_queue;                     /* after an interrupt: start queued messages */
     int64_t last_attached;             /* now_ms() when somebody was last attached */
     int background;            /* the person sent it there (/background): it goes on without a window */
@@ -83,6 +87,9 @@ typedef struct FdxSession {
     int print_mode;            /* started for one `fdx -p`: ends when that is gone */
     int print_waits;           /* its work is done but for commands in the background */
     int64_t print_gone;        /* since when it is */
+    struct Titles *titles;     /* the title that is being made (titles.h), or NULL */
+    int titled, title_asked;   /* the first prompt has been here; /rename waits for a name */
+    unsigned names;            /* names given so far */
 } FdxSession;
 
 /* prepare (no side effects yet); returns 0 ok */
@@ -117,6 +124,9 @@ void sagent_pump(FdxSession *s);
 /* Longest accepted `from` / `reply_to` of agent.send_message, in bytes. */
 #define FDX_SENDER_MAX 256
 /* 1 when s may name a sender: at most FDX_SENDER_MAX bytes on one line. */
+/* This process was started from inside another session, so by an agent: what it
+ * gets to do is not the word of a person (auto mode). */
+extern int sess_by_agent;
 int  sagent_sender_valid(const char *s);
 /* from: NULL or "" for the session's own user. Otherwise the message comes from
  * another session or program: the model is told so, and that it carries no
@@ -129,11 +139,25 @@ int  sagent_send_message(FdxSession *s, const char *text, JVal *attachments,
 /* What a status line shows and the provider does not know, into out. */
 void sagent_status_facts(FdxSession *s, JVal *out);
 int  sagent_rename(FdxSession *s, const char *name);
+/* The same for a title that fdx made; `chosen`: the person asked for one, so
+ * it stays. The clients hear of it. */
+int  sagent_title(FdxSession *s, const char *name, int chosen);
+/* A person wrote to the session: the branch is noted, and the first prompt gets a title. */
+void sagent_prompted(FdxSession *s, const char *text);
+void sagent_keep_title(FdxSession *s);      /* beside the saved conversation */
 /* What a status line shows and the provider does not know, into out. */
 void sagent_status_facts(FdxSession *s, JVal *out);
 void sagent_interrupt(FdxSession *s);
 int  sagent_background(FdxSession *s);
 int  sagent_send_now(FdxSession *s, int *moved);
+/* The prompt accepted last is what the person typed in client `cid`: it can be
+ * taken back while it waits. files (may be NULL) is taken over; said: what
+ * autolog_said() got. */
+void sagent_typed(FdxSession *s, const char *typed, JVal *files, int cid, int command, const char *said);
+/* Takes back what the person queued: out of the queue, the conversation and
+ * the storage, so that it is either edited or sent. The same id again gives
+ * the same answer: the first one may have been lost on the way. */
+JVal *sagent_take_queued(FdxSession *s, const char *id, int cid, int commands);
 #define FDX_SUMMARIZED_BEFORE "Summarized conversation up to the prompt you chose (ctrl+o to see the summary)."
 #define FDX_COMPACTED_NOTE   "Compacted (ctrl+o to see full summary)."
 void sagent_notice(FdxSession *s, const char *text, const char *detail);
@@ -155,7 +179,7 @@ void sagent_scheduled(FdxSession *s);
 /* /goal: tells the terminals when it changed, and goes on toward it when a retry or a check-in is due. For the main loop. */
 void sagent_goal(FdxSession *s);
 /* Sets one, and the work begins. -1 and err. */
-int  sagent_goal_set(FdxSession *s, const char *text, int *queued, char *err, size_t errn);
+int  sagent_goal_set(FdxSession *s, const char *text, int by_agent, int *queued, char *err, size_t errn);
 JVal *sagent_goal_json(FdxSession *s);
 /* Between turns: what monitored commands wrote starts one. For the main loop. */
 void sagent_monitors(FdxSession *s);

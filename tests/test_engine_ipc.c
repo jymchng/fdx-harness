@@ -178,10 +178,11 @@ static void test_mode_with_nobody_attached(SessionManager *m, const char *id) {
         { "default",     "run sh -c 'touch alone.md'", WAITS, 0 },
         { "acceptEdits", "create alone.md", RUNS, 0 },
         { "acceptEdits", "run sh -c 'touch alone.md'", WAITS, 0 },
-        { "auto",        "run sh -c 'touch alone.md'", RUNS, 0 },
+        { "auto",        "create alone.md", RUNS, 0 },
+        { "auto",        "run sh -c 'touch alone.md'", DECLINED, 0 },       /* the mock is no model that could judge */
         { "auto",        "run touch alone.md; rm -r alone.d", WAITS, 0 },   /* destructive */
         { "dontAsk",     "run sh -c 'touch alone.md'", DECLINED, 0 },
-        { "auto",        "run sh -c 'touch alone.md'", WAITS, 1 },          /* the controller answers */
+        { "acceptEdits", "create alone.md", WAITS, 1 },          /* the controller answers */
     };
     char *f = path_join(PROJ, "alone.md");
     char sock[700], err[256];
@@ -286,6 +287,7 @@ static void agent_does(int pump) {
     snprintf(text, sizeof text, "w%d ", word++);
     int ev = EV_MSG;
     pthread_mutex_lock(&a->mx);
+    free(agent_pop_queue(a));                            /* what waited is read before the next step */
     Msg *said = NULL, *row = NULL;
     for (size_t i = 0; i < a->conv.n; i++) {
         if (a->conv.msgs[i]->type == MSG_AGENT) said = a->conv.msgs[i];
@@ -337,7 +339,14 @@ static void agent_does(int pump) {
             ev = EV_STATUS;
             break;
         }
-        case 'q': conv_add_user(&a->conv, "queued", NULL, 0); ev = -1; break;
+        case 'q': {
+            int id = conv_add_user(&a->conv, "queued", NULL, 0)->id;
+            agent_push_queue(a, "queued");
+            a->queue[a->nq - 1].msg_id = id;
+            a->queue[a->nq - 1].queued = 1;
+            ev = -1;
+            break;
+        }
         /* the end of the turn, while a word about the status is still on its way
          * from before the last row (after a permission question) */
         case 'E':
@@ -381,7 +390,7 @@ static void *attach_main(void *arg) {
 static void conv_says(const Conv *c, Sb *b) {
     for (size_t i = 0; i < c->n; i++) {
         const Msg *m = c->msgs[i];
-        if (m->type == MSG_SYSTEM && strstr(m->text, "queued")) continue;   /* the client's own */
+        if (m->type == MSG_SYSTEM && !strcmp(m->text, FDX_QUEUED_NOTE)) { sb_add(b, "it waits\n"); continue; }
         if (m->type == MSG_ACTIVITY) sb_addf(b, "[%s %d]\n", m->act.summary, (int)m->act.status);
         else sb_addf(b, "%d:%s\n", (int)m->type, m->text);
     }
@@ -491,6 +500,7 @@ static void test_attach_mid_turn(const Config *cfg) {
 }
 
 int main(void) {
+    setenv("FDX_PROVIDER", "mock", 0);
     signal(SIGPIPE, SIG_IGN);
     char binpath[4096];
     if (!realpath("./fdx-session", binpath)) {

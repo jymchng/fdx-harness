@@ -30,6 +30,8 @@ enum { TRUST_ASK_FOLDER = 0, TRUST_ASK_HOOKS };
 typedef enum {
     ST_CONVERSATION,
     ST_TRUST,              /* workspace trust prompt (first run in a directory) */
+    ST_KEY_ASK,            /* use the API key of the environment? */
+    ST_SIGN_IN,            /* no login of any kind */
     ST_IMPORT_ASK,         /* may its instruction files import from outside? */
     ST_MCP_ASK,            /* approve a server of the project's .mcp.json */
     ST_PLUGIN_ASK,         /* plugins that Claude Code installed: use them here, too? */
@@ -52,7 +54,7 @@ typedef enum {
     ST_EXIT
 } AppState;
 
-enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS, POPUP_PROFILES, POPUP_SHELL, POPUP_JOB_OUTPUT, POPUP_EMOJI, POPUP_AUTOCOMPACT, POPUP_EFFORT, POPUP_STYLE, POPUP_SANDBOX, POPUP_MEMORY };
+enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS, POPUP_PROFILES, POPUP_SHELL, POPUP_JOB_OUTPUT, POPUP_EMOJI, POPUP_AUTOCOMPACT, POPUP_EFFORT, POPUP_STYLE, POPUP_SANDBOX, POPUP_MEMORY, POPUP_COPY, POPUP_EXPORT, POPUP_STATUS, POPUP_USAGE };
 
 /* one rewind checkpoint (a user message); the label is a one-line excerpt */
 typedef struct {
@@ -115,7 +117,12 @@ typedef struct {
     char profile_input[FDX_PROFILE_NAME_MAX];
     char profile_pending[FDX_PROFILE_NAME_MAX];
     char profile_preview[512];
+    char **payload; size_t npayload;    /* POPUP_COPY, POPUP_EXPORT: the text of each row */
 } Popup;
+/* rows to read, not to choose from */
+static inline int popup_is_text(const Popup *p) {
+    return p->kind == POPUP_JOB_OUTPUT || p->kind == POPUP_STATUS || p->kind == POPUP_USAGE;
+}
 
 /* One row of the Agents Hub: either a lifecycle section header (selectable,
  * collapsible) or a session. */
@@ -212,6 +219,9 @@ typedef struct {
     AppState state;
     AppState help_return;  /* screen to restore when the help overlay closes */
     Popup popup;
+    int signin_sel, signin_step;     /* ST_KEY_ASK, ST_SIGN_IN: the marked answer; 0 which login, 1 which provider, 2 its key */
+    const char *signin_provider, *signin_note;
+    Editor signin_ed;
     const char *tree_ask, *tree_work, *tree_branch;    /* of ST_TREE_ASK: folder, what is in it, branch */
     int tree_sel;                    /* 0 = keep, 1 = remove */
     int files_ignored;                /* the index has what .gitignore names */
@@ -246,9 +256,13 @@ typedef struct {
     char trustm_ask;                 /* 'r' revoke one / 'R' reset all waits for ctrl+x */
     StopConfirm hub_agent_ask;       /* stop of one agent in the details pane */
     int64_t hub_quit_ms;             /* first Ctrl+C in the hub */
+    char *first_message;             /* sent while `opening`; what is typed after it stays in new_ed */
     int send_on_open;                /* Enter came while the session was starting */
     char unopened[16];               /* started here, runs, but did not open yet: what is
                                         typed next is meant for it */
+    int opening;                     /* ST_NEW_AGENT looks like a conversation: its session is starting; 2: ← was pressed */
+    int hub_moved;                   /* ← led here from a conversation */
+    char blank_id[16];               /* started here without a task: goes away unused */
     int hub_compact;                 /* Ctrl+S: flat status rows instead of sections */
     HubRow *hub_rows;                /* sorted, filtered hub rows (headers + sessions) */
     size_t hub_rows_n;
@@ -500,9 +514,17 @@ typedef struct {
     int *resume_idx; size_t resume_m;/* filtered view into resume_v */
     int resume_sel;
     char resume_note[256];
+    int resume_searching;           /* the keys go to resume_ed */
+    int resume_scope;               /* RESUME_HERE, RESUME_TREES (Ctrl+W), RESUME_ALL (Ctrl+A) */
+    int resume_trees;               /* the repository has other worktrees */
+    char resume_branch[128];        /* Ctrl+B: only conversations of this branch; "" all */
+    char *resume_text;              /* Space: what is shown over the list, or NULL */
+    char resume_text_title[600];
+    int resume_text_talk;           /* it is the conversation, not a command */
+    int resume_text_top;            /* first line shown; draw_resume keeps it in range */
     int resume_rename_active;       /* Ctrl+R prompt in the picker */
     Editor resume_rename_ed;
-    int resume_show_archived;       /* Ctrl+A toggles archived entries */
+    int resume_show_archived;       /* Ctrl+S shows the archived ones, too */
 
     /* rewind menu: checkpoints captured from the attached conversation */
     RewindItem *rewind_v; size_t rewind_n;
@@ -533,7 +555,7 @@ typedef struct {
 
 const char *app_start_refused(const App *ap);   /* why the settings forbid to start, or NULL */
 void app_rules_at_start(App *ap); /* names the permission rules that are not understood */
-int app_simulated(const App *ap); /* the built-in simulator answers, unasked */
+int app_session_blank(const App *ap, const TuiSession *t);   /* nobody has said anything in it */
 int app_run(App *ap);            /* returns process exit code */
 /* give a session that was just opened the folders of --add-dir */
 void app_add_start_dirs(App *ap, TuiSession *t);
@@ -571,6 +593,7 @@ void app_popup_accept(App *ap);
 Attachment *app_add_attachment(App *ap, const char *content);
 void app_start_shell(App *ap, TuiSession *t, const char *cmd);  /* `!` shell mode */
 void app_show_help(App *ap);
+enum { RESUME_HERE, RESUME_TREES, RESUME_ALL };
 void app_open_resume_picker(App *ap);   /* persisted conversations of ap->root */
 const char *app_rewind_action(int act);
 char *app_rewind_file(const App *ap, const JVal *f);   /* one file of rewind_files, for the menu; owned */

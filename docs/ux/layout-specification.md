@@ -35,7 +35,7 @@ Vertical zones at any size (`ui_render`, `src/render.c`):
 
 | Zone | Rows | Content |
 | --- | --- | --- |
-| Header | 1 | `✻ fdx` (or `✻ fdx / <Screen>`), mid: `· session-<id> <status glyph>` when attached, right: workspace label |
+| Header | 0–6 | conversation and agents view: logo and text; other full-height screens: `▔` rule and title, 1 row below 12 rows; dialogs and the transcript: none |
 | Body | flexible | conversation / hub / approval / diff / transcript / help / pickers |
 | Status row (conversation only, while working) | 0–1 | `✻ <Verb>… (esc to interrupt · Ns)`; hidden when idle |
 | Input | 1–5 | bordered box; 1 empty row, grows with content, scrolls windowed beyond 3 rows |
@@ -47,13 +47,10 @@ rows, input 2 rows (border + content), footer 2 rows. `[FDX]`
 
 ### Header (`draw_header`) `[FDX]`
 
-- Left: `✻ fdx` brand glyph (spinner glyph reused, accent color);
-  screen-qualified variants: `✻ fdx / Agents Hub`,
-  `✻ fdx / Changes`, `✻ fdx / Transcript
-  (ctrl+o to close)`, `✻ fdx / Keyboard shortcuts`.
-- Mid (attached): ` · session-<8-hex> <status glyph>` — glyph mirrors the
-  session state (`○ idle ● working ! waiting ✓ done ✗ failed ■ stopped`).
-- Right: runtime root label (`workspace path · sessions over UDS`).
+- Conversation and agents view: the logo with name, session and folder.
+- `/tasks`, `/agents`, `/rewind`, the diff view, `/skills`, `/trust`, plugins and the
+  keys of the agents view: a `▔` rule in the colour of a permission question,
+  the title in bold below it, and a count at the right.
 
 ### Conversation body (`draw_conversation`) `[FDX]`
 

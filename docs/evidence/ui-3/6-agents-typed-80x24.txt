@@ -1,0 +1,24 @@
+
+ ▟██████▙  fdx v4.0.179
+ █  ✻   █  New sessions: Opus 5.6 · medium effort · ~/shop
+ ▜██████▛  1 completed
+
+  Your session moved to the background · enter opens it · esc returns to it ·
+  ctrl+c twice exits
+
+  Completed
+  ∙ what does the shop se…  done                                              3s
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+❯ write the price list
+────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode · enter to create · esc×2 to clear · ctrl+f to find

@@ -17,10 +17,12 @@
 #include "util.h"
 #include "trust.h"
 #include "version.h"
+#include "cmdtext.h"
 
 #include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
+#include <dirent.h>
 #include <stdio.h>
 #include <time.h>
 
@@ -73,10 +75,9 @@ static int session_working(App *ap) {
     return ap->cur->status == AG_WORKING || ap->cur->status == AG_WAITING;
 }
 
-/* ---- header (PRD 5.2, 13) ----
- * Claude Code header style: a 3-row mascot block on the left and a
- * 3-row text column starting at column 11 (1 + art 8 + 2). The compact
- * one-line header is kept on narrow panes and on secondary screens. */
+/* ---- header ----
+ * As in Claude Code: an empty row, the logo with three lines beside it, an
+ * empty row. A narrow window has the lines alone. */
 static const char *FDX_LOGO[3] = {
     " ▟██████▙",
     " █  ✻   █",
@@ -84,159 +85,173 @@ static const char *FDX_LOGO[3] = {
 };
 
 static int hub_rank(AgentStatus s);
-
-/* Aggregate session states for the hub header, like the reference's
- * "3 working · 3 completed" summary. */
-static void hub_count_text(App *ap, char *out, size_t n) {
-    int waiting = 0, working = 0, ready = 0, completed = 0;
-    for (size_t i = 0; i < ap->nsess; i++) {
-        switch (hub_rank(ap->sess[i]->status)) {
-            case 0: waiting++; break;
-            case 1: working++; break;
-            case 2: ready++; break;
-            case 3: completed++; break;
-            default: break;
-        }
+/* Bytes of `s` that fit into maxw columns, up to the end of a word */
+static int wrap_cut(const char *s, int maxw) {
+    size_t i = 0, len = strlen(s), cut = 0;
+    int w = 0;
+    while (i < len) {
+        int cw;
+        utf8_next(s, len, &i, &cw);
+        if ((w += cw) > maxw) return (int)(cut ? cut : i);
+        if (!s[i] || s[i] == ' ') cut = i;
     }
-    ux_hub_count_line(waiting, working, ready, completed, out, n);
+    return (int)len;
 }
 
-static int logo_header(App *ap) {
-    return (ap->state == ST_AGENTS_HUB || ap->state == ST_CONVERSATION) &&
-           term_w() >= 60;
+static int wrapped_rows(const char *s, int maxw) {
+    int rows = 0;
+    while (*s) {
+        s += wrap_cut(s, maxw);
+        while (*s == ' ') s++;
+        rows++;
+    }
+    return rows;
 }
-int ui_header_rows(App *ap) { return logo_header(ap) ? 3 : 1; }
+
+static int put_wrapped(int x, int y, const char *s, int fg, int attr, int maxw) {
+    while (*s) {
+        int cut = wrap_cut(s, maxw);
+        char *row = xstrndup(s, (size_t)cut);
+        put_text(x, y++, row, fg, attr, maxw);
+        free(row);
+        s += cut;
+        while (*s == ' ') s++;
+    }
+    return y;
+}
+static int is_hub(const App *ap) { return ap->state == ST_AGENTS_HUB || (ap->state == ST_NEW_AGENT && !ap->opening); }
+/* the conversation, also while its session is still starting */
+static int is_talk(const App *ap) { return ap->state == ST_CONVERSATION || (ap->state == ST_NEW_AGENT && ap->opening); }
+
+/* "2 awaiting input · 1 completed" */
+static void hub_count_text(App *ap, char *out, size_t n) {
+    int count[4] = { 0 };
+    for (size_t i = 0; i < ap->nsess; i++)
+        if (!app_session_blank(ap, ap->sess[i])) count[hub_rank(ap->sess[i]->status)]++;
+    ux_hub_count_line(count[0], count[1], count[3], out, n);
+}
+
+/* How the requests are paid */
+static const char *header_billing(const App *ap, const char *provider) {
+    if (!strcmp(provider, "mock")) return ap->cfg.login == LOGIN_NONE ? "Not logged in" : "no provider";
+    const char *key = getenv("CODEX_API_KEY");
+    return !strcmp(provider, "codex") && !(key && *key) ? "ChatGPT subscription" : "API Usage Billing";
+}
+
+#define HEADER_MAX 7
+/* The details of a session need the room of a small screen */
+static int header_little(const App *ap) { return is_hub(ap) && ap->hub_details && term_h() < 22; }
+
+static int header_lines(App *ap, SegLine *out, int max) {
+    int W = term_w(), hub = is_hub(ap), n = 0, nt = 0, logo = W >= (hub ? 70 : 50);
+    char text[4][400], model[160], prov[FDX_PROVIDER_ID_MAX];
+    const char *id = ap->cfg.default_model;
+    cmdtext_model_split(&ap->cfg, !hub && ap->cur && ap->cur->model[0] ? ap->cur->model : id, prov, sizeof prov, &id);
+    int simulated = !strcmp(prov, "mock");
+    ux_model_label(simulated ? ap->cfg.login == LOGIN_NONE ? "No model" : "Simulated model" : id, model, sizeof model);
+    snprintf(text[nt++], sizeof text[0], "fdx v%s", FDX_VERSION);
+    if (hub) {
+        const TuiSession *t = ap->cur;
+        char effort[32] = "";
+        if (t && t->effort[0] && strcmp(t->effort, "auto") && (!t->model[0] || strstr(t->model, id)))
+            snprintf(effort, sizeof effort, " · %.15s effort", t->effort);
+        if (W >= 50) snprintf(text[nt++], sizeof text[0], "New sessions: %s%s · %s", model, effort, ap->root_label);
+        else {
+            snprintf(text[nt++], sizeof text[0], "New sessions: %s", model);
+            snprintf(text[nt++], sizeof text[0], "%s", ap->root_label);
+        }
+        hub_count_text(ap, text[nt++], sizeof text[0]);
+    } else {
+        if (W >= 50) snprintf(text[nt++], sizeof text[0], "%s · %s", model, header_billing(ap, prov));
+        else {
+            snprintf(text[nt++], sizeof text[0], "%s", model);
+            snprintf(text[nt++], sizeof text[0], "%s", header_billing(ap, prov));
+        }
+        snprintf(text[nt++], sizeof text[0], "%s", ap->root_label);
+    }
+    int little = header_little(ap);
+    int air = term_h() >= 14 && !little;
+    if (little) nt = 1, logo = 0;
+#define ROW() (memset(&out[n], 0, sizeof out[n]), &out[n++])
+    if (air && n < max) (void)ROW();
+    for (int i = 0; i < nt && n < max; i++) {
+        SegLine *l = ROW();
+        if (logo) {
+            seg_add(l, FDX_LOGO[i], ux_color(UXC_ACCENT), 0);
+            seg_add(l, "  ", FG_DEFAULT, 0);
+        }
+        char *cut = ellipsize(text[i], W - (logo ? 11 : 0));
+        if (i) seg_add(l, cut, FG_GRAY, 0);
+        else {
+            seg_add(l, "fdx ", FG_DEFAULT, AT_BOLD);
+            seg_add(l, cut + 4, FG_GRAY, 0);
+        }
+        free(cut);
+    }
+    if (air && n < max) (void)ROW();
+#undef ROW
+    return n;
+}
+
+static int draws_own_title(App *ap) {
+    return ap->state == ST_SKILLS || ap->state == ST_PLUGINS || ap->state == ST_TRUST_MANAGER;
+}
+
+int ui_header_rows(App *ap) {
+    if (!is_hub(ap) && !is_talk(ap)) return draws_own_title(ap) || term_h() < 12 ? 1 : term_h() < 18 ? 2 : 3;
+    if (header_little(ap)) return 1;
+    return (term_w() >= 50 ? 3 : 4) + (term_h() >= 14 ? 2 : 0);
+}
 
 static void draw_logo_header(App *ap) {
-    int W = term_w();
-    for (int i = 0; i < 3; i++)
-        put_text(0, i, FDX_LOGO[i], ux_color(UXC_ACCENT), AT_BOLD, 11);
-    char l1[128], l2[192], l3[192];
-    snprintf(l1, sizeof l1, "fdx %s", FDX_VERSION);
-    if (ap->state == ST_AGENTS_HUB) {
-        int ns = app_session_count(ap);
-        char counts[96] = "";
-        if (ns > 0) hub_count_text(ap, counts, sizeof counts);
-        snprintf(l2, sizeof l2, "Agents Hub · %d session%s%s%s", ns, ns == 1 ? "" : "s",
-                 counts[0] ? " · " : "", counts);
-    } else if (ap->cur) {
-        if (ap->cfg.default_model[0] && strcmp(ap->cfg.default_model, "default") != 0)
-            snprintf(l2, sizeof l2, "session-%s %s · %s", ap->cur->id,
-                     agent_status_sym(ap->cur->status), ap->cfg.default_model);
-        else
-            snprintf(l2, sizeof l2, "session-%s %s", ap->cur->id,
-                     agent_status_sym(ap->cur->status));
-    } else {
-        snprintf(l2, sizeof l2, "no session attached");
+    SegLine l[HEADER_MAX];
+    int n = header_lines(ap, l, HEADER_MAX);
+    for (int i = 0; i < n; i++) {
+        int x = 0;
+        for (size_t k = 0; k < l[i].n; k++) {
+            put_text(x, i, l[i].segs[k].text, l[i].segs[k].fg, l[i].segs[k].attr, term_w() - x);
+            x += str_disp_width(l[i].segs[k].text);
+        }
+        segline_free(&l[i]);
     }
-    snprintf(l3, sizeof l3, "%s", ap->root_label);
-    put_text(11, 0, l1, FG_DEFAULT, AT_BOLD, W - 11);
-    put_text(11, 1, l2, FG_GRAY, 0, W - 11);
-    put_text(11, 2, l3, FG_GRAY, AT_DIM, W - 11);
 }
 
 static void draw_header(App *ap) {
     int W = term_w();
-    char left[256];
     if (ap->state == ST_CONVERSATION && ap->cur && ap->cur->conv.n > 0)
         return;   /* the header lives in the transcript (scrolls away) */
-    if (logo_header(ap)) { draw_logo_header(ap); return; }
-    if (ap->state == ST_AGENTS_HUB) {
-        snprintf(left, sizeof left, W < 50 ? "✻ fdx" : "✻ fdx / Agents Hub");
-        put_text(0, 0, left, ux_color(UXC_ACCENT), AT_BOLD, W);
-        char right[64];
-        int ns = app_session_count(ap);
-        snprintf(right, sizeof right, "%d session%s", ns, ns == 1 ? "" : "s");
-        if (str_disp_width(left) + str_disp_width(right) + 2 <= W)
-            put_right(0, right, FG_GRAY, 0);
-    } else if (ap->state == ST_TEAM) {
-        snprintf(left, sizeof left, "✻ fdx / Agents");
-        put_text(0, 0, left, ux_color(UXC_ACCENT), AT_BOLD, W);
-        char right[64];
+    if (is_hub(ap) || is_talk(ap)) { draw_logo_header(ap); return; }
+    /* the other screens open like a dialog: a rule, then the title */
+    char right[64] = "";
+    const char *title = "";
+    if (ap->state == ST_TEAM) {
         size_t n = ap->team ? j_arr_len(ap->team) : 0;
-        snprintf(right, sizeof right, "%zu agent%s%s", n, n == 1 ? "" : "s", "");
-        put_right(0, right, FG_GRAY, 0);
+        title = "Agents";
+        snprintf(right, sizeof right, "%zu agent%s", n, n == 1 ? "" : "s");
     } else if (ap->state == ST_SUBAGENT) {
-        snprintf(left, sizeof left, "✻ fdx / Subagent");
-        put_text(0, 0, left, ux_color(UXC_ACCENT), AT_BOLD, W);
-        put_right(0, "read-only", FG_GRAY, AT_DIM);
+        title = "Subagent";
+        snprintf(right, sizeof right, "read-only");
     } else if (ap->state == ST_TASKS) {
-        snprintf(left, sizeof left, "✻ fdx / Background tasks");
-        put_text(0, 0, left, ux_color(UXC_ACCENT), AT_BOLD, W);
         JVal *procs = ap->tasks ? j_obj_get(ap->tasks, "processes") : NULL;
         int running = 0;
         for (size_t i = 0; procs && i < j_arr_len(procs); i++)
             if (j_as_bool(j_obj_get(j_arr_get(procs, i), "running"), 0)) running++;
-        char right[64];
+        title = "Background tasks";
         snprintf(right, sizeof right, "%d running", running);
-        put_right(0, right, FG_GRAY, 0);
     } else if (ap->state == ST_CHANGE_REVIEW) {
-        snprintf(left, sizeof left, "✻ fdx / Changes");
-        put_text(0, 0, left, ux_color(UXC_ACCENT), AT_BOLD, W);
-        char right[64];
+        title = "Changes";
         snprintf(right, sizeof right, "%zu files", ap->cur ? ap->cur->nch : 0);
-        put_right(0, right, FG_GRAY, 0);
-    } else if (ap->state == ST_NEW_AGENT) {
-        snprintf(left, sizeof left, "✻ fdx / New Session");
-        put_text(0, 0, left, ux_color(UXC_ACCENT), AT_BOLD, W);
     } else if (ap->state == ST_HELP) {
-        snprintf(left, sizeof left, "✻ fdx / Keyboard shortcuts");
-        put_text(0, 0, left, ux_color(UXC_ACCENT), AT_BOLD, W);
-    } else if (ap->state == ST_RESUME) {
-        snprintf(left, sizeof left, "✻ fdx / Resume a conversation");
-        put_text(0, 0, left, ux_color(UXC_ACCENT), AT_BOLD, W);
-        char right[64];
-        snprintf(right, sizeof right, "%zu saved", ap->resume_m);
-        if (str_disp_width(left) + str_disp_width(right) + 2 <= W)
-            put_right(0, right, FG_GRAY, 0);
+        title = "Keyboard shortcuts";
     } else if (ap->state == ST_REWIND) {
-        snprintf(left, sizeof left, "✻ fdx / Rewind");
-        put_text(0, 0, left, ux_color(UXC_ACCENT), AT_BOLD, W);
-        char right[64];
-        snprintf(right, sizeof right, "%zu checkpoint%s", ap->rewind_n,
-                 ap->rewind_n == 1 ? "" : "s");
-        if (str_disp_width(left) + str_disp_width(right) + 2 <= W)
-            put_right(0, right, FG_GRAY, 0);
-    } else {
-        /* conversation: brand + session line (Claude Code header style) */
-        snprintf(left, sizeof left, "✻ fdx");
-        put_text(0, 0, left, ux_color(UXC_ACCENT), AT_BOLD, W);
-        int x = 5;
-        if (ap->cur) {
-            char mid[160];
-            snprintf(mid, sizeof mid, " · session-%s %s", ap->cur->id,
-                     agent_status_sym(ap->cur->status));
-            int midfg = ap->cur->status == AG_WORKING ? ux_color(UXC_ACCENT) :
-                        ap->cur->status == AG_WAITING ? ux_color(UXC_WARNING) :
-                        ap->cur->status == AG_FAILED ? ux_color(UXC_ERROR) :
-                        ap->cur->status == AG_DONE ? ux_color(UXC_SUCCESS) : FG_GRAY;
-            put_text(x, 0, mid, midfg, 0, W - x);
-            x += str_disp_width(mid);
-        }
-        put_right(0, ap->root_label, FG_GRAY, 0);
+        title = "Rewind";
+        snprintf(right, sizeof right, "%zu checkpoint%s", ap->rewind_n, ap->rewind_n == 1 ? "" : "s");
     }
-}
-
-/* empty-conversation welcome (Claude Code first-run tips) */
-static void draw_welcome(App *ap, int y0, int rows) {
-    int W = term_w();
-    const char *tips[] = {
-        "?  keyboard shortcuts",
-        "/help  all commands",
-        "!cmd   run a shell command in this session",
-        "@file  mention a project file",
-        "#note  save a note to this session",
-    };
-    int n = 5;
-    int y = y0 + (rows > n + 2 ? (rows - n - 2) / 2 + 1 : 1);
-    char banner[128];
-    snprintf(banner, sizeof banner, "✻ Welcome to fdx");
-    put_text(2, y++, banner, ux_color(UXC_ACCENT), AT_BOLD, W);
-    for (int i = 0; i < n && y < y0 + rows; i++) {
-        put_text(2, y, "· ", FG_GRAY, AT_DIM, W);
-        put_text(4, y, tips[i], FG_GRAY, AT_DIM, W - 4);
-        y++;
-    }
+    int own = draws_own_title(ap), y = ui_header_rows(ap) > 1;
+    if (own || y) for (int x = 0; x < W; x++) put_cell(x, 0, 0x2594, ux_color(UXC_PERMISSION), 0);
+    if (own) return;
+    put_text(2, y, title, ux_color(UXC_PERMISSION), AT_BOLD, W - 2);
+    if (str_disp_width(title) + str_disp_width(right) + 6 <= W) put_text(W - 2 - str_disp_width(right), y, right, FG_GRAY, 0, W);
 }
 
 /* working status row: spinner + verb + elapsed + interrupt hint */
@@ -360,63 +375,8 @@ static void draw_toasts(App *ap, int y0) {
 
 /* ---- conversation viewport (PRD 5.3, 9) ---- */
 
-/* Header as transcript lines: Claude's header is content, not chrome, so it
- * scrolls away with the conversation. Returns the number of lines written. */
-static int build_header_lines(App *ap, SegLine *out, int max) {
-    int n = 0;
-    if (max < 1) return 0;
-    if (term_w() >= 60) {
-        char t1[128], t2[192], t3[192];
-        snprintf(t1, sizeof t1, "fdx %s", FDX_VERSION);
-        if (ap->state == ST_AGENTS_HUB) {
-            int ns = app_session_count(ap);
-            char counts[96] = "";
-            if (ns > 0) hub_count_text(ap, counts, sizeof counts);
-            snprintf(t2, sizeof t2, "Agents Hub · %d session%s%s%s", ns, ns == 1 ? "" : "s",
-                     counts[0] ? " · " : "", counts);
-        } else if (ap->cur) {
-            if (ap->cfg.default_model[0] && strcmp(ap->cfg.default_model, "default") != 0)
-                snprintf(t2, sizeof t2, "session-%s %s · %s", ap->cur->id,
-                         agent_status_sym(ap->cur->status), ap->cfg.default_model);
-            else
-                snprintf(t2, sizeof t2, "session-%s %s", ap->cur->id,
-                         agent_status_sym(ap->cur->status));
-        } else snprintf(t2, sizeof t2, "no session attached");
-        snprintf(t3, sizeof t3, "%s", ap->root_label);
-        const char *txt[3] = { t1, t2, t3 };
-        for (int i = 0; i < 3 && n < max; i++) {
-            SegLine *l = &out[n];
-            memset(l, 0, sizeof *l);
-            char art[32];
-            snprintf(art, sizeof art, "%s", FDX_LOGO[i]);
-            int aw = str_disp_width(art);
-            while (aw < 11 && strlen(art) + 1 < sizeof art) { strcat(art, " "); aw++; }
-            seg_add(l, art, ux_color(UXC_ACCENT), AT_BOLD);
-            seg_add(l, txt[i], i == 0 ? FG_DEFAULT : FG_GRAY,
-                    i == 0 ? AT_BOLD : (i == 2 ? AT_DIM : 0));
-            n++;
-        }
-    } else {
-        SegLine *l = &out[n];
-        memset(l, 0, sizeof *l);
-        char line[192];
-        if (ap->state == ST_AGENTS_HUB) {
-            int ns = app_session_count(ap);
-            char counts[96] = "";
-            if (ns > 0) hub_count_text(ap, counts, sizeof counts);
-            snprintf(line, sizeof line, "✻ fdx / Agents Hub · %d session%s%s%s", ns,
-                     ns == 1 ? "" : "s", counts[0] ? " · " : "", counts);
-        } else if (ap->cur) {
-            snprintf(line, sizeof line, "✻ fdx · session-%s %s", ap->cur->id,
-                     agent_status_sym(ap->cur->status));
-        } else snprintf(line, sizeof line, "✻ fdx");
-        seg_add(l, line, ux_color(UXC_ACCENT), AT_BOLD);
-        n++;
-    }
-    /* one breathing row between the brand block and the conversation */
-    if (n < max) { memset(&out[n], 0, sizeof out[n]); n++; }
-    return n;
-}
+/* The header is content, not chrome: it scrolls away with the conversation. */
+static int build_header_lines(App *ap, SegLine *out, int max) { return header_lines(ap, out, max); }
 
 static void draw_conversation(App *ap, int y0, int rows) {
     if (rows <= 0 || !ap->cur) return;
@@ -442,8 +402,8 @@ static void draw_conversation(App *ap, int y0, int rows) {
     /* the mirror is owned by the UI thread: no locking needed */
     SegLine **lines = NULL;
     size_t total = conv_build_lines(view, W, spin, ap->cfg.verbose ? CONV_VERBOSE : 0, &lines);
-    SegLine hdr[5];
-    int nh = build_header_lines(ap, hdr, 5);
+    SegLine hdr[HEADER_MAX];
+    int nh = build_header_lines(ap, hdr, HEADER_MAX);
     size_t gtotal = total + (size_t)nh;
     int off = ap->cur->conv.scroll_off;
     int hint = (off > 0 && rows >= 3) ? 1 : 0;
@@ -849,9 +809,42 @@ static void render_input_content(Editor *e, int width, InputRender *ir) {
     free(rows);
 }
 
+/* What the person types in: the agents view has a prompt of its own. */
+static int hint_name(const char *n) {
+    static const char *const EXT[] = { ".c", ".cc", ".cpp", ".cs", ".ex", ".go", ".java", ".js", ".jsx", ".kt", ".php", ".py",
+                                       ".rb", ".rs", ".scala", ".sh", ".swift", ".ts", ".tsx", ".zig" };
+    const char *dot = strrchr(n, '.');
+    if (!dot || dot == n || strlen(n) > 40) return 0;
+    for (const char *p = n; *p; p++) if (!isalnum((unsigned char)*p) && !strchr("._-", *p)) return 0;
+    for (size_t i = 0; i < sizeof EXT / sizeof *EXT; i++) if (!strcmp(dot, EXT[i])) return 1;
+    return 0;
+}
+
+/* The empty prompt asks about a real file, as far as one look into two folders finds it. */
+static const char *try_hint(const App *ap) {
+    static char hint[96], of[1024];
+    if (hint[0] && ap->root && !strcmp(of, ap->root)) return hint;
+    snprintf(of, sizeof of, "%s", ap->root ? ap->root : "");
+    char best[64] = "";
+    for (int i = 0; i < 2 && !best[0] && of[0]; i++) {
+        char *dir = path_join(of, i ? "." : "src");
+        DIR *d = opendir(dir);
+        struct dirent *e;
+        for (int n = 0; d && n < 1000 && (e = readdir(d)); n++)
+            if (hint_name(e->d_name) && (!best[0] || strcmp(e->d_name, best) < 0)) snprintf(best, sizeof best, "%s", e->d_name);
+        if (d) closedir(d);
+        free(dir);
+        if (best[0]) snprintf(hint, sizeof hint, "Try \"how does %s%s work?\"", i ? "" : "src/", best);
+    }
+    if (!best[0]) snprintf(hint, sizeof hint, "Try \"how does this project work?\"");
+    return hint;
+}
+
+static Editor *front_editor(App *ap) { return is_talk(ap) && ap->cur && !ap->opening ? &ap->cur->ed : &ap->new_ed; }
+
 static void draw_input(App *ap, int y0, int rows) {
     int W = term_w();
-    Editor *e = ap->cur ? &ap->cur->ed : &ap->new_ed;
+    Editor *e = front_editor(ap);
     InputRender ir;
     render_input_content(e, W, &ir);
     int n = (int)ir.n;
@@ -922,9 +915,11 @@ static void draw_input(App *ap, int y0, int rows) {
         }
         /* Empty prompt: show a dim placeholder with the caret on its first
          * glyph, like the reference's rotating "Try ..." hint. */
+        int waits = ap->cur && e == &ap->cur->ed && ap->cur->attached && ap->cur->queue_editable > 0;
         if (r == 0 && idx == ir.cur_row && e->buf.len == 0 && !ap->search_active &&
-            !(ap->cur && ap->cur->conv.n)) {
-            const char *ph = "Try \"how does this project work?\"";
+            (is_hub(ap) || waits || !(ap->cur && ap->cur->conv.n))) {
+            const char *ph = is_hub(ap) ? "describe a task for a new session"
+                           : waits ? "Press up to edit queued messages" : try_hint(ap);
             char *cut = ellipsize(ph, W - 2);
             put_text(2, y0, cut, FG_GRAY, AT_DIM, W - 2);
             size_t ci = 0; int cw = 0;
@@ -999,7 +994,7 @@ static void draw_input(App *ap, int y0, int rows) {
 
 int ui_input_rows(App *ap) {
     int W = term_w();
-    int rows = ap->cur ? ed_count_lines(&ap->cur->ed, W) : 1;
+    int rows = is_talk(ap) || is_hub(ap) ? ed_count_lines(front_editor(ap), W) : 1;
     if (rows < 1) rows = 1;
     if (rows > 11) rows = 11;
     /* height budget: leave the conversation at least 3 rows between the
@@ -1061,7 +1056,7 @@ static void draw_help(App *ap, int y0, int rows) {
         { "Ctrl+R",          "search prompt history" },
         { "Ctrl+T",          "show / hide the task list" },
         { "Ctrl+G",          "write the prompt in your editor" },
-        { "←",               "Agents Hub (empty prompt)" },
+        { "←",               "agents view (empty prompt)" },
         { "Ctrl+B",          "send what runs to the background" },
         { "Ctrl+Enter",      "send queued messages now (Ctrl+X Ctrl+S)" },
         { "Ctrl+X Ctrl+K",   "stop the subagents (press twice)" },
@@ -1146,7 +1141,7 @@ static void draw_help(App *ap, int y0, int rows) {
         snprintf(foot, sizeof foot, "↑↓ PgUp/PgDn scroll · rows %d-%d of %d · ? close",
                  start_row + 1, start_row + maxrows, nrows);
     else
-        snprintf(foot, sizeof foot, "%s", hub ? "? close · esc back to the hub" : "? close");
+        snprintf(foot, sizeof foot, "%s", hub ? "? close · esc back to the agents view" : "? close");
     put_text(0, y0 + rows - 1, foot, FG_GRAY, AT_DIM, W);
 }
 
@@ -1184,13 +1179,13 @@ static void draw_footer(App *ap, int y0) {
         return;
     }
     char line[512];
-    const char *pill = ap->state == ST_CONVERSATION ? ux_mode_pill(ap->mode) : NULL;
+    const char *pill = is_talk(ap) ? ux_mode_pill(ap->mode) : NULL;
     char pbuf[80];
     if (ap->mode == UX_MODE_MANUAL && pill) {
         snprintf(pbuf, sizeof pbuf, "%s (shift+tab to cycle)", pill);
         pill = pbuf;
     }
-    if (ap->state == ST_CONVERSATION) {
+    if (is_talk(ap)) {
         /* the reference footer is the mode line, not a key list */
         if (ap->cfg.statusline[0]) {
             char *sl = ux_statusline_format(ap->cfg.statusline, ap->cfg.default_model,
@@ -1234,22 +1229,21 @@ static void draw_footer(App *ap, int y0) {
             if (ap->hub_stop.armed)
                 hints = "ctrl+x to confirm · esc cancel";
             else if (ap->hub_filter_active)
-                hints = "type to filter · enter apply · esc clear";
+                hints = "enter resume · space show · type to search · esc close";
             else if (ap->hub_reply_active)
                 hints = "enter send · space close · esc cancel";
             else if (ap->hub_spawn_active)
                 hints = "enter spawn · esc cancel";
             else if (ap->rename_active)
                 hints = "enter save · esc cancel";
-            else if (app_session_count(ap) == 0)
-                hints = "type a task to start · ? help";
-            else {
-                ux_hub_hints(W, ap->hub_details, hubhints, sizeof hubhints);
+            else if (ap->hub_error[0] || (ap->hub_note[0] && !ap->hub_details)) {
+                snprintf(hubhints, sizeof hubhints, "%s", ap->hub_error[0] ? ap->hub_error : ap->hub_note);
+                hints = hubhints;
+            } else {
+                ux_hub_hints(W, ap->hub_details, ap->hub_rows_n > 0, hubhints, sizeof hubhints);
                 hints = hubhints;
             }
-        } else if (ap->state == ST_RESUME)
-            hints = "type to filter · ↑↓ select · enter resume · ctrl+r rename · ctrl+d archive · tab agents hub · esc cancel";
-        else if (ap->state == ST_REWIND)
+        } else if (ap->state == ST_REWIND)
             hints = ap->rewind_open ? "↑↓ or number select · enter confirm · esc back"
                                     : "↑↓ select · enter choose · esc cancel";
         else if (ap->state == ST_TEAM)
@@ -1271,12 +1265,16 @@ static void draw_footer(App *ap, int y0) {
         else if (ap->state == ST_TRUST_MANAGER)
             hints = ap->trustm_ask ? "ctrl+x to confirm · esc cancel"
                   : "↑↓ select · r revoke · R reset all · g trust current · esc back";
-        else if (ap->state == ST_NEW_AGENT)
-            hints = ap->new_ed.buf.len && ap->esc_arm && now_ms() - ap->esc_arm_ms < 800
-                  ? "esc again to clear · ctrl+y brings a cleared text back"
-                  : "↵ create · esc back · ? for shortcuts";
-        else
-            hints = "↵ create · esc back";
+        else if (ap->state == ST_NEW_AGENT && ap->new_ed.buf.len && !ap->opening) {
+            const char *m = ux_mode_pill(ap->mode), *on = m ? strstr(m, " on") : NULL;
+            if (ap->esc_arm && now_ms() - ap->esc_arm_ms < 800)
+                snprintf(hubhints, sizeof hubhints, "esc again to clear · ctrl+y brings a cleared text back");
+            else
+                snprintf(hubhints, sizeof hubhints, "%.*s · enter to create · esc×2 to clear · ctrl+f to find",
+                         on ? (int)(on - m) : 0, m ? m : "");
+            hints = hubhints;
+        } else
+            hints = "? for shortcuts";
         if (pill && pill[0]) snprintf(line, sizeof line, "  %s · %s", pill, hints);
         else snprintf(line, sizeof line, "  %s", hints);
     }
@@ -1304,7 +1302,7 @@ static void draw_footer(App *ap, int y0) {
      * "M shell(s)"): sessions still working plus a session being created,
      * and the local shell command running in its worker thread. */
     {
-        int nt = ap->pending_create ? 1 : 0;
+        int nt = ap->pending_create && !ap->opening ? 1 : 0;
         for (size_t i = 0; i < ap->nsess; i++)
             if (ap->sess[i]->status == AG_WORKING && (ap->state != ST_CONVERSATION || ap->sess[i] != ap->cur)) nt++;
         int ns = ap->shell_busy ? 1 : 0;
@@ -1316,11 +1314,27 @@ static void draw_footer(App *ap, int y0) {
             snprintf(line + used, sizeof line - used, " · %d shell%s", ns, ns == 1 ? "" : "s");
     }
     /* the other view, until a turn has ended */
-    if (ap->state == ST_CONVERSATION && ap->cur && !ap->cur->had_turn && !ap->cur->ed.buf.len && ap->popup.kind == POPUP_NONE &&
-        !ap->search_active && !ap->cfg.statusline[0] && strlen(line) + 32 < sizeof line)
+    if (is_talk(ap) && (ap->opening || (ap->cur && !ap->cur->had_turn)) && !front_editor(ap)->buf.len &&
+        ap->popup.kind == POPUP_NONE && !ap->search_active && !ap->cfg.statusline[0] && strlen(line) + 32 < sizeof line)
         strcat(line, " · ← for agents");
+    char asks[64] = "";
+    if (is_talk(ap)) {
+        int n = 0;
+        for (size_t i = 0; i < ap->nsess; i++) n += ap->sess[i]->status == AG_WAITING && ap->sess[i] != ap->cur;
+        if (n && strlen(line) + sizeof asks < sizeof line) {
+            snprintf(asks, sizeof asks, n == 1 ? "1 session needs an answer" : "%d sessions need an answer", n);
+            strcat(line, strstr(line, "for agents") ? " · " : " · ← ");
+            strcat(line, asks);
+        }
+    }
     char *cut = ellipsize(line, W);
     put_text(0, y0, cut, FG_GRAY, 0, W);
+    const char *ask = asks[0] ? strstr(cut, asks) : NULL;
+    if (ask) {
+        char *before = xstrndup(cut, (size_t)(ask - cut));
+        put_text(str_disp_width(before), y0, asks, ux_color(UXC_WARNING), 0, W);
+        free(before);
+    }
     /* the mode in its color */
     const char *on = ap->state == ST_CONVERSATION ? ux_mode_pill(ap->mode) : NULL, *at = on ? strstr(cut, on) : NULL;
     if (at && ap->mode != UX_MODE_MANUAL) {
@@ -1448,10 +1462,10 @@ static void draw_team(App *ap, int y0, int rows) {
         int sel = (int)i == ap->team_sel;
         int marked = team_is_marked(ap, name);
         int name_x = 4 + depth * 2;
-        put_text(0, y, sel ? "› " : "  ", ux_color(UXC_ACCENT), 0, W);
+        put_text(0, y, sel ? "❯ " : "  ", ux_color(UXC_MENTION), 0, W);
         put_text(2, y, marked ? "▣" : "▢", marked ? ux_color(UXC_ACCENT) : FG_GRAY, 0, W - 2);
         if (depth) put_text(4, y, "└", FG_GRAY, AT_DIM, W - 4);
-        put_text(name_x, y, name, FG_DEFAULT, sel ? AT_REV : AT_BOLD, W - name_x);
+        put_text(name_x, y, name, sel ? ux_color(UXC_MENTION) : FG_DEFAULT, AT_BOLD, W - name_x);
         int role_x = name_x + 16;
         if (role_x < 24) role_x = 24;
         put_text(role_x, y, role, agent_color_of(a), 0, W - role_x);
@@ -1827,12 +1841,12 @@ static void draw_tasks(App *ap, int y0, int rows) {
             ap->tasks_hit_row[ap->tasks_hit_n] = (int)row;
             ap->tasks_hit_n++;
         }
-        put_text(0, y, sel ? "› " : "  ", ux_color(UXC_ACCENT), sel ? AT_BOLD : 0, W);
+        put_text(0, y, sel ? "❯ " : "  ", ux_color(UXC_MENTION), 0, W);
         char rowbuf[700];
         snprintf(rowbuf, sizeof rowbuf, "%s%s  %-12s  %s  %s", isdigit((unsigned char)*pid) ? "proc-" : "", pid, status,
                  agent[0] ? agent : "-", cmd);
         if (sel) sb_add(&ap->pane_copy, rowbuf);
-        put_text(2, y, rowbuf, running ? FG_DEFAULT : FG_GRAY, sel ? AT_REV : 0, W - 2);
+        put_text(2, y, rowbuf, sel ? ux_color(UXC_MENTION) : running ? FG_DEFAULT : FG_GRAY, 0, W - 2);
         if (!running && exitc >= 0) {
             char ec[32];
             snprintf(ec, sizeof ec, "exit %d", exitc);
@@ -1871,33 +1885,17 @@ static void draw_tasks(App *ap, int y0, int rows) {
 }
 
 /* hub rendering */
+/* The three sections of Claude Code's agents view. */
 static int hub_rank(AgentStatus s) {
-    switch (s) {
-        case AG_WAITING: return 0;
-        case AG_WORKING: return 1;
-        case AG_IDLE:    return 2;
-        case AG_DONE: case AG_FAILED: return 3;
-        case AG_STOPPED: return 4;
-    }
-    return 5;
+    return s == AG_WAITING ? 0 : s == AG_WORKING ? 1 : 3;
 }
 static const char *hub_section_name(int rank) {
-    switch (rank) {
-        case 0: return "Needs input";
-        case 1: return "Working";
-        case 2: return "Ready";
-        case 3: return "Completed";
-        default: return "Stopped";
-    }
+    return rank == 0 ? "Needs input" : rank == 1 ? "Working" : "Completed";
 }
 static const char *hub_section_desc(int rank) {
-    switch (rank) {
-        case 0: return "Sessions with a question or a permission request land here";
-        case 1: return "Agents at work, even while you are detached";
-        case 2: return "Idle sessions - press Enter to open one";
-        case 3: return "Finished sessions wait here for review";
-        default: return "Enter starts a stopped session again";
-    }
+    return rank == 0 ? "Sessions that have a question or need your decision land here"
+         : rank == 1 ? "Sessions at work, even after you exit"
+         : "Finished sessions wait here for you to review";
 }
 /* stable order by urgency so the hub reads like Claude's agents view */
 static void hub_sort(App *ap) {
@@ -1914,7 +1912,8 @@ static void hub_sort(App *ap) {
 
 /* Ctrl+F narrows the hub to sessions whose id, task, project, state or
  * lifecycle section contains the query (case-insensitive). */
-static int hub_matches(TuiSession *t, const char *q) {
+static int hub_matches(App *ap, TuiSession *t, const char *q) {
+    if (app_session_blank(ap, t)) return 0;         /* nothing was said in it yet */
     if (!q[0]) return 1;
     return strcasestr(t->id, q) || strcasestr(t->task, q) ||
            strcasestr(t->project, q) || strcasestr(t->state, q) ||
@@ -1935,12 +1934,13 @@ void hub_refresh(App *ap) {
     const char *q = ap->hub_filter_ed.buf.s;
     int rank_count[6] = {0};
     for (size_t i = 0; i < ap->nsess; i++)
-        if (hub_matches(ap->sess[i], q)) rank_count[hub_rank(ap->sess[i]->status)]++;
+        if (hub_matches(ap, ap->sess[i], q)) rank_count[hub_rank(ap->sess[i]->status)]++;
 
     int last = -1;
     for (size_t i = 0; i < ap->nsess; i++) {
         TuiSession *t = ap->sess[i];
-        if (!hub_matches(t, q)) continue;
+        if (!hub_matches(ap, t, q)) continue;
+        if (!t->since || t->since_status != t->status) { t->since = now_ms(); t->since_status = t->status; }
         int r = hub_rank(t->status);
         if (!ap->hub_compact && r != last) {
             ap->hub_rows[ap->hub_rows_n++] = (HubRow){ .header = 1, .rank = r, .count = rank_count[r] };
@@ -1994,17 +1994,24 @@ static int hub_status_color(AgentStatus s) {
     }
 }
 
+/* The first line of a text, cut to a width */
+static char *one_line(const char *s, int w) {
+    char *line = xstrndup(s, strcspn(s, "\n")), *cut = ellipsize(line, w);
+    free(line);
+    return cut;
+}
+
 static const char *hub_status_str(TuiSession *t, char *buf, size_t n) {
-    if (t->status == AG_STOPPED) snprintf(buf, n, "STOPPED");
+    if (t->status == AG_STOPPED) snprintf(buf, n, "stopped");
     else if (t->hung) snprintf(buf, n, "not responding");
     else if (!t->responds) snprintf(buf, n, "dead");
     else switch (t->status) {
-        case AG_WORKING: snprintf(buf, n, "RUNNING"); break;
-        case AG_WAITING: snprintf(buf, n, "WAITING"); break;
-        case AG_DONE:    snprintf(buf, n, "DONE"); break;
-        case AG_FAILED:  snprintf(buf, n, "FAILED"); break;
-        case AG_STOPPED: snprintf(buf, n, "STOPPED"); break;
-        default:         snprintf(buf, n, "READY"); break;
+        case AG_WORKING: snprintf(buf, n, "working"); break;
+        case AG_WAITING: snprintf(buf, n, "needs input"); break;
+        case AG_DONE:    snprintf(buf, n, "done"); break;
+        case AG_FAILED:  snprintf(buf, n, "failed"); break;
+        case AG_STOPPED: break;
+        default:         snprintf(buf, n, "ready"); break;
     }
     return buf;
 }
@@ -2020,50 +2027,35 @@ static const char *hub_meta_str(TuiSession *t, char *buf, size_t n) {
     return buf;
 }
 
-/* Compact hub row: one line per session with the status and what it is doing,
- * mirroring Claude's Ctrl+S view. */
-static void draw_hub_row_compact(App *ap, int y, TuiSession *t, int sel, int W) {
-    put_text(0, y, sel ? "  ❯ " : "    ", sel ? ux_color(UXC_ACCENT) : FG_GRAY, 0, W);
-    put_text(4, y, agent_status_sym(t->status), hub_status_color(t->status), 0, W - 4);
-    char idlabel[96];
-    snprintf(idlabel, sizeof idlabel, "session-%s", t->id);
-    put_text(6, y, idlabel, FG_DEFAULT, sel ? AT_BOLD : 0, W - 6);
-    char st[24];
-    hub_status_str(t, st, sizeof st);
+/* One row: sign, title, what it is about now, for how long. */
+static void draw_hub_row(App *ap, int y, TuiSession *t, int sel, int W) {
+    if (ap->state == ST_NEW_AGENT && ap->new_ed.buf.len) sel = 0;       /* Enter creates one */
+    if (sel) put_text(0, y, "❯", ux_color(UXC_ACCENT), 0, W);
+    put_text(2, y, t->status == AG_WORKING || t->status == AG_WAITING ? "✻" : "∙", hub_status_color(t->status), 0, W - 2);
+    char age[16], name[40], st[24];
+    long s = (long)((now_ms() - t->since) / 1000);
+    if (s < 60) snprintf(age, sizeof age, "%lds", s < 0 ? 0 : s);
+    else if (s < 3600) snprintf(age, sizeof age, "%ldm", s / 60);
+    else if (s < 86400) snprintf(age, sizeof age, "%ldh", s / 3600);
+    else snprintf(age, sizeof age, "%ldd", s / 86400);
+    put_right(y, age, FG_GRAY, 0);
+    snprintf(name, sizeof name, "session-%s", t->id);
+    int tw = W >= 90 ? 24 : W / 4 + 2;
+    char *title = one_line(t->task[0] ? t->task : t == ap->cur ? "current session" : name, tw);
+    put_text(4, y, title, FG_DEFAULT, sel ? AT_BOLD : 0, tw);
+    free(title);
+    int stuck = t->status != AG_STOPPED && (t->hung || !t->responds);
     const char *what = t->respawn.note[0] ? t->respawn.note
-                     : t->task[0] ? t->task : t->op;
-    char meta[160];
-    hub_meta_str(t, meta, sizeof meta);
-    char right[768];
-    snprintf(right, sizeof right, "%s%s%s%s%s", meta, meta[0] ? " · " : "",
-             st, what[0] ? " · " : "", what);
-    char *cut = ellipsize(right, W - 8);
-    put_right(y, cut, FG_GRAY, 0);
+                     : stuck || t->status == AG_FAILED || t->status == AG_STOPPED ? hub_status_str(t, st, sizeof st)
+                     : t->op[0] ? t->op : NULL;
+    for (size_t i = t->conv.n; !what && i-- > 0;)        /* what it said last */
+        if (t->conv.msgs[i]->type == MSG_AGENT && t->conv.msgs[i]->text && t->conv.msgs[i]->text[0]) what = t->conv.msgs[i]->text;
+    if (!what) what = path_base(t->project);
+    int x = 4 + tw + 2, room = W - x - 6;
+    if (room < 4) return;
+    char *cut = one_line(what, room);
+    put_text(x, y, cut, stuck ? ux_color(UXC_ERROR) : t->respawn.note[0] ? ux_color(UXC_WARNING) : FG_GRAY, 0, room);
     free(cut);
-}
-
-static void draw_hub_row(App *ap, int y, TuiSession *t, int sel, int with_task, int W) {
-    put_text(0, y, sel ? "  ❯ " : "    ", sel ? ux_color(UXC_ACCENT) : FG_GRAY, 0, W);
-    put_text(4, y, agent_status_sym(t->status), hub_status_color(t->status), 0, W - 4);
-    char idlabel[96];
-    snprintf(idlabel, sizeof idlabel, "session-%s", t->id);
-    put_text(6, y, idlabel, FG_DEFAULT, sel ? AT_BOLD : 0, W - 6);
-    char meta[160];
-    hub_meta_str(t, meta, sizeof meta);
-    if (meta[0] && W > 34) {
-        char *cutmeta = ellipsize(meta, W - 34);
-        put_text(24, y, cutmeta, FG_GRAY, AT_DIM, W - 24);
-        free(cutmeta);
-    }
-    char st[24];
-    hub_status_str(t, st, sizeof st);
-    put_right(y, st, t->responds && !t->hung ? FG_GRAY : ux_color(UXC_ERROR), 0);
-    if (with_task && (t->task[0] || t->respawn.note[0]) && y + 1 < term_h()) {
-        const char *sub = t->respawn.note[0] ? t->respawn.note : t->task;
-        char *tr = ellipsize(sub, W - 8);
-        put_text(6, y + 1, tr, t->respawn.note[0] ? ux_color(UXC_WARNING) : FG_GRAY, 0, W - 6);
-        free(tr);
-    }
 }
 
 static int prefix_width(const char *s, size_t n) {
@@ -2290,115 +2282,169 @@ static void draw_hub_details(App *ap, int y0, int rows, int W) {
     }
 }
 
-/* ---- persisted-conversation picker (--resume, /resume) ---- */
+/* ---- persisted-conversation picker (--resume, /resume): the whole screen ---- */
 static void resume_age(long ts, char *out, size_t n) {
+    static const struct { long secs; const char *name; } UNIT[] = {
+        { 86400, "day" }, { 3600, "hour" }, { 60, "minute" }, { 1, "second" }
+    };
     if (ts <= 0) { snprintf(out, n, "unknown"); return; }
     long d = (long)time(NULL) - ts;
-    if (d < 0) d = 0;
-    if (d < 60) snprintf(out, n, "just now");
-    else if (d < 3600) snprintf(out, n, "%ldm ago", d / 60);
-    else if (d < 86400) snprintf(out, n, "%ldh ago", d / 3600);
-    else snprintf(out, n, "%ldd ago", d / 86400);
+    snprintf(out, n, "just now");
+    for (size_t i = 0; i < sizeof UNIT / sizeof *UNIT; i++)
+        if (d >= UNIT[i].secs) {
+            long k = d / UNIT[i].secs;
+            snprintf(out, n, "%ld %s%s ago", k, UNIT[i].name, k == 1 ? "" : "s");
+            return;
+        }
 }
 
-static void draw_resume(App *ap, int y0, int rows) {
+/* The rule and the title; returns the row below. */
+static int resume_head(const char *title) {
     int W = term_w();
-    if (rows < 1) return;
-    int has_prev = rows >= 8 && ap->resume_m > 0;
-    int reserve = has_prev ? 3 : 2;
-    int listrows = rows > reserve ? rows - reserve : rows;
-    int ymax = y0 + listrows;
+    for (int x = 0; x < W; x++) put_cell(x, 0, 0x2500, ux_color(UXC_PERMISSION), 0);
+    char *cut = ellipsize(title, W - 4);
+    put_text(2, 1, cut, ux_color(UXC_PERMISSION), AT_BOLD, W - 2);
+    free(cut);
+    return 2;
+}
 
-    if (ap->resume_n == 0) {
-        put_text(2, y0, "No saved conversations for this project.", FG_GRAY, AT_DIM, W - 2);
-        if (y0 + 1 < ymax)
-            put_text(2, y0 + 1, "Open the hub (tab) and type a task to start one.",
-                     FG_GRAY, AT_DIM, W - 2);
-    } else if (ap->resume_m == 0) {
-        char line[256];
-        snprintf(line, sizeof line, "No match for '%s'.", ap->resume_ed.buf.s);
-        put_text(2, y0, line, FG_GRAY, AT_DIM, W - 2);
-    } else {
-        int per = listrows >= 4 ? 2 : 1;
-        int cap = listrows / per;
-        if (cap < 1) cap = 1;
-        int first = ap->resume_sel >= cap ? ap->resume_sel - cap + 1 : 0;
-        int y = y0;
-        for (int r = 0; r < cap && y < ymax; r++) {
-            int idx = first + r;
-            if (idx >= (int)ap->resume_m) break;
-            StoredSession *s = &ap->resume_v[ap->resume_idx[idx]];
-            int sel = idx == ap->resume_sel;
-            put_text(0, y, sel ? "  ❯ " : "    ",
-                     sel ? ux_color(UXC_ACCENT) : FG_GRAY, 0, W);
-            char idlabel[96];
-            snprintf(idlabel, sizeof idlabel, "session-%s", s->id);
-            put_text(4, y, idlabel, FG_DEFAULT, sel ? AT_BOLD : 0, W - 4);
-            char age[32];
-            resume_age(s->last_active, age, sizeof age);
-            char right[64];
-            snprintf(right, sizeof right, "%s%s · %ld msg%s",
-                     s->archived ? "archived · " : "", age, s->msg_count,
-                     s->msg_count == 1 ? "" : "s");
-            if (per == 1) put_right(y, right, FG_GRAY, 0);
-            y++;
-            if (per == 2 && y < ymax) {
-                const char *title = s->title[0] ? s->title : "(untitled)";
-                char *cut = ellipsize(title, W - 8);
-                put_text(6, y, cut, FG_GRAY, 0, W - 6);
-                put_right(y, right, FG_GRAY, AT_DIM);
-                free(cut);
-                y++;
-            }
-        }
-        if (first + cap < (int)ap->resume_m && ymax > y0) {
-            char badge[48];
-            snprintf(badge, sizeof badge, "↓ %d more", (int)ap->resume_m - first - cap);
-            put_right(ymax - 1, badge, FG_GRAY, AT_DIM);
+/* The keys, on as many of the last rows as they need; returns the first one. */
+static int resume_keys(const char *text) {
+    int W = term_w(), H = term_h();
+    SegLines sl;
+    wrap_text(text, W - 4, "", FG_GRAY, 0, "", FG_GRAY, 0, FG_GRAY, AT_DIM, &sl);
+    int n = (int)sl.n, y = H - n;
+    for (int i = 0; i < n; i++) {
+        int x = 2;
+        for (size_t k = 0; k < sl.lines[i].n; k++) {
+            put_text(x, y + i, sl.lines[i].segs[k].text, FG_GRAY, AT_DIM, W - x);
+            x += str_disp_width(sl.lines[i].segs[k].text);
         }
     }
+    seglines_free(&sl);
+    return y;
+}
 
-    if (rows <= 4) return;
+/* What Space shows, and the command for a conversation of another project. */
+static void draw_resume_text(App *ap) {
+    int W = term_w(), y0 = resume_head(ap->resume_text_title[0] ? ap->resume_text_title : "(untitled)") + 1;
+    int end = resume_keys(ap->resume_text_talk ? "↑/↓ to scroll · Enter to resume · Esc to go back" : "Esc to go back");
+    int show = end - 2 - y0;
+    if (show < 1) return;
+    SegLines sl;
+    wrap_text(ap->resume_text, W - 4, "", FG_DEFAULT, 0, "", FG_DEFAULT, 0, FG_DEFAULT, 0, &sl);
+    int last = (int)sl.n > show ? (int)sl.n - show : 0;
+    if (ap->resume_text_top > last) ap->resume_text_top = last;
+    for (int i = 0; i < show && ap->resume_text_top + i < (int)sl.n; i++) {
+        const SegLine *l = &sl.lines[ap->resume_text_top + i];
+        int x = 2;
+        for (size_t k = 0; k < l->n; k++) {
+            put_text(x, y0 + i, l->segs[k].text, l->segs[k].fg, l->segs[k].attr, W - x);
+            x += str_disp_width(l->segs[k].text);
+        }
+    }
+    if (last > ap->resume_text_top) {
+        char more[48];
+        snprintf(more, sizeof more, "↓ %d more", last - ap->resume_text_top);
+        put_text(2, y0 + show, more, FG_GRAY, 0, W - 2);
+    }
+    seglines_free(&sl);
+}
 
-    /* preview pane: the selected conversation's last message */
-    if (has_prev) {
-        StoredSession *s = &ap->resume_v[ap->resume_idx[ap->resume_sel]];
-        char line[300];
-        snprintf(line, sizeof line, "  ⎿ %s",
-                 s->preview[0] ? s->preview : "(no messages yet)");
-        char *cut = ellipsize(line, W);
-        put_text(0, y0 + listrows, cut, FG_GRAY, AT_DIM, W);
+/* A line that is typed: what comes before it, the text, the cursor. */
+static void resume_field(int y, const char *label, const Editor *ed) {
+    int W = term_w(), x = 2 + str_disp_width(label);
+    put_text(2, y, label, FG_GRAY, 0, W - 2);
+    char *shown = ux_bidi_clip(ed->buf.s ? ed->buf.s : "", W - x - 1);
+    put_text(x, y, shown, FG_DEFAULT, 0, W - x);
+    free(shown);
+    int cx = x + utf8_bidi_col(ed->buf.s ? ed->buf.s : "", ed->cur);
+    if (cx < W) put_cell(cx, y, ' ', FG_DEFAULT, AT_REV);
+}
+
+static void draw_resume_keys(App *ap, int *first) {
+    if (ap->resume_rename_active) { *first = resume_keys("Enter to save · Esc to cancel"); return; }
+    char *text = xstrdupf("%s · %s%s · %sCtrl+R to rename · Ctrl+E to archive · Ctrl+S to %s archived · "
+                          "Tab for the agents view · Enter to resume · Esc to %s",
+                          ap->resume_scope == RESUME_ALL ? "Ctrl+A to show this folder" : "Ctrl+A to show all projects",
+                          !ap->resume_trees ? "" : ap->resume_scope == RESUME_TREES ? "Ctrl+W to show this worktree · " : "Ctrl+W to show all worktrees · ",
+                          ap->resume_branch[0] ? "Ctrl+B to show all branches" : "Ctrl+B to only show current branch",
+                          ap->resume_searching ? "" : "Space to preview · ",
+                          ap->resume_show_archived ? "hide" : "show", ap->resume_searching ? "end the search" : "close");
+    *first = resume_keys(text);
+    free(text);
+}
+
+static void draw_resume(App *ap) {
+    int W = term_w(), roomy = term_h() >= 16, end;
+    ap->toast_y = term_h() - 1;
+    if (ap->resume_text) { draw_resume_text(ap); return; }
+    char line[512];
+    if (ap->resume_m) snprintf(line, sizeof line, "Resume session (%d of %zu)", ap->resume_sel + 1, ap->resume_m);
+    else snprintf(line, sizeof line, "Resume session");
+    int y = resume_head(line);
+    draw_resume_keys(ap, &end);
+    ap->toast_y = end;
+    if (ap->resume_rename_active) resume_field(y++, "Rename: ", &ap->resume_rename_ed);
+    else if (ap->resume_searching) resume_field(y++, "⌕ ", &ap->resume_ed);
+    else put_text(2, y++, "⌕ type to search", FG_GRAY, 0, W - 2);
+    y += roomy;
+
+    /* whose conversations these are */
+    char *root = utf8_visible(ap->root);
+    const char *slash = strrchr(root, '/'), *name = slash && slash[1] ? slash + 1 : root;
+    snprintf(line, sizeof line, "%.200s%s%s%.128s", ap->resume_scope == RESUME_ALL ? "All projects" : name,
+             ap->resume_scope == RESUME_TREES ? " · all worktrees" : "",
+             ap->resume_branch[0] ? " · only the branch " : "", ap->resume_branch);
+    free(root);
+    put_text(4, y++, line, FG_GRAY, 0, W - 4);
+    y += roomy;
+
+    if (ap->resume_note[0]) {
+        end -= 2;
+        char *cut = ellipsize(ap->resume_note, W - 4);
+        put_text(2, end, cut, ux_color(UXC_ERROR), 0, W - 2);
         free(cut);
     }
-
-    int fy = y0 + rows - 2;
-    if (ap->resume_rename_active) {
-        const char *label = "Rename: ";
-        int lw = str_disp_width(label);
-        put_text(0, fy, label, FG_GRAY, AT_DIM, W);
-        char *zdisp = ux_bidi_clip(ap->resume_rename_ed.buf.s, W - lw);
-        put_text(lw, fy, zdisp, FG_DEFAULT, 0, W - lw);
-        free(zdisp);
-        int cx = lw + utf8_bidi_col(ap->resume_rename_ed.buf.s, ap->resume_rename_ed.cur);
-        if (cx < W) put_cell(cx, fy, ' ', FG_DEFAULT, AT_REV);
-        put_text(0, fy + 1, "enter save · esc cancel", FG_GRAY, AT_DIM, W);
+    end--;                                   /* an empty row above the keys */
+    if (!ap->resume_m) {
+        const char *none = line;
+        if (!ap->resume_n) none = ap->resume_scope == RESUME_ALL ? "No saved conversations." : "No saved conversations for this project.";
+        else if (ap->resume_ed.buf.len) snprintf(line, sizeof line, "No match for '%.300s'.", ap->resume_ed.buf.s);
+        else snprintf(line, sizeof line, "No conversation of the branch %s.", ap->resume_branch);
+        if (y < end) put_text(4, y, none, FG_GRAY, 0, W - 4);
         return;
     }
-    const char *label = "Filter: ";
-    int lw = str_disp_width(label);
-    put_text(0, fy, label, FG_GRAY, AT_DIM, W);
-    put_text(lw, fy, ap->resume_ed.buf.s, FG_DEFAULT, 0, W - lw);
-    int cx = lw + prefix_width(ap->resume_ed.buf.s, ap->resume_ed.cur);
-    if (cx < W) put_cell(cx, fy, ' ', FG_DEFAULT, AT_REV);
-    if (ap->resume_note[0]) {
-        char *cut = ellipsize(ap->resume_note, W);
-        put_text(0, fy + 1, cut, ux_color(UXC_ERROR), 0, W);
+
+    /* the name, a line about it, an empty row; the last row is for "↓ n more" */
+    int each = roomy ? 3 : 2, m = (int)ap->resume_m, cap = (end - y + roomy) / each;
+    if (m > cap) cap = (end - y - 1 + roomy) / each;
+    if (cap < 1) cap = 1;
+    int first = ap->resume_sel >= cap ? ap->resume_sel - cap + 1 : 0;
+    for (int idx = first; idx < first + cap && idx < m && y < end; idx++, y += each) {
+        StoredSession *s = &ap->resume_v[ap->resume_idx[idx]];
+        int sel = idx == ap->resume_sel;
+        if (sel) put_text(2, y, "❯", ux_color(UXC_MENTION), 0, 2);
+        char *title = utf8_visible(s->title[0] ? s->title : "(untitled)"), *cut = ellipsize(title, W - 5);
+        put_text(4, y, cut, sel ? ux_color(UXC_MENTION) : FG_DEFAULT, 0, W - 4);
         free(cut);
-    } else {
-        put_text(0, fy + 1,
-                 "enter resume · ctrl+r rename · ctrl+d archive · "
-                 "ctrl+a archived view · tab agents hub · esc cancel",
-                 FG_GRAY, AT_DIM, W);
+        free(title);
+        if (y + 1 >= end) break;
+        char age[48], *path = path_tilde(s->project), *where = utf8_visible(path);
+        resume_age(s->last_active, age, sizeof age);
+        int far = ap->resume_scope != RESUME_HERE;
+        char *about = xstrdupf("%s%s%s%s · %ld message%s%s%s", s->archived ? "archived · " : "", age, s->branch[0] ? " · " : "",
+                               s->branch, s->msg_count, s->msg_count == 1 ? "" : "s", far ? " · " : "", far ? where : "");
+        cut = ellipsize(about, W - 5);
+        put_text(4, y + 1, cut, FG_GRAY, 0, W - 4);
+        free(cut);
+        free(about);
+        free(where);
+        free(path);
+    }
+    if (first + cap < m && end > 0) {
+        snprintf(line, sizeof line, "↓ %d more", m - first - cap);
+        put_text(4, y - roomy < end ? y - roomy : end - 1, line, FG_GRAY, 0, W - 4);
     }
 }
 
@@ -2441,8 +2487,8 @@ static void draw_rewind_actions(App *ap, int y0, int rows) {
         int act = ap->rewind_act[i], sel = i == ap->rewind_at;
         char line[80];
         snprintf(line, sizeof line, "%d. %s", i + 1, app_rewind_action(act));
-        put_text(2, y, sel ? "❯" : " ", ux_color(UXC_ACCENT), 0, W);
-        put_text(4, y, line, FG_DEFAULT, sel ? AT_BOLD : 0, W - 4);
+        put_text(2, y, sel ? "❯" : " ", ux_color(UXC_MENTION), 0, W);
+        put_text(4, y, line, sel ? ux_color(UXC_MENTION) : FG_DEFAULT, 0, W - 4);
         if (act != RW_SUM_LATER && act != RW_SUM_EARLIER) continue;
         int x = 4 + str_disp_width(line) + 2;
         const char *typed = ap->rewind_ed.buf.s;
@@ -2483,9 +2529,9 @@ static void draw_rewind(App *ap, int y0, int rows) {
     for (int idx = first; idx < (int)ap->rewind_n && idx < first + cap; idx++, y += each) {
         RewindItem *it = &ap->rewind_v[idx];
         int sel = idx == ap->rewind_sel;
-        put_text(0, y, sel ? "  ❯ " : "    ", sel ? ux_color(UXC_ACCENT) : FG_GRAY, 0, W);
+        put_text(0, y, sel ? "  ❯ " : "    ", sel ? ux_color(UXC_MENTION) : FG_GRAY, 0, W);
         char *cut = ellipsize(it->label, W - 6 > 0 ? W - 6 : 1);
-        put_text(4, y, cut, FG_DEFAULT, sel ? AT_BOLD : 0, W - 4);
+        put_text(4, y, cut, sel ? ux_color(UXC_MENTION) : FG_DEFAULT, 0, W - 4);
         free(cut);
         if (each == 1) continue;
         char sub[64];
@@ -2504,51 +2550,51 @@ static void draw_rewind(App *ap, int y0, int rows) {
 
 /* A lifecycle group header: selectable and collapsible. The count is shown
  * only while collapsed, like Claude's agents view. */
-static void draw_hub_header(App *ap, int y, HubRow *row, int sel, int with_desc, int W) {
-    put_text(0, y, sel ? "❯ " : "  ", sel ? ux_color(UXC_ACCENT) : FG_GRAY, 0, W);
+static void draw_hub_header(App *ap, int y, HubRow *row, int sel, int W) {
+    if (sel) put_text(0, y, "❯", ux_color(UXC_ACCENT), 0, W);
     char label[96];
     if (ap->hub_collapsed[row->rank])
         snprintf(label, sizeof label, "%s %d", hub_section_name(row->rank), row->count);
     else
         snprintf(label, sizeof label, "%s", hub_section_name(row->rank));
     put_text(2, y, label, FG_DEFAULT, AT_BOLD, W - 2);
-    if (with_desc && y + 1 < term_h())
-        put_text(2, y + 1, hub_section_desc(row->rank), FG_GRAY, AT_DIM, W - 2);
+}
+
+/* No session yet: the sections say what lands in them, as far as there is room. */
+static void draw_hub_empty(App *ap, int y0, int rows, int W) {
+    static const char TAG[] = "A different way to work with fdx: hand off a bigger task than you would chat through, and "
+                              "fdx organizes it in the sections above so you know when it needs you.";
+    static const int RANKS[] = { 0, 1, 3 };
+    int tag = wrapped_rows(TAG, W - 2), end = y0 + rows - tag - 1;
+    if (tag + 1 <= rows) put_wrapped(2, end, TAG, FG_GRAY, 0, W - 2);
+    else end = y0 + rows;
+    for (int i = 0, y = y0; i < 3 && !ap->hub_compact; i++) {
+        const char *desc = hub_section_desc(RANKS[i]);
+        int need = 1 + wrapped_rows(desc, W - 2);
+        if (y + need >= end) break;
+        put_text(2, y, hub_section_name(RANKS[i]), FG_DEFAULT, AT_BOLD, W - 2);
+        put_wrapped(2, y + 1, desc, FG_GRAY, 0, W - 2);
+        y += need + 1;
+    }
 }
 
 static void draw_hub(App *ap, int y0, int height) {
-    int W = term_w();
-    int H = term_h();
-    if (app_simulated(ap) && height > 8) {
-        put_text(2, y0, "No model provider is connected: answers are simulated.",
-                 ux_color(UXC_WARNING), 0, W - 2);
-        put_text(2, y0 + 1, "Connect one: fdx auth set <provider>, then /model here.",
-                 FG_GRAY, 0, W - 2);
-        y0 += 3;
-        height -= 3;
-    }
+    int W = term_w(), bottom = y0 + height;
     int filter_bar = ap->hub_filter_active || ap->hub_filter_ed.buf.len > 0;
     int prompt = ap->hub_reply_active ? 3
                : (ap->rename_active || ap->hub_spawn_active || filter_bar) ? 1 : 0;
-    int note = (ap->hub_note[0] && !ap->hub_details && !prompt) ? 1 : 0;
-    int rows = height - prompt - note;
+    int rows = height - prompt;
     if (rows < 1) rows = 1;
     if (ap->rename_active) draw_rename_bar(ap, y0 + height - 1, W);
     else if (ap->hub_spawn_active) draw_spawn_bar(ap, y0 + height - 1, W);
     else if (ap->hub_reply_active) draw_reply_box(ap, y0 + height - 3, W);
     else if (filter_bar) draw_filter_bar(ap, y0 + height - 1, W);
-    else if (note) {
-        char *cut = ellipsize(ap->hub_note, W - 4);
-        put_text(2, y0 + height - 1, cut,
-                 ap->hub_note_err ? ux_color(UXC_ERROR) : ux_color(UXC_SUCCESS), 0, W - 4);
-        free(cut);
-    }
     hub_refresh(ap);
 
-    if (ap->hub_error[0]) {
-        char *er = ellipsize(ap->hub_error, W - 4);
-        put_text(2, y0 + rows - 1, er, ux_color(UXC_ERROR), 0, W - 4);
-        free(er);
+    if (ap->hub_moved && rows > 6 && !ap->hub_details) {
+        y0 = put_wrapped(2, y0, "Your session moved to the background · enter opens it · esc returns to it · ctrl+c twice exits",
+                         FG_GRAY, 0, W - 2) + 1;
+        rows = height - prompt - (y0 - ui_header_rows(ap));
     }
     if (ap->hub_rows_n == 0) {
         if (ap->hub_filter_ed.buf.len) {
@@ -2558,29 +2604,10 @@ static void draw_hub(App *ap, int y0, int height) {
             put_text(2, y0, empty, FG_GRAY, AT_DIM, W - 2);
             put_text(2, y0 + 1, "Ctrl+F edits the filter · Esc clears it.",
                      FG_GRAY, AT_DIM, W - 2);
-        } else if (H >= 18) {
-            /* Mirror Claude's empty agents view: every lifecycle block stays
-             * visible (with its explanation when there is room) so the hub
-             * teaches where sessions will land. */
-            static const int ranks[] = {0, 1, 3};
-            int y = y0;
-            for (size_t i = 0; i < sizeof ranks / sizeof ranks[0] && y < y0 + rows - 2; i++) {
-                put_text(2, y++, hub_section_name(ranks[i]), FG_DEFAULT, AT_BOLD, W - 2);
-                if (H >= 22 && y < y0 + rows - 1)
-                    put_text(2, y++, hub_section_desc(ranks[i]), FG_GRAY, AT_DIM, W - 2);
-                y++;
-            }
-            put_text(2, y, "No live sessions discovered. Type a task to start one.",
-                     FG_GRAY, AT_DIM, W - 2);
         } else {
-            put_text(2, y0, "No live sessions discovered.", FG_GRAY, AT_DIM, W - 2);
-            put_text(2, y0 + 1, "Type a task to start one - it runs as an independent process.",
-                     FG_GRAY, AT_DIM, W - 2);
+            draw_hub_empty(ap, y0, rows, W);
         }
-        if (rows > 4)
-            put_text(2, y0 + rows - 1, "Sessions keep running after you detach; reattach any time.",
-                     FG_GRAY, AT_DIM, W - 2);
-        if (ap->popup.kind != POPUP_NONE) draw_popup(ap, y0 + rows - 1);
+        if (ap->popup.kind != POPUP_NONE) draw_popup(ap, bottom);
         return;
     }
 
@@ -2598,70 +2625,27 @@ static void draw_hub(App *ap, int y0, int height) {
         if (det > rows - 3) det = rows - 3;
         if (det < 4) det = 0;
     }
-    int listrows = rows - det;
-
-    /* Lay out the rows (headers included). Descriptions need room; when the
-     * list does not fit, fall back to a one-line window around the selection
-     * instead of dropping rows silently. */
-    int with_desc = H >= 22;
-    int need = 0;
-    for (int pass = 0; pass < 2; pass++) {
-        need = 0;
-        for (size_t i = 0; i < ap->hub_rows_n; i++) {
-            HubRow *row = &ap->hub_rows[i];
-            if (row->header) need += 1 + (with_desc ? 1 : 0) + (i > 0 ? 1 : 0);
-            else need += ap->hub_compact ? 1 : ((row->sess->task[0] || row->sess->respawn.note[0]) ? 2 : 1);
-        }
-        if (need <= listrows || !with_desc) break;
-        with_desc = 0;
+    int listrows = rows - det, need = 0;
+    for (size_t i = 0; i < ap->hub_rows_n; i++) need += 1 + (ap->hub_rows[i].header && i > 0);
+    /* too long: without the empty rows, and as a window around the selection */
+    int fits = need <= listrows, first = fits || ap->hub_sel < listrows ? 0 : ap->hub_sel - listrows + 1;
+    for (size_t i = 0; i < ap->hub_rows_n; i++) ap->hub_rows[i].screen_y = -1;
+    int y = y0;
+    for (size_t i = (size_t)first; i < ap->hub_rows_n && y < y0 + listrows; i++) {
+        HubRow *row = &ap->hub_rows[i];
+        if (row->header && fits && i > 0) y++;
+        row->screen_y = y;
+        if (row->header) draw_hub_header(ap, y++, row, (int)i == ap->hub_sel, W);
+        else draw_hub_row(ap, y++, row->sess, (int)i == ap->hub_sel, W);
     }
-
-    if (need <= listrows) {
-        int y = y0;
-        for (size_t i = 0; i < ap->hub_rows_n && y < y0 + listrows; i++) {
-            HubRow *row = &ap->hub_rows[i];
-            int sel = (int)i == ap->hub_sel;
-            if (row->header) {
-                if (i > 0) y++;
-                if (y >= y0 + listrows) break;
-                draw_hub_header(ap, y, row, sel, with_desc, W);
-                y += with_desc ? 2 : 1;
-            } else {
-                if (ap->hub_compact) {
-                    draw_hub_row_compact(ap, y, row->sess, sel, W);
-                    y++;
-                } else {
-                    int with_task = (row->sess->task[0] || row->sess->respawn.note[0]) && y + 1 < y0 + listrows;
-                    row->screen_y = y;
-                    draw_hub_row(ap, y, row->sess, sel, with_task, W);
-                    y += with_task ? 2 : 1;
-                }
-            }
-        }
-    } else {
-        /* flat windowed list: keep the selection visible, one row each */
-        int cap = listrows;
-        if (cap >= 1) {
-            int first = ap->hub_sel >= cap ? ap->hub_sel - cap + 1 : 0;
-            for (int r = 0; r < cap; r++) {
-                size_t idx = (size_t)(first + r);
-                if (idx >= ap->hub_rows_n) break;
-                HubRow *row = &ap->hub_rows[idx];
-                int sel = (int)idx == ap->hub_sel;
-                row->screen_y = y0 + r;
-                if (row->header) draw_hub_header(ap, y0 + r, row, sel, 0, W);
-                else draw_hub_row_compact(ap, y0 + r, row->sess, sel, W);
-            }
-            if (first + cap < (int)ap->hub_rows_n) {
-                char badge[48];
-                snprintf(badge, sizeof badge, "↓ %d more", (int)ap->hub_rows_n - first - cap);
-                put_right(y0 + cap - 1, badge, FG_GRAY, AT_DIM);
-            }
-        }
+    int more = (int)ap->hub_rows_n - first - listrows;
+    if (!fits && more > 0) {
+        char badge[48];
+        snprintf(badge, sizeof badge, " ↓ %d more", more);
+        put_right(y0 + listrows - 1, badge, FG_GRAY, AT_DIM);
     }
-
     if (det > 0) draw_hub_details(ap, y0 + listrows, det, W);
-    if (ap->popup.kind != POPUP_NONE) draw_popup(ap, y0 + height - 1);
+    if (ap->popup.kind != POPUP_NONE) draw_popup(ap, bottom);
 }
 
 /* ---- dialogs below the conversation (measured from Claude Code v2.1.336) ----
@@ -2896,12 +2880,18 @@ static char *option_with_note(App *ap, int sel, const char *label, const char *l
 }
 
 /* Lines of a diff: what goes in red, what comes in green. */
-static void diff_rows(Dlg *d, const char *at, int numbered, int fg) {
+static void diff_rows(Dlg *d, const char *at, int numbered, int signs, int fg) {
     while (*at) {
         size_t len = strcspn(at, "\n");
         char *line = xstrndup(at, len);
-        char sign = line[numbered ? strspn(line, " 0123456789") : 0];
-        dlg_text(d, 1, line, sign == '+' ? ux_color(UXC_SUCCESS) : sign == '-' ? ux_color(UXC_ERROR) : fg, 0, DLG_KEEP);
+        size_t at_sign = 0;
+        if (numbered) {                     /* "  12 -text": only the sign counts, not what the text begins with */
+            at_sign = strspn(line, " ");
+            size_t no = strspn(line + at_sign, "0123456789");
+            at_sign += no && line[at_sign + no] == ' ' ? no + 1 : 0;
+        }
+        char sign = line[at_sign];
+        dlg_text(d, 1, line, signs && sign == '+' ? ux_color(UXC_SUCCESS) : signs && sign == '-' ? ux_color(UXC_ERROR) : fg, 0, DLG_KEEP);
         free(line);
         at += len + (at[len] == '\n');
     }
@@ -2923,7 +2913,7 @@ static int plan_dialog(App *ap, TuiSession *t) {
     int diff = t->plan_diff && t->appr_plan_diff;
     const char *plan = diff ? t->appr_plan_diff : t->appr_plan ? t->appr_plan : "";
     if (!plan[0]) dlg_row(&d, 1, "(the plan is empty)", FG_GRAY, AT_DIM, DLG_KEEP);
-    if (diff) diff_rows(&d, plan, 0, FG_GRAY);
+    if (diff) diff_rows(&d, plan, 0, 1, FG_GRAY);
     else if (plan[0]) dlg_text(&d, 1, plan, FG_DEFAULT, 0, DLG_KEEP);
     dlg_body_to(&d);
     d.more = "… %d more lines · PgUp/PgDn";
@@ -3033,7 +3023,11 @@ static int draw_approval(App *ap, TuiSession *t) {
     const char *title = t->appr_title[0] ? t->appr_title : "Permission required";
     if (!strcmp(title, "Execute command")) title = "Bash command";
     else if (!strcmp(title, "Execute command unsandboxed")) title = "Bash command (unsandboxed)";
+    if (t->appr_tool && !strcmp(t->appr_tool, "terminal.start") && !strncmp(title, "Bash command", 12))
+        title = strstr(title, "unsandboxed") ? "Bash command (in the background, unsandboxed)" : "Bash command (in the background)";
     int is_exec = ux_perm_is_exec(t->appr_tool, t->appr_title), is_host = !strcmp(t->appr_kind, "network");
+    const char *tool = t->appr_tool ? t->appr_tool : "";
+    int is_edit = !strncmp(tool, "edit", 4) || !strcmp(tool, "fs.edit");
     const char *preview = t->appr_preview && strcmp(t->appr_preview, t->appr_target) ? t->appr_preview : "";
 
     char *target = plain_sight(t->appr_target, 1), *reason = plain_sight(t->appr_reason, 0);
@@ -3054,7 +3048,7 @@ static int draw_approval(App *ap, TuiSession *t) {
         dlg_body_from(&d);
         if (target[0]) dlg_text(&d, 1, target, FG_DEFAULT, 0, DLG_KEEP);
         dlg_fill(&d, 0x254C, FG_GRAY, DLG_KEEP);
-        diff_rows(&d, preview, 1, FG_DEFAULT);
+        diff_rows(&d, preview, 1, is_edit, FG_DEFAULT);
         dlg_body_to(&d);
         dlg_fill(&d, 0x254C, FG_GRAY, DLG_NOTE);
     } else if (target[0]) {
@@ -3154,10 +3148,14 @@ static int draw_picker(App *ap) {
         { POPUP_STYLE, "Output style", NULL, NULL },
         { POPUP_MEMORY, "Memory", NULL, NULL },
         { POPUP_JOB_OUTPUT, "Shell output", NULL, "(no output)" },
+        { POPUP_COPY, "Copy", NULL, NULL },
+        { POPUP_EXPORT, "Export the conversation", NULL, NULL },
+        { POPUP_STATUS, "Status", NULL, NULL },
+        { POPUP_USAGE, "Usage", NULL, NULL },
     };
     Popup *p = &ap->popup;
     int W = term_w(), widest = 0, model = p->kind == POPUP_MODEL;
-    int gallery = p->kind == POPUP_THEME && p->theme_mode != 1, output = p->kind == POPUP_JOB_OUTPUT;
+    int gallery = p->kind == POPUP_THEME && p->theme_mode != 1, output = popup_is_text(p);
     const char *title = "", *about = NULL, *none = NULL;
     for (size_t i = 0; i < sizeof HEAD / sizeof *HEAD; i++)
         if (HEAD[i].kind == p->kind) { title = HEAD[i].title; about = HEAD[i].about; none = HEAD[i].none; }
@@ -3232,8 +3230,8 @@ static void draw_diff(App *ap, int y0, int rows) {
         for (size_t i = 0; i < t->nch && y < y0 + rows; i++) {
             Change *ch = &t->changes[i];
             int sel = (int)i == ap->diff_sel;
-            put_text(0, y, sel ? "› " : "  ", ux_color(UXC_ACCENT), 0, W);
-            put_text(2, y, ch->path, FG_DEFAULT, sel ? AT_BOLD : 0, W - 20);
+            put_text(0, y, sel ? "❯ " : "  ", ux_color(UXC_MENTION), 0, W);
+            put_text(2, y, ch->path, sel ? ux_color(UXC_MENTION) : FG_DEFAULT, 0, W - 20);
             char st[40];
             snprintf(st, sizeof st, "%c +%d -%d%s", ch->status, ch->add, ch->del,
                      ch->reverted ? " (reverted)" : "");
@@ -3277,125 +3275,6 @@ static void draw_diff(App *ap, int y0, int rows) {
 }
 
 /* truncate to maxw display columns with a single … marker (malloc'd) */
-static char *shorten(const char *s, int maxw) {
-    if (!s) return xstrdup("");
-    if (maxw < 2 || str_disp_width(s) <= maxw) return xstrdup(s);
-    Sb b; sb_init(&b);
-    size_t i = 0, len = strlen(s);
-    int w = 0;
-    while (i < len) {
-        int cw; uint32_t cp = utf8_next(s, len, &i, &cw);
-        if (w + cw > maxw - 1) break;
-        sb_add_cp(&b, cp);
-        w += cw;
-    }
-    sb_add(&b, "…");
-    char *r = xstrdup(b.s);
-    sb_free(&b);
-    return r;
-}
-
-/* rounded single-line-weight box: ╭─╮ / │ │ / ╰─╯ */
-static void draw_panel(int x, int y, int w, int h, int fg) {
-    if (w < 4 || h < 2) return;
-    for (int i = 1; i < w - 1; i++) {
-        put_cell(x + i, y, 0x2500, fg, 0);
-        put_cell(x + i, y + h - 1, 0x2500, fg, 0);
-    }
-    for (int j = 1; j < h - 1; j++) {
-        put_cell(x, y + j, 0x2502, fg, 0);
-        put_cell(x + w - 1, y + j, 0x2502, fg, 0);
-    }
-    put_cell(x, y, 0x256D, fg, 0);
-    put_cell(x + w - 1, y, 0x256E, fg, 0);
-    put_cell(x, y + h - 1, 0x2570, fg, 0);
-    put_cell(x + w - 1, y + h - 1, 0x256F, fg, 0);
-}
-
-/* one padded row of panel content; never clips without an explicit … */
-static void panel_line(int x, int y, int w, const char *s, int fg, int attr) {
-    int maxw = w - 4;
-    if (maxw < 1) return;
-    char *cut = shorten(s, maxw);
-    put_text(x + 2, y, cut, fg, attr, maxw);
-    free(cut);
-}
-
-static void draw_new_agent(App *ap, int y0, int rows) {
-    int W = term_w();
-    Editor *e = &ap->new_ed;
-
-    int pw = W - 4;
-    if (pw > 76) pw = 76;
-    if (pw < 20) pw = W;
-    if (pw > W) pw = W;
-    int px = (W - pw) / 2;
-    if (px < 0) px = 0;
-    int inner = pw - 4;          /* content width inside the panel padding */
-
-    static const char *TIPS[] = {
-        "Describe the task for the agent",
-        "@file mentions a project file",
-        "!cmd runs a shell command",
-        "esc returns to the Agents Hub",
-    };
-    int ntips = rows >= 18 ? 4 : rows >= 15 ? 3 : 2;
-    int spaced = rows >= 16;
-
-    int panel_h = 1 + 1                    /* border + welcome */
-                  + (spaced ? 1 : 0)       /* blank */
-                  + 1 + 1                 /* hints + cwd */
-                  + (spaced ? 1 : 0)       /* blank */
-                  + 1 + ntips             /* tips heading + items */
-                  + 1;                    /* bottom border */
-    int prompt_h = 3;
-    int total = panel_h + 1 + prompt_h;
-    int top = y0;
-    if (rows > total) top = y0 + (rows - total) / 2;
-
-    /* welcome panel */
-    draw_panel(px, top, pw, panel_h, ux_color(UXC_ACCENT));
-    int y = top + 1;
-    panel_line(px, y++, pw, "✻ Welcome to fdx!", ux_color(UXC_ACCENT), AT_BOLD);
-    if (spaced) y++;
-    panel_line(px, y++, pw, "/help commands · /status session", FG_GRAY, 0);
-    {
-        char cwd[512];
-        snprintf(cwd, sizeof cwd, "cwd: %s", ap->root_label ? ap->root_label : ".");
-        panel_line(px, y++, pw, cwd, FG_GRAY, AT_DIM);
-    }
-    if (spaced) y++;
-    panel_line(px, y++, pw, "Tips for getting started", FG_DEFAULT, AT_BOLD);
-    for (int i = 0; i < ntips; i++, y++) {
-        if (inner < 3) continue;
-        put_text(px + 2, y, "· ", FG_GRAY, AT_DIM, 2);
-        char *tip = shorten(TIPS[i], inner - 2);
-        put_text(px + 4, y, tip, FG_GRAY, AT_DIM, inner - 2);
-        free(tip);
-    }
-
-    /* prompt box: caret + placeholder, never a reversed blank over the text */
-    int py = top + panel_h + 1;
-    draw_panel(px, py, pw, prompt_h, FG_GRAY);
-    int ox = px + 2, iw = pw - 4;
-    UxPromptGeometry g = ux_prompt_geometry(e->buf.s, iw);
-    put_text(ox, py + 1, "❯ ", ux_color(UXC_ACCENT), 0, g.text_x);
-    if (e->buf.len) {
-        put_text(ox + g.text_x, py + 1, e->buf.s, FG_DEFAULT, 0, g.text_cols);
-        put_cell(ox + g.caret, py + 1, ' ', FG_DEFAULT, AT_REV);
-    } else {
-        const char *ph = "what should the agent do?";
-        char *cut = shorten(ph, g.text_cols);
-        put_text(ox + g.text_x, py + 1, cut, FG_GRAY, AT_DIM, g.text_cols);
-        /* block caret over the first placeholder glyph: a reversed blank
-         * here used to eat the leading character */
-        size_t ci = 0; int cw = 0;
-        uint32_t cp = utf8_next(cut, strlen(cut), &ci, &cw);
-        put_cell(ox + g.caret, py + 1, cp, FG_DEFAULT, AT_REV);
-        free(cut);
-    }
-}
-
 /* Text over as many rows as it needs, broken at spaces. The row after it. */
 /* The first tab of /help: the keys of `?`, side by side where there is room. */
 static void help_general(Dlg *d) {
@@ -3585,6 +3464,65 @@ static void draw_trust(App *ap) {
     ask_close(ap, &d, OPTIONS[ap->trust_ask], 2, ap->trust_sel, "Enter to confirm · Esc to cancel");
 }
 
+/* The question about the key of the environment, and which login to use */
+static void draw_sign_in(App *ap) {
+    static const char *const FIRST[] = { "Anthropic Console account · API usage billing", "ChatGPT account · Codex with a subscription",
+                                         "Another provider · OpenAI, Google, xAI" };
+    static const char *const OTHER[] = { "OpenAI", "Google", "xAI" };
+    static const char *const YES[] = { "Yes", "No (recommended)" };
+    char line[200];
+    Dlg d;
+    dlg_init(&d);
+    d.from_top = 1;
+    for (int i = 0; i < 3; i++) dlg_row(&d, 1, FDX_LOGO[i], ux_color(UXC_ACCENT), 0, DLG_AIR);
+    snprintf(line, sizeof line, "Welcome to fdx v%s", FDX_VERSION);
+    dlg_text(&d, 1, line, ux_color(UXC_ACCENT), 0, DLG_NOTE);
+    dlg_air(&d);
+    if (ap->state == ST_KEY_ASK) {
+        const char *key = getenv("ANTHROPIC_API_KEY");
+        size_t len = key ? strlen(key) : 0;
+        dlg_fill(&d, 0x2500, ux_color(UXC_PERMISSION), DLG_KEYS);
+        dlg_text(&d, 2, "Detected a custom API key in your environment", ux_color(UXC_PERMISSION), AT_BOLD, DLG_KEEP);
+        dlg_air(&d);
+        snprintf(line, sizeof line, "ANTHROPIC_API_KEY: sk-ant-...%s", len > 40 ? key + len - 20 : "");
+        dlg_text(&d, 2, line, FG_DEFAULT, 0, DLG_KEEP);
+        dlg_air(&d);
+        dlg_text(&d, 2, "Do you want to use this API key?", FG_DEFAULT, 0, DLG_KEEP);
+        dlg_air(&d);
+        for (int i = 0; i < 2; i++) dlg_option(&d, 2, i, 0, ap->signin_sel == i, YES[i]);
+        dlg_air(&d);
+        dlg_text(&d, 2, "Enter to confirm · Esc to cancel", FG_GRAY, 0, DLG_KEYS);
+    } else if (ap->signin_step == 2) {
+        const char *p = ap->signin_provider;
+        snprintf(line, sizeof line, "Paste the API key of your %s account:", !strcmp(p, "anthropic") ? "Anthropic"
+                 : !strcmp(p, "openai") ? "OpenAI" : !strcmp(p, "google") ? "Google" : "xAI");
+        dlg_text(&d, 1, line, FG_DEFAULT, AT_BOLD, DLG_KEEP);
+        dlg_air(&d);
+        int stars = (int)ap->signin_ed.buf.len, most = term_w() - 8;
+        if (most > 150) most = 150;
+        if (stars > most) stars = most < 0 ? 0 : most;
+        memset(line, '*', (size_t)stars);
+        snprintf(line + stars, sizeof line - (size_t)stars, "█");
+        char *field = xstrdupf("❯ %s", line);
+        dlg_row(&d, 1, field, FG_DEFAULT, 0, DLG_KEEP);
+        free(field);
+        dlg_air(&d);
+        if (ap->signin_note) dlg_text(&d, 1, ap->signin_note, ux_color(UXC_ERROR), 0, DLG_KEEP);
+        dlg_text(&d, 1, "It is saved in ~/.fdx/auth, readable by you alone.", FG_GRAY, 0, DLG_NOTE);
+        dlg_air(&d);
+        dlg_text(&d, 1, "Enter to save · Esc to go back", FG_GRAY, 0, DLG_KEYS);
+    } else {
+        dlg_text(&d, 1, "fdx can be used with an API key, billed by use, or with a ChatGPT subscription.", FG_DEFAULT, 0, DLG_NOTE);
+        dlg_air(&d);
+        dlg_text(&d, 1, ap->signin_step ? "Select a provider:" : "Select login method:", FG_DEFAULT, AT_BOLD, DLG_KEEP);
+        dlg_air(&d);
+        for (int i = 0; i < 3; i++) dlg_option(&d, 1, i, i + 1, ap->signin_sel == i, (ap->signin_step ? OTHER : FIRST)[i]);
+        dlg_air(&d);
+        dlg_text(&d, 1, "Enter to confirm · Esc to cancel", FG_GRAY, 0, DLG_KEYS);
+    }
+    dlg_draw(ap, &d, NULL);
+}
+
 /* Files from outside that the project's instruction files import */
 static void draw_import_ask(App *ap) {
     if (!ap->import_ask) return;
@@ -3699,10 +3637,10 @@ static void draw_skills(App *ap, int y0, int rows) {
         "Hidden from the model; it is in the / menu.",
         "Hidden from the model and from the / menu.",
     };
-    int maxw = term_w() - 4, y = y0 + 1, n = (int)skills_own(&ap->skills);
+    int maxw = term_w() - 4, y = y0, n = (int)skills_own(&ap->skills);
     char head[80];
     snprintf(head, sizeof head, "Skills (%d)", n);
-    put_text(2, y, head, FG_DEFAULT, AT_BOLD, maxw);
+    put_text(2, y, head, ux_color(UXC_PERMISSION), AT_BOLD, maxw);
     y += 2;
     int visible = rows - 10;
     if (visible < 1) visible = 1;
@@ -3711,11 +3649,11 @@ static void draw_skills(App *ap, int y0, int rows) {
     for (int i = first; i < n && i < first + visible; i++, y++) {
         const Skill *sk = &ap->skills.v[i];
         int sel = i == ap->skills_sel, st = ap->skills_state[i], own = skills_can_override(sk);
-        put_text(2, y, sel ? "❯ " : "  ", ux_color(UXC_ACCENT), 0, 2);
+        put_text(2, y, sel ? "❯ " : "  ", ux_color(UXC_MENTION), 0, 2);
         put_text(4, y, own ? SHOWN[st] : "plugin", !own || st == SKILL_OFF ? FG_GRAY : ux_color(st ? UXC_WARNING : UXC_SUCCESS), 0, 10);
         char *line = xstrdupf("/%s", sk->name), *desc = xstrdupf(" · %s", *sk->desc ? sk->desc : "no description");
         int w = str_disp_width(line);
-        put_text(15, y, line, FG_DEFAULT, sel ? AT_BOLD : 0, maxw - 13);
+        put_text(15, y, line, sel ? ux_color(UXC_MENTION) : FG_DEFAULT, 0, maxw - 13);
         if (w < maxw - 13) put_text(15 + w, y, desc, FG_GRAY, AT_DIM, maxw - 13 - w);
         free(line);
         free(desc);
@@ -3741,8 +3679,8 @@ static void draw_skills(App *ap, int y0, int rows) {
 static void draw_trust_manager(App *ap, int y0, int rows) {
     int W = term_w();
     int maxw = W - 4;
-    int y = y0 + 1;
-    put_text(2, y++, "Workspace trust", FG_DEFAULT, AT_BOLD, maxw);
+    int y = y0;
+    put_text(2, y++, "Workspace trust", ux_color(UXC_PERMISSION), AT_BOLD, maxw);
     y++;
     put_text(2, y++, "Current project:", FG_GRAY, AT_DIM, maxw);
     put_text(4, y++, ap->root ? ap->root : "", ux_color(UXC_ACCENT), 0, maxw);
@@ -3752,7 +3690,7 @@ static void draw_trust_manager(App *ap, int y0, int rows) {
              off ? off : trust_is_trusted(ap->root) ? "trusted" : "not trusted");
     put_text(4, y++, state,
              trust_is_trusted(ap->root) ? ux_color(UXC_SUCCESS) : FG_GRAY, 0, maxw);
-    put_text(2, y++, "Trust is per canonical directory. A trusted parent does not trust a nested project.",
+    put_text(2, y++, "Trust is for one directory, not for the projects in it.",
              FG_GRAY, AT_DIM, maxw);
     y++;
     if (ap->trust_n == 0) {
@@ -3765,8 +3703,8 @@ static void draw_trust_manager(App *ap, int y0, int rows) {
         if (first < 0) first = 0;
         for (size_t i = (size_t)first; i < ap->trust_n && y < y0 + rows - 2; i++) {
             int sel = (int)i == ap->trustm_sel;
-            put_text(2, y, sel ? "❯ " : "  ", ux_color(UXC_ACCENT), 0, 2);
-            put_text(4, y, ap->trust_v[i], FG_DEFAULT, sel ? AT_BOLD : 0, maxw - 2);
+            put_text(2, y, sel ? "❯ " : "  ", ux_color(UXC_MENTION), 0, 2);
+            put_text(4, y, ap->trust_v[i], sel ? ux_color(UXC_MENTION) : FG_DEFAULT, 0, maxw - 2);
             y++;
         }
     }
@@ -3796,12 +3734,12 @@ void ui_render(App *ap) {
     int input_rows = ui_input_rows(ap);
     int working = session_working(ap) && ap->state == ST_CONVERSATION;
     int tasks = task_rows(ap);
-    int gap = ap->state == ST_CONVERSATION && H >= 12;       /* the row above the input */
+    int gap = is_talk(ap) && H >= 12;       /* the row above the input */
     SegLines tip = { 0 };
     int status_rows = working ? status_lines(ap, &tip) : 0;
     int header = (ap->state == ST_CONVERSATION && ap->cur && ap->cur->conv.n > 0)
                  ? 0 : ui_header_rows(ap);
-    int rules = ap->state == ST_CONVERSATION ? 2 : 0;
+    int rules = is_talk(ap) || is_hub(ap) ? 2 : 0;
 
     int conv_rows = H - header - footer - input_rows - gap - rules;
     if (conv_rows < 0) conv_rows = 0;
@@ -3831,9 +3769,11 @@ void ui_render(App *ap) {
     }
     void (*ask)(App *) = ap->state == ST_TRUST ? draw_trust : ap->state == ST_IMPORT_ASK ? draw_import_ask
                        : ap->state == ST_MCP_ASK ? draw_mcp_ask : ap->state == ST_PLUGIN_ASK ? draw_plugin_ask
-                       : ap->state == ST_TREE_ASK ? draw_tree_ask : NULL;
-    if (ask || ap->state == ST_TRANSCRIPT) {
+                       : ap->state == ST_TREE_ASK ? draw_tree_ask
+                       : ap->state == ST_KEY_ASK || ap->state == ST_SIGN_IN ? draw_sign_in : NULL;
+    if (ask || ap->state == ST_TRANSCRIPT || ap->state == ST_RESUME) {
         if (ask) ask(ap);
+        else if (ap->state == ST_RESUME) { draw_resume(ap); draw_toasts(ap, ap->toast_y); }
         else draw_transcript(ap, 0, H - 2);
         term_flip();
         return;
@@ -3841,7 +3781,8 @@ void ui_render(App *ap) {
     int panel_open = ap->state == ST_PANEL;
     if (ap->cur && (panel_open || (ap->state == ST_CONVERSATION && picker_is_dialog(&ap->popup)))) {
         int top = panel_open ? draw_panel_dialog(ap) : draw_picker(ap);
-        if (top > 0) draw_conversation(ap, 0, top);
+        if (ap->cur->conv.n) { if (top > 0) draw_conversation(ap, 0, top); }
+        else if (top >= ui_header_rows(ap)) draw_logo_header(ap);
         seglines_free(&tip);
         term_flip();
         return;
@@ -3849,16 +3790,14 @@ void ui_render(App *ap) {
 
     draw_header(ap);
 
-    if (ap->state == ST_CONVERSATION) {
-        if (ap->cur && ap->cur->conv.n == 0)
-            draw_welcome(ap, header, conv_rows - status_rows - tasks);
-        else
+    if (is_talk(ap)) {
+        if (ap->cur && !ap->opening && ap->cur->conv.n)
             draw_conversation(ap, header, conv_rows - status_rows - tasks);
         if (working) draw_status_row(ap, header + conv_rows - status_rows - tasks, &tip);
         if (tasks) draw_task_rows(ap, header + conv_rows - tasks);
         /* menu overlays the conversation; the input stays anchored between
          * its two rules (measured: Claude Code never moves the input) */
-        if (gap) draw_effort_row(ap, header + conv_rows);
+        if (gap && !ap->opening) draw_effort_row(ap, header + conv_rows);
         draw_popup(ap, header + conv_rows + gap);
         /* the input draws its own top/bottom rules so scroll badges can be
          * embedded in them */
@@ -3869,10 +3808,9 @@ void ui_render(App *ap) {
         draw_skills(ap, header, conv_rows);
     } else if (ap->state == ST_TRUST_MANAGER) {
         draw_trust_manager(ap, header, conv_rows);
-    } else if (ap->state == ST_AGENTS_HUB) {
+    } else if (is_hub(ap)) {
         draw_hub(ap, header, conv_rows);
-    } else if (ap->state == ST_RESUME) {
-        draw_resume(ap, header, conv_rows);
+        draw_input(ap, header + conv_rows + 1, input_rows);
     } else if (ap->state == ST_REWIND) {
         draw_rewind(ap, header, conv_rows);
     } else if (ap->state == ST_TEAM) {
@@ -3883,8 +3821,6 @@ void ui_render(App *ap) {
         draw_tasks(ap, header, conv_rows);
     } else if (ap->state == ST_CHANGE_REVIEW) {
         draw_diff(ap, header, conv_rows);
-    } else if (ap->state == ST_NEW_AGENT) {
-        draw_new_agent(ap, header, conv_rows);
     } else if (ap->state == ST_HELP) {
         draw_help(ap, header, conv_rows);
     }

@@ -152,6 +152,7 @@ static void test_cleanup(SessionManager *mgr, const Config *cfg) {
 }
 
 int main(void) {
+    setenv("FDX_PROVIDER", "mock", 0);
     signal(SIGPIPE, SIG_IGN);
     setenv("HOME", HOMEDIR, 1);
     setenv("FDX_RUNTIME_DIR", RTDIR, 1);

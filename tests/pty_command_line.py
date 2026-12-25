@@ -165,9 +165,15 @@ def test_names(w):
     rc, _, err = w.run("-p", "-r", "second plan", "x")
     assert rc == 1 and "more than one" in err, (rc, err)
     c = w.app("-r", "second plan", "which one?")
-    c.see("Filter: second plan")
+    c.see("⌕ second plan")
+    c.keys("\x16")                         # what it was about
+    c.see("Esc to go back")
     if "remember beta" not in c.text():  # both were used in the same second
+        c.keys("\x1b")
+        c.see("(1 of 2)")
         c.keys("\x1b[B")
+        c.see("(2 of 2)")
+        c.keys("\x16")
     c.see("remember beta")
     c.keys("\r")
     c.see("ANSWER to which one?")
@@ -237,7 +243,7 @@ def works_in(w, mode, args, typed):
         message, made = message % i, os.path.join(w.proj, "made%d" % i)
         a = w.app(*(args if typed else args + [message]))
         if typed:
-            a.see("Agents Hub")
+            a.see("a new session")
             a.say(message)
         if asks and not done:
             a.see(CARD)
@@ -305,7 +311,7 @@ def test_other_options_from_the_start_screen(w):
         f.write("FROM-THE-LIBRARY")
     a = w.app("--model", "gpt-5-large", "--effort", "low", "--add-dir", lib, "--append-system-prompt", "RULE-ONE",
               "--tools", "Read", "--settings", '{"permissions": {"deny": ["Read(notes/**)"]}}')
-    a.see("Agents Hub")
+    a.see("a new session")
     a.say("read: " + os.path.join(lib, "note"))
     a.see("FROM-THE-LIBRARY")
     assert Model.models[-1] == "gpt-5-large" and Model.tools[-1] == ["Read"], (Model.models, Model.tools)

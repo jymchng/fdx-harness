@@ -42,6 +42,9 @@ class Model(http.server.BaseHTTPRequestHandler):
             text = " ".join(p.get("text", "") for p in text)
         text = re.sub(r"<system-reminder>.*?</system-reminder>", "", text, flags=re.S).strip()
         call = re.search(r"call: (\S+) (.*)", text) if last["role"] == "user" else None
+        # "fdx -p" ends with the main agent, also when a subagent still works: it waits for this one
+        started = re.search(r"Agent id: (\S+)\.", text) if last["role"] == "tool" and "waited for" in json.dumps(req["messages"]) else None
+        call = call or (started and (started[0], "TaskOutput", json.dumps({"task_id": started[1], "timeout": 60000})))
         if call and "slowly" in text:
             time.sleep(2)
         d, end = {"role": "assistant"}, "stop"
@@ -536,8 +539,8 @@ def commands(w):
                      res["num_turns"] == 0 and res["subtype"] == "success" and not res["is_error"], prompt, rc, res, err, req)
 
     local("/context", "Context", "context")
-    local("/cost", "total cost", "cost")
-    local("/usage", "total cost", "cost")
+    local("/cost", "total cost", "usage")
+    local("/usage", "total cost", "usage")
     local("/mcp", "no servers configured", "mcp")
     local("/output-style", "✓ default", "output_style")
     local("/output-style explanatory", "Output style: Explanatory", "output_style")
@@ -631,7 +634,7 @@ def told(w):
     check([e["stdout"] for e in lines if e.get("subtype") == "hook_response" and e["hook_event"] == "Setup"] == ["set up\n"], "Setup always", lines, err)
 
     # agents
-    ask = "call: Agent " + json.dumps({"description": "d", "prompt": bash("echo inner")})
+    ask = "call: Agent " + json.dumps({"description": "waited for", "prompt": bash("echo inner")})
     for more, env in (([], {}), (["--forward-subagent-text"], {}), ([], {"CLAUDE_CODE_FORWARD_SUBAGENT_TEXT": "1"})):
         rc, lines, err = stream("-p", ask, "--dangerously-skip-permissions", *more, **env)
         call = [b["id"] for _, up, b in blocks(lines, "tool_use") if b["name"] == "Agent" and up is None]

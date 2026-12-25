@@ -30,7 +30,7 @@ events `src/engine/hooks.c`. What is still open stands in
 | Command | Status | Difference, and proof |
 | --- | --- | --- |
 | `/add-dir` | partly | adds a folder to the session, also `remove <path>`; no panel, no trust question, does not write the settings; `test_added_folder`, `docs/evidence/card-370` |
-| `/agents` | partly | opens the Agents Hub; own subagents are files, `/doctor` lists them |
+| `/agents` | partly | opens the agents view; own subagents are files, `/doctor` lists them |
 | `/autocompact` | same | besides on, off and a percentage; `auto` compacts the models with 1M at 367,000 tokens, as documented; one that is set to 1M at 967,000, as documented; for windows below 400,000 nothing is documented, fdx takes 85 %; not saved to an account (`pty_context`, `test_config`) |
 | `/background` | partly | goes to the hub, the session keeps running; takes no prompt (`app_do_command()` in `src/app.c`) |
 | `/branch` | partly | a copy of the conversation, you are in it; work in the background stays with the original, as its turn does (`pty_branch_fork`, `docs/evidence/card-377`) |
@@ -44,13 +44,13 @@ events `src/engine/hooks.c`. What is still open stands in
 | `/compact` | same | with focus text (`app_do_command()` in `src/app.c`) |
 | `/config` | partly | panel and `key=value`; only the settings fdx has (`SETTINGS` in `src/config.c`) |
 | `/context` | same | grid, hints and `all`; the counts are estimates (`pty_context`, `test_contextview`) |
-| `/copy` | partly | Nth reply; no choice between code blocks (`app_do_command()` in `src/app.c`) |
+| `/copy` | same | Nth reply; a reply with code blocks or quotes opens a list of them, `w` writes the choice into a new file of the project; `test_copy` |
 | `/debug` | same | turns on debug logging and lets the model read the log of the session (`pty_bundled_skills`, `test_skills`) |
 | `/diff` | same | `app_do_command()` in `src/app.c` |
 | `/doctor` | partly | facts, and what is wrong (`src/doctor.c`): files that are no JSON with line and column, rules that match nothing, hooks whose program is missing or whose matcher names no tool, MCP servers that cannot start, agents and skills with a name that is taken; `pty_command_line.py` doctor_names_mistakes. fdx prints it itself; the page has the model report and repair. Not done: unused extensions, slow hooks, CLAUDE.md that repeats the code, `prompt-audit` |
 | `/effort` | partly | levels, `auto`, `status`, saved for the model or for the session only; with `-p` for that session only; no `ultracode` (`tests/test_effort.c`, `tests/test_thinking.py`, `test_print_run.py` commands) |
 | `/exit` | partly | leaves the session running, as fdx sessions are processes of their own (`app_do_command()` in `src/app.c`) |
-| `/export` | partly | writes a file, replaces an existing one, no dialog (`cmd_export()` in `src/app.c`) |
+| `/export` | same | refuses an existing file; without a name: clipboard, or a new file in the project; `test_export` |
 | `/fewer-permission-prompts` | same | `src/bundled_skills.c` |
 | `/focus` | same | `app_do_command()` in `src/app.c` |
 | `/fork` | partly | a copy as a session in the background; it is not told to make a worktree of its own (`pty_branch_fork`, `docs/evidence/card-377`) |
@@ -78,9 +78,9 @@ events `src/engine/hooks.c`. What is still open stands in
 | `/powerup`, `/team-onboarding` | missing | |
 | `/recap` | partly | put together from the conversation, not written by the model (`app_do_command()` in `src/app.c`) |
 | `/reload-skills` | same | `app_do_command()` in `src/app.c` |
-| `/rename` | partly | needs a name, makes none up; at most 200 characters, invisible ones become spaces; also with `-p` (`test_print_run.py` commands) |
+| `/rename` | partly | without a name the small fast model makes one from the conversation, but not with `-p`; at most 200 characters, invisible ones become spaces; `test_rename`, `test_print_run.py` commands |
 | `/restart` | missing | after an update; `fdx session restart` exists |
-| `/resume` | partly | picker, or an id or name (`pty_new_conversation`); the mode is the one of the conversation, not of the session you come from; a folder that is not trusted has to be opened from the shell |
+| `/resume` | partly | the picker with all its keys but links of pull requests as a search; conversations of `fdx -p` and `/loop` are listed, too; or an id or name (`pty_new_conversation`, `pty_past_conversations.py`, `docs/evidence/past-conversations`); the mode is the one of the conversation, not of the session you come from; a folder that is not trusted has to be opened from the shell |
 | `/rewind`, `/undo` | partly | the same menu; files can go back only while the session runs, and one changed outside of fdx is left alone (`pty_rewind`, `test_checkpoint`, `docs/evidence/card-425`) |
 | `/run`, `/verify`, `/run-skill-generator` | partly | no `/run-skill-generator` (`src/bundled_skills.c`) |
 | `/sandbox` | partly | one list with the modes, strict mode and the status, no tabs; writes `.fdx/settings.local.json`; `tests/test_sandbox_run.py` |
@@ -89,7 +89,7 @@ events `src/engine/hooks.c`. What is still open stands in
 | `/simplify`, `/batch` | partly | no `/batch` (`src/bundled_skills.c`) |
 | `/skill-doctor` | missing | |
 | `/skills` | partly | Space changes who sees a skill, Esc saves it in `.fdx/settings.local.json`; one list in the order of the folders, no sorting by tokens (`tests/pty_skills.py`) |
-| `/status` | partly | session, task, state, mode; no version, model or account (`app_do_command()` in `src/app.c`) |
+| `/status` | partly | version, session kind, model, provider with its host and where the key comes from, also while the model works; no check of the connection; `test_status` |
 | `/statusline` | same | the model writes `~/.config/fdx/statusline.sh`; text with `{model}` `{mode}` `{cwd}` `{session}` `{project}` stays a template; `test_status_line` |
 | `/stop` | same | `app_do_command()` in `src/app.c` |
 | `/subtask` | partly | a subagent with the conversation as text, not a real copy of the context (`cmd_side_agent()` in `src/app.c`) |
@@ -98,7 +98,7 @@ events `src/engine/hooks.c`. What is still open stands in
 | `/theme` | partly | own names and palettes; which of the documented ones are missing was not compared |
 | `/tui` | missing | fdx has one renderer |
 | `/update-config` | missing | |
-| `/usage`, `/cost`, `/stats` | partly | tokens and cost of the session by model, also with `-p`; no activity, no `/stats` (`src/cmdtext.c`) |
+| `/usage`, `/cost`, `/stats` | partly | one text: tokens and cost of the session by model, and of all sessions on this computer by day, 30 days back; also with `-p`; no limits of a plan and no recommendations; `test_usage` (`src/cmdtext.c`) |
 | `/vim` | same | removed in Claude Code, where the setting `editorMode` took its place; kept in fdx |
 | `/workflows`, `/workflow-authoring`, `/deep-research` | missing | run: `/workflows` is unknown; there are no workflows |
 | `/dataviz`, `/claude-api` | missing | reference skills that come with Claude Code |
@@ -123,7 +123,7 @@ are set with `fdx auth`.
 
 | Call | Status | Difference, and proof |
 | --- | --- | --- |
-| `claude` | partly | `fdx` opens the Agents Hub, not a conversation (golden 01) |
+| `claude` | same | `fdx` opens a conversation (golden 02, `tests/pty_start.py`) |
 | `claude "query"` | same | `tests/pty_command_line.py`; an existing folder as argument is the project, `--` in front makes it a prompt |
 | `claude -p "query"`, also from a pipe | same | `test_headless` |
 | `claude -c`, `-c -p` | same | `test_print_run.py` |
@@ -132,7 +132,8 @@ are set with `fdx auth`.
 | `claude install` | not for fdx | the install script does it |
 | `claude agents` | partly | prints the list of sessions, with `--json`; the view is `fdx` itself |
 | `claude attach`, `logs`, `stop`, `respawn` | partly | `fdx session attach`, `logs`, `stop`, `restart` |
-| `claude rm`, `claude purge` | missing | |
+| `claude rm` | missing | |
+| `claude purge` | partly | `fdx purge`, same options; it keeps a no to a folder, answers about MCP servers and `mcp add -s local`, and what a running session uses; `test_purge` in `pty_past_conversations.py` |
 | `claude auth login`, `logout`, `status` | partly | `fdx auth set`, `login`, `remove`, `status`, for any provider (`test_auth`) |
 | `claude mcp list`, `get`, `reset-project-choices` | partly | `list` and `get` read the configuration and do not connect; `src/mcp_cli.c`, `tests/pty_mcp_json.py` |
 | `claude mcp add`, `add-json`, `remove` | same | `--scope`, `--transport`, `--env`, `--header`, `--client-id`, `--client-secret`, `--callback-port`; `mcp_from_the_shell`, `mcp_client_id` |
@@ -141,7 +142,8 @@ are set with `fdx auth`.
 | `claude import` | missing | |
 | `claude plugin` | partly | `install`, `uninstall`, `enable`, `disable`, `update`, `list`, `details`, `validate`, `marketplace` (`test_plugin_store.py`); no `init`, `configure`, `prune`, `eval`, `tag`, `test`, no `npm` source, no `dependencies`, no automatic updates |
 | `claude daemon ...` | not for fdx | there is no supervisor process; `fdx runtime info` |
-| `claude auto-mode ...`, `gateway`, `remote-control`, `self-hosted-agent-proxy`, `self-hosted-runner`, `setup-token`, `ultrareview` | not for fdx | Anthropic's services |
+| `claude auto-mode ...` | missing | |
+| `gateway`, `remote-control`, `self-hosted-agent-proxy`, `self-hosted-runner`, `setup-token`, `ultrareview` | not for fdx | Anthropic's services |
 
 An option marked missing, and one that does not exist, ends `fdx` with exit code 2
 before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli`).
@@ -157,7 +159,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `--allowedTools`, `--disallowedTools`, `--allowed-tools`, `--disallowed-tools` | same | the rule forms are [below](#permission-modes-and-rules); a rule fdx does not understand is named on stderr; `test_headless` |
 | `--permission-mode` | same | all six modes and `manual`, also with `fdx -p` (`tests/test_print_mode.py`) |
 | `--dangerously-skip-permissions` | partly | destructive commands still ask; meant so |
-| `--continue`, `--resume` | partly | an id is found from any folder; a name only in the current one, not in the other worktrees; no path of a transcript; `tests/pty_resume_anywhere.py`, `test_print_run.py`, `tests/pty_command_line.py` |
+| `--continue`, `--resume` | partly | an id is found from any folder, a name in the worktrees of the repository; the path of a transcript only in a build without SQLite, where a conversation has its own file; `tests/pty_resume_anywhere.py`, `pty_past_conversations.py`, `test_print_run.py`, `tests/pty_command_line.py` |
 | `--session-id` | partly | a UUID is accepted, but goes by its first 8 hex digits, which is the id fdx prints; the id of a saved conversation continues it |
 | `--version`, `-v` | same | `test_headless` |
 | `--model`, `--name` | same | short names as with `/model`; `tests/pty_command_line.py`, `test_model_discovery` |
@@ -214,14 +216,14 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 
 | Tool | Status | Difference, and proof |
 | --- | --- | --- |
-| `Read` | partly | pictures, PDF files with `pages`, notebooks; `test_media`, `docs/evidence/card-375`. A picture over 3.75 MB is refused with a hint, not made smaller; a longer text file is cut at 256 KB (`MAX_READ_SIZE` in `src/agent/tools.c`), a notebook refused from 60 KB of cells on; no `allow_large` |
-| `Write`, `Edit` | same | `test_tools_exec` |
+| `Read` | partly | a file outside the project asks, or needs a rule (`test_print_mode.py` outside); the answer "always" is for that file, not for its folder; pictures, PDF files with `pages`, notebooks; `test_media`, `docs/evidence/card-375`. A picture over 3.75 MB is refused with a hint, not made smaller; a longer text file is cut at 256 KB (`MAX_READ_SIZE` in `src/agent/tools.c`), a notebook refused from 60 KB of cells on; no `allow_large` |
+| `Write`, `Edit` | same | outside the project they ask (`test_print_mode.py` outside); `test_tools_exec` |
 | `NotebookEdit` | same | `test_notebook` |
 | `Bash` | partly | background commands run with `/bin/sh` (`src/engine/procmgr.c`); `tests/test_tools_exec.c`, `tests/test_print_mode.py` |
 | `Glob` | partly | passes over `node_modules`, `build`, `dist` and the like (`src/util.c`); `CLAUDE_CODE_GLOB_NO_IGNORE` and `CLAUDE_CODE_GLOB_HIDDEN` have no effect |
 | `Grep` | same | with ripgrep when it is installed, else a search of its own (`src/agent/grep.c`); `test_tools_exec` |
-| `WebFetch` | partly | gives the text of the page as it is, `prompt` is not used |
-| `WebSearch` | partly | needs a search address of your own ([guide](../searxng-user-guide.md)) |
+| `WebFetch` | partly | the small fast model answers `prompt` from the page, 100,000 characters at a time with `offset`; the page is marked as a stranger's text; 15 minutes in memory, one deadline of 5 minutes. No subagent `web-fetch`, no safety check of the host name at Anthropic, no PDF or picture; `tests/test_webtools.py` |
+| `WebSearch` | partly | Anthropic's search with the provider `anthropic` at its own address; elsewhere a search address of your own ([guide](../searxng-user-guide.md)), and without one the tool is not offered; `allowed_domains`, `blocked_domains`, the limit for a session with its refill; `tests/test_webtools.py` |
 | `Agent` | partly | own agents, Explore, Plan, general-purpose and seven roles; `model` and `effort` for one call; no `isolation` for one; its result is collected with `TaskOutput` (`test_own_agents.py`, `tests/test_agent_messages.py`, `test_subagents`) |
 | `TaskStop` | partly | subagents; a background command has `KillShell` |
 | `SendMessage`, `ListAgents` | partly | the subagents of the session, also after `--resume`; a subagent cannot write to the main conversation; other sessions have `LocalFDXSession` and `RemoteFDXSession`; `tests/test_agent_messages.py` |
@@ -253,7 +255,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | `SessionStart`, `InstructionsLoaded`, `UserPromptSubmit`, `UserPromptExpansion`, `PreSkillShellCommand`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `PostToolUseFailure`, `PostToolBatch`, `Notification`, `SubagentStart`, `SubagentStop`, `Stop`, `StopFailure`, `Interrupt`, `PreCompact`, `PostCompact`, `PreModelSwitch`, `PostModelSwitch`, `FileChanged`, `DirectoryAdded`, `TaskCreated`, `TaskCompleted`, `SessionEnd` | partly | some fields are empty or have other values, named in the reference; `tests/hooks_events.py` |
 | `Setup`, `CwdChanged`, `MessageDisplay` | same | `hooks_events.py` setup, init_only, cwd_changed, message_display, [captures](../evidence/card-R7/README.md); `-p` replaces the text only in the format `text` |
 | `ConfigChange` | partly | it tells of the change; there is no reload that it could stop; `hooks_events.py` config_change |
-| `PermissionDenied` | partly | only in `fdx -p`, for calls that auto mode leaves to a person: fdx has no classifier; `hooks_events.py` permission_denied |
+| `PermissionDenied` | same | `hooks_events.py` permission_denied, `pty_auto_mode.py` denied_hook |
 | `WorktreeCreate`, `WorktreeRemove` | same | no `session_id` in the input of `--worktree`, where there is no session yet; `test_print_mode.py` worktree_hook, worktree_hook_tools, `test_worktree` |
 | `TeammateIdle` | missing | accepted and listed, never happens: the reason is in the reference |
 | `Elicitation`, `ElicitationResult` | same | `test_tool_search.py` questions, `pty_mcp_json.py` answer_hook |
@@ -269,13 +271,13 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | --- | --- | --- |
 | `default`/`manual`, `acceptEdits`, `plan`, `dontAsk` | same | `ux_mode_ipc_name()` in `src/ux.c`, `test_permissions`, `test_plan_mode` |
 | The mode while no terminal has the session open | same | the session answers by it; what only a person can answer waits for one; `test_engine_ipc` |
-| `auto` | partly | fixed rules decide, there is no classifier |
+| `auto` | partly | a model decides what no rule covers ([auto mode](auto-mode.md)). Stricter: destructive commands, protected files and a new host in the sandbox ask a person; instruction files can forbid, not permit. Missing: the review of what a subagent did, the countdown at a question, "Recently blocked" and the tab in `/permissions`, `fdx auto-mode`, the review by the server. Not the default mode until it has been tried with a real model; `test_classifier`, `tests/pty_auto_mode.py`, [captures](../evidence/auto-mode/README.md) |
 | `bypassPermissions` | partly | destructive commands still ask; meant so |
 | Order: deny, ask, allow | same | `test_permissions` |
 | `Tool`, `*`, `mcp__server__*` | same | `test_permissions` |
 | `Bash(npm run *)`, `Bash(npm run:*)`, `Bash(* --version)` | same | `test_permissions`; run with the rule functions of the program |
 | Wrappers before a command (`timeout`, `sudo`, `xargs`, ...), exec wrappers and `find` actions | same | `test_permissions`; deny and ask also see `find -exec`, `eval` and every option of `xargs`, which the documentation leaves open. As documented not `/bin/rm`, `sh -c`, `npx`, `docker exec` |
-| `Read(...)`, `Edit(...)` with `//`, `~/`, `/` and `**` | same | `file_tool_path()` in `src/permissions.c`; run as above |
+| `Read(...)`, `Edit(...)` with `//`, `~/`, `/` and `**` | same | `file_tool_path()` in `src/permissions.c`; run as above; outside the project and through links: `test_print_mode.py` outside. Stricter: fdx's own keys, credentials and settings stay closed there |
 | `WebFetch(...)`, `WebSearch`, `mcp__server`, `Agent(...)`, `Skill(...)`, `Cd(...)`, `Tool(param:value)` | partly | a bare `deny` of a built-in tool refuses its calls, but the model still sees the tool; `test_permissions`, `test_agent_loop`, `docs/evidence/card-373` |
 | Rules by scope: person, project, local, command line, managed | partly | `test_permissions`, `test_managed` |
 | "Yes, and don't ask again", a comment with the answer | same | goldens 10, 10b and 10c |
@@ -379,10 +381,10 @@ A `#` at the start of a message is fdx's own: a note for the session.
 | Ctrl+G | same | the prompt in the editor, in the hub too; `tests/pty_keys.py` editor |
 | Ctrl+B | same | the running command, or the wait for an agent, goes to the background and the turn goes on; `tests/pty_keys.py` background_command, background_wait. The model hears of the end of a command as well, `test_background` |
 | Ctrl+T | same | the task list, up to five of them, `/todos` shows all; the board of agents is `/tasks`; `tests/pty_tasks.py` |
-| Ctrl+V for an image | partly | with `wl-paste`, `xclip` or `osascript`, else it names the package; in a session, not yet in the Agents Hub; `docs/evidence/card-375` (macOS and Wayland not run) |
+| Ctrl+V for an image | partly | with `wl-paste`, `xclip` or `osascript`, else it names the package; in a session, not yet in the agents view; `docs/evidence/card-375` (macOS and Wayland not run) |
 | Ctrl+X Ctrl+E | same | `src/keymap.c`, `test_keymap` |
 | Ctrl+X Ctrl+K, Ctrl+X Ctrl+S, Ctrl+Enter, Ctrl+X Enter | same | `tests/pty_keys.py` kill_agents, send_now; Ctrl+Enter needs a terminal that reports it, fdx asks for that (`src/term.c`) |
-| ← on an empty prompt | partly | opens the Agents Hub, with a second press after a deletion or a walk through the history; → does the same; no count of waiting sessions in the footer |
+| ← on an empty prompt | same | opens the agents view, with a second press after a deletion or a walk through the history; → does the same; the footer counts the sessions that wait for an answer; `tests/pty_start.py` a_session_needs_an_answer |
 | Esc, Esc Esc | same | `test_rewind`; what was shown of an interrupted answer stays in the conversation: `pty_daily_use.py` interrupted_answer |
 | Shift+Tab | same | manual, accept edits, plan, auto (`MODE_CYCLE` in `src/ux.c`) |
 | Alt+P | same | model picker |
@@ -459,6 +461,8 @@ last (`src/managed.c`). `/doctor` names the keys without effect.
 | `promptSuggestionEnabled` | missing | on purpose: the documentation sends a request with the whole conversation to the session's model after each turn and leaves it off for providers other than Anthropic |
 | `autoUpdatesChannel`, `minimumVersion`, `requiredMinimumVersion`, `requiredMaximumVersion` | missing | `[update] auto` in `config.toml` |
 | Workflows: `disableWorkflows`, `enableWorkflows`, `workflowKeywordTriggerEnabled`, `workflowSizeGuideline`, `ultracode` | missing | |
+| `autoMode`, also `classifyAllShell` | same | [auto mode](auto-mode.md); `test_config`, `tests/pty_auto_mode.py` |
+| `useAutoModeDuringPlan` | missing | plan mode only reads |
 | `enabledPlugins` | same | [Plugins](plugins.md) |
 | `extraKnownMarketplaces` | partly | written by `fdx plugin marketplace add`; one that a project declares is not offered |
 | Plugins: `pluginConfigs`, `prependPlugins`, `appendPlugins`, `allowedChannelPlugins`, `pluginSuggestionMarketplaces`, `pluginTrustMessage` | missing | |
@@ -472,8 +476,7 @@ last (`src/managed.c`). `/doctor` names the keys without effect.
 | Settings from a server, MDM profiles, `policyHelper`, `forceRemoteSettingsRefresh`, `managedSourcesBehavior`, `parentSettingsBehavior` | not for fdx | only files are read |
 
 Not for fdx, because they belong to Anthropic's services, its apps, other
-providers' sign-in or Windows: `advisorModel`, `autoMode`,
-`useAutoModeDuringPlan`, `skipAutoPermissionPrompt`, `fastMode`,
+providers' sign-in or Windows: `advisorModel`, `skipAutoPermissionPrompt`, `fastMode`,
 `fastModePerSessionOptIn`, `switchModelsOnFlag`, `syncClaudeAiSkills`,
 `syncClaudeAiPlugins`, `channelsEnabled`, `allowAllClaudeAiMcps`,
 `allowClaudeInChromeWithManagedMcp`, `desktopMcpServersListScope`,
@@ -508,8 +511,10 @@ is likely to set.
 | `BASH_DEFAULT_TIMEOUT_MS`, `BASH_MAX_TIMEOUT_MS`, `BASH_MAX_OUTPUT_LENGTH`, `CLAUDE_ENV_FILE`, `CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS`, `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` | same | `src/agent/bash.c` |
 | `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` | partly | for Monitors; `fdx -p` does not wait for subagents (`src/headless.c`) |
 | `CLAUDE_CONFIG_DIR` | partly | settings, skills and commands; fdx writes nothing there |
+| `CLAUDE_CODE_DISABLE_WEB_FETCH`, `CLAUDE_CODE_WEBFETCH_CACHE_TTL_MS`, `CLAUDE_CODE_WEBFETCH_DEADLINE_MS`, `CLAUDE_CODE_WEBFETCH_SILENCE_MS`, `CLAUDE_CODE_WEB_SEARCH_MODEL`, `CLAUDE_CODE_MAX_WEB_SEARCHES_PER_SESSION`, `CLAUDE_CODE_WEB_SEARCH_REFILLS_PER_HOUR` | same | `test_webtools.py` for the first, the model and the limit |
 | `CLAUDE_CODE_DISABLE_AUTO_MEMORY` | same | `test_automem.c`, `tests/pty_automem.py` off |
 | `CLAUDE_CODE_EFFORT_LEVEL`, `CLAUDE_CODE_SUBAGENT_EFFORT`, `MAX_THINKING_TOKENS`, `CLAUDE_CODE_DISABLE_THINKING`, `CLAUDE_CODE_MAX_OUTPUT_TOKENS` | same | `test_thinking.py` |
+| `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` | same | `1`: no terminal title and no title of the session by the small fast model; `test_no_title` |
 | `MCP_TIMEOUT`, `MCP_TOOL_TIMEOUT` | partly | default 30 s for remote servers and with `-p`, 5 s for a command in a session |
 | `CLAUDE_CODE_SUBAGENT_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL_FORCE`, `CLAUDE_CODE_DISABLE_1M_CONTEXT` | same | `test_own_agents.py`, `test_agent_loop`, `test_effort` |
 | `DISABLE_AUTO_COMPACT`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | same | `test_config` |
@@ -535,9 +540,10 @@ is likely to set.
 | Status line from a command | partly | not in the JSON: `prompt_cache`, `rate_limits`, `pr`, `worktree`, `agent`, `thinking`, `fast_mode`, `transcript_path`; cost and duration start again when a session is resumed |
 | Scheduled prompts | same | cron tools and `/loop`, seen and stopped in `/tasks`, sent only while a window is attached or after `/background`; in the terminal, not with `fdx -p` |
 | Worktrees for sessions | partly | `--worktree`, `EnterWorktree`, `isolation: worktree`, pull requests, hooks in place of git, old ones removed; fdx does not refuse edits of a background session in the main checkout (`worktree.bgIsolation`); `test_worktree`, `docs/evidence/card-380` |
-| Many sessions at once | same | the Agents Hub, goldens 25, 26 and 35 to 40 |
+| Many sessions at once | same | the agents view, goldens 25, 26 and 35 to 40 |
 | Images in a prompt | partly | Ctrl+V, the pasted path of the file, or `@picture.png` for one in the project; a PDF file is not attached by `@`, the model reads it; `test_agent_loop`, `docs/evidence/card-375` |
 | Messages typed while the model works | same | read after the current step, or at once with Ctrl+Enter or Ctrl+X Ctrl+S; `tests/pty_keys.py` send_now |
+| Up takes back what is queued | same | into the input, one message per line, ahead of the draft, with pasted texts and pictures; a message is either edited or sent, also over a connection that loses the answer. A `/command` comes back alone, so that no message becomes its argument. `!` commands do not wait in fdx: they run at once; `tests/pty_queue.py` |
 | Plugins | partly | installed from marketplaces or from folders: skills, commands, agents, hooks, MCP servers, `bin/`; [Plugins](plugins.md) names what is left out |
 | Marketplaces | missing | |
 | Connection to an editor (IDE) | missing | |
@@ -553,7 +559,7 @@ Each line is one pull request.
 | Commands, skills and prompts of MCP servers in `fdx -p` | Output of -p |
 | Rest of the options and messages of `-p`: hook events, replayed messages, the permission tool | Command line, Output of -p |
 | `Agent` with `isolation` for one call | Tools, Subagents |
-| `auto`: a classifier decides instead of fixed rules; until it has been tried with a real model it is not the default mode, which it is in Claude Code | Permission modes and rules |
+| `auto`: what it refused in `/permissions`, to allow it there; try it with a real model, then make it the default | Permission modes and rules |
 | `opusplan`: Opus in plan mode, Sonnet otherwise | Everything else |
 
 Not planned: `Workflow`, `/workflows` and Code Mode, which run JavaScript. There

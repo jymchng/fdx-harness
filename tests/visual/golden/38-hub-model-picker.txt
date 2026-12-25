@@ -1,11 +1,10 @@
- ▟██████▙  fdx X.Y.Z
- █  ✻   █  Agents Hub · 1 session · 1 completed
- ▜██████▛  /tmp/fdx_vis_TMP
-  Completed
-  Finished sessions wait here for review
-  ❯ ✓ session-XXXXXXXX                                                      DONE
-      hello
 
+ ▟██████▙  fdx vX.Y.Z
+ █  ✻   █  New sessions: Simulated model · /tmp/fdx_vis_TMP
+ ▜██████▛  1 completed
+
+  Your session moved to the background · enter opens it · esc returns to it ·
+  ctrl+c twice exits
   ❯ mock/default ✔                   current
     anthropic/claude-opus-5-6        Anthropic · 1m ctx · flagship coding mode…
     anthropic/claude-sonnet-5-6      Anthropic · 1m ctx · lighter coding tasks…
@@ -19,6 +18,7 @@
     google/gemini-2.5-pro            Google · 1m ctx · flagship · no API key
     codex/gpt-5-codex                Codex · 128k ctx · Codex subscription/API…
     default                          Reset to configured default
-
-
-  type a task · enter attach · space reply · ? help · tab details
+────────────────────────────────────────────────────────────────────────────────
+❯ describe a task for a new session
+────────────────────────────────────────────────────────────────────────────────
+  ? for shortcuts · enter to open · space to reply

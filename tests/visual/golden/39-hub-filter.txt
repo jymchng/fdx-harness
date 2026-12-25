@@ -1,14 +1,12 @@
- ▟██████▙  fdx X.Y.Z
- █  ✻   █  Agents Hub · 1 session · 1 completed
- ▜██████▛  /tmp/fdx_vis_TMP
+
+ ▟██████▙  fdx vX.Y.Z
+ █  ✻   █  New sessions: Simulated model · /tmp/fdx_vis_TMP
+ ▜██████▛  1 completed
+
+  Your session moved to the background · enter opens it · esc returns to it ·
+  ctrl+c twice exits
+
 ❯ Completed 1
-  Finished sessions wait here for review
-
-
-
-
-
-
 
 
 
@@ -20,5 +18,7 @@
 
 
 Filter: hello                                            ctrl+f edit · esc clear
-
-  type a task · enter attach · space reply · ? help · tab details
+────────────────────────────────────────────────────────────────────────────────
+❯ describe a task for a new session
+────────────────────────────────────────────────────────────────────────────────
+  ? for shortcuts · enter to open · space to reply

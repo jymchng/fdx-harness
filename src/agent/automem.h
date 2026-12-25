@@ -26,6 +26,9 @@ typedef struct {
 
 /* Where the notes for `root` are. 0: it is off, and why says for whom. */
 int automem_place(const struct Config *cfg, const char *root, AutoMem *m, char *why, size_t n);
+/* fdx's own folder for the notes about a repository, by the real path of its
+ * main checkout. -1: too long. */
+int automem_dir_of(const char *repo, char *out, size_t n);
 /* /memory in a running session: 1 on, 0 off, instead of the setting. */
 void automem_turn(int on);
 /* Changes when the system prompt has to be built again. */

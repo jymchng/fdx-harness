@@ -159,6 +159,16 @@ void storage_save_summary(Agent *a) {
     pthread_mutex_unlock(&MX);
 }
 
+void storage_delete_message(Agent *a, int id) {
+    if (!DB || !a) return;
+    pthread_mutex_lock(&MX);
+    run_sql("DELETE FROM attachments WHERE agent_id=?1 AND message_id=?2 AND project_path=?3;", NULL, NULL, "iis",
+            a->id, id, PROJ);
+    run_sql("DELETE FROM messages WHERE agent_id=?1 AND id=?2 AND project_path=?3;", NULL, NULL, "iis",
+            a->id, id, PROJ);
+    pthread_mutex_unlock(&MX);
+}
+
 void storage_clear_agent(Agent *a) {
     static const char *const WHAT[] = {
         "DELETE FROM messages WHERE agent_id=?1 AND project_path=?2;",
@@ -349,7 +359,7 @@ static int cmp_stored_sqlite(const void *a, const void *b) {
 int storage_list_sessions(const char *project_root, StoredSession **out, size_t *n) {
     if (out) *out = NULL;
     if (n) *n = 0;
-    if (!project_root || !out || !n) return -1;
+    if (!out || !n) return -1;
 
     char *home = fs_home_dir();
     char path[1100];
@@ -379,14 +389,20 @@ int storage_list_sessions(const char *project_root, StoredSession **out, size_t 
     sqlite3_close(db);
 
     char prefix[PATH_MAX + 100];
-    int pl = snprintf(prefix, sizeof prefix, "%s::", project_root);
+    int pl = project_root ? snprintf(prefix, sizeof prefix, "%s::", project_root) : 1;
     StoredSession *v = NULL;
     size_t nv = 0, cap = 0;
     if (pl > 0 && (size_t)pl < sizeof prefix) {
         for (size_t i = 0; i < g.n; i++) {
             Agg *a = &g.v[i];
-            if (strncmp(a->path, prefix, (size_t)pl) != 0) continue;
             const char *id = a->path + pl;
+            if (project_root) {
+                if (strncmp(a->path, prefix, (size_t)pl) != 0) continue;
+            } else {                            /* the id has no ':' */
+                const char *colon = strrchr(a->path, ':');
+                if (!colon || colon == a->path || colon[-1] != ':') continue;
+                id = colon + 1;
+            }
             if (!id[0]) continue;
             if (nv == cap) {
                 cap = cap ? cap * 2 : 8;
@@ -396,6 +412,7 @@ int storage_list_sessions(const char *project_root, StoredSession **out, size_t 
             snprintf(v[nv].id, sizeof v[nv].id, "%s", id);
             snprintf(v[nv].title, sizeof v[nv].title, "%s", a->title);
             snprintf(v[nv].preview, sizeof v[nv].preview, "%s", a->preview);
+            snprintf(v[nv].project, sizeof v[nv].project, "%.*s", (int)(id - a->path - 2), a->path);
             v[nv].last_active = a->last_active;
             v[nv].msg_count = a->msg_count;
             nv++;
@@ -406,6 +423,29 @@ int storage_list_sessions(const char *project_root, StoredSession **out, size_t 
     *out = v;
     *n = nv;
     return (int)nv;
+}
+
+char *storage_read_text(const char *project_root, const char *id, size_t max) {
+    char *home = fs_home_dir(), *path = path_join(home, ".local/share/fdx/fdx.db");
+    char *key = xstrdupf("%s::%s", project_root, id);
+    sqlite3 *db = NULL;
+    sqlite3_stmt *st = NULL;
+    Sb b;
+    sb_init(&b);
+    if (fs_exists(path) && sqlite3_open(path, &db) == SQLITE_OK &&
+        sqlite3_prepare_v2(db, "SELECT type, content FROM messages WHERE project_path = ?1 ORDER BY agent_id, id;",
+                           -1, &st, NULL) == SQLITE_OK &&
+        sqlite3_bind_text(st, 1, key, -1, SQLITE_STATIC) == SQLITE_OK)
+        while (sqlite3_step(st) == SQLITE_ROW) {
+            const char *content = (const char *)sqlite3_column_text(st, 1);
+            conv_text_add(&b, sqlite3_column_int(st, 0), content ? content : "");
+        }
+    sqlite3_finalize(st);
+    if (db) sqlite3_close(db);
+    free(key);
+    free(path);
+    free(home);
+    return conv_text_end(&b, max);
 }
 
 size_t storage_find_projects(const char *id, char ***out) {

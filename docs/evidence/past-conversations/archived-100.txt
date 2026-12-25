@@ -1,0 +1,28 @@
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Resume a conversation                                                                    2 saved
+
+    session-de5b48ed  trunk
+      Old attempt                                                       archived · just now · 2 msgs
+  ❯ session-0c79084f  trunk
+      Repair the login form                                                        just now · 2 msgs
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ⎿ ANSWER to e login form forgets the e-mail address.
+
+enter resume · space show · ctrl+r rename · ctrl+e archive · ctrl+s hide archived
+ctrl+a all projects · ctrl+w worktrees · ctrl+b this branch
+
+  type to search · tab agents view · esc cancel

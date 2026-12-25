@@ -1,5 +1,6 @@
- ▟██████▙  fdx X.Y.Z
- █  ✻   █  session-XXXXXXXX ✓
+
+ ▟██████▙  fdx vX.Y.Z
+ █  ✻   █  Simulated model · no provider
  ▜██████▛  /tmp/fdx_vis_TMP
 
 ❯ markdown demo
@@ -16,7 +17,6 @@
   ▎ a quoted line
 
   ---
-
 
 ────────────────────────────────────────────────────────────────────────────────
 ❯

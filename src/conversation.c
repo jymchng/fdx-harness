@@ -122,15 +122,57 @@ void conv_drop_system(Conv *c, const char *text) {
     c->gen++;   /* the flattened view is stale */
 }
 
+static int is_queued_note(const Msg *m) {
+    return m->type == MSG_SYSTEM && m->text && !strcmp(m->text, FDX_QUEUED_NOTE);
+}
+
+/* The message that the notice at `note` belongs to: rows of the terminal, such
+ * as what was attached, may stand between them. `note` = there is none. */
+static size_t queued_row(const Conv *c, size_t note) {
+    size_t k = note;
+    while (k > 0 && c->msgs[k - 1]->type == MSG_SYSTEM && !is_queued_note(c->msgs[k - 1])) k--;
+    return k > 0 && c->msgs[k - 1]->type == MSG_USER ? k - 1 : note;
+}
+
 void conv_before_queued(Conv *c) {
     if (!c->n) return;
     size_t k = c->n - 1;
-    while (k >= 2 && c->msgs[k - 1]->type == MSG_SYSTEM && !strcmp(c->msgs[k - 1]->text, FDX_QUEUED_NOTE) &&
-           c->msgs[k - 2]->type == MSG_USER) k -= 2;
+    while (k >= 2 && is_queued_note(c->msgs[k - 1])) {
+        size_t row = queued_row(c, k - 1);
+        if (row == k - 1) break;
+        k = row;
+    }
     Msg *last = c->msgs[c->n - 1];
     memmove(c->msgs + k + 1, c->msgs + k, (c->n - 1 - k) * sizeof *c->msgs);
     c->msgs[k] = last;
     c->gen++;
+}
+
+size_t conv_queued(const Conv *c) {
+    size_t n = 0;
+    for (size_t i = 0; i < c->n; i++) n += (size_t)is_queued_note(c->msgs[i]);
+    return n;
+}
+
+static void remove_rows(Conv *c, size_t from, size_t to) {
+    for (size_t i = from; i < to; i++) msg_free(c->msgs[i]);
+    memmove(c->msgs + from, c->msgs + to, (c->n - to) * sizeof *c->msgs);
+    c->n -= to - from;
+    c->flat_n = 0;
+    c->gen++;   /* the flattened view is stale */
+}
+
+void conv_unqueue(Conv *c, size_t nth, int row) {
+    for (size_t i = c->n; i > 0; i--) {
+        if (!is_queued_note(c->msgs[i - 1]) || nth-- > 0) continue;
+        remove_rows(c, row ? queued_row(c, i - 1) : i - 1, i);
+        return;
+    }
+}
+
+void conv_remove(Conv *c, int id) {
+    for (size_t i = c->n; i > 0; i--)
+        if (c->msgs[i - 1]->id == id) { remove_rows(c, i - 1, i); return; }
 }
 
 Msg *conv_add_system(Conv *c, const char *text) {
@@ -1432,6 +1474,7 @@ static RowKind tool_row(const Activity *a, char **name, char **arg, char **note)
         { "Ran ", "Bash", ROW_SHELL }, { "Running ", "Bash", ROW_SHELL }, { "Started terminal ", "Bash", ROW_SHELL },
         { "Monitoring ", "Monitor", ROW_SHELL }, { "Modified ", "Update", ROW_EDIT }, { "Created ", "Write", ROW_WRITE },
         { "Deleted ", "Delete", ROW_PLAIN }, { "Fetched ", "Fetch", ROW_PLAIN }, { "Looked up ", "Web Search", ROW_PLAIN },
+        { "Read terminal ", "BashOutput", ROW_PLAIN }, { "Stopped terminal ", "KillShell", ROW_PLAIN },
         { "Read ", "Read", ROW_PLAIN }, { "Listed ", "List", ROW_PLAIN }, { "Searched ", "Search", ROW_PLAIN },
         { "Checked ", "Git", ROW_PLAIN }, { "Spawning subagent ", "Agent", ROW_PLAIN },
         { "Execute command · ", "Bash", ROW_SHELL }, { "Write file · ", "Write", ROW_PLAIN },
@@ -1465,6 +1508,7 @@ static RowKind tool_row(const Activity *a, char **name, char **arg, char **note)
         size_t k = 0;
         if (sscanf(rest, "%zu ", &k) == 1 && TOOL[i].kind != ROW_SHELL) break;     /* "Read 2 memories · ..." */
         if (!strncmp(rest, "terminal", 8)) break;
+        if (!strncmp(rest, "· ", strlen("· "))) rest += strlen("· ");     /* an agent without a kind */
         const char *end = NULL;
         if (*rest == '`') {                             /* `command` · exit 2 */
             for (const char *p = rest + 1; (p = strchr(p, '`')); p++) end = p;
@@ -2046,4 +2090,31 @@ size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
     c->flat_builds++;
     *out = arr;
     return k;
+}
+
+/* ---- as text to read ---- */
+
+void conv_text_add(Sb *out, int type, const char *content) {
+    if (!content[0] || type == MSG_SYSTEM || type == MSG_THINKING) return;
+    const char *first = type == MSG_USER ? "> " : type == MSG_ACTIVITY ? "\xc2\xb7 " : type == MSG_ERROR ? "! " : "";
+    if (out->len && type != MSG_ACTIVITY) sb_addch(out, '\n');
+    for (const char *p = content; p; first = *first ? "  " : "") {
+        size_t w = strcspn(p, "\n");
+        char *line = xstrndup(p, w);
+        for (char *c = line; *c; c++) if (*c == '\t' || *c == '\r') *c = ' ';
+        char *shown = utf8_visible(line);
+        sb_addf(out, "%s%s\n", first, shown);
+        free(shown);
+        free(line);
+        p = p[w] && type != MSG_ACTIVITY ? p + w + 1 : NULL;
+    }
+}
+
+char *conv_text_end(Sb *b, size_t max) {
+    if (!b->len) { sb_free(b); return NULL; }
+    if (b->len <= max) return b->s;
+    const char *from = strchr(b->s + b->len - max, '\n');
+    char *out = xstrdupf("(the beginning is not shown)\n%s", from ? from + 1 : "");
+    sb_free(b);
+    return out;
 }

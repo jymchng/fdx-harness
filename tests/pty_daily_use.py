@@ -9,6 +9,7 @@ terminal or left a process behind:
   dead_session        a killed session frees the screen and keeps the prompt
   marks_come_back     'Interrupted' and 'Compacted' are in their places after a
                       restart, the summary behind ctrl+o
+  turn_time           a question in the middle does not start the clock anew
   hanging_model       Esc ends a silent request; the queued message goes next
   interrupted_answer  the model knows what it had said when Esc came, also in the
                       middle of a call and after a restart
@@ -71,6 +72,37 @@ class Model(http.server.BaseHTTPRequestHandler):
     `half a call` stops in the arguments of one, `held` waits for Model.release first, the rest is echoed."""
     requests = []
     release = threading.Event()
+    checked = []            # what auto mode asked, and the answers: a text, (text, finish reason or None), {"tool", "input"} a status or "wait"; then "allow"
+    verdicts = []
+
+    def verdict(self, request):
+        Model.checked.append(request)
+        say = Model.verdicts.pop(0) if Model.verdicts else '{"decision": "allow"}'
+        if say == "wait":
+            Model.release.wait(2)
+            say = '{"decision": "allow"}'
+        if isinstance(say, int):
+            self.send_response(say)
+            self.send_header("Retry-After", "0")
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        if isinstance(say, dict):
+            self.chunk({"role": "assistant", "tool_calls": [{"index": 0, "id": "v", "type": "function", "function": {
+                "name": say["tool"], "arguments": json.dumps(say["input"])}}]}, "tool_calls")
+        else:
+            said, end = say if isinstance(say, tuple) else (say, "stop")
+            try:
+                self.chunk({"content": said}, end)
+            except OSError:             # the turn was stopped
+                return
+            if not end:
+                return
+        self.wfile.write(b"data: [DONE]\n\n")
 
     def log_message(self, *args):
         pass
@@ -82,7 +114,10 @@ class Model(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         size = int(self.headers["Content-Length"])
-        messages = json.loads(self.rfile.read(size))["messages"]
+        request = json.loads(self.rfile.read(size))
+        messages = request["messages"]
+        if str(messages[0].get("content")).startswith("You decide whether one action"):
+            return self.verdict(request)
         Model.requests.append(messages)
         last = messages[-1]
         text = last.get("content") or ""
@@ -173,9 +208,11 @@ class World:
             TMPDIR=os.path.join(self.base, "tmp"), FDX_CONFIG="/dev/null",
             FDX_RUNTIME_DIR=self.rt, FDX_SESSION_BIN=BIN + "-session",
             FDX_TRUST_FILE=trust_env(self.proj, self.rt),
-            FDX_PROVIDER="openai", FDX_MODEL="stand-in", OPENAI_API_KEY="none",
+            FDX_START_VIEW="agents", FDX_PROVIDER="openai", FDX_MODEL="stand-in", OPENAI_API_KEY="none",
             FDX_BASE_URL="http://127.0.0.1:%d/v1" % self.server.server_port,
             **extra)
+        # one more request beside the first prompt; tests/pty_status_usage.py is about it
+        self.env.setdefault("CLAUDE_CODE_DISABLE_TERMINAL_TITLE", "1")
         self.apps = []
 
     def app(self, *args):
@@ -219,6 +256,7 @@ class World:
 
 class App:
     def __init__(self, world, args):
+        self.world = world
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
         self.p = subprocess.Popen([BIN] + list(args), stdin=slave, stdout=slave,
@@ -269,12 +307,12 @@ class App:
         self.keys("\r")
 
     def new_session(self, prompt):
-        self.see("Agents Hub")
-        self.keys("\x0e")
-        self.see("what should the agent do?")
+        self.see("a new session")
+        before = set(self.world.pids())
         self.say(prompt)
-        self.see("session-")
-        return re.search(r"session-([0-9a-f]{8})", self.text()).group(1)
+        self.until("the session", lambda: set(self.world.pids()) - before)
+        self.gone("a new session")
+        return (set(self.world.pids()) - before).pop()
 
     def output_after_exit(self):
         self.until("the exit", lambda: self.p.poll() is not None)
@@ -342,6 +380,47 @@ def test_keys_before_the_question(w):
     a.keys("\r")
     a.gone(CARD)
     a.until("the command", lambda: os.path.exists(os.path.join(w.proj, "made")))
+
+
+def test_edit_question(w):
+    """The question for an edit is the diff of the file: what stays is neither removed nor added."""
+    with open(os.path.join(w.proj, "calc.py"), "w") as f:
+        f.write("import sys\n\ndef mean(values):\n    return sum(values) / (len(values) - 1)\n\nx = 1\n")
+    a = w.app()
+    a.new_session("read: calc.py")
+    a.gone("esc to interrupt")
+    a.say("call: Edit " + json.dumps({"file_path": "calc.py", "old_string": "def mean(values):\n    return sum(values) / (len(values) - 1)",
+                                      "new_string": "def mean(values):\n    return sum(values) / len(values)"}))
+    a.see(CARD)
+    a.pump(0.5)
+    rows = [r.rstrip() for r in a.text().split("\n")]
+    assert "    3  def mean(values):" in rows, a.text()
+    assert "    4 -    return sum(values) / (len(values) - 1)" in rows, a.text()
+    assert "    4 +    return sum(values) / len(values)" in rows, a.text()
+    assert not [r for r in rows if re.search(r"[-+]\s*def mean", r)], a.text()
+    a.keys("\r")
+    a.gone(CARD)
+
+
+def test_background_question(w):
+    """A command for the background is asked about like the same command in the foreground."""
+    a = w.app()
+    a.new_session("call: bash " + json.dumps({"command": "touch made; sleep 1", "description": "Make a file", "run_in_background": True}))
+    a.see(CARD)
+    a.pump(0.5)
+    for said in ("Bash command (in the background)", "Make a file", "2. Yes, and don't ask again this session",
+                 "3. Yes, and don't ask again in this project", "4. Yes, and switch to auto mode"):
+        assert said in a.text(), said + "\n" + a.text()
+    a.keys("2")
+    a.keys("\r")
+    a.until("the command", lambda: os.path.exists(os.path.join(w.proj, "made")))
+    a.see("ended, exit 0")
+    assert "this command has ended" not in a.text(), a.text()       # that is for the model
+    a.gone("esc to interrupt")
+    n = len(Model.requests)
+    a.say("run: touch made; sleep 1")       # the same command: the answer holds
+    a.until("the answer", lambda: len(Model.requests) >= n + 2)
+    assert CARD not in a.text(), a.text()
 
 
 def test_long_command_scrolls(w):
@@ -482,9 +561,9 @@ def test_notices_stay(w):
               "Session theme override"]
     for _ in range(2):
         a.keys("\x1b[D")
-        a.see("Agents Hub")
+        a.see("a new session")
         a.keys("\r")
-        a.gone("Agents Hub")
+        a.gone("a new session")
         a.see("ANSWER to and more")
         found = re.findall("|".join(sorted(set(wanted))), a.text())
         assert found == wanted, "%s\n%s" % (found, a.text())
@@ -543,6 +622,16 @@ def test_marks_come_back(w):
     assert "Interrupted" not in told and "Compacted (" not in told, told[-1500:]
 
 
+def test_turn_time(w):
+    a = w.app()
+    a.new_session("run: touch made")
+    a.see(CARD)
+    time.sleep(4)
+    a.keys("\r")
+    a.until("the time of the turn", lambda: re.search(r"for \d+s", a.text()))
+    assert int(re.search(r"for (\d+)s", a.text()).group(1)) >= 4, a.text()
+
+
 def test_hanging_model(w):
     a = w.app()
     a.new_session("please hang")
@@ -574,6 +663,7 @@ def test_interrupted_answer(w):
     a.gone("esc to interrupt")
     a.say("/stop")
     a.output_after_exit()
+    a.until("the end of the session", lambda: not w.pids())
     new, before = "Interrupted · What should fdx do instead?".encode(), "Interrupted — completed work is kept.".encode()
     old = 0                         # one of the two notes as fdx wrote it before
     for folder, _, names in os.walk(w.base):
@@ -582,16 +672,17 @@ def test_interrupted_answer(w):
             if data.startswith(b"SQLite format 3"):
                 db = sqlite3.connect(path)
                 with db:
-                    old += db.execute("UPDATE messages SET content = ? WHERE id = (SELECT min(id) FROM messages WHERE content = ?)",
-                                      (before.decode(), new.decode())).rowcount
+                    if db.execute("SELECT 1 FROM sqlite_master WHERE name = 'messages'").fetchone():
+                        old += db.execute("UPDATE messages SET content = ? WHERE id = (SELECT min(id) FROM messages WHERE content = ?)",
+                                          (before.decode(), new.decode())).rowcount
                 db.close()
             elif data.startswith(b"FDXSESSION1"):       # each text has its length before it
-                data, n = re.subn(rb"(M \d+ \d+ \d+ )%d( \d+\n)%s" % (len(new), re.escape(new)),
+                data, n = re.subn(rb"(M \d+ \d+ \d+ )%d( -?\d+\n)%s" % (len(new), re.escape(new)),
                                   lambda m: m[1] + b"%d" % len(before) + m[2] + before, data, count=1)
                 if n:
                     open(path, "wb").write(data)
                     old += 1
-    assert old, "no saved conversation"
+    assert old, ["no saved conversation"] + [os.path.join(d, n) for d, _, ns in os.walk(w.base) for n in ns]
     b = w.app("--resume", sid)
     b.see("ANSWER to go on")
     b.say("one more")

@@ -151,7 +151,7 @@ def test_debug(w):
     assert "INFO" in str(results[0]["content"]) or "DEBUG" in str(results[0]["content"]), results[0]
     w.api.calls = [("Read", {"file_path": path})]            # only for /debug
     _, qs, _ = run(w, "-r", first["session_id"], "hello")
-    assert "invalid path" in said(qs[-1]), said(qs[-1])
+    assert "is outside the project" in said(qs[-1]), said(qs[-1])
 
 
 def test_own_and_off(w):

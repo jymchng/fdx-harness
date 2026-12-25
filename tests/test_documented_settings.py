@@ -391,7 +391,7 @@ def test_cleanup(w):
 
     def start():
         b = w.app()
-        b.see("Agents Hub")
+        b.see("a new session")
         b.pump(1.5)
         b.close()
 

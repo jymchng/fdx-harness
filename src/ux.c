@@ -36,8 +36,8 @@ const UxCmd UX_COMMANDS[] = {
     { "/permissions", "",          "Manage allow, ask and deny rules for tools", 0 },
     { "/mcp",         "[login|logout|reconnect|enable|disable <server>]", "Manage MCP servers", 0 },
     { "/trust",       "",          "Show, revoke and reset trusted folders", 0 },
-    { "/background",  "",          "Move this session to the Agents Hub (it keeps running)", 0 },
-    { "/agents",      "",          "Open the Agents Hub", 0 },
+    { "/background",  "",          "Move this session to the background (it keeps running)", 0 },
+    { "/agents",      "",          "Open the agents view: all sessions", 0 },
     { "/tasks",       "",          "Show the agent task board", 0 },
     { "/files",       "",          "List project files", 0 },
     { "/diff",        "",          "Review working-tree changes", 0 },
@@ -49,7 +49,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/notifications", "",        "List the current session notifications", 0 },
     { "/bug",         "[description]", "Write a bug report with environment details", 0 },
     { "/add-dir",     "[path|remove <path>]", "Add a folder the tools may work in", 0 },
-    { "/cost",        "",          "Show token usage for this session", 0 },
+    { "/usage",       "",          "Tokens and cost of this session, and by day", 0 },
     { "/bg",          "",          "Send the current session to the background", 0 },
     { "/focus",       "",          "Show only the last prompt, tool summary and reply", 0 },
     { "/terminal-setup", "",        "How to enable Shift+Enter in your terminal", 0 },
@@ -62,20 +62,20 @@ const UxCmd UX_COMMANDS[] = {
     { "/reload-skills", "",        "Re-scan SKILL.md files and rebuild the menu", 0 },
     { "/init",        "[focus]",   "Let the model write a CLAUDE.md for this project", 0 },
     { "/skills",      "",          "List available skills and their sources", 0 },
-    { "/rename",      "<name>",    "Rename this session", 0 },
+    { "/rename",      "[name]",    "Rename this session; without a name fdx makes one", 0 },
     { "/resume",      "[id|name]", "Open an earlier conversation, or the picker", 0 },
     { "/rewind",      "",          "Go back to a prompt: code, conversation, or a summary", 0 },
     { "/changelog",   "[N]",       "Show the project changelog", 0 },
     { "/autocompact", "[auto|500k]", "When to compact the context by itself", 0 },
     { "/effort",      "[level|auto|status]", "Set how much the model thinks", 0 },
-    { "/copy",        "[N]",       "Copy the Nth latest reply to the clipboard", 0 },
+    { "/copy",        "[N]",       "Copy the Nth latest reply, or a code block of it", 0 },
     { "/goal",        "[condition|clear]", "Work on, turn after turn, until a condition is met", 0 },
     { "/plan",        "[open|task]", "Turn plan mode on, or open the plan in the editor", 0 },
     { "/branch",      "[name]",    "Go on in a copy of this conversation", 0 },
     { "/fork",        "[prompt]",  "Start a copy of this conversation in the background", 0 },
     { "/subtask",     "<task>",    "Send a subagent off with the current context", 0 },
     { "/btw",         "<question>", "Ask a side question in a subagent", 0 },
-    { "/export",      "[file]",    "Export the conversation to a file", 0 },
+    { "/export",      "[file]",    "Export the conversation to a file or the clipboard", 0 },
     { "/doctor",      "",          "Check runtime and configuration health", 0 },
     { "/sandbox",     "[auto-allow|regular|off|strict|retry|status]", "Keep the commands of the agent inside the project", 0 },
     { "/hooks",       "",          "View configured hooks", 0 },
@@ -117,13 +117,14 @@ static const struct { const char *alias, *target; } COMMAND_ALIASES[] = {
     { "/detach",        "/exit" },
     { "/settings",      "/config" },
     { "/color",         "/theme" },
-    { "/usage",         "/cost" },
     { "/checkup",       "/doctor" },
     { "/allowed-tools", "/permissions" },
     { "/list-agents",   "/agents" },
     { "/peers",         "/agents" },
     { "/plugins",       "/plugin" },
     { "/marketplace",   "/plugin" },
+    { "/cost",          "/usage" },
+    { "/stats",         "/usage" },
     { "/review",        "/code-review" },   /* a skill that comes with fdx */
     { NULL, NULL }
 };
@@ -145,10 +146,10 @@ const char *ux_keybinding_help(void) {
              "Keybindings:\n"
              "  Enter send · Alt+Enter/Ctrl+J newline · Esc interrupt · Esc Esc clear draft\n"
              "  Ctrl+C interrupt/clear/exit · Ctrl+D exit · Ctrl+R history search\n"
-             "  Ctrl+O transcript · Ctrl+G editor · ← on an empty prompt Agents Hub · Ctrl+S stash · Ctrl+_ undo · Ctrl+V image\n"
+             "  Ctrl+O transcript · Ctrl+G editor · ← on an empty prompt agents view · Ctrl+S stash · Ctrl+_ undo · Ctrl+V image\n"
              "  Shift+Tab permission mode · Ctrl+B run in the background · ? help\n"
              "  Ctrl+Enter or Ctrl+X Ctrl+S send queued messages now · Ctrl+X Ctrl+K stop subagents\n"
-             "  ↑/↓ history · Tab complete · @ mention · / commands · ! shell · # note\n"
+             "  ↑ takes queued messages back, ↑/↓ history · Tab complete · @ mention · / commands · ! shell · # note\n"
              "  PgUp/PgDn scroll · Home/End jump · Ctrl+L redraw\n"
              "  Change them in keybindings.json; settings.json \"keybindings\" still moves %s",
              ux_key_action_list());
@@ -312,7 +313,7 @@ const char *ux_perm_label(UxPermOption o) {
 }
 
 int ux_perm_is_exec(const char *tool, const char *title) {
-    if (tool && (!strncmp(tool, "mcp__", 5) || !strcmp(tool, "run") ||
+    if (tool && (!strncmp(tool, "mcp__", 5) || !strcmp(tool, "run") || !strcmp(tool, "terminal.start") ||
                  !strcmp(tool, "test.run") || !strcmp(tool, "build.run") ||
                  !strcmp(tool, "lint.run")))
         return 1;
@@ -556,13 +557,22 @@ static int hint_append(char *out, size_t n, size_t *len, const char *hint) {
     return 1;
 }
 
-void ux_hub_count_line(int waiting, int working, int ready, int completed,
+void ux_model_label(const char *id, char *out, size_t n) {
+    char word[4][24];
+    int k = 0;
+    if (!strncmp(id, "claude-", 7))
+        k = sscanf(id + 7, "%23[a-z]-%23[0-9]-%23[0-9]", word[0], word[1], word[2]);
+    if (k < 2 || strlen(word[1]) > 2) { snprintf(out, n, "%s", id); return; }
+    snprintf(out, n, "%c%s %s%s%s", toupper((unsigned char)word[0][0]), word[0] + 1, word[1],
+             k > 2 && strlen(word[2]) < 3 ? "." : "", k > 2 && strlen(word[2]) < 3 ? word[2] : "");
+}
+
+void ux_hub_count_line(int waiting, int working, int completed,
                        char *out, size_t n) {
     if (!out || n == 0) return;
     out[0] = 0;
     struct { int count; const char *label; } parts[] = {
-        { waiting, "waiting" }, { working, "working" },
-        { ready, "ready" }, { completed, "completed" },
+        { waiting, "awaiting input" }, { working, "working" }, { completed, "completed" },
     };
     size_t used = 0;
     for (size_t i = 0; i < sizeof parts / sizeof *parts; i++) {
@@ -572,31 +582,18 @@ void ux_hub_count_line(int waiting, int working, int ready, int completed,
         if (w < 0 || (size_t)w >= n - used) break;
         used += (size_t)w;
     }
-    if (!out[0]) snprintf(out, n, "no sessions");
+    if (!out[0]) snprintf(out, n, "nothing running");
 }
 
-int ux_hub_hints(int width, int details, char *out, size_t n) {
-    static const char *const base[]   = { "type a task", "enter attach", "space reply", "? help", "tab details" };
-    static const char *const more[]   = { "ctrl+f filter", "alt+p model", "↑↓ select", "ctrl+r rename" };
-    static const char *const extra[]  = { "ctrl+s compact", "alt+d detach", "ctrl+c quit" };
+int ux_hub_hints(int width, int details, int sessions, char *out, size_t n) {
+    static const char *const base[]   = { "? for shortcuts", "enter to open", "space to reply" };
     static const char *const detail[] = { "↑↓ session", "? help", "alt+j/k agent", "alt+s stop", "alt+a spawn", "alt+p model", "tab close" };
     if (!out || n == 0) return 0;
     out[0] = 0;
-    size_t len = 0;
+    size_t len = 0, limit = width > 6 ? (size_t)width - 4 : 8;
+    size_t all = details ? sizeof detail / sizeof *detail : sessions ? sizeof base / sizeof *base : 1;
     int count = 0;
-    size_t limit = width > 6 ? (size_t)width - 4 : 8;
-    if (details) {
-        for (size_t i = 0; i < sizeof detail / sizeof *detail; i++)
-            count += hint_append(out, limit, &len, detail[i]);
-    } else {
-        for (size_t i = 0; i < sizeof base / sizeof *base; i++)
-            count += hint_append(out, limit, &len, base[i]);
-        for (size_t i = 0; i < sizeof more / sizeof *more; i++)
-            count += hint_append(out, limit, &len, more[i]);
-        for (size_t i = 0; i < sizeof extra / sizeof *extra; i++)
-            count += hint_append(out, limit, &len, extra[i]);
-    }
-    if (count == 0) hint_append(out, limit, &len, "? help");
+    for (size_t i = 0; i < all; i++) count += hint_append(out, limit, &len, details ? detail[i] : base[i]);
     return count;
 }
 

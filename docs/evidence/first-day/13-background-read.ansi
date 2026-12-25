@@ -1,0 +1,40 @@
+    validate numeric prices or a valid percentage discount, so bad inputs can error or yield
+    unintended totals.
+  - Lamp price: €24.50. Two lamps after 10% off: €44.10.
+
+[90m✻ Brewed for 6s · done 12:27 PM[39m
+
+[90m[48;5;237m❯ [39mIn the background run: for i in 1 2 3 4 5 6; do echo tick $i; sleep 3; done. Tell me at once that
+[90m  [39mit runs, and what it printed when it is done.
+[49m
+[32m● [1m[39mBash[0m(for i in 1 2 3 4 5 6; do echo tick $i; sleep 3; done)
+[90m  ⎿  [39mRunning in the background (/tasks to manage)
+
+● It’s running in the background. I’ll report the output when it finishes.
+
+[90m✻ Worked for 2s · done 12:28 PM[39m
+
+[32m● [1m[39mBackground command `for i in 1 2 3 4 5 6; do echo tick $i; sleep 3; done` ended, exit 0[0m
+[90m  ⎿  [39mproc-1, `for i in 1 2 3 4 5 6; do echo tick $i; sleep 3; done`: this command has ended with e…
+
+[32m● [1m[39mRead terminal proc-1[0m
+[90m  ⎿  [39mtick 1
+[90m     [39mtick 2
+[90m     [39mtick 3
+[90m     … +3 lines (ctrl+o to expand)[39m
+
+● It finished successfully and printed:
+
+  tick 1
+  tick 2
+  tick 3
+  tick 4
+  tick 5
+  tick 6
+
+[90m✻ Cogitated for 2s · done 12:29 PM[39m
+
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m❯ [7m [0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[39m

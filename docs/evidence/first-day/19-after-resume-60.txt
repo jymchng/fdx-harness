@@ -1,0 +1,40 @@
+      readable string, such as a value with two decimal
+      places and a currency symbol. Keep formatting separate
+      from arithmetic so calculations can still return
+      numeric values.
+
+❯ Now explain in about 300 words how you would test these
+  ideas.
+
+● I’d test each helper with focused unit tests, following
+  the existing unittest style. For ordinary valid inputs,
+  use small examples where the expected result is easy to
+  calculate by hand. For example, check that subtotal([10,
+  5]) returns 15, and that a 10% discount on that amount
+  returns 13.5. Include boundary cases as well as typical
+  ones
+  ⎿  Interrupted · What should fdx do instead?
+
+❯ Go on where you stopped, in one short sentence.
+
+● I’d test each helper with normal inputs, boundary values,
+  and invalid inputs, checking both its result and any
+  documented exception.
+
+  ⎿  Compacted (ctrl+o to see full summary).
+
+❯ Which two bugs did you repair, and what did the lamps
+  cost? One line each.
+
+● - Repaired mean() dividing by len(values) - 1 instead of
+    len(values).
+  - Repaired total() treating a percentage discount as a
+    fraction.
+  - Two lamps at 10% off cost €44.10.
+
+✻ Worked for 2s · done 12:30 PM
+
+────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

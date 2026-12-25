@@ -119,6 +119,7 @@ typedef enum {
 EdSendKind ed_send_kind(const char *text);
 /* returns malloc'd text and resets editor (pushes to history), or NULL if empty */
 char *ed_submit(Editor *e);
+void ed_history_keep(Editor *e, const char *text);  /* text can be recalled: added unless it is there */
 void ed_history_prev(Editor *e);
 void ed_history_next(Editor *e);
 /* When the editor is browsing history, write the `History N/M` rule label

@@ -222,7 +222,7 @@ static void test_fdxsession_ssh_dialects(Config *cfg) {
         CHECK(fdxs_stop(h, err, sizeof err) == 0);
     }
     stop_mock_provider(pidfile);
-    unsetenv("FDX_PROVIDER"); unsetenv("FDX_DIALECT"); unsetenv("FDX_BASE_URL"); unsetenv("FDX_MODEL");
+    setenv("FDX_PROVIDER", "mock", 1); unsetenv("FDX_DIALECT"); unsetenv("FDX_BASE_URL"); unsetenv("FDX_MODEL");
     unsetenv("ANTHROPIC_API_KEY"); unsetenv("OPENAI_API_KEY"); unsetenv("FDX_MOCK_SSH_MODE");
     unsetenv("FDX_SSH_BIN"); unsetenv("FDX_MOCK_PROJECT");
 }
@@ -490,7 +490,7 @@ static void test_cross_session_message(Config *cfg) {
     unlink(log);
     snprintf(err, sizeof err, "%s.out", log);
     unlink(err);
-    unsetenv("FDX_PROVIDER");
+    setenv("FDX_PROVIDER", "mock", 1);
     unsetenv("FDX_MODEL");
     unsetenv("FDX_BASE_URL");
     unsetenv("ANTHROPIC_API_KEY");
@@ -545,6 +545,7 @@ static void test_log_tail(void) {
 }
 
 int main(void) {
+    setenv("FDX_PROVIDER", "mock", 0);
     signal(SIGPIPE, SIG_IGN);
     test_log_path();
     test_log_tail();

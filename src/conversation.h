@@ -116,6 +116,11 @@ Msg *conv_add_thinking(Conv *c, const char *text);
 #define FDX_QUEUED_NOTE "Queued · ctrl+x ctrl+s to send now"
 void conv_drop_system(Conv *c, const char *text);      /* take these notices away again */
 void conv_before_queued(Conv *c);      /* the last message goes above those that wait */
+size_t conv_queued(const Conv *c);      /* how many wait */
+/* The nth of them, counted from the last one (0), waits no more: its notice
+ * goes, and with `row` the message too. */
+void conv_unqueue(Conv *c, size_t nth, int row);
+void conv_remove(Conv *c, int id);
 Msg *conv_add_system(Conv *c, const char *text);
 void msg_append(Msg *m, const char *text, size_t n);
 /* Its text is void and begins anew. */
@@ -179,5 +184,10 @@ const char *conv_line_link(Conv *c, size_t line);
 
 /* spinner glyph helper (declared here so app/render share one animation) */
 const char *spin_frame(int idx, int animated);
+
+/* A conversation as text to read (storage_read_text): one message is added,
+ * and at the end what is longer than max bytes loses its beginning. */
+void conv_text_add(Sb *out, int type, const char *content);
+char *conv_text_end(Sb *b, size_t max);          /* takes b over; NULL when it is empty */
 
 #endif

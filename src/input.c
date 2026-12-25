@@ -427,6 +427,12 @@ static void hist_push(Editor *e, const char *text) {
     e->hist[e->nh++] = xstrdup(text);
 }
 
+void ed_history_keep(Editor *e, const char *text) {
+    for (size_t i = e->nh; i > 0; i--)
+        if (!strcmp(e->hist[i - 1], text)) return;
+    hist_push(e, text);
+}
+
 char *ed_submit(Editor *e) {
     char *t = xstrdup(e->buf.s);
     /* trim trailing whitespace for the emptiness check */

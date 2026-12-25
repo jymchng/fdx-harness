@@ -1,0 +1,32 @@
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Resume session (1 of 9)
+  ⌕ type to search
+
+    fdx
+
+  ❯ SLOW
+    30 seconds ago · HEAD · 16.4KB
+
+    history probe
+    1 minute ago · HEAD · 14.4KB
+
+    SLOW
+    1 minute ago · HEAD · 135.3KB
+
+    hello
+    4 minutes ago · HEAD · 13.2KB
+
+    hello
+    5 minutes ago · HEAD · 12.7KB
+
+    hello
+    6 minutes ago · HEAD · 15.7KB
+    ↓ 3 more
+
+  Ctrl+A to show all projects · Ctrl+B to only show current branch · Space to preview · Ctrl+R to
+  rename · Ctrl+E to archive · Enter to resume · Esc to close
+
+
+
+

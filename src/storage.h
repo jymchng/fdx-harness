@@ -9,6 +9,8 @@
 
 #include "agent/agent.h"
 
+#include <limits.h>
+
 /* persisted conversation summary (resume picker, --continue) */
 typedef struct {
     char id[64];          /* session id (namespace suffix) */
@@ -17,11 +19,15 @@ typedef struct {
     long msg_count;       /* persisted messages */
     char preview[200];    /* one-line excerpt of the last message */
     int archived;         /* hidden from the default picker (sidecar marker) */
+    char branch[128];     /* the git branch of its last prompt (sidecar), or empty */
+    char project[PATH_MAX];
 } StoredSession;
 
 /* open (or create) the session store for this project; 0 = ok */
 int  storage_open(const char *project_root);
-/* list persisted conversations for a project, most recent first.
+/* list persisted conversations for a project, or of all projects when it is
+ * NULL, most recent first. A flat file that does not name its project (see
+ * storage_find_projects) is not in the list of all.
  * Returns the entry count (>= 0) and an allocated array in *out (caller
  * frees it), or -1 on error. Never changes the open store's namespace. */
 int  storage_list_sessions(const char *project_root, StoredSession **out, size_t *n);
@@ -33,6 +39,10 @@ size_t storage_find_projects(const char *id, char ***out);
  * project; the original is not changed. 0 = ok. The open store is not touched. */
 int  storage_copy_session(const char *project_root, const char *from,
                           const char *to_root, const char *to);
+/* What was said in a saved conversation, as text to read: the prompts behind
+ * "> ", the answers, a line for each tool. The end of it when it is longer than
+ * max bytes. No control characters but '\n'. NULL when there is none. */
+char *storage_read_text(const char *project_root, const char *id, size_t max);
 /* Delete a saved conversation, for good. The open store is not touched. 0 = ok. */
 int  storage_delete_session(const char *project_root, const char *id);
 /* isolate persistence per logical session (call BEFORE storage_open).
@@ -47,6 +57,7 @@ void storage_save_message(Agent *a, Msg *m);        /* insert or update message 
 void storage_note_activity(Agent *a, Msg *m);       /* activity message upsert   */
 void storage_save_attachment(Agent *a, Msg *m, Attachment *at);
 void storage_save_summary(Agent *a);                /* its compaction, or none   */
+void storage_delete_message(Agent *a, int id);      /* it left the conversation  */
 void storage_clear_agent(Agent *a);                 /* remove all its messages   */
 void storage_flush(void);                           /* flat backend: persist now */
 int  storage_load(AgentMgr *m);                     /* returns number of agents restored */
