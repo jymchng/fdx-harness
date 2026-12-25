@@ -71,8 +71,10 @@ static void searched(Panel *p) {
 }
 
 void panel_go(Panel *p, int page) {
+    int from = p->page;
+    if (from >= 0 && from < 8 && page > from) p->was[from] = p->sel;
+    p->sel = page < from ? p->was[page] : 0;
     p->page = page;
-    p->sel = 0;
     p->off = 0;
     ed_clear(&p->ed);
 }
@@ -105,6 +107,14 @@ static PanelDid turn(Panel *p, int step) {
     return PANEL_TAB;
 }
 
+static int kills(Editor *e, int code) {
+    if (code == CTRL_KEY('u')) ed_kill_home(e);
+    else if (code == CTRL_KEY('k')) ed_kill_end(e);
+    else if (code == CTRL_KEY('w')) ed_kill_word(e);
+    else return 0;
+    return 1;
+}
+
 PanelDid panel_key(Panel *p, int code, uint32_t cp) {
     if (p->said && code != K_MOUSE && code != K_MOUSEREL && code != K_MOUSEMOVE) panel_say(p, NULL, 0);
     if (code == CTRL_KEY('c')) return PANEL_BACK;
@@ -112,12 +122,11 @@ PanelDid panel_key(Panel *p, int code, uint32_t cp) {
         if (code == K_ESC) return PANEL_BACK;
         if (code == K_ENTER) return p->ed.buf.len ? PANEL_ENTER : PANEL_STAYS;
         if (code == K_ALTENTER || code == K_CTRLJ || code == K_TAB) return PANEL_STAYS;      /* one line */
-        if (code == CTRL_KEY('u')) ed_clear(&p->ed);
-        else ed_key(&p->ed, code, cp);
+        if (!kills(&p->ed, code)) ed_key(&p->ed, code, cp);
         return PANEL_STAYS;
     }
     size_t len = p->ed.buf.len;
-    if (code == CTRL_KEY('u') && len) { ed_clear(&p->ed); searched(p); return PANEL_STAYS; }
+    if (len && kills(&p->ed, code)) { searched(p); return PANEL_STAYS; }
     int step = code == K_UP || code == K_WHEELUP || code == CTRL_KEY('p') ? -1
              : code == K_DOWN || code == K_WHEELDOWN || code == CTRL_KEY('n') ? 1 : 0;
     if (step) {

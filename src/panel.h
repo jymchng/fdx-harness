@@ -26,6 +26,7 @@ typedef struct {
     char *about, *said;      /* below the title; what the last action did */
     int bad;                 /* `said` is an error */
     PanelRow *v;
+    int was[8];              /* the choice on each page, for the way back */
     int n, cap, sel, off;    /* sel: -1 when there is nothing to choose, then `off` scrolls */
     int columns;             /* the notes stand in a column of their own */
     int search, typing;      /* a search row; a line to type into instead of a list */
@@ -42,7 +43,8 @@ void panel_clear(Panel *p);
 void panel_add(Panel *p, int kind, int id, const char *text, const char *note, int tone);
 /* After the rows are in: the choice is on a row that can be chosen. */
 void panel_settle(Panel *p);
-/* Goes to a page, with an empty line and the choice on its first row. */
+/* Goes to a page, with an empty line. Further in, the choice is on its first
+ * row; on the way back it is where it was. */
 void panel_go(Panel *p, int page);
 void panel_say(Panel *p, char *text, int bad);      /* takes the text */
 /* Text of a server or a file, without what could move the cursor; lines stay. */

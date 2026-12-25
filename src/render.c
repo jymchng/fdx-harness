@@ -3352,17 +3352,21 @@ static void draw_new_agent(App *ap, int y0, int rows) {
 static void help_general(Dlg *d) {
     int W = term_w();
     dlg_text(d, 2, "Shortcuts", FG_DEFAULT, AT_BOLD, DLG_KEEP);
+    /* three columns, two or one: the third group stands beside the others first */
+    const char *col[3][20] = { { 0 } };
+    int used[3] = { 0, 0, 0 }, cols = W >= 90 ? 3 : W >= 66 ? 2 : 1, most = 0;
+    for (int g = 0; g < 3; g++) {
+        int c = cols == 3 ? g : cols == 2 ? g / 2 : 0;
+        for (int i = 0; i < 8 && HELP_KEYS[g][i] && used[c] < 20; i++) col[c][used[c]++] = HELP_KEYS[g][i];
+        if (used[c] > most) most = used[c];
+    }
     dlg_body_from(d);
-    for (int c = 0; c < (W >= 88 ? 1 : 3); c++)
-        for (int i = 0; i < 8 && (W >= 88 || HELP_KEYS[c][i]); i++) {
-            if (W < 88) { dlg_row(d, 2, HELP_KEYS[c][i], FG_GRAY, 0, DLG_KEEP); continue; }
-            const char *k[3];
-            for (int x = 0; x < 3; x++) k[x] = HELP_KEYS[x][i] ? HELP_KEYS[x][i] : "";
-            if (!k[0][0] && !k[1][0] && !k[2][0]) break;
-            char *row = xstrdupf("%-24s%-35s%s", k[0], k[1], k[2]);
-            dlg_row(d, 2, row, FG_GRAY, 0, DLG_KEEP);
-            free(row);
-        }
+    for (int i = 0; i < most; i++) {
+        char *row = cols == 3 ? xstrdupf("%-24s%-38s%s", col[0][i] ? col[0][i] : "", col[1][i] ? col[1][i] : "", col[2][i] ? col[2][i] : "")
+                  : cols == 2 ? xstrdupf("%-38s%s", col[0][i] ? col[0][i] : "", col[1][i] ? col[1][i] : "") : xstrdup(col[0][i]);
+        dlg_row(d, 2, row, FG_GRAY, 0, DLG_KEEP);
+        free(row);
+    }
     dlg_body_to(d);
     dlg_air(d);
     dlg_text(d, 2, "For more help: https://github.com/jymchng/fdx-harness/tree/main/docs", FG_DEFAULT, 0, DLG_NOTE);
@@ -3410,6 +3414,10 @@ static int draw_panel_dialog(App *ap) {
                 else if (!strcmp(r->text, "Status:")) {
                     DlgRow *row = dlg_row(&d, 2, r->text, FG_DEFAULT, 0, DLG_KEEP);
                     row->note = xstrdup(r->note); row->note_x = 17; row->note_fg = TONE[r->tone];
+                } else if (p->kind == PANEL_PERMISSIONS) {      /* a folder that stays */
+                    char *line = xstrdupf("%s · %s", r->text, r->note);
+                    dlg_wrap(&d, 4, "", "", line, TONE[r->tone], 0, DLG_KEEP);
+                    free(line);
                 } else {
                     char *lead = xstrdupf("%-15s", r->text);
                     dlg_wrap(&d, 2, lead, "               ", r->note, r->tone == TONE_BAD ? TONE[TONE_BAD] : FG_DEFAULT, 0, DLG_KEEP);
