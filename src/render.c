@@ -165,7 +165,9 @@ static int header_lines(App *ap, SegLine *out, int max) {
         }
         snprintf(text[nt++], sizeof text[0], "%s", ap->root_label);
     }
-    int air = term_h() >= 14;
+    int little = hub && ap->hub_details && term_h() < 22;      /* the room is for the details */
+    int air = term_h() >= 14 && !little;
+    if (little) nt = 1, logo = 0;
 #define ROW() (memset(&out[n], 0, sizeof out[n]), &out[n++])
     if (air && n < max) (void)ROW();
     for (int i = 0; i < nt && n < max; i++) {
@@ -2495,7 +2497,7 @@ static void draw_hub_empty(App *ap, int y0, int rows, int W) {
 }
 
 static void draw_hub(App *ap, int y0, int height) {
-    int W = term_w();
+    int W = term_w(), bottom = y0 + height;
     int filter_bar = ap->hub_filter_active || ap->hub_filter_ed.buf.len > 0;
     int prompt = ap->hub_reply_active ? 3
                : (ap->rename_active || ap->hub_spawn_active || filter_bar) ? 1 : 0;
@@ -2507,7 +2509,7 @@ static void draw_hub(App *ap, int y0, int height) {
     else if (filter_bar) draw_filter_bar(ap, y0 + height - 1, W);
     hub_refresh(ap);
 
-    if (ap->hub_moved && rows > 6) {
+    if (ap->hub_moved && rows > 6 && !ap->hub_details) {
         y0 = put_wrapped(2, y0, "Your session moved to the background · enter opens it · esc returns to it · ctrl+c twice exits",
                          FG_GRAY, 0, W - 2) + 1;
         rows = height - prompt - (y0 - ui_header_rows(ap));
@@ -2523,7 +2525,7 @@ static void draw_hub(App *ap, int y0, int height) {
         } else {
             draw_hub_empty(ap, y0, rows, W);
         }
-        if (ap->popup.kind != POPUP_NONE) draw_popup(ap, y0 + rows);
+        if (ap->popup.kind != POPUP_NONE) draw_popup(ap, bottom);
         return;
     }
 
@@ -2561,7 +2563,7 @@ static void draw_hub(App *ap, int y0, int height) {
         put_right(y0 + listrows - 1, badge, FG_GRAY, AT_DIM);
     }
     if (det > 0) draw_hub_details(ap, y0 + listrows, det, W);
-    if (ap->popup.kind != POPUP_NONE) draw_popup(ap, y0 + height);
+    if (ap->popup.kind != POPUP_NONE) draw_popup(ap, bottom);
 }
 
 /* ---- dialogs below the conversation (measured from Claude Code v2.1.336) ----

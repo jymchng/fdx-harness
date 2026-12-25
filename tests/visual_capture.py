@@ -349,7 +349,7 @@ def invariant_seen(app, name, needles, samples=6, gap=0.25):
 def normalize(text):
     t = "\n".join("".join(r).rstrip() for r in text) + "\n" if isinstance(text, list) else text
     t = re.sub(r"session-[0-9a-f]{8}", "session-XXXXXXXX", t)
-    t = re.sub(r"\bfdx \d+\.\d+(?:\.\d+)?\b", "fdx X.Y.Z", t)
+    t = re.sub(r"\bfdx v?\d+\.\d+(?:\.\d+)?\b", "fdx vX.Y.Z", t)
     # the cwd line is padded to the panel border: the real temp path length
     # differs between machines, so rebuild it with a fixed token before the
     # generic path normalization, keeping the box border at the same width
@@ -440,7 +440,7 @@ def render_main():
         assert wait_for(app, "On the simulated backend", 30.0), "greet response"
         assert wait_for(app, "Ctrl+C interrupts me at any time.", 30.0), "greet complete"
         assert wait_idle(app), "greet turn ended"
-        shot(app, goldens, "03-user-message", "✓")
+        shot(app, goldens, "03-user-message", "at any time.")
 
         # 04 assistant streaming — tight window inside the second greeting
         prompt(app, "hi")
@@ -666,9 +666,9 @@ def render_main():
         send(app, "\x1b", 0.1)                          # cancel the composer
         gone(app, "space close")
         send(app, "\x1bp", 0.1)                         # hub model picker
-        shot(app, goldens, "38-hub-model-picker", "Reset to configured default")
+        shot(app, goldens, "38-hub-model-picker", "mock/default ✔")
         send(app, "\x1b", 0.1)                          # close the picker
-        gone(app, "Reset to configured default")
+        gone(app, "mock/default ✔")
         send(app, "\x06", 0.1)                          # Ctrl+F filter
         send(app, "zzz", 0.1)
         see(app, 'No sessions match "zzz"')

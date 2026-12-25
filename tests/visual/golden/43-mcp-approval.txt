@@ -1,24 +1,24 @@
-✻ fdx / Permission Required
+  - create notes.txt — create a file (with approval)
+  - add a comment to @src/main.c — edit a file (with approval)
+  - run make — execute a command (with approval)
+  - git status / git diff / git log
+
+  Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
+
+❯ probe mcp__visual-mcp__tool_0 {"alpha":1}
+
+────────────────────────────────────────────────────────────────────────────────
  MCP tool · visual-mcp · tool_0
+ {"alpha":1}
 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
  {"alpha":1}
-  {"alpha":1}
 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
- │ The agent wants to call this MCP tool with the arguments below. Approve
- │ once, remember it, or deny with a note.
 
  Do you want to proceed?
  ❯ 1. Yes
-   2. Yes, and don't ask again (session)
-   3. Yes, and always allow this tool (this project)
+   2. Yes, and don't ask again this session
+   3. Yes, and always allow this tool in this project
    4. Yes, and switch to auto mode
-   5. No, tell fdx what to do differently (esc)
- Tab to add a comment
+   5. No
 
-
-
-
-                                                                notices paused
-                                                ! session-XXXXXXXX needs input
-
-  Esc to cancel · Tab to amend · Enter to confirm
+ Esc to cancel · Tab to amend

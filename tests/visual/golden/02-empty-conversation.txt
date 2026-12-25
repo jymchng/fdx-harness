@@ -1,24 +1,24 @@
-✻ fdx / New Session
 
-
-  ╭──────────────────────────────────────────────────────────────────────────╮
-  │ ✻ Welcome to fdx!                                                        │
-  │                                                                          │
-  │ /help commands · /status session                                         │
-  │ cwd: /tmp/fdx_vis_TMP                                                    │
-  │                                                                          │
-  │ Tips for getting started                                                 │
-  │ · Describe the task for the agent                                        │
-  │ · @file mentions a project file                                          │
-  │ · !cmd runs a shell command                                              │
-  │ · esc returns to the Agents Hub                                          │
-  ╰──────────────────────────────────────────────────────────────────────────╯
-
-  ╭──────────────────────────────────────────────────────────────────────────╮
-  │ ❯ what should the agent do?                                              │
-  ╰──────────────────────────────────────────────────────────────────────────╯
+ ▟██████▙  fdx v4.0.179
+ █  ✻   █  Simulated model · no provider
+ ▜██████▛  /tmp/fdx_vis_TMP
 
 
 
 
-  ↵ create · esc back · ? for shortcuts
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+❯ Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts · ← for agents

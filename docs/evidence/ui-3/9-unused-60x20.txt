@@ -1,0 +1,20 @@
+
+2 sessions are still running in the background:
+  23ff28dc, cf4a84a4
+  fdx session list · fdx session stop <id>
+  An idle one stops by itself after 60 minutes.
+$ fdx session list
+ID         STATUS                 PROJECT
+ TASK
+23ff28dc   READY                  ~/shop
+ write the price list
+cf4a84a4   READY                  ~/shop
+ what does the shop sell?
+
+2 sessions
+$
+
+
+
+
+

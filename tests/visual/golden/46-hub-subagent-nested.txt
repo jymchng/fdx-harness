@@ -1,24 +1,24 @@
- ▟██████▙  fdx X.Y.Z
- █  ✻   █  Agents Hub · 1 session · 1 completed
- ▜██████▛  /tmp/fdx_vis_TMP
+
+ ▟██████▙  fdx v4.0.179
+ █  ✻   █  New sessions: Simulated model · /tmp/fdx_vis_TMP
+ ▜██████▛  1 completed
+
+  Your session moved to the background · enter opens it · esc returns to it ·
+  ctrl+c twice exits
+
   Completed
-  Finished sessions wait here for review
-  ❯ ✓ session-XXXXXXXX                                                      DONE
-      hello
-
-
-
+❯ ∙ hello                   agent coder-2: Completed  Ns
 
 
 
 Details · session-XXXXXXXX                                             tab close
   project  /tmp/fdx_vis_TMP
   task     hello
-  status   DONE · process READY
+  status   done · process READY
   agents · 2                           alt+a spawn · alt+j/k select · alt+s stop
 ❯ lead-1          lead      Completed
   └ coder-2       coder     Completed
-
-
-
+────────────────────────────────────────────────────────────────────────────────
+❯ describe a task for a new session
+────────────────────────────────────────────────────────────────────────────────
   ↑↓ session · ? help · alt+j/k agent · alt+s stop · alt+a spawn
