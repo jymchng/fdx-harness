@@ -256,7 +256,7 @@ The files in `<project>/.fdx` and `<project>/.claude` come with the project, so 
 | `env`, provider, base URL, key variable, MCP servers of `.fdx` | no | **yes** | yes; a session asks first about a remote server |
 | hooks; commands and `allowed-tools` of skills | no | **yes** | yes |
 | servers of `<project>/.mcp.json`, see below | no | **yes** | yes; a session asks first, `fdx -p` does not |
-| [plugins](docs/ux/plugins.md) in `.claude/skills` | no | no, with a warning | yes; a session asks first about their servers |
+| [plugins](docs/ux/plugins.md) in `.claude/skills`, or installed for the project | no | no, with a warning | yes; a session asks first about their servers |
 | agents with the name of one of yours or of a built-in one | yours counts | **theirs counts** | theirs counts |
 | `allow` rules, added folders, `autoApprove*`, `network`, `defaultMode`, `trustProjectHooks`, the `permissionMode` of agents, key bindings | no | no, with a warning | yes |
 
@@ -440,7 +440,7 @@ Add an entry to `CATALOG` in `src/agent/provider_registry.c` (provider id, label
 
 In the hub: `↑↓` navigate, `Enter`/`→` attach, `Space` reply, `Ctrl+R` rename, `Tab` details pane, `Alt+A` spawn subagent and `Alt+S` twice stop agent (details open), `Ctrl+X` twice stop session, `Alt+P` model, `Alt+T` or `/trust` trusted directories, `Alt+D` detach, `Ctrl+C` twice quit. Anything else you type is a task for a new session (`Ctrl+N` opens the empty prompt); `/model`, `/resume`, `/trust`, `/help` and `/exit` work there too.
 
-Slash commands: `/help /clear /compact /context /model /config /status /theme /permissions /mcp /trust /agents /tasks /files /diff /undo /memory /rename /resume /plan /branch /fork /export /doctor /new /exit` (plus the hidden `/heapdump`).
+Slash commands: `/help /clear /compact /context /model /config /status /theme /permissions /mcp /plugin /reload-plugins /trust /agents /tasks /files /diff /undo /memory /rename /resume /plan /branch /fork /export /doctor /new /exit` (plus the hidden `/heapdump`).
 
 `/config` opens a settings panel: `↑/↓` selects a row, `←/→`, `Space` or `Enter` changes it, `/` searches by key, label or value, `?` shows the key legend, `r` resets the row, `R` resets everything and `Esc` closes. Each row shows its value and scope (`default`, `user`, `project`, `project (local)` or `env-managed`). A bottom line tracks pending changes as `before→after`; leaving with changes asks for confirmation (`Enter` leaves, `Esc` keeps editing). Changes apply immediately and persist atomically in `~/.config/fdx/settings.json`, preserving unknown keys. `/config key=value` still works for scripts (`animation`, `timestamps`, `auto_scroll`, `activity`, `auto_approve_reads`, `auto_approve_writes`, `auto_approve_commands`, `network`, `permission_mode`, `theme`, `model`); invalid values are rejected with the allowed choices.
 

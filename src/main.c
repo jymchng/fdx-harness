@@ -115,6 +115,8 @@ static void usage(void) {
         "  fdx mcp reset-project-choices  ask again about this folder's .mcp.json\n"
         "  fdx plugin list [--json]       the plugins of this folder, and which of them load\n"
         "  fdx plugin details <name>  ·  fdx plugin validate <folder> [--strict]\n"
+        "  fdx plugin marketplace add <owner/repo|git address|folder>  ·  list|update|remove\n"
+        "  fdx plugin install|update|enable|disable|uninstall <plugin>[@<marketplace>] [-s <scope>]\n"
         "  fdx session create [--project DIR] [--task \"...\"] [--model M]\n"
         "                     [--permission-mode MODE] [--json]\n"
         "                               start a detached session (also: session spawn)\n"

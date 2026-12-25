@@ -714,6 +714,8 @@ static const struct { const char *name, *off, *instead; } UNREAD[] = {
     { "forceLoginOrgUUID", NULL, "every provider and key can be used" },
     { "allowManagedPermissionRulesOnly", NULL, "fdx has no managed settings; the rules of every file count" },
     { "allowManagedHooksOnly", NULL, "fdx has no managed settings; the hooks of every trusted file run" },
+    { "strictKnownMarketplaces", NULL, "fdx has no managed settings; every marketplace can be added" },
+    { "blockedMarketplaces", NULL, "fdx has no managed settings; every marketplace can be added" },
     { "allowManagedMcpServersOnly", NULL, "fdx has no managed settings; allowedMcpServers of every file counts" },
     { "strictPluginOnlyCustomization", "[]", "skills, hooks and MCP servers of the person and the project still load" },
     { "disableSideloadFlags", NULL, "no option is refused" },
