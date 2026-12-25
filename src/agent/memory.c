@@ -723,7 +723,7 @@ Memory *memory_open(const Config *cfg, const char *root, Sb *text) {
     if (!realpath(root, real)) snprintf(real, sizeof real, "%s", root);
     m->root = xstrdup(real);
     const RunOptions *run = run_options();
-    if (run->bare) return m;
+    if (run->plain) return m;
     m->trusted = trust_is_trusted(m->root);
     m->outside_ok = m->trusted && trust_imports(m->root) == TRUST_HOOKS_ON;
     read_settings(m);
@@ -768,7 +768,7 @@ Memory *memory_open(const Config *cfg, const char *root, Sb *text) {
 }
 
 void memory_used(Memory *m, const Config *cfg, const char *file, int by_read, Sb *text) {
-    if (!m || !file || !*file || run_options()->bare) return;
+    if (!m || !file || !*file || run_options()->plain) return;
     char *joined = file[0] == '/' ? xstrdup(file) : path_join(m->root, file), *abs = path_normalize(joined);
     char real[PATH_MAX];
     free(joined);
@@ -941,6 +941,7 @@ void memory_report(const Memory *m, Sb *out) {
         }
         if (part == 0 && !any)
             sb_add(out, run_options()->bare ? "No memory files: this session runs with --bare.\n"
+                   : run_options()->safe ? "No memory files: safe mode.\n"
                    : "No memory files at the start (CLAUDE.md or AGENTS.md in the project, ~/.claude/CLAUDE.md, "
                      "~/.config/fdx/AGENTS.md).\n");
         if (part == 1) report_rules(m, out);

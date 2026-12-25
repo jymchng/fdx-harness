@@ -66,6 +66,10 @@ Every merge is a release of its own; the number in brackets is the pull request.
   into a file: settings that count, each hook with its result and time, what MCP
   servers say, each request. Keys are left out. `DEBUG=1` and Claude Code's
   variables for level and folder count.
+- `--safe-mode` and `CLAUDE_CODE_SAFE_MODE=1` start fdx without your and the
+  project's CLAUDE.md, skills, plugins, hooks, agents, MCP servers, output styles,
+  themes, keys and status line, to find which of them causes trouble. Permission
+  rules, model and sign-in stay.
 - MCP servers can ask you something during a call, with a form or a link; the hooks
   `Elicitation` and `ElicitationResult` can answer. Only `http://` and `https://`
   links are opened.

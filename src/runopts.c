@@ -34,6 +34,8 @@ int run_options_set(const char *json) {
         n.tools = j_obj_get(n.doc, "tools");
         n.sources = (unsigned)j_as_long(j_obj_get(n.doc, "sources"), SETTINGS_ALL);
         n.bare = j_as_bool(j_obj_get(n.doc, "bare"), 0);
+        n.safe = j_as_bool(j_obj_get(n.doc, "safe"), 0);
+        n.plain = n.bare || n.safe;
         n.strict_mcp = n.bare || j_as_bool(j_obj_get(n.doc, "strictMcp"), 0);
         n.no_commands = j_as_bool(j_obj_get(n.doc, "noCommands"), 0);
         /* as documented, a bare run keeps no prompt unless it is told to */
@@ -52,6 +54,7 @@ int run_options_set(const char *json) {
         const JVal *debug = j_obj_get(n.doc, "debug");
         n.debug = debug || n.debug_file ? j_as_str(debug, "") : NULL;
         n.no_save = j_as_bool(j_obj_get(n.doc, "noSave"), 0);
+        if (n.safe) n.mcp = n.agents = n.plugin_dirs = NULL;     /* additions, too */
     }
     free(G.text);
     j_free(G.doc);
@@ -79,7 +82,7 @@ int run_debug_begin(const char *path) {
 int run_tool_offered(const char *name) {
     static const char *const BARE[] = { "Bash", "Read", "Edit", NULL };
     if (!name || !strncmp(name, "mcp__", 5)) return 1;
-    if ((G.no_commands || G.bare) && !strcasecmp(name, "Skill")) return 0;
+    if ((G.no_commands || G.plain) && !strcasecmp(name, "Skill")) return 0;
     if (G.tools) {
         for (size_t i = 0; i < j_arr_len(G.tools); i++)
             if (!strcasecmp(j_as_str(j_arr_get(G.tools, i), ""), name)) return 1;

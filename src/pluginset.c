@@ -298,6 +298,7 @@ static void installed(PluginSet *s, const char *root, const char *project, int t
 void plugins_discover(PluginSet *s, const char *project) {
     const RunOptions *run = run_options();
     memset(s, 0, sizeof *s);
+    if (run->safe) return;
     /* what .claude/ brings has an answer of its own */
     int trusted = project && *project && trust_is_trusted(project) && trust_claude(project) == TRUST_HOOKS_ON;
     JVal *enabled = config_enabled_plugins(project, trusted);
@@ -376,7 +377,7 @@ char *plugin_expand(const PluginEntry *e, const char *text) {
 }
 
 void plugins_hooks(HookSet *hs, const char *project) {
-    if (run_options()->bare) return;
+    if (run_options()->plain) return;
     PluginSet s;
     plugins_discover(&s, project);
     for (size_t i = 0; i < s.n; i++)

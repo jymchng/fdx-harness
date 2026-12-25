@@ -1,7 +1,7 @@
 /* fdx - runopts.h: what the command line changes for one run.
  *
  * --settings, --setting-sources, --mcp-config, --strict-mcp-config, --tools,
- * --disable-slash-commands, --bare, the system prompt flags, --max-budget-usd,
+ * --disable-slash-commands, --bare, --safe-mode, the system prompt flags, --max-budget-usd,
  * --json-schema, --fallback-model, --effort, --autocompact, --no-session-persistence, --agent and
  * --agents. `fdx` reads
  * and checks them once, before anything starts, and keeps them as one JSON
@@ -24,6 +24,9 @@ typedef struct RunOptions {
     int strict_mcp;           /* only the servers of --mcp-config */
     int no_commands;          /* no skills, no commands */
     int bare;
+    int safe;                 /* --safe-mode: every tool, but nothing of what follows */
+    int plain;                /* bare or safe: no skills, plugins, agents, styles, hooks,
+                               * memory files or MCP servers from files */
     int rebuild_prompt;       /* --system-prompt-snapshot off */
     const char *system;       /* replaces the default prompt, or NULL */
     const char *append;       /* follows it, or NULL */

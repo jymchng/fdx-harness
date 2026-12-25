@@ -887,6 +887,9 @@ static const char *app_mode_off(const App *ap, UxMode mode, const char *project)
 
 /* Say which permission rules are not understood and which restricting settings
  * have no effect: they protect nothing. */
+#define SAFE_MODE_OFF "CLAUDE.md, skills, plugins, hooks, agents, MCP servers, output styles, themes, keys and " \
+                      "status line of yours and of the project are off"
+
 static void app_report_rules(App *ap, const char *project) {
     Config *c = app_rules_of(ap, project);
     Sb b; sb_init(&b);
@@ -919,6 +922,10 @@ const char *app_start_refused(const App *ap) {
 void app_rules_at_start(App *ap) {
     const char *project = ap->cur ? ap->cur->project : ap->root;
     if (app_mode_off(ap, ap->mode, project)) ap->mode = UX_MODE_MANUAL;
+    if (run_options()->safe) {
+        if (ap->cur) sys_msg(ap, "Safe mode: " SAFE_MODE_OFF ".");
+        else snprintf(ap->hub_note, sizeof ap->hub_note, "Safe mode: /doctor in a session names what is off");
+    }
     if (ap->cur) { app_report_rules(ap, project); return; }
     Config *c = app_rules_of(ap, project);
     Sb b; sb_init(&b);
@@ -3797,6 +3804,7 @@ void app_doctor_text(Sb *b, const Config *c, const Config *rules, const char *pr
     if (net_ca_problem(wrong, sizeof wrong)) sb_addf(b, "\n✗ certificates: %s", wrong);
     else if (getenv("NODE_EXTRA_CA_CERTS") && *getenv("NODE_EXTRA_CA_CERTS"))
         sb_addf(b, "\n· certificates: the system's and those of %s", getenv("NODE_EXTRA_CA_CERTS"));
+    if (run_options()->safe) sb_add(b, "\n· safe mode: " SAFE_MODE_OFF);
     sb_add(b, "\n· settings files: ");
     config_sources_report(rules, project, b);
     sb_add(b, sandbox_problem(rules) ? "\n✗ sandbox: " : "\n· sandbox: ");
@@ -5193,7 +5201,7 @@ static void cmd_keybindings(App *ap) {
         sys_msg_error(ap, "Could not write keybindings.json.");
     } else {
         int rc = run_editor(ap, path);
-        keymap_refresh();
+        if (!run_options()->safe) keymap_refresh();
         sys_msg_owned(ap, xstrdupf("%s %s%s\n%s", made ? "Made" : "Opened", path,
                                    rc ? "; the editor ended with an error" : "", ux_keybinding_help()));
     }
@@ -8557,7 +8565,7 @@ static void form_question(App *ap, TuiSession *t, const Key *k) {
 static void dispatch(App *ap, Key *k) {
     int typing;
     unsigned contexts = key_contexts(ap, &typing);
-    if (k->code != K_MOUSEMOVE) keymap_refresh();
+    if (k->code != K_MOUSEMOVE && !run_options()->safe) keymap_refresh();
     /* the names of settings.json, unless the file has something for the key */
     int kb = key_binding_index(ap, k);
     if (kb >= 0 && !keymap_pending() && !(contexts && keymap_names(k, contexts, typing))) {

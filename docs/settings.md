@@ -83,6 +83,7 @@ name the files that were read and the keys in them that do nothing in fdx.
 | `NODE_EXTRA_CA_CERTS`, `CLAUDE_CODE_CLIENT_CERT`, `CLAUDE_CODE_CLIENT_KEY`, `CLAUDE_CODE_CLIENT_KEY_PASSPHRASE` | certificates to believe, and the one to show: same place |
 | `CLAUDE_CODE_MAX_RETRIES`, `CLAUDE_CODE_RETRY_WATCHDOG`, `API_TIMEOUT_MS`, `CLAUDE_STREAM_IDLE_TIMEOUT_MS` | how often a failed request is sent again and how long one is waited for: [Transient failures and retries](ux/provider-reference.md#transient-failures-and-retries), with the rarer ones |
 | `DEBUG`, `CLAUDE_CODE_DEBUG_LOG_LEVEL`, `CLAUDE_CODE_DEBUG_LOGS_DIR` | the log of a session, how much of it and where: [`--debug`](ux/cli-reference.md) |
+| `CLAUDE_CODE_SAFE_MODE` | `1`: as [`--safe-mode`](ux/cli-reference.md), without your and the project's additions |
 | `DISABLE_AUTO_COMPACT`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | as the two keys, before `--autocompact` and the settings; also `200k` or `1M` |
 
 From the files of a project the addresses, tokens, headers and proxies, and

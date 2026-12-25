@@ -57,6 +57,8 @@ void cli_args_free(CliArgs *a);
  * and put them in force for this process. 0 = go on; otherwise the message has
  * been printed and the result is the exit code. */
 int  cli_run_options(const CliArgs *a);
+/* CLAUDE_CODE_SAFE_MODE, which --safe-mode sets */
+int  cli_safe_mode(void);
 
 /* `fdx <command> ...`: argv[0] is the command. Refuses options the command
  * does not have and splits --name=value into two arguments. 0 = go on with

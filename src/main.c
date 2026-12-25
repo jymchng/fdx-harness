@@ -92,6 +92,9 @@ static void usage(void) {
         "  -d, --debug[=<list>]         write a debug log for each session, see /debug; of\n"
         "                               mcp,hooks,api,startup only what is named, or !named\n"
         "      --debug-file <path>      the same into this file\n"
+        "      --safe-mode              without your and the project's CLAUDE.md, skills,\n"
+        "                               plugins, hooks, agents, MCP servers, styles, themes,\n"
+        "                               keys and status line, to find what causes trouble\n"
         "  -v, --version                print the version\n"
         "  -h, --help                   print this text\n"
         "  only with -p:\n"
@@ -1756,6 +1759,9 @@ int main(int argc, char **argv) {
     }
     int command = argc >= 2 ? cli_is_command(argv[1]) : 0;
     if (command < 0) return 2;
+    /* sessions of `fdx session create`, and what `fdx doctor` looks at */
+    if (command && cli_safe_mode() && (!strcmp(argv[1], "session") || !strcmp(argv[1], "doctor")))
+        run_options_set("{\"safe\":true}");
     if (command) return run_command(argc - 1, argv + 1);
 
     CliArgs a;

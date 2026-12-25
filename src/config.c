@@ -1653,7 +1653,7 @@ int config_status_load(StatusCommand *to, const char *project_root) {
         j_free(root[i]);
     }
     status_apply(&now, j_obj_get(run->settings, "statusLine"));
-    if (c->hooks.disabled || run->bare) memset(&now, 0, sizeof now);
+    if (c->hooks.disabled || run->plain) memset(&now, 0, sizeof now);
     hooks_clear(&c->hooks);
     free(c);
     int other = strcmp(now.command, to->command) || now.padding != to->padding ||
@@ -1803,7 +1803,8 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     settings_apply_obj(c, (JVal *)run->settings, PERM_SRC_FLAG, HOOK_SRC_EXPLICIT);
     settings_note_unread(c, run->settings, "--settings");
     settings_apply_fallback(c, run->fallback);
-    if (run->bare) hooks_clear(&c->hooks);
+    if (run->plain) hooks_clear(&c->hooks);
+    if (run->safe) c->ncustom_themes = c->nworkspace_themes = c->nboard_themes = c->nkeybindings = 0;
     if (c->permissions_only || c->ui_only) return;
     /* environment variables keep their per-key precedence (Claude: a paired
      * env var overrides the settings key) */
@@ -1830,6 +1831,7 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     if (chosen && *chosen) c->claude_model[0] = 0;
     /* a custom provider's defaults fill whatever is still unset */
     config_apply_provider(c);
+    if (run->safe) return;
     /* theme files, lowest scope first: user themes, then project themes */
     char tdir[1024];
     char *thome = fs_home_dir();

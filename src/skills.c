@@ -384,7 +384,7 @@ void skills_of_plugin(SkillSet *s, const PluginEntry *e) {
     free(own.v);
 }
 
-size_t skills_discover(SkillSet *s, const char *project_root) {
+static size_t discover(SkillSet *s, const char *project_root) {
     const RunOptions *run = run_options();
     if (!s || run->no_commands) return 0;
     PluginSet plugins;
@@ -415,10 +415,15 @@ size_t skills_discover(SkillSet *s, const char *project_root) {
     return s->n;
 }
 
+size_t skills_discover(SkillSet *s, const char *project_root) {
+    return run_options()->safe ? 0 : discover(s, project_root);
+}
+
+/* also in safe mode: the question about a project names what a yes covers */
 static int acting(const char *project_root, int all) {
     SkillSet s;
     skills_init(&s);
-    skills_discover(&s, project_root);
+    discover(&s, project_root);
     int n = 0;
     for (size_t i = 0; i < s.n; i++)
         n += (all ? s.v[i].source == SKILL_SRC_PROJECT : s.v[i].claude) && (s.v[i].allowed.n || (s.v[i].body && strstr(s.v[i].body, "!`")));
