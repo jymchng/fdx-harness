@@ -45,6 +45,7 @@ import select
 import shutil
 import signal
 import socket
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -607,15 +608,23 @@ def test_interrupted_answer(w):
     a.gone("esc to interrupt")
     a.say("/stop")
     a.output_after_exit()
+    new, before = "Interrupted · What should fdx do instead?".encode(), "Interrupted — completed work is kept.".encode()
     old = 0                         # one of the two notes as fdx wrote it before
     for folder, _, names in os.walk(w.base):
-        for name in names:
-            path = os.path.join(folder, name)
+        for path in (os.path.join(folder, name) for name in names):
             data = open(path, "rb").read() if os.path.isfile(path) else b""
-            new = data.replace("Interrupted · What should fdx do instead?".encode(), "Interrupted — completed work is kept.".encode(), 1)
-            if new != data:
-                open(path, "wb").write(new)
-                old += 1
+            if data.startswith(b"SQLite format 3"):
+                db = sqlite3.connect(path)
+                with db:
+                    old += db.execute("UPDATE messages SET content = ? WHERE id = (SELECT min(id) FROM messages WHERE content = ?)",
+                                      (before.decode(), new.decode())).rowcount
+                db.close()
+            elif data.startswith(b"FDXSESSION1"):       # each text has its length before it
+                data, n = re.subn(rb"(M \d+ \d+ \d+ )%d( \d+\n)%s" % (len(new), re.escape(new)),
+                                  lambda m: m[1] + b"%d" % len(before) + m[2] + before, data, count=1)
+                if n:
+                    open(path, "wb").write(data)
+                    old += 1
     assert old, "no saved conversation"
     b = w.app("--resume", sid)
     b.see("ANSWER to go on")
