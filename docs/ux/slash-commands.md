@@ -32,7 +32,7 @@ Claude Code, `[FDX]` how fdx does it.
 | Command | |
 | --- | --- |
 | `/plan [open\|task]` | plan mode on; a task starts at once. `open` opens the last plan in `$VISUAL` or `$EDITOR`, and a changed one comes back as a draft |
-| `/goal [text\|clear]` | a goal that goes along with every message |
+| `/goal [condition\|clear]` | works on, turn after turn, until a condition is met, see [below](#goal) |
 | `/loop [<interval>] [<prompt>]` | send a prompt again and again, see [below](#loop) |
 | `/todos` | the whole task list of the agent (Ctrl+T shows the first tasks) |
 | `/tasks` | the board of agents; `b` there shows commands in the background and scheduled prompts |
@@ -66,8 +66,8 @@ Claude Code, `[FDX]` how fdx does it.
 | `/skills` | skills with their source and restrictions ([details](skills-reference.md)) |
 | `/reload-skills` | read them again |
 | `/hooks` | the hooks and what fdx did not understand ([details](hooks-reference.md)) |
-| `/memory` | instruction files: loaded, waiting, not loaded and why; and your notes |
-| `/init` | write a starter `AGENTS.md` |
+| `/memory` | instruction files and notes: what is loaded, what waits, what is not loaded and why; Enter opens one in your editor. Turns [auto memory](../auto-memory.md) on and off |
+| `/init [focus]` | the model reads the project and writes `CLAUDE.md`, or improves the file that is there. Also `fdx -p /init` |
 
 ### Screen and settings
 
@@ -102,6 +102,22 @@ Claude Code, `[FDX]` how fdx does it.
 Besides these there are your [skills and commands](skills-reference.md), the prompts of
 MCP servers (`/server:prompt`) and `/heapdump`, which is not in the menu and only
 says that fdx has nothing to dump.
+
+### /goal
+
+`/goal npm test exits 0` starts work toward the condition. After each turn another
+model says whether it holds, cannot hold, or a limit you named is reached; "not yet"
+starts the next turn with what is missing. The other model judges by the
+conversation alone, so name a check in the condition. The footer shows
+`/goal active`.
+
+- `/goal` alone: time, turns, tokens and the last answer. `/goal clear` ends it.
+- An error you have to mend clears the goal; after others fdx tries three more times.
+- After several turns without any tool call fdx waits for you, and the goal stays.
+- While a subagent or a command runs in the background the goal is not judged. After
+  30 minutes (`CLAUDE_CODE_GOAL_CHECKIN_MINUTES`) fdx asks the model how that is.
+- It comes back with `--resume`, and works as `fdx -p "/goal ..."`.
+- Not in a folder you do not trust, and not with `disableAllHooks`.
 
 ### /loop
 

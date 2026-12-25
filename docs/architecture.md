@@ -99,7 +99,7 @@ dialect in `src/agent/provider_http.c`, or a new module behind
 | `src/render.c`, `term.c`, `ux.c`, `statusline.c`, `contextview.c` | drawing, terminal, command table, themes |
 | `src/tui_client.c`, `src/ipc/` | the connection to a session |
 | `src/session/`, `src/runtime/` | session processes, runtime folder, discovery, sessions over SSH |
-| `src/agent/` | model providers, tools, Bash, sandbox, MCP, memory files, compaction, checkpoints |
+| `src/agent/` | model providers, tools, Bash, sandbox, MCP, memory files and notes, compaction, checkpoints |
 | `src/engine/` | task board, workspaces, hooks, schedule, approvals, review, integration, persistence |
 | `src/config.c`, `permissions.c`, `trust.c`, `auth.c` | settings, rules, trusted folders, credentials |
 | `src/skills.c`, `agents.c`, `plugins.c`, `plugin_store.c`, `styles.c` | what you and projects bring along |

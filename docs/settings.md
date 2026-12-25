@@ -60,6 +60,8 @@ name the files that were read and the keys in them that do nothing in fdx.
 | `language` | what the model answers in |
 | `editorMode` | `"vim"` |
 | `apiKeyHelper` | a command that prints the API key, for the provider `anthropic`. It runs again after five minutes (`CLAUDE_CODE_API_KEY_HELPER_TTL_MS`) and when the key is refused. From project files only once you agreed to run their hooks |
+| `autoMemoryEnabled`, `autoMemoryDirectory` | [auto memory](auto-memory.md) |
+| `preferredNotifChannel` | how fdx [calls you](#notifications) |
 | `verbose` | tool calls with all their input and output |
 | `showTurnDuration`, `terminalProgressBarEnabled` | `false` takes away the row "Worked for 1m 6s", or the mark on the tab in ConEmu, Ghostty and iTerm2 |
 | `spinnerVerbs`, `prefersReducedMotion` | other words while the model works; no animation |
@@ -68,6 +70,9 @@ name the files that were read and the keys in them that do nothing in fdx.
 | --- | --- |
 | `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL` (`SONNET`, `HAIKU`) | address and model for the provider `anthropic`. `FDX_BASE_URL` and `FDX_MODEL` go first |
 | `CLAUDE_CODE_SUBAGENT_MODEL` | the model of subagents whose definition names none; with `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` of all of them |
+| `CLAUDE_CODE_DISABLE_AUTO_MEMORY` | `1`: no [auto memory](auto-memory.md) |
+| `CLAUDE_CODE_GOAL_CHECKIN_MINUTES` | how long work in the background may keep a [`/goal`](ux/slash-commands.md#goal) waiting, 30 without it; `0`: no check-ins and no tries after an error |
+| `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS` | after how long an MCP call goes on in the background ([MCP](mcp.md)) |
 | `CLAUDE_CODE_DISABLE_1M_CONTEXT` | `1`: the window of every Claude model is 200,000 tokens |
 | `ANTHROPIC_AUTH_TOKEN` | sent as `Authorization: Bearer`; goes before `ANTHROPIC_API_KEY`, and that before `apiKeyHelper` |
 | `ANTHROPIC_CUSTOM_HEADERS` | `Name: value`, one a line |
@@ -172,7 +177,10 @@ deep, but not in code; `<!-- comments -->` on lines of their own are left out.
 What a project imports from outside its folder is loaded only after a yes, which
 is asked at the start and kept for the project; `fdx -p` does not ask and leaves
 it out. `claudeMdExcludes` and `Read` deny rules keep files back. `/memory` lists
-what was loaded, which rules wait, and what was not loaded and why.
+what was loaded, which rules wait, and what was not loaded and why; it also opens
+them in your editor.
+
+The notes that the model keeps by itself: [auto memory](auto-memory.md).
 
 ## `/config`
 
@@ -185,7 +193,7 @@ for confirmation (`Enter` leaves, `Esc` keeps editing). Changes apply immediatel
 and persist atomically in `~/.config/fdx/settings.json`, preserving unknown keys.
 `/config key=value` still works for scripts (`animation`, `timestamps`,
 `auto_scroll`, `activity`, `auto_approve_reads`, `auto_approve_writes`,
-`auto_approve_commands`, `network`, `permission_mode`,
+`auto_approve_commands`, `network`, `permission_mode`, `notifications`,
 `persist_shell`, `theme`, `model`); invalid
 values are rejected with the allowed choices.
 
@@ -225,6 +233,22 @@ not finished, and an exit code other than 0 leaves the line empty. The command o
 a project runs once you trust its directory. `/statusline show the branch and the
 context` lets the model write the script, `/statusline` alone copies your shell
 prompt, `/statusline clear` removes it.
+
+## Notifications
+
+fdx calls you when a question has waited for six seconds, or an answer for a minute,
+while you did nothing in it. `preferredNotifChannel` in the settings, or "Local
+notifications" in `/config`, says how:
+
+| Value | |
+| --- | --- |
+| `auto` | a desktop notification in iTerm2, Ghostty and Kitty, nothing elsewhere |
+| `terminal_bell` | the bell of the terminal |
+| `iterm2`, `iterm2_with_bell`, `kitty`, `ghostty` | the notification of this terminal |
+| `notifications_disabled` | nothing |
+
+In tmux it needs `set -g allow-passthrough on`. With `set -g focus-events on` fdx says
+nothing while you look at it.
 
 ## config.toml
 

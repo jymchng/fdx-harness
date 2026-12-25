@@ -9,6 +9,7 @@ does the process and IPC work in `src/session/fdxsession.c`.
 | action | arguments | result |
 | --- | --- | --- |
 | `spawn` | `project`, optional `task` | handle, session id, socket, pid |
+| `spawn_ssh` | `host`, `project`, optional `task`, `ssh_options` | the same on another machine ([remote sessions](../remote-sessions.md)) |
 | `send` | `handle`, `text` | `{"sent":true}` |
 | `receive` | `handle`, optional `timeout_ms` | next event as JSON |
 | `ack` | `handle`, `allow` | answers the last approval, or acknowledges it |

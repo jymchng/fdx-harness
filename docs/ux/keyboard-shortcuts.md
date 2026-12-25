@@ -86,7 +86,10 @@ once. A project has no such file.
   can do something.
 - Ctrl+C, D, M, I, H and `[` cannot be bound. Mistakes are named in the log.
 - Actions for things fdx does not have leave the key as it is.
-- A full-page scroll moves as far as a page key does.
+- The page keys move by half of what is shown, `scroll:fullPageUp` and
+  `scroll:fullPageDown` by all of it.
+- There are actions for selected text (`selection:...`), the pickers of models,
+  effort and themes, and `/diff`, too.
 
 The older table in `settings.json` still works, for the actions `hub`,
 `transcript`, `search`, `model`, `tasks` and `paste_yank`:
@@ -130,8 +133,10 @@ Lists and panels:
 | --- | --- |
 | Agents (`/tasks`) | `Enter` more about it, `V` its conversation, `M` a message, `R` resume, `S` stop, `A` seen, `/` search, `B` commands in the background |
 | Commands in the background | `x` stop, `X` stop all shown, `s`/`a` filter by state or agent, `o` sort, `g` group, `r` refresh |
-| Changes (`/diff`) | `Up`/`Down` file, `Enter` its diff, `A` accept, `R` revert, which `Ctrl+X` confirms |
+| Changes (`/diff`) | `Up`/`Down` or `k`/`j` file, `Enter` its diff, `A` accept, `R` revert, which `Ctrl+X` confirms |
 | Conversations (`/resume`) | type to filter, `Ctrl+R` rename, `Ctrl+D` archive, `Tab` hub |
+| Models (`/model`) | type to filter, `Left`/`Right` effort, `Ctrl+S` for this session only |
+| Question of an MCP server | `Up`/`Down` or `Tab` field, `Left`/`Right` or `Space` choose, `Enter` next, `Esc` cancel |
 | Permission question | the number of an answer, `Tab` for a comment |
 
 ## One key, several meanings

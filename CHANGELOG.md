@@ -65,6 +65,10 @@ Every merge is a release of its own; the number in brackets is the pull request.
   tool search is off.
 
 ### Changed
+- Documentation: a short README for new users; settings, permissions, sandbox, MCP
+  servers, themes, worktrees, auto memory and architecture have pages of their own;
+  the pages on the command line, commands, keys, providers, print mode, skills and
+  web search describe the program as it is now. (#368)
 - An MCP call that takes more than two minutes goes on in the background, and one
   without a sign of life ends after a limit (5 minutes for remote servers, 30 for
   local ones). `timeout` in the entry of a server limits each call.
@@ -96,6 +100,8 @@ Every merge is a release of its own; the number in brackets is the pull request.
   the last change at once. (#357)
 
 ### Fixed
+- The model learns that it can start a session on another machine over SSH
+  (`spawn_ssh`), which its tool could do without saying so. (#368)
 - `/rewind` could go back to a later prompt than the chosen one, or fail, when
   fdx had shown notices of its own. A file edited in several turns stayed as it
   was when going back to a later one of them. (#357)

@@ -1,8 +1,7 @@
 # Remote FDX sessions over SSH
 
-The agent can start a session on another machine with the action `spawn_ssh` of its
-tool `LocalFDXSession`. The description of the tool does not name this action yet,
-so tell the agent the call below, with the host and the project. fdx starts an
+The agent can start a session on another machine: ask it for one, with the host and
+the project. It uses the action `spawn_ssh` of its tool `LocalFDXSession`. fdx starts an
 `fdx-session` there in a private temporary runtime directory and forwards that
 session's Unix socket back over SSH. `fdx` and `fdx-session` have to be installed
 on the host. The other actions: [fdx-session-tools.md](ux/fdx-session-tools.md).

@@ -111,7 +111,7 @@ The tools (all arguments and limits: [tool-suite-parity.md](tool-suite-parity.md
 | worktrees | `EnterWorktree`, `ExitWorktree` |
 | skills | `Skill` |
 | other sessions | `LocalFDXSession`, `RemoteFDXSession` ([about them](fdx-session-tools.md)) |
-| MCP servers | `mcp__<server>__<tool>`, and `ToolSearch` when they are loaded on demand ([MCP](../mcp.md)) |
+| MCP servers | `mcp__<server>__<tool>`, `ToolSearch` when they are loaded on demand, `WaitForMcpServers` while a server still connects and tool search is off ([MCP](../mcp.md)) |
 
 Background and delegation notes:
 

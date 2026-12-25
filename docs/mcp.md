@@ -58,6 +58,17 @@
   sign of life for five minutes ends (`CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT`, in ms,
   0 for never).
 - Redirects are followed only at the same scheme, host and port.
+- **What you see.** A call shows the server and the tool, several in a row are one
+  line (Ctrl+O shows all), and the model sees pictures that a server returns.
+- **Questions of a server.** A server can ask you something during a call: fdx shows
+  its name and a form with its fields, or a link (`http://` or `https://`) that opens
+  after your yes. `Decline` says no, Esc cancels. With `-p` nobody can answer, so it
+  is cancelled; the hooks `Elicitation` and `ElicitationResult` can answer.
+- **Long calls.** A call of the main conversation that takes more than two minutes
+  goes on in the background: `/tasks`, then `b`, shows it, and the model gets the
+  result when it is there. `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS` sets the time, `0`
+  turns it off. A local server may be silent for 30 minutes. `"timeout"` in the entry
+  of a server (ms, at least 1000) is the most that one of its calls may take.
 
 **Signing in.** A remote server that answers 401 or 403 is shown as `needs
 authentication`. `fdx mcp login <name>`, or `/mcp login <name>` in a session,

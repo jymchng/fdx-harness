@@ -114,7 +114,9 @@ fdx doctor                              # what fdx found on this machine
 | `Ctrl+C` twice, `Ctrl+D` twice | leave; the session goes on |
 | `?` | all keys |
 
-Useful commands: `/plan` (think first, then ask you), `/diff` (what changed),
+Useful commands: `/init` (writes a `CLAUDE.md` with what the model should know about
+the project), `/plan` (think first, then ask you), `/goal` (work on until a condition
+is met), `/diff` (what changed),
 `/rewind` (go back to an earlier prompt, with the files), `/compact` and
 `/context` (room in the model's memory), `/permissions`, `/sandbox`, `/resume`,
 `/stop` (end the session). `/help` lists all.
@@ -136,7 +138,7 @@ and `fdx -r <id>` opens it from any folder.
 | --- | --- |
 | Every option and subcommand | [command line](docs/ux/cli-reference.md), [print mode and scripts](docs/ux/headless-sdk-reference.md) |
 | Working in the terminal | [commands](docs/ux/slash-commands.md), [keys](docs/ux/keyboard-shortcuts.md), [mentions](docs/ux/mentions-and-autocomplete.md), [themes](docs/themes.md) |
-| Settings | [files, keys, variables, trust, instruction files, status line](docs/settings.md) |
+| Settings | [files, keys, variables, trust, instruction files, notifications, status line](docs/settings.md), [auto memory](docs/auto-memory.md) |
 | Models | [providers](docs/ux/provider-reference.md), [your own endpoint](docs/ux/custom-providers.md), [API keys](docs/ux/auth.md) |
 | What the agent may do | [permission rules](docs/permissions.md), [modes and questions](docs/ux/permission-dialogs.md), [sandbox](docs/sandbox.md) |
 | Extending it | [MCP servers](docs/mcp.md), [skills](docs/ux/skills-reference.md), [hooks](docs/ux/hooks-reference.md), [subagents](docs/ux/subagents.md), [plugins](docs/ux/plugins.md), [output styles](docs/ux/output-styles.md) |

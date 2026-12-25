@@ -44,6 +44,9 @@ the docs match the `Makefile` and `tests/visual_capture.py`.
 | test_provider_retry | provider HTTP retry policy: 429/5xx retry-then-success, exhaustion, fail-fast 401, cancel during backoff (against the mock Messages API) |
 | test_auth | credential store: roundtrip, 0600/0700 permissions, atomic rewrites, provider validation, masking, remove, env > file precedence, malformed/expired JSON, OAuth exchange stub + token paste, and no secret in any captured CLI output |
 | test_memory | which instruction files are loaded, in which order, at the start or with a file that is used, their imports, rules with `paths:`, and what is held back and why |
+| test_automem | auto memory: where the notes are, what is written and refused, the limits, what of Claude Code is read |
+| test_goal | the state of `/goal`: counts, retries, check-ins |
+| test_form | a question of an MCP server as a form |
 | test_agent_loop | the agent loop for external models in both dialects against the strict mock: tool schemas, system prompt, paired tool history (parallel, failed, denied, cancelled calls), stable cache prefix, step limit |
 | test_model_discovery | live `/models` discovery (opt-in): `discoverModels`/`discover_models` settings key + `FDX_DISCOVER_MODELS`, the three response shapes, dedupe/sort, malformed/empty/HTTP-error/timeout fallback, dialect auth header, no-key short circuit, process cache, and the `/model` rows (configured model always first and current, no catalog duplicate) |
 
