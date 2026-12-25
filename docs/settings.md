@@ -66,7 +66,7 @@ name the files that were read and the keys in them that do nothing in fdx.
 | `autoMemoryEnabled`, `autoMemoryDirectory` | [auto memory](auto-memory.md) |
 | `preferredNotifChannel` | how fdx [calls you](#notifications) |
 | `verbose` | tool calls with all their input and output |
-| `showTurnDuration`, `terminalProgressBarEnabled` | `false` takes away the row "Worked for 1m 6s", or the mark on the tab in ConEmu, Ghostty and iTerm2 |
+| `showTurnDuration`, `spinnerTipsEnabled`, `terminalProgressBarEnabled` | `false` takes away the row "✻ Worked for 1m 6s · done 8:27 AM", the tip under the spinner, or the mark on the tab in ConEmu, Ghostty and iTerm2 |
 | `spinnerVerbs`, `prefersReducedMotion` | other words while the model works; no animation |
 
 | Variable | |

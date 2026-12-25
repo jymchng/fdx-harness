@@ -217,6 +217,7 @@ typedef struct Config {
     int  vim;                         /* editorMode: "vim" */
     int  reduced_motion;              /* prefersReducedMotion: no animation, whatever else says */
     int  hide_turn_time;              /* showTurnDuration: false */
+    int  hide_tips;                   /* spinnerTipsEnabled: false */
     int  notif;                       /* preferredNotifChannel: NOTIF_* */
     int  hide_progress;               /* terminalProgressBarEnabled: false */
     int  verbose;                     /* tool calls with all their input and output */

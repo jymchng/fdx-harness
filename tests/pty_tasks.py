@@ -69,7 +69,7 @@ def test_list(w):
     b.gone("Tasks ·")
     b.close()
     c = w.app("-c")
-    c.see("> go")
+    c.see("❯ go")
     c.pump(0.5)
     assert "Tasks ·" not in c.text(), c.text()
 

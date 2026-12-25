@@ -19,6 +19,10 @@ Every merge is a release of its own; the number in brackets is the pull request.
 - fdx uses `ANTHROPIC_API_KEY` from the environment after asking once. Without any
   login it asks for one, and `fdx -p` ends with an error; the simulated model
   answers only with `FDX_PROVIDER=mock`.
+- The conversation and the input look like Claude Code's: `❯` and `●`, empty rows
+  between messages, what was read or searched in one line, `● Bash(make)` with its
+  output, edits as a numbered diff, `✻ Worked for 2s · done 8:27 AM`, tips while
+  working (`spinnerTipsEnabled`), the effort above the input.
 - `Agent` without a type starts `general-purpose`, which works in the project itself,
   not `coder` in a copy. 64 subagents may work at once (32 with 4 GB of memory or
   less), three levels deep; `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` and

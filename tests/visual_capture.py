@@ -516,7 +516,7 @@ def render_main():
         send(app, "1", 0.1)                             # back to Yes
         see(app, "❯ 1. Yes")
         send(app, "\r", 0.1)                            # approve once
-        assert wait_for(app, "Created notes.txt", 30.0), "file created"
+        assert wait_for(app, "Write(notes.txt)", 30.0), "file created"
         assert wait_idle(app), "idle after create"
         settle(app)
         # 33 write result: numbered content preview under the tool row
@@ -624,7 +624,7 @@ def render_main():
         gone(app, "Esc to cancel · Tab to amend")
         shot(app, goldens, "21-terminal-resize", "Tab to add a comment")
         send(app, "\r", 2.0)                            # approve; file created
-        assert wait_for(app, "Created report.md", 30.0), "resize flow done"
+        assert wait_for(app, "Write(report.md)", 30.0), "resize flow done"
         assert wait_idle(app), "idle after resize flow"
         settle(app)
 
@@ -650,7 +650,7 @@ def render_main():
         send(app, "add a comment to @src/main.c\r", 0.6)
         assert wait_for(app, "Do you want to proceed?", 30.0), "approval for edit"
         send(app, "\r", 2.0)
-        assert wait_for(app, "Modified src/main.c", 30.0), "edit done"
+        assert wait_for(app, "Update(src/main.c)", 30.0), "edit done"
         assert wait_idle(app), "idle after edit"
         settle(app)
         goldens["34-edit-diff"] = frame(app)
@@ -744,7 +744,7 @@ def render_main():
         assert wait_for(app, "Interrupted", 30.0), "interrupt notice"
         settle(app)
         settled = app["scr"].text()
-        assert "Interrupted — completed work is kept." in settled, "interrupt text"
+        assert "Interrupted · What should fdx do instead?" in settled, "interrupt text"
         assert "esc to interrupt" not in settled, "spinner stopped after interrupt"
         invs["23-interrupted-response"] = settled
 

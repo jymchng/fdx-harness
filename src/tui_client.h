@@ -81,6 +81,9 @@ typedef struct TuiSession {
     int64_t turn_took;         /* ms of a turn that has just ended, 0 = told */
     int64_t asked_at;          /* ms when the open question came, -1 = the person was told, 0 = none */
     int idle_long;             /* session.idle: a minute has passed since */
+    int had_turn;              /* a turn has ended in this view */
+    char effort[16];           /* of the model in use, "" = it has none; for the row above the input */
+    int effort_known;          /* it has been asked */
     int64_t turn_started;      /* ms timestamp of the current run, 0 = idle */
     char *goal;                 /* the active /goal of the session, NULL = none */
     int64_t goal_since;         /* ms */

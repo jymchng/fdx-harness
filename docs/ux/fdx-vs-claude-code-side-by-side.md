@@ -8,6 +8,10 @@ Audit snapshot: 2026-12-21. The audit began at `006b2b3`; the multiline
 input work landed as `532de57` while this comparison was being written, and
 the comparison reflects that landed state (goldens 28/29).
 
+Sections 3, 4, 11 and 12 and the rows about the prompt, the effort line and the
+footer were compared again on 2026-12-25, in three sizes; the screens are in
+[docs/evidence/ui-1](../evidence/ui-1/README.md).
+
 Reference application: **Claude Code v2.1.336**, driven against a local mock
 Anthropic endpoint (`tools/mock_anthropic_server.py`), captured in tmux at
 100x32 unless a capture name says otherwise. fdx: the TUI in this repo,
@@ -48,7 +52,7 @@ Verdict legend for the tables:
 | First-run flow | Theme picker (7 styles, live diff preview) → login method (3 options) → API-key confirmation → 2 security notes → main UI; later launches skip them **[O]** (captures 01, 03, 22, 23) | No onboarding: starts directly in the Agents Hub. Theme/model come from config, `/theme` and `/model` **[F]** (`src/app.c`) | Different |
 | Landing screen | Main conversation: logo header, `▎` startup notice, effort line, rule-framed `❯` input with a rotating `Try "…"` placeholder, footer pill + `← for agents` **[O]** (24) | Agents Hub list or its empty state (default launch); `--attach` opens the conversation directly. The hub has no input; `N` opens a separate `✻ fdx / New Session` page **[F]** (golden 01; `main.c`, `draw_hub`) | Different |
 | Empty state | Empty hub: three sections with explanatory subtitles + a tagline. Empty conversation: input placeholder only **[O]** (17, 18) | Hub: `No live sessions discovered.` / `Press N to create one…` / detach tip. Empty conversation: centred `✻ Welcome to fdx` + 5 tips **[F]** (`draw_welcome`) | Close |
-| Startup notices / effort | `▎`-gutter notice (auto-mode explanation) and right-aligned `◐ medium · /effort` above the top rule **[O]** (24) | No startup notice and no effort line in any captured fdx screen **[F]** | Missing |
+| Startup notices / effort | `▎`-gutter notice (auto-mode explanation) and right-aligned `◐ medium · /effort` above the top rule **[O]** (24) | The effort line at the same place, until a turn has ended **[F]** (`draw_effort_row`). No startup notice: fdx has nothing to announce there | Close |
 | New-session entry | Type a task into the hub's dispatch input; Enter creates **[O]** (07/17/18 agents captures) | `N` → `✻ fdx / New Session` page with `❯` input, footer `↵ create · esc back` **[F]** (golden 02) | Close |
 | Responsive | Logo art dropped below ~70 columns; sections dropped as height shrinks; input always kept **[O]** (17/18 series) | 3-row logo at ≥60 columns, 1-row below; hub sections at H≥18, subtitles at H≥22; input only on conversation/new-session screens **[F]** (`logo_header`, `draw_hub`) | Close |
 | Placeholder rendering | Placeholder fully visible: `❯ Try "how does <filepath> work?"` **[O]** (24) | Placeholder fully visible; the cursor is a reverse-video first hint cell, not a blank over it **[F]** (`draw_new_agent`) | Match |
@@ -67,41 +71,35 @@ Verdict legend for the tables:
 
 | Surface | Claude Code (observed) | fdx (current) | Verdict |
 |---|---|---|---|
-| User message | `❯ ` at column 0, 2-column hanging indent **[O]** (28/29) | `> ` bold at column 0, 2-column hanging indent; `[HH:MM]` only in the transcript viewer **[F]** (`MSG_USER`) | Different |
-| Assistant message | One `● ` at the start of a reply; later paragraphs/blocks are indented 2 columns, not re-bulleted **[O]** (29/32) | `● ` on every paragraph bucket, because the session splits replies at paragraph breaks into separate messages; continuation indent 2 **[F]** (`MSG_AGENT`) | Different |
-| Tool block | Consolidated summary line, 2-space indent, no bullet: `Read 1 file` **[O]** (33) | `⏺ Read README.md  ✓` + `  ⎿ Reading README.md`; failure adds `✗` **[F]** (goldens 08/09) | Different |
-| Turn completion | `✻ Cogitated for 2s · done 8:27 AM` **[O]** (29/32) | No completion line **[F]** (`src/tui_client.c` resets `turn_started` without emitting one) | Missing |
-| Interrupt | Partial text kept, then `  ⎿ Interrupted · What should Claude do instead?` **[O]** (37/40) | Partial text kept; a separate dim system line `· Interrupted — completed work is kept.`; Ctrl+C adds `· Interrupt sent — stopping the agent.` **[F]** (`src/app.c`) | Different |
-| Queued message | `  ⎿ Queued · ctrl+x ctrl+s to send now`; input `Press up to edit queued messages` **[O]** (27) | `· Message queued — it will run when the current task finishes.`; no send-now and no recall **[F]** (`src/tui_client.c`, `src/app.c`) | Close |
-| System notices | Not captured inside the conversation **[U]** | `· ` dim prefix, e.g. `· Press Ctrl+C again to exit.` **[F]** (golden 20) | UNKNOWN |
-| Error | Not observed in a conversation **[U]** | `✗ ` red + text **[F]** (`MSG_ERROR`) | UNKNOWN |
-| Spacing | Blank line between user message and reply, and before the completion line **[O]** (28/29) | No blank line between `> hello` and `● Hi`; consecutive messages are packed **[F]** (golden 03) | Different |
+| User message | `❯ ` at column 0, 2-column hanging indent **[O]** (28/29) | The same, on a grey ground up to the edge (`userMessageBackground`); `[HH:MM]` only in the transcript viewer **[F]** (`MSG_USER`) | Match |
+| Assistant message | One `● ` at the start of a reply; later paragraphs/blocks are indented 2 columns, not re-bulleted **[O]** (29/32) | The same **[F]** (`MSG_AGENT`) | Match |
+| Tool block | Consolidated summary line, 2-space indent, no bullet: `Read 1 file` **[O]** (33) | The same **[F]** (`fold_lines`) | Match |
+| Turn completion | `✻ Cogitated for 2s · done 8:27 AM` **[O]** (29/32) | The same line with five verbs; not under one second, as before **[F]** (`note_turn_time`) | Match |
+| Interrupt | Partial text kept, then `  ⎿ Interrupted · What should Claude do instead?` **[O]** (37/40) | `  ⎿  Interrupted · What should fdx do instead?`; Ctrl+C the same **[F]** (`FDX_INTERRUPTED_NOTE`) | Match |
+| Queued message | `  ⎿ Queued · ctrl+x ctrl+s to send now`; input `Press up to edit queued messages` **[O]** (27) | `  ⎿  Queued · ctrl+x ctrl+s to send now`, gone when the turn ends. Up recalls the last prompt but does not take it out of the queue, so the input does not say `Press up to edit queued messages` **[F]** (`src/tui_client.c`) | Close |
+| System notices | Not captured inside the conversation **[U]** | `  ⎿  ` + grey text **[F]** | UNKNOWN |
+| Error | Not observed in a conversation **[U]** | `  ⎿  ` + red text **[F]** (`MSG_ERROR`) | UNKNOWN |
+| Spacing | Blank line between user message and reply, and before the completion line **[O]** (28/29) | One empty row between message, answer, tool, completion line and next message **[F]** (`blank_before`) | Match |
 
 ## 4. Markdown
 
-Reference sample: `MARKDOWN` prompt, capture 50. fdx has no Markdown capture;
-the rendering path is `msg_build_cache` → `MSG_AGENT` → `wrap_text` only.
+Reference sample: `MARKDOWN` prompt, capture 50. fdx: `docs/evidence/ui-1/50-markdown-*`.
 
 | Surface | Claude Code (observed) | fdx (current) | Verdict |
 |---|---|---|---|
-| Heading | `# Mock heading` → `Mock heading`; the first line carries `● ` **[O]** (50) | Raw text, `#` kept **[F]** (`src/conversation.c` MSG_AGENT) | Different |
-| Inline styling | Bold/italic/inline-code/link markers stripped (no SGR in this terminal configuration) **[O]** (50) | Raw markers kept (`**`, `` ` ``, `[]()`) **[F]** | Different |
-| Lists | Numbered markers preserved at 2-column indent; nested bullets at 5 columns **[O]** (50) | Raw text lines, no list layout **[F]** | Different |
-| Block quote | `▎ ` bar prefix **[O]** (50) | Raw `> ` text (which visually collides with fdx's own user-message marker) **[F]** | Different |
-| Fenced code | Fence lines dropped; 2-column indent plus the code's own indentation **[O]** (50) | Raw fence lines and code **[F]** | Different |
-| Table | Full box-drawing table with padded columns (`┌┬┐ ├┼┤ └┴┘ │`) **[O]** (50) | Raw pipe text; no table renderer exists in `src/` **[F]** | Missing |
-| Overall | Structured Markdown-lite rendering | Plain wrapped text | Different |
-
-Doc drift worth fixing: `docs/ux/typography-and-symbols.md` and
-`docs/ux/assistant-response-presentation.md` both claim fdx has
-"markdown-lite" styling (code spans, bold). The conversation renderer does
-not implement it; only tool/activity lines get any structural treatment.
+| Heading | `# Mock heading` → `Mock heading`; the first line carries `● ` **[O]** (50) | The same **[F]** (`md_render`) | Match |
+| Inline styling | Bold/italic/inline-code/link markers stripped (no SGR in this terminal configuration) **[O]** (50) | The same **[F]** (`md_render`) | Match |
+| Lists | Numbered markers preserved at 2-column indent; nested bullets at 5 columns **[O]** (50) | The same **[F]** (`md_render`) | Match |
+| Block quote | `▎ ` bar prefix **[O]** (50) | The same **[F]** (`md_render`) | Match |
+| Fenced code | Fence lines dropped; 2-column indent plus the code's own indentation **[O]** (50) | The same **[F]** (`md_render`) | Match |
+| Table | Full box-drawing table with padded columns (`┌┬┐ ├┼┤ └┴┘ │`) **[O]** (50) | The same **[F]** (`md_render`) | Match |
+| Overall | Structured Markdown-lite rendering | The same **[F]** (`md_render`) | Match |
 
 ## 5. Input editor + multiline
 
 | Surface | Claude Code (observed) | fdx (current) | Verdict |
 |---|---|---|---|
-| Prompt glyph | `❯ ` at column 0 **[O]** (24) | `> ` in the conversation; `❯ ` on the New Session page **[F]** (`render_input_content`, `draw_new_agent`) | Different |
+| Prompt glyph | `❯ ` at column 0 **[O]** (24) | `❯ ` everywhere **[F]** (`render_input_content`) | Match |
 | Wrap geometry | 2-column gutter; 98 characters per row at 100 columns **[O]** (09 notes) | Same 2-column gutter, display-width aware wrap **[F]** (`render_input_content`) | Match |
 | Growth | Grows to 11 content rows at 100x32, then caps **[O]** (05 notes) | Grows to 11 rows with a height budget that protects the conversation area **[F]** (`ui_input_rows`; goldens 28/29) | Close |
 | Overflow indicators | `─── ↑ N more ───` in the top rule and `↓ N more` in the bottom **[O]** (05/06/07 notes) | Same badges embedded in the rules **[F]** (`draw_rule_more`; goldens 28/29) | Match |
@@ -184,28 +182,28 @@ not implement it; only tool/activity lines get any structural treatment.
 | Surface | Claude Code (observed) | fdx (current) | Verdict |
 |---|---|---|---|
 | Spinner frames | `· ✢ * ✶ ✻ ✽ ✻ ✶ * ✢` ping-pong, ~250 ms **[O]** (35/37/39) | Same set, 240 ms **[F]** (`SPIN`, `ux_spin`; `animation-specification.md`) | Match |
-| Status line | Transcript row `✽ Baking… (2s · ↓ 89 tokens)` **[O]** (39) | Above the rules: `✻ Thinking… (2s)` **[F]** (`draw_status_row`) | Close |
-| Verb source | Whimsical rotating verbs (Baking, Cogitated, Brewed…) **[O]** (29/37/39) | Operation-derived Reading / Editing / Running commands / Thinking **[F]** (`ux_verb`) | Different |
-| Token counter | `↓ N tokens` in the status line **[O]** (37/39) | None; provider usage is parsed but not surfaced **[F]** (`src/agent/provider_http.c`) | Missing |
-| Tip line | `  ⎿ Tip: …` under the status **[O]** (37/39) | None **[F]** | Missing |
+| Status line | Transcript row `✽ Baking… (2s · ↓ 89 tokens)` **[O]** (39) | The same row, an empty one above and below; it stands above the input, not directly under a short conversation, as in capture 28 **[F]** (`draw_status_row`) | Match |
+| Verb source | Whimsical rotating verbs (Baking, Cogitated, Brewed…) **[O]** (29/37/39) | One verb for a turn, from eight of its own or `spinnerVerbs`; `Waiting for an MCP server` and the like name what is waited for **[F]** (`ux_verb_rot`) | Match |
+| Token counter | `↓ N tokens` in the status line **[O]** (37/39) | `↓ N tokens` in the brackets, estimated from the text received **[F]** | Match |
+| Tip line | `  ⎿ Tip: …` under the status **[O]** (37/39) | The same, with tips about fdx; not below 20 rows **[F]** (`ux_tip`) | Close |
 | Footer while working | Mode pill + `esc to interrupt` **[O]** (25/37) | Mode pill + `esc to interrupt` **[F]** (`draw_footer`) | Match |
-| Turn completion | `✻ {Verb} for {n}s · done {h:mm AM/PM}` **[O]** (29/32) | None **[F]** | Missing |
-| Interrupt | Partial text + `⎿ Interrupted · What should Claude do instead?` **[O]** (37/40) | Partial text + `· Interrupted — completed work is kept.` **[F]** (`src/app.c`) | Different |
-| Waiting / retry | `✻ Waiting for API response · will retry in 3m 37s · check your network` **[O]** (27) | No waiting/retry state; no retry loop in the provider **[F]** (`src/agent/provider_http.c`) | Missing |
-| Queued message | `⎿ Queued · ctrl+x ctrl+s to send now` **[O]** (27) | System note only **[F]** | Close |
+| Turn completion | `✻ {Verb} for {n}s · done {h:mm AM/PM}` **[O]** (29/32) | The same **[F]** (`note_turn_time`) | Match |
+| Interrupt | Partial text + `⎿ Interrupted · What should Claude do instead?` **[O]** (37/40) | The same **[F]** | Match |
+| Waiting / retry | `✻ Waiting for API response · will retry in 3m 37s · check your network` **[O]** (27) | `✻ Thinking… (4s) · retrying in 3s · attempt 2/3 · HTTP 429` **[F]** (`draw_status_row`) | Close |
+| Queued message | `⎿ Queued · ctrl+x ctrl+s to send now` **[O]** (27) | The same row; no edit with Up **[F]** | Close |
 | Resize mid-stream | Re-wraps, work continues **[O]** (39) | Same; visual screen 21-part-B asserts `esc to interrupt` and live content after a resize **[F]** | Match |
 
 ## 12. Tool call / result
 
 | Surface | Claude Code (observed) | fdx (current) | Verdict |
 |---|---|---|---|
-| Running | `  Reading 1 file…` (2-space indent, no bullet) **[O]** (33; tool reference) | `⏺ Read README.md  <spinner>` **[F]** (`MSG_ACTIVITY` running) | Different |
-| Done | `  Read 1 file` (past tense, no arguments) **[O]** (33) | `⏺ Read README.md  ✓` + `  ⎿ Reading README.md` **[F]** (golden 08) | Different |
-| Failure | Not observed **[U]** | `⏺ Read missing.txt · cannot read file: missing.txt  ✗` + `⎿` **[F]** (golden 09) | UNKNOWN |
-| Detail | No output body in the default view; Ctrl+O transcript not exercised **[U]** (tool reference) | 3 detail lines + `… +N lines (ctrl+o to expand)`; full detail in Ctrl+O **[F]** (goldens 15/16) | Different |
-| Grouping | Documented as `Called X 3 times`; not observed **[U]** | `⏺ <summary> ×N (ctrl+o to expand)` for runs ≥3 **[F]** (`src/conversation.c`) | Close |
+| Running | `  Reading 1 file…` (2-space indent, no bullet) **[O]** (33; tool reference) | The same **[F]** (`fold_lines`) | Match |
+| Done | `  Read 1 file` (past tense, no arguments) **[O]** (33) | The same **[F]** | Match |
+| Failure | Not observed **[U]** | `  Read 1 file · 1 failed`; a command: red dot and `  ⎿  Error: exit 2` with its output **[F]** | UNKNOWN |
+| Detail | No output body in the default view; Ctrl+O transcript not exercised **[U]** (tool reference) | None for what looks around. Commands: 3 lines and `… +N lines (ctrl+o to expand)`; changes: the numbered diff; all of it in Ctrl+O **[F]** | Match |
+| Grouping | Documented as `Called X 3 times`; not observed **[U]** | Reading, searching and listing in one row; calls of one MCP server that follow each other are `Called X 3 times` **[F]** | Match |
 | Approval gate | Tool call opens the modal permission prompt; approving resumes the same turn **[O]** (42–49) | Approval switches to `ST_APPROVAL`; approving resumes the tool call **[F]** (`test_approvals`) | Close |
-| Arguments | Not shown in the default view **[O]** (33) | Target shown in the header (`Read README.md`) **[F]** | Different |
+| Arguments | Not shown in the default view **[O]** (33) | The same for what looks around; `● Bash(make)`, `● Update(path)` for the others **[F]** | Match |
 
 ## 13. Permission dialog
 
@@ -242,13 +240,13 @@ not implement it; only tool/activity lines get any structural treatment.
 
 | Surface | Claude Code (observed) | fdx (current) | Verdict |
 |---|---|---|---|
-| Idle conversation | `  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents` **[O]** (24) | `  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts` **[F]** (golden 03) | Close |
-| Working | Mode pill + `esc to interrupt` **[O]** (25) | Mode pill + `esc to interrupt` **[F]** | Match |
+| Idle conversation | `  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents` **[O]** (24) | The same, with `← for agents` until a turn has ended **[F]** (`draw_footer`) | Match |
+| Working | Mode pill + `esc to interrupt` **[O]** (25) | `  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt`; no empty row below **[F]** | Match |
 | Manual wording | `⏸ manual mode on · ? for shortcuts` **[O]** (10-modes) | `⏸ manual mode on (shift+tab to cycle) · ? for shortcuts` **[F]** | Close |
 | Agents view | `  ? for shortcuts` **[O]** (17) | Pill + `enter to resume · space to reply · tab details · ? for shortcuts · ctrl+r rename` **[F]** (golden 25, truncated at width) | Different |
 | Help open | Footer is replaced by the key panel **[O]** (03-help) | `? or esc close` **[F]** (golden 14) | Different |
 | Popup open | Mode pill kept **[O]** (01-slash-menu) | `pill · ↑↓ select · tab/enter accept · esc close` **[F]** (golden 11) | Close |
-| Background work | Not observed **[U]** | Appends `N background tasks` / `N shells` **[F]** (`draw_footer`) | UNKNOWN |
+| Background work | Not observed **[U]** | Counts other sessions that work and shells, not the turn on the screen **[F]** (`draw_footer`) | UNKNOWN |
 | Narrow width | One-line hint (`? for shortcuts`) fits at every captured width; the header wraps at 60x24 **[O]** (18-agents-sections-60x24) | Hints truncate/ellipsize at the pane width (golden 11 `esc ...`, golden 25 `tab...`) **[F]** | Close |
 
 ## 16. Exit / restore
@@ -342,19 +340,7 @@ per session so a large tree cannot stall input.
 
 ### 5. Interrupt presentation
 
-The reference keeps the partial reply and appends
-`⎿ Interrupted · What should Claude do instead?` under it. fdx adds a
-separate `· Interrupted — completed work is kept.` system line (and a
-second `· Interrupt sent` line on Ctrl+C), which detaches the notice from
-the reply and duplicates it.
-
-**Fix:** on Esc/Ctrl+C during a turn, append an interrupted detail line to
-the current assistant message instead of a system message, and drop the
-duplicate Ctrl+C notice. Add an invariant asserting the interrupted line and
-the kept partial text.
-
-**Files:** `src/app.c` (`K_ESC`, Ctrl+C branch), `src/conversation.c`
-(message model), `tests/visual/samples/`, `tests/test_conversation.c`.
+**Resolved:** the row below the partial reply is the reference's.
 
 ### 6. Prompt history is not persisted
 
@@ -371,19 +357,7 @@ consecutive entries), and cap the file size.
 
 ### 7. Working-status detail
 
-The reference status line carries the token counter and a rotating tip, and
-has a distinct waiting/retry state. fdx shows only spinner + verb + elapsed,
-so long turns give no progress signal and provider waits look like work.
-
-**Fix:** surface provider usage tokens in the status row, add the
-`⎿ Tip: …` line, and add a waiting/backoff state (with retry countdown) when
-the provider is not responding. Keep the elapsed timer and the state-driven
-spinner.
-
-**Files:** `src/render.c` (`draw_status_row`), `src/tui_client.c` (event
-payload), `src/session/session_agent.c` (usage events),
-`src/agent/provider_http.c` (usage/backoff), `src/ux.c` (tips),
-`tests/visual/` invariants.
+**Resolved:** counter, tip and the retry countdown are there.
 
 ### 8. Slash menu has no no-match state
 
@@ -439,11 +413,9 @@ fdx still clears silently.
   `ctrl+x r to report unwanted prompt`; "don't ask again" is session-scoped
   for file edits (matching the reference docs) and persists a project rule
   for Bash (`src/render.c` `draw_approval`, `src/app.c`).
-- **Queued messages** — fdx has no send-now (`ctrl+x ctrl+s`) and no
-  Up-to-recall of queued messages (`src/app.c`, `src/tui_client.c`).
-- **Effort line and startup notices** — `◐ medium · /effort` and the `▎`
-  startup notice have no fdx equivalent (provider-independent runtime;
-  `src/render.c`).
+- **Queued messages** — no editing of a queued message with Up
+  (`src/app.c`, `src/tui_client.c`).
+- **Startup notices** — the `▎` notice has no fdx equivalent.
 - **Model dialog depth** — no effort row, no prices, no session-only
   option, silent cancel (`src/app.c`).
 - **Resume picker** — preview, rename and archive now match the reference

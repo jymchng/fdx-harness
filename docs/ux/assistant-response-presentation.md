@@ -9,15 +9,17 @@ fdx code `src/conversation.c` (message model + render caches),
 
 | Element | Presentation |
 | --- | --- |
-| User message | `> ` bold prefix + text; 2-space wrapped continuation; paste chips inline; dim timestamp in transcript view |
-| Agent message | `⏺ ` accent-bold prefix + text; 2-space wrapped continuation; paragraph buckets → one message per brk; markdown-lite styling (code spans, bold) |
-| System notice | `· ` dim prefix (e.g. queued-message note, interrupt notice) |
-| Error | dedicated error styling (error color) |
+| User message | `❯ ` + text on a grey ground that reaches the edge; 2-space wrapped continuation; paste chips under `  ⎿  `; dim timestamp in transcript view |
+| Agent message | one `● ` before the first line; 2-space wrapped continuation; paragraph buckets → one message per brk; markdown-lite styling (code spans, bold) |
+| End of a turn | `✻ Worked for 2s · done 8:27 AM`, from one second on; the verb varies |
+| System notice | `  ⎿  ` + grey text: `Queued · ctrl+x ctrl+s to send now`, `Interrupted · What should fdx do instead?`, what a command says |
+| Error | `  ⎿  ` + text in the error color |
+| Space | one empty row between message, answer, tool and next message; none before a notice that belongs to what is above it |
 | Tool activity | see `tool-execution-presentation.md` |
 
-`[DOCS]` The reference prefixes assistant text turns with `⏺` in the
-conversation flow with tool results nested under `⎿`; fdx mirrors this
-`[FDX]` (verified against golden frames).
+The marks and the empty rows are those of
+`research/claude-code/captures/28` to `40` and `50`; pictures of both beside
+each other are in `docs/evidence/ui-1/`.
 
 ## Streaming behavior (§9.1)
 
@@ -54,7 +56,7 @@ fdx streaming architecture `[FDX]`:
    scrollback is respected (see `scrolling-and-navigation.md`).
 
 Interruption: Esc cancels the run; the transcript keeps completed work
-and appends `· Interrupted — completed work is kept.` `[FDX]` (visual
+and appends `  ⎿  Interrupted · What should fdx do instead?` `[FDX]` (visual
 screen 23; the reference documents the same keep-work semantics
 `[DOCS]`).
 
@@ -93,9 +95,8 @@ line after every row; with correct input fdx already drew one box.
 
 ## Code fences
 
-A fenced block renders line by line under a `●` marker on its first line. The
-marker is per code block, not per message: a fence that follows a heading or
-paragraph still gets its own `●`, like the reference. Continuation lines use
+A fenced block renders line by line; only an answer that begins with one has
+the `●` before its first line (capture 50). The lines use
 the two-column block indent plus the source's own indentation, blank source
 lines stay blank, an empty fence leaves no trace, and over-long lines wrap at
 the pane width instead of scrolling horizontally. The language tag is not
@@ -148,9 +149,9 @@ definition) are not resolved - the reference capture leaves them literal too.
 
 ## Tool rows and reply continuation
 
-Consecutive calls of one tool collapse to a single row that reads like the
-reference: `Read 2 files · 1 failed` (verb, count, noun and failure count;
-nouns are files/commands/searches/directories per verb). The transcript view
+Consecutive calls that look around (read, search, list) are one row like in the
+reference: `Searched for 2 patterns, read 3 files · 1 failed`. Commands, changes
+and calls of MCP tools have a row each. The transcript view
 (Ctrl+O) never groups, so every individual row and its detail stay available.
 
 Assistant text that follows a tool result starts a new `●` block instead of
@@ -177,7 +178,8 @@ re-parsing the quote as a full nested document.
 ## Lists
 
 Ordered lists keep the source numbers (the reference does not renumber), and
-nesting uses two spaces per level. Continuation lines of an item stay on their
+a nested list stands under the text of its item, two columns further under
+`- ` and three under `1. `. Continuation lines of an item stay on their
 own rows under the item's continuation indent instead of being flattened into
 the item text; fence markers inside an item are dropped while code lines stay,
 and `>` lines render with the quote gutter. Task-list checkboxes stay literal

@@ -456,10 +456,10 @@ def test_marks_come_back(w):
     wanted = ["part 3 ", "Interrupted", "ANSWER to go on", "Compacted", "ANSWER to after it"]
     found = re.findall("|".join(wanted), b.text())
     assert found == wanted, "%s\n%s" % (found, b.text())
-    summary = b.text().split("full summary).", 1)[1].split("> after it")[0].strip()
+    summary = b.text().split("full summary).", 1)[1].split("❯ after it")[0].strip()
     assert not summary, "the summary shows without ctrl+o: " + summary
     b.keys("\x0f")
-    b.until("the summary", lambda: b.text().split("full summary).", 1)[-1].split("> after it")[0].strip())
+    b.until("the summary", lambda: b.text().split("full summary).", 1)[-1].split("❯ after it")[0].strip())
     # notices are for the person: the model never gets them
     b.keys("\x0f")
     b.say("one more")
@@ -473,8 +473,8 @@ def test_hanging_model(w):
     a.new_session("please hang")
     a.until("the request", lambda: Model.requests)
     a.say("and then this")
-    a.see("Message queued")
-    assert a.text().count("Message queued") == 1, a.text()
+    a.see("Queued ·")
+    assert a.text().count("Queued ·") == 1, a.text()
     start = time.time()
     a.keys("\x1b")
     a.see("ANSWER to and then this", 6)

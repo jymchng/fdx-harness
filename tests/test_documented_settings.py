@@ -269,15 +269,15 @@ def test_screen(w):
             w.cli("session", "stop", sid)
         return text, typed, a.raw
     text, typed, raw = one()
-    assert re.search(r"Worked for \ds · done \d\d:\d\d", text), text
+    assert re.search(r"✻ \w+ for \ds · done \d?\d:\d\d [AP]M", text), text
     assert "result:" not in text and "abc0x" in typed and b"\x1b]9;4" not in raw, typed
     w.env.update(TERM_PROGRAM="ghostty", TERM_PROGRAM_VERSION="1.2.0")
     w.env.pop("TMUX", None)
     text, typed, raw = one(editorMode="vim", showTurnDuration=False, verbose=True,
                            spinnerVerbs={"mode": "replace", "verbs": ["Frobnicating"]})
     assert "to expand)" not in text and not re.search(r"^\[\d\d:\d\d\]", text, re.M), text
-    assert "Worked for" not in text and "⇒ args: run" in text and "result:" in text, text
-    assert "abc0x" not in typed and re.search(r"> bc\b", typed), typed
+    assert " · done " not in text and "⇒ args: run" in text and "result:" in text, text
+    assert "abc0x" not in typed and re.search(r"❯ bc\b", typed), typed
     assert b"\x1b]9;4;3\x07" in raw and b"\x1b]9;4;0\x07" in raw
     text, _, raw = one("--verbose", terminalProgressBarEnabled=False)
     assert "⇒ args: run" in text and "result:" in text and b"\x1b]9;4" not in raw, text

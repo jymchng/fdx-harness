@@ -103,7 +103,7 @@ make shell-check # PTY regression: Ctrl+L during a running ! shell must not cras
 The smoke test reconstructs the visible screen from the ANSI stream and
 asserts: hub contents, session creation, `/help` output, file mentions,
 the Claude Code-style permission card (numbered options), tool blocks
-(`⏺` header, `⎿` result), `!` shell commands with arguments, quotes, a pipe and stderr, footer
+(`●` header, `⎿` result), `!` shell commands with arguments, quotes, a pipe and stderr, footer
 hints and the status panel. Its escape
 emulator buffers incomplete sequences so read boundaries cannot corrupt
 frames; leaked session processes are cleaned up with

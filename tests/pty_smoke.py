@@ -167,12 +167,12 @@ def run_session(steps, final_wait=1.5):
         "list":       "README.md",
         "read":       "README.md",
         "approval":   "Permission required",
-        "created2":   "Created notes.txt",
+        "created2":   "Write(notes.txt)",
         "runapproval":"Permission required",
-        "ran":        "Ran `touch src`",
+        "ran":        "Bash(touch src)",
         "longapproval": "Do you want to proceed?",
         "hugeapproval": "Do you want to proceed?",
-        "bang":       "\u23bf hi there",
+        "bang":       "\u23bf  hi there",
         "bangpipe":   "X  Y",
         "agent2":     "check the todo items",
         "hub2":       "Completed",
@@ -286,15 +286,15 @@ def main():
     expect("help", "Sessions are independent processes")
     expect("list", "README.md")
     expect("approval", "Permission Required")
-    expect("created2", "Created notes.txt")
+    expect("created2", "Write(notes.txt)")
     expect("runapproval", "Permission Required")
-    expect("ran", "Ran `touch src`")
+    expect("ran", "Bash(touch src)")
     expect("longapproval", "Do you want to proceed?")
     expect("longapproval", "last-word")
     expect("hugeapproval", "Do you want to proceed?")
     expect("hugeapproval", "more lines not shown here")
     expect("hugeapproval", "No, tell fdx what to do differently")
-    expect("bang", "\u23bf hi there")
+    expect("bang", "\u23bf  hi there")
     expect("bangpipe", "X  Y")                      # quotes and pipe intact
     expect("bangpipe", "oops")                      # stderr is captured
     expect("hub1", "Completed")
@@ -306,8 +306,7 @@ def main():
     expect("status", "Session state:")
     # --- Phase 4 (Claude Code UX parity) ---
     expect("created", "? for shortcuts")            # CC-style footer hint
-    expect("created", "\u23fa")                      # tool block bullet
-    expect("created", "\u2713")                      # completed tool marker (no result detail)
+    expect("created", "\u25cf")                      # tool block bullet
     expect("approval", "Do you want to proceed?")       # CC-style permission card
     expect("approval", "1. Yes")
     expect("approval", "don't ask again")
