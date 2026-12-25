@@ -128,6 +128,39 @@ static void test_settings(void) {
     sh("rmdir '%s/.fdx'", proj);
 }
 
+/* Which hosts and ports count, from whom. */
+static int own_port(void) {
+    Sb b; sb_init(&b);
+    sandbox_report(cfg, &b);
+    int is = b.s && strstr(b.s, "your own proxy") != NULL;
+    sb_free(&b);
+    return is;
+}
+
+static void test_net_settings(void) {
+    const char *on = "{\"sandbox\":{\"enabled\":true}}";
+    const char *all = "{\"sandbox\":{\"network\":{\"allowedDomains\":[\"a.test\"],\"deniedDomains\":[\"b.test\"],\"httpProxyPort\":8080,"
+                      "\"socksProxyPort\":70000,\"strictAllowlist\":false,\"allowLocalBinding\":true,\"allowUnixSockets\":[\"~/s\"]}}}";
+    settings(on, all, PROJECT_UNTRUSTED);
+    CHECK(cfg->box.nhosts == 1 && cfg->box.hosts[0].denies && !cfg->box.http_port && !cfg->box.local_binding && !cfg->box.npaths);
+    settings(on, all, PROJECT_PRINT);
+    CHECK(cfg->box.nhosts == 1 && !cfg->box.http_port);
+    settings(on, all, PROJECT_TRUSTED);
+    CHECK(cfg->box.nhosts == 2 && cfg->box.http_port == 8080 && !cfg->box.socks_port && cfg->box.local_binding && cfg->box.npaths == 1);
+    CHECK(sandbox_problem(cfg) || own_port());
+    /* a person who closed something keeps it closed */
+    static const char *const CLOSED[] = { "\"network\":{\"strictAllowlist\":true}", "\"network\":{\"allowManagedDomainsOnly\":true}",
+        "\"network\":{\"deniedDomains\":[\"c.test\"]}", "\"allowUnsandboxedCommands\":false" };
+    for (size_t i = 0; i < sizeof CLOSED / sizeof *CLOSED; i++) {
+        char *user = xstrdupf("{\"sandbox\":{\"enabled\":true,%s}}", CLOSED[i]);
+        settings(user, all, PROJECT_TRUSTED);
+        CHECK(!own_port() && (cfg->box.only_listed == (i < 2)));
+        free(user);
+    }
+    settings(on, "{\"sandbox\":{\"network\":{\"strictAllowlist\":true}}}", PROJECT_TRUSTED);
+    CHECK(!cfg->box.only_listed);               /* as documented a project cannot turn it on either */
+}
+
 static void test_excluded(void) {
     settings("{\"sandbox\":{\"enabled\":true,\"excludedCommands\":[\"docker *\",\"git *\",\"cd *\",\"make\"]}}", "{}", PROJECT_TRUSTED);
     static const struct { const char *cmd; int out; } T[] = {
@@ -363,6 +396,7 @@ int main(int argc, char **argv) {
     test_settings();
     test_excluded();
     test_missing();
+    test_net_settings();
 
     char err[200];
     CHECK(workdirs_add(proj, added, WORKDIR_SESSION, err, sizeof err) == 0);
