@@ -1,0 +1,36 @@
+
+ ▟██████▙  fdx v4.0.185
+ █  ✻   █  gpt-first · ChatGPT subscription
+ ▜██████▛  /tmp/demo/shop
+
+❯ which word is in note.txt?
+
+● The word in note.txt is plum.
+
+  ⎿  Kept model as codex/default
+
+❯ go on
+
+● HTTP 429: The usage limit has been reached. The limit ends at 18:24 (in 2 h 5 min).
+
+● Run failed
+  ⎿  provider error
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Status
+
+  Version: 4.0.185
+  Session kind: interactive
+  Model: default
+  Provider: codex · 127.0.0.1:34465
+  Key: a sign-in (fdx auth login)
+  session-a5f98f57 · ✗ Failed
+  Account: not signed in (optional)
+  Task: which word is in note.txt?
+  Current: -
+  Session state: FAILED
+  Project: /tmp/demo/shop
+  Mode: manual
+  Settings files: Enterprise managed settings (file)
+  Sandbox: off
+
+  ↑/↓ to scroll · Esc to close
