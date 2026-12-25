@@ -15,7 +15,11 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "agent/sandbox.h"
 #include "agents.h"
+#include "pluginset.h"
+#include "plugin_panel.h"
+#include "plugin_store.h"
 #include "contextview.h"
 #include "styles.h"
 #include "app.h"
@@ -496,6 +500,20 @@ static TuiSession *hub_selected(App *ap) {
     return row->header ? NULL : row->sess;
 }
 
+/* Is the task list open? Kept over the sessions: a file that is there or not. */
+static void tasks_view(App *ap, int open) {
+    char *home = fs_home_dir(), *dir = path_join(home, ".local/state/fdx"), *path = path_join(dir, "tasks-open");
+    if (open < 0) ap->tasks_open = access(path, F_OK) == 0;
+    else {
+        ap->tasks_open = open;
+        if (!open) unlink(path);
+        else if (fs_mkdir_p(dir) == 0) (void)fs_write_file(path, "", 0);
+    }
+    free(path);
+    free(dir);
+    free(home);
+}
+
 /* Enter the hub on a session when one is visible, never on a section header
  * (headers are selectable, but only after the user moves onto them). */
 static void hub_enter(App *ap) {
@@ -842,13 +860,15 @@ static void app_report_rules(App *ap, const char *project) {
         sys_msg_error(ap, text);
         free(text);
     }
+    sb_clear(&b);
+    if (sandbox_start_note(c, &b)) sys_msg_error(ap, xstrdup(b.s));
     sb_free(&b);
     free(c);
 }
 
 const char *app_start_refused(const App *ap) {
     Config *c = app_rules_of(ap, ap->root);
-    const char *why = config_start_refused(c);     /* static text */
+    const char *why = sandbox_start_refused(c);     /* static text */
     free(c);
     return why;
 }
@@ -869,6 +889,11 @@ void app_rules_at_start(App *ap) {
         snprintf(ap->hub_note, sizeof ap->hub_note, "%d restricting setting%s no effect in fdx: "
                  "a session names %s, and /doctor there", m, m == 1 ? " has" : "s have",
                  m == 1 ? "it" : "them");
+        ap->hub_note_err = 1;
+    }
+    sb_clear(&b);
+    if (sandbox_start_note(c, &b) && !ap->hub_note[0]) {
+        snprintf(ap->hub_note, sizeof ap->hub_note, "%s", b.s);
         ap->hub_note_err = 1;
     }
     sb_free(&b);
@@ -1401,6 +1426,16 @@ static void app_index_files(App *ap) {
     if (ap->files) return;
     snprintf(ap->files_place, sizeof ap->files_place, "%s", app_place(ap));
     ap->files = fileindex_new(ap->files_place, FILEINDEX_MAX_FILES, files_indexed, NULL);
+}
+
+/* The mode changed by a tool of the agent or in another terminal. */
+static void app_follow_mode(App *ap) {
+    TuiSession *t = ap->cur;
+    if (!t || !t->mode_moved) return;
+    t->mode_moved = 0;
+    int mode = ux_mode_from_name(t->mode);
+    if (mode >= 0) ap->mode = (UxMode)mode;
+    ap->dirty = 1;
 }
 
 /* The session went into a worktree or left it: `!` commands and @ go along. */
@@ -2742,6 +2777,7 @@ static void app_toggle_thinking(App *ap) {
                              : e.stop ? "Thinking off · this session only" : "Thinking on · this session only");
 }
 
+static void cmd_sandbox(App *ap, const char *arg);
 static void app_accept_effort(App *ap, int session_only) {
     int level = effort_parse(ap->popup.items[ap->popup.sel]);
     app_popup_close(ap);
@@ -2790,6 +2826,14 @@ void app_popup_accept(App *ap) {
         return;
     }
     if (ap->popup.kind == POPUP_EFFORT) { app_accept_effort(ap, 0); return; }
+    if (ap->popup.kind == POPUP_SANDBOX) {
+        static const char *const DO[] = { "auto-allow", "regular", "off", "strict", "status" };
+        int row = ap->popup.sel;
+        const char *what = row == 3 && strstr(ap->popup.items[3], ": on") ? "retry" : row >= 0 && row < 5 ? DO[row] : "status";
+        app_popup_close(ap);
+        cmd_sandbox(ap, what);
+        return;
+    }
     if (ap->popup.kind == POPUP_STYLE) { app_accept_style(ap); return; }
     if (ap->popup.kind == POPUP_MEMORY) { app_accept_memory(ap); return; }
     if (ap->popup.kind == POPUP_MODEL) {
@@ -3701,6 +3745,8 @@ void app_doctor_text(Sb *b, const Config *c, const Config *rules, const char *pr
     free(home);
     sb_add(b, "\n· settings files: ");
     config_sources_report(rules, project, b);
+    sb_add(b, sandbox_problem(rules) ? "\n✗ sandbox: " : "\n· sandbox: ");
+    sandbox_report(rules, b);
     if (rules->unused_keys[0])
         sb_addf(b, "\n· no effect in fdx, from the settings files:\n%.*s",
                 (int)strlen(rules->unused_keys) - 1, rules->unused_keys);
@@ -3858,6 +3904,134 @@ static void cmd_context(App *ap, const char *arg) {
     conv_add_system(&t->conv, text)->act.detail_kind = ACT_DETAIL_GRID;
     free(text);
     ap->dirty = 1;
+}
+
+/* ---- plugins ---- */
+
+/* 1: the session has them now */
+static void reload_plugins(App *ap, int force) {
+    skills_load(ap);
+    TuiSession *t = ap->cur;
+    if (!t || !t->cl) { sys_msg(ap, "New sessions use the plugins as they are now."); return; }
+    JVal *ask = j_obj(), *r = NULL;
+    int ok = 0;
+    j_obj_set(ask, "force", j_bool(force));
+    if (ipc_client_request(t->cl, "plugins.reload", ask, 60000, &ok, &r) != 0 || !ok) {
+        sys_msg_error(ap, "The session did not reload its plugins; a new session has them.");
+        j_free(r);
+        return;
+    }
+    const char *mcp = j_as_str(j_obj_get(r, "mcp"), ""), *err = j_as_str(j_obj_get(r, "error"), "");
+    if (*err) {
+        sys_msg_error(ap, err);
+    } else if (*mcp) {
+        sys_msg_owned(ap, xstrdupf("This reload changes MCP tools (%s) — your next message will re-read the whole conversation "
+                                   "instead of using the cache. Run /reload-plugins --force to apply.", mcp));
+    } else {
+        static const char *const PARTS[][3] = { { "plugins", "plugin", "plugins" }, { "skills", "skill", "skills" },
+                                                { "agents", "agent", "agents" }, { "hooks", "hook", "hooks" },
+                                                { "servers", "plugin MCP server", "plugin MCP servers" } };
+        Sb b; sb_init(&b);
+        for (size_t i = 0; i < sizeof PARTS / sizeof *PARTS; i++) {
+            long n = j_as_long(j_obj_get(r, PARTS[i][0]), 0);
+            sb_addf(&b, "%s%ld %s", i ? " · " : "Reloaded: ", n, PARTS[i][n == 1 ? 1 : 2]);
+        }
+        long bad = j_as_long(j_obj_get(r, "errors"), 0);
+        if (bad) sb_addf(&b, "\n%ld error%s during load. Run /plugin for details.", bad, bad == 1 ? "" : "s");
+        sys_msg(ap, b.s);
+        sb_free(&b);
+    }
+    j_free(r);
+}
+
+static void dispatch_plugins(App *ap, Key *k) {
+    ap->dirty = 1;
+    if (!plugin_panel_key(ap->plugins, k)) return;
+    int changed = plugin_panel_changed(ap->plugins);
+    plugin_panel_free(ap->plugins);
+    ap->plugins = NULL;
+    ap->state = ap->cur ? ST_CONVERSATION : ST_AGENTS_HUB;
+    if (changed) reload_plugins(ap, 0);
+}
+
+static void plugins_inline(App *ap, const char *flag) {
+    PluginSet s;
+    Sb b; sb_init(&b);
+    plugins_discover(&s, ap->root);
+    for (size_t i = 0; i < s.n; i++) {
+        const PluginEntry *e = &s.v[i];
+        if ((!strcmp(flag, "--enabled") && !e->on) || (!strcmp(flag, "--disabled") && e->on)) continue;
+        sb_addf(&b, "%s%s %s (%s): %s", b.len ? "\n" : "", e->id, e->p.version ? e->p.version : "unknown",
+                e->scope ? e->scope : e->from == PLUGIN_SESSION ? "session" : e->from == PLUGIN_USER ? "user" : "project",
+                e->on ? "enabled" : e->why);
+    }
+    char *seen = utf8_visible(b.len ? b.s : "No plugins.");
+    sys_msg_owned(ap, seen);
+    sb_free(&b);
+    plugins_free(&s);
+}
+
+static void cmd_plugin(App *ap, const char *arg) {
+    char *copy = xstrdup(arg ? arg : ""), *save = NULL;
+    const char *word[4] = { "", "", "", "" };
+    int n = 0;
+    for (char *w = strtok_r(copy, " ", &save); w; w = strtok_r(NULL, " ", &save)) if (n++ < 4) word[n - 1] = w;
+    const char *what = word[0], *name = word[1];
+    int market = !strcmp(what, "marketplace") || !strcmp(what, "market");
+    if (market) { what = word[1]; name = word[2]; n--; }
+    int tab = -1, now = 0;
+    const char *does = what;
+    if (market) {
+        if (!strcmp(what, "list") && n == 1) {
+            JVal *all = store_markets();
+            Sb b; sb_init(&b);
+            for (size_t i = 0; i < all->n; i++) sb_addf(&b, "%s%s", i ? "\n" : "", all->keys[i]);
+            sys_msg(ap, b.len ? b.s : "No marketplaces configured");
+            sb_free(&b);
+            j_free(all);
+            free(copy);
+            return;
+        }
+        if (!strcmp(what, "rm")) does = "remove";
+        if (!strcmp(what, "add") && n <= 2) now = 1;
+        else if ((!strcmp(does, "update") || !strcmp(does, "remove")) && n <= 2) { tab = PANEL_MARKETS; now = *name != 0; }
+        else n = -1;
+    } else if (!n) {
+        tab = PANEL_DISCOVER;
+    } else if ((!strcmp(what, "list") || !strcmp(what, "ls")) && n <= 2) {
+        plugins_inline(ap, name);
+        free(copy);
+        return;
+    } else if ((!strcmp(what, "install") || !strcmp(what, "i")) && n <= 2) {
+        does = "install";
+        tab = PANEL_DISCOVER;
+        now = strchr(name, '@') != NULL;             /* with its marketplace: at once, for the user */
+    } else if (!strcmp(what, "manage") && n == 1) {
+        tab = PANEL_INSTALLED;
+    } else if (!strcmp(what, "errors") && n == 1) {
+        tab = PANEL_ERRORS;
+    } else if ((!strcmp(what, "enable") || !strcmp(what, "disable") || !strcmp(what, "uninstall")) && n == 2) {
+        now = 1;
+    } else {
+        n = -1;
+    }
+    if (n < 0) {
+        sys_msg(ap, "/plugin                                  the panel\n"
+                    "/plugin list [--enabled|--disabled]\n"
+                    "/plugin install [<plugin>[@<marketplace>]]\n"
+                    "/plugin enable|disable|uninstall <plugin>\n"
+                    "/plugin manage | errors\n"
+                    "/plugin marketplace add|update|remove [<source or name>]\n"
+                    "/plugin marketplace list\n"
+                    "`fdx plugin` in the shell has details, validate, update and the scopes.");
+    } else {
+        ap->plugins = plugin_panel_new(ap->root);
+        ap->state = ST_PLUGINS;
+        if (now) plugin_panel_do(ap->plugins, does, name);
+        else plugin_panel_show(ap->plugins, tab, name);
+        ap->dirty = 1;
+    }
+    free(copy);
 }
 
 static void cmd_mcp(App *ap, const char *arg) {
@@ -4144,6 +4318,8 @@ static void perm_scope_path(App *ap, const char *scope, char *buf, size_t n) {
     }
 }
 
+static void tell_sessions(App *ap, const char *scope, const char *list, const char *rule);
+
 static int app_project_level(const App *ap) {
     return ap->root && trust_is_trusted(ap->root) ? PROJECT_TRUSTED : PROJECT_UNTRUSTED;
 }
@@ -4170,8 +4346,11 @@ static void persist_approval_rule(App *ap, TuiSession *t) {
     if (!t || t->appr_destructive || !t->appr_tool) return;
     const char *what = t->appr_target ? t->appr_target : "";
     char rule[FDX_PERM_RULE_MAX];
-    int n = !strncmp(t->appr_tool, "mcp__", 5) ? snprintf(rule, sizeof rule, "%s", t->appr_tool)
+    char *host = !strcmp(t->appr_tool, PERM_NETWORK_TOOL) ? perm_network_host(what) : NULL;
+    int n = host ? snprintf(rule, sizeof rule, "WebFetch(domain:%s)", host)
+          : !strncmp(t->appr_tool, "mcp__", 5) ? snprintf(rule, sizeof rule, "%s", t->appr_tool)
                                                : snprintf(rule, sizeof rule, "Bash(%s)", what);
+    free(host);
     /* a `*` would make it a rule for other commands as well */
     if (n < 0 || (size_t)n >= sizeof rule || strpbrk(rule, "*\n") || !strcmp(rule, "Bash()") ||
         !config_perm_valid(rule) || !(ap->root && ap->root[0])) {
@@ -4274,7 +4453,10 @@ static int app_set_mode(App *ap, UxMode mode) {
 /* A deny or ask rule holds at once in every running session it is for: those
  * of this project, or all for a rule of the user. The person hears of each one
  * that did not take it. */
-static void send_rule(App *ap, const char *scope, const char *list, const char *rule) {
+static void send_rule(App *ap, const char *scope, const char *list, const char *rule) { tell_sessions(ap, scope, list, rule); }
+
+/* list NULL: they read the settings of the sandbox again */
+static void tell_sessions(App *ap, const char *scope, const char *list, const char *rule) {
     app_sync_sessions(ap);
     Sb missed; sb_init(&missed);
     for (size_t i = 0; i < ap->nsess; i++) {
@@ -4286,12 +4468,12 @@ static void send_rule(App *ap, const char *scope, const char *list, const char *
         pthread_mutex_lock(&ap->smgr_mx);
         session_socket_path(&ap->smgr.rt, t->id, sock, sizeof sock);
         pthread_mutex_unlock(&ap->smgr_mx);
-        if (tui_add_rule(t, sock, list, rule) != 0 && fs_exists(sock))
+        if ((list ? tui_add_rule(t, sock, list, rule) : tui_reload_sandbox(t, sock)) != 0 && fs_exists(sock))
             sb_addf(&missed, "%ssession-%s", missed.len ? ", " : "", t->id);
     }
     if (missed.len)
-        sys_msg_error(ap, xstrdupf("Did not take the rule: %s. Stop and resume to apply it there.",
-                                   missed.s));
+        sys_msg_error(ap, xstrdupf("Did not take %s: %s. Stop and resume to apply it there.",
+                                   list ? "the rule" : "the sandbox setting", missed.s));
     sb_free(&missed);
 }
 
@@ -4403,9 +4585,70 @@ static void cmd_permissions(App *ap, const char *arg) {
     sb_free(&b);
 }
 
+/* /sandbox. As documented for Claude Code it writes the project's own file,
+ * here .fdx/settings.local.json; the sessions of the project read it at once. */
+static void app_open_sandbox_popup(App *ap) {
+    Config *c = app_rules_of(ap, ap->cur ? ap->cur->project : ap->root);
+    const char *no = c->sandbox_enabled ? sandbox_problem(c) : NULL;
+    int now = !c->sandbox_enabled ? 2 : c->box.auto_allow ? 0 : 1;
+    char **items = xmalloc(6 * sizeof *items), **descs = xmalloc(6 * sizeof *descs);
+    static const char *const ROW[] = { "Sandbox, auto-allow", "Sandbox, regular permissions", "No sandbox" };
+    static const char *const SAY[] = { "commands in it run without a question", "commands in it follow rules and mode",
+                                       "commands run with your own access" };
+    for (int i = 0; i < 3; i++) {
+        items[i] = xstrdupf("%s%s", ROW[i], i == now ? " (now)" : "");
+        descs[i] = xstrdup(i == now && no ? no : SAY[i]);
+    }
+    items[3] = xstrdupf("Strict sandbox mode: %s", c->box.strict ? "on" : "off");
+    descs[3] = xstrdup(c->box.strict ? "nothing runs outside it" : "the agent may ask to run a command outside it");
+    items[4] = xstrdup("Status");
+    descs[4] = xstrdup("what is in force");
+    free(c);
+    popup_set_owned(ap, POPUP_SANDBOX, items, descs, 5);
+    ap->popup.sel = now;
+}
+
+static void cmd_sandbox(App *ap, const char *arg) {
+    const char *project = ap->cur ? ap->cur->project : ap->root;
+    if (!arg || !*arg) { app_open_sandbox_popup(ap); return; }
+    int on = -1, allow = -1, strict = -1, status = !strcmp(arg, "status");
+    if (!strcmp(arg, "auto-allow")) on = allow = 1;
+    else if (!strcmp(arg, "regular") || !strcmp(arg, "on")) { on = 1; allow = 0; }
+    else if (!strcmp(arg, "off")) on = 0;
+    else if (!strcmp(arg, "strict")) strict = 1;
+    else if (!strcmp(arg, "retry")) strict = 0;
+    else if (!status) {
+        sys_msg_error(ap, "Usage: /sandbox [auto-allow|regular|off|strict|retry|status]");
+        return;
+    }
+    char path[1024];
+    perm_scope_path(ap, "local", path, sizeof path);
+    if (!status && config_sandbox_set(path, on, allow, strict) != 0) {
+        sys_msg_error(ap, xstrdupf("Could not write %s; nothing was changed.", path_tilde(path)));
+        return;
+    }
+    Config *c = app_rules_of(ap, project);
+    Sb b; sb_init(&b);
+    if (on == 1 && sandbox_active(c))
+        sb_addf(&b, "✓ Sandbox enabled with %s\n", allow ? "auto-allow for bash commands" : "regular bash permissions");
+    else if (on == 0 && !c->sandbox_enabled) sb_add(&b, "Sandbox disabled\n");
+    sb_add(&b, "Sandbox: ");
+    sandbox_report(c, &b);
+    if (!status) sb_addf(&b, "\nSaved in %s", path_tilde(path));
+    int bad = sandbox_problem(c) != NULL || (on == 0 && c->sandbox_enabled) || (on == 1 && !c->sandbox_enabled);
+    if (on == 0 && c->sandbox_enabled) sb_add(&b, "\nAnother settings file or --settings keeps it on.");
+    free(c);
+    if (bad) sys_msg_error(ap, xstrdup(b.s));
+    else sys_msg(ap, b.s);
+    sb_free(&b);
+    if (!status) tell_sessions(ap, "local", NULL, NULL);
+}
+
 static void cmd_hooks(App *ap) {
     Sb b; sb_init(&b);
-    hooks_describe(&ap->cfg.hooks, &b);
+    HookSet all = ap->cfg.hooks;
+    plugins_hooks(&all, ap->root);
+    hooks_describe(&all, &b);
     sys_msg(ap, b.s);
     sb_free(&b);
 }
@@ -4955,6 +5198,12 @@ void app_do_command(App *ap, const char *line) {
         }
     } else if (!strcmp(cmd, "/context")) cmd_context(ap, arg);
     else if (!strcmp(cmd, "/mcp")) cmd_mcp(ap, arg);
+    else if (!strcmp(cmd, "/plugin")) cmd_plugin(ap, arg);
+    else if (!strcmp(cmd, "/reload-plugins")) {
+        int force = arg && (!strcmp(arg, "--force") || !strcmp(arg, "force"));
+        if (arg && *arg && !force) sys_msg_error(ap, "Usage: /reload-plugins [--force]");
+        else reload_plugins(ap, force);
+    }
     else if (!strcmp(cmd, "/model")) {
         if (arg[0]) {
             char prov[FDX_PROVIDER_ID_MAX];
@@ -5342,6 +5591,8 @@ void app_do_command(App *ap, const char *line) {
         j_free(mem);
         if (rules->unused_keys[0])
             sb_addf(&files, "\nNo effect in fdx:\n%.*s", (int)strlen(rules->unused_keys) - 1, rules->unused_keys);
+        sb_add(&files, "\nSandbox: ");
+        sandbox_report(rules, &files);
         free(rules);
         char msg[4000];
         snprintf(msg, sizeof msg,
@@ -5354,6 +5605,7 @@ void app_do_command(App *ap, const char *line) {
         sys_msg(ap, msg);
     } else if (!strcmp(cmd, "/permissions")) cmd_permissions(ap, arg);
     else if (!strcmp(cmd, "/hooks")) cmd_hooks(ap);
+    else if (!strcmp(cmd, "/sandbox")) cmd_sandbox(ap, arg);
     else if (!strcmp(cmd, "/agents")) {
         hub_enter(ap);
     } else if (!strcmp(cmd, "/tasks")) {
@@ -6613,14 +6865,10 @@ static void dispatch_conversation(App *ap, Key *k) {
             ap->dirty = 1;
             return;
         case CTRL_KEY('r'): search_start(ap); return;
-        case CTRL_KEY('t'): {
-            j_free(ap->team);
-            ap->team = tui_team_fetch(ap->cur);
-        team_refresh_view(ap);
-            ap->team_sel = 0;
-            ap->state = ST_TEAM;
+        case CTRL_KEY('t'):
+            tasks_view(ap, !ap->tasks_open);
+            ap->dirty = 1;
             return;
-        }
         case CTRL_KEY('l'): term_clear_screen(); return;
         case CTRL_KEY('s'):
             /* stash/restore prompt */
@@ -8784,6 +9032,7 @@ static void dispatch_key(App *ap, Key *k) {
             break;
         }
         case ST_TRUST_MANAGER: dispatch_trust_manager(ap, k); break;
+        case ST_PLUGINS: dispatch_plugins(ap, k); break;
         case ST_AGENTS_HUB: {
             size_t n = ap->nsess;
             if (ap->popup.kind != POPUP_NONE) {   /* hub model modal */
@@ -10052,9 +10301,11 @@ static void dispatch_key(App *ap, Key *k) {
             TuiSession *t = app_pending_approval_session(ap);
             int is_plan = t && !strcmp(t->appr_kind, "plan");
             int is_question = t && !strcmp(t->appr_kind, "question");
-            int is_exec = t && ux_perm_is_exec(t->appr_tool, t->appr_title);
+            int is_exec = t && ux_perm_is_exec(t->appr_tool, t->appr_title), is_host = t && !strcmp(t->appr_kind, "network");
             UxPermOption opts[UX_PERM_OPTION_COUNT];
-            int nopts = is_plan ? 3 : ux_perm_options(is_exec && t->appr_no_auto ? 2 : is_exec, opts);
+            int nopts = is_plan ? 3 : ux_perm_options(is_host ? UX_PERM_FOR_HOST
+                                                          : t && t->appr_tool && !strcmp(t->appr_tool, "EnterPlanMode") ? UX_PERM_ONLY_ONCE
+                                                          : is_exec && t->appr_no_auto ? 2 : is_exec, opts);
             /* Tab opens/closes the comment field (Claude Code approval UX) */
             if (ap->appr_comment_open) {
                 switch (k->code) {
@@ -10389,6 +10640,7 @@ TuiSession *sel = NULL;
 }
 
 int app_run(App *ap) {
+    tasks_view(ap, -1);
     app_screen_settings(ap);
     app_cleanup(ap);
     skills_load(ap);
@@ -10401,11 +10653,13 @@ int app_run(App *ap) {
         Ev e;
         shell_jobs_poll(ap);
         app_follow_tree(ap);
+        app_follow_mode(ap);
         continue_from_command_line(ap);
         while (ev_poll(&e)) {
             if (e.type == EV_SESS_CREATED) finish_session_create(ap);
             if (e.type == EV_SESS_CREATED) finish_session_respawn(ap);
             if (e.type == EV_SESS_CREATED) finish_hub_stop(ap);
+            if (plugin_panel_poll(ap->plugins)) ap->dirty = 1;
             if (e.type == EV_SHELL_DONE) finish_shell(ap);
             if (e.type == EV_FILES_INDEXED) popup_files_refreshed(ap);
             if (e.type == EV_APPROVAL && app_pending_approval_session(ap)) {

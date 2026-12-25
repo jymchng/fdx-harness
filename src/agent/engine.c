@@ -24,6 +24,8 @@
 #include "provider_http.h"
 #include "../runopts.h"
 #include "bash.h"
+#include "boxnet.h"
+#include "sandbox.h"
 #include "tools.h"
 #include "media.h"
 #include "mcp.h"
@@ -46,6 +48,7 @@
 #include "../shellwords.h"
 #include "prompt_cache.h"
 #include "provider_registry.h"
+#include "tasks.h"
 #include "tool_schema.h"
 #include "tool_search.h"
 #include "webtools.h"
@@ -122,6 +125,13 @@ typedef struct {
     const char *typed; /* the command of a Bash call that runs in a->cwd, else NULL */
     char *results;     /* the folder of long results */
 } EngCtx;
+
+/* Where a command runs: there is no sandbox, in it, out of it by
+ * excludedCommands, out of it because the model asks for that. */
+typedef enum { BOX_NONE, BOX_IN, BOX_EXCLUDED, BOX_LEFT } BoxPlace;
+static BoxPlace box_place(EngCtx *c, const char *name, const char *line, const char *r);
+static char *box_note(void *ud);
+static void *box_asker(EngCtx *c);
 
 static void eng_lock(Agent *a) { pthread_mutex_lock(&a->mx); }
 static void eng_unlock(Agent *a) { pthread_mutex_unlock(&a->mx); }
@@ -537,6 +547,10 @@ static void classify_tool(const char *name, PermClass *cls, const char **verb,
     else if (!strcmp(name, "wait_agent")) { *cls = PC_READ; *verb = "Waited"; *title = "Wait for subagent"; *single_line = 1; }
     else if (!strcmp(name, "stop_agent")) { *cls = PC_READ; *verb = "Stopped"; *title = "Stop subagent"; *single_line = 1; }
     else if (!strcmp(name, "todo.write")) { *cls = PC_READ; *verb = "Updated"; *title = "Todo list"; *single_line = 1; }
+    else if (!strcmp(name, "TaskCreate")) { *cls = PC_READ; *verb = "Created"; *title = "Task"; *single_line = 1; }
+    else if (!strcmp(name, "TaskUpdate")) { *cls = PC_READ; *verb = "Updated"; *title = "Task"; *single_line = 1; }
+    else if (tasks_tool(name)) { *cls = PC_READ; *verb = "Read"; *title = "Tasks"; *single_line = 1; }
+    else if (!strcmp(name, "EnterPlanMode")) { *cls = PC_READ; *verb = "Entered"; *title = "Enter plan mode"; *single_line = 1; }
     else if (!strncmp(name, "Cron", 4) || !strcmp(name, "ScheduleWakeup")) { *cls = PC_READ; *verb = "Scheduled"; *title = "Scheduled prompt"; *single_line = 1; }
     else if (!strcmp(name, "AskUserQuestion")) { *cls = PC_READ; *verb = "Asked"; *title = "User question"; *single_line = 1; }
     else if (!strcmp(name, "EnterWorktree")) { *cls = PC_READ; *verb = "Entered"; *title = "Enter worktree"; *single_line = 1; }
@@ -626,6 +640,21 @@ static void settle_record(Agent *a, int allow) {
     if (a->mgr->eng) ac_settle(&a->mgr->eng->ac, a->id, allow ? AR_APPROVED : AR_REJECTED);
 }
 
+static void wait_a_little(Agent *a) {
+    struct timespec t;
+    clock_gettime(CLOCK_REALTIME, &t);
+    t.tv_nsec += 100 * 1000000L;
+    if (t.tv_nsec >= 1000000000L) { t.tv_sec++; t.tv_nsec -= 1000000000L; }
+    pthread_cond_timedwait(&a->cv, &a->mx, &t);
+}
+
+/* An agent has one open question at a time, and a command in the background can
+ * have asked one about a host. Under the lock of the agent. */
+static void question_set(Agent *a, Approval *ap) {
+    while (a->req && !a->cancel) wait_a_little(a);
+    a->req = ap;
+}
+
 static int request_approval(EngCtx *c, const char *tool, const char *title,
                             const char *target, const char *reason,
                             const char *preview, int destructive, int by_rule,
@@ -645,7 +674,7 @@ static int request_approval(EngCtx *c, const char *tool, const char *title,
     Approval *ap = approval_new(tool, title, target, reason, preview, destructive);
     ap->by_rule = by_rule;
     eng_lock(a);
-    a->req = ap;
+    question_set(a, ap);
     a->status = AG_WAITING;
     a->updated = time(NULL);
     eng_unlock(a);
@@ -743,6 +772,16 @@ static int plan_refuse(EngCtx *c, const char *name, const char *p,
     return 0;
 }
 
+/* The session's mode, changed by a tool: kept, and told to every terminal. */
+static void mode_by_tool(AgentMgr *m, AgentMode mode) {
+    mgr_set_mode(m, mode);
+    if (!m->eng) return;
+    engine_terms_save(m->eng);
+    JVal *pl = j_obj();
+    j_obj_set(pl, "mode", j_str(agent_mode_str(mode)));
+    engev_post(m->eng, "session.mode_changed", pl);
+}
+
 /* ExitPlanMode: present the plan through the ordinary approval channel with
  * kind "plan". Approval leaves plan mode (accept edits / manual); rejection
  * keeps planning and hands the user's comment back to the model. */
@@ -771,7 +810,7 @@ static int eng_plan_tool(EngCtx *c, const char *p, char **out, size_t *outlen,
 
     Approval *ap = approval_new_plan(plan);
     eng_lock(a);
-    a->req = ap;
+    question_set(a, ap);
     a->status = AG_WAITING;
     a->updated = time(NULL);
     eng_unlock(a);
@@ -804,8 +843,7 @@ static int eng_plan_tool(EngCtx *c, const char *p, char **out, size_t *outlen,
             eng_unlock(a);
         } else {
             if (a->own_mode == AGM_PLAN) a->own_mode = -1;
-            mgr_set_mode(c->mgr, next);
-            if (c->mgr->eng) engine_terms_save(c->mgr->eng);
+            mode_by_tool(c->mgr, next);
         }
         Sb s; sb_init(&s);
         sb_addf(&s, "Plan approved; proceeding in %s mode.", agent_mode_str(next));
@@ -838,6 +876,43 @@ static int eng_plan_tool(EngCtx *c, const char *p, char **out, size_t *outlen,
     return a->cancel ? -2 : 0;
 }
 
+/* EnterPlanMode: the model proposes it, the person decides. */
+static int eng_enter_plan_tool(EngCtx *c, PermDecision pd, char **out, size_t *outlen, int *fail) {
+    Agent *a = c->a;
+    char *feedback = NULL;
+    const char *no = !is_lead(c) ? "Only the main agent of a session can enter plan mode."
+                   : c->cfg->print_mode || c->cfg->perm_deny_prompts ? "Nobody is there to approve a plan. Go on without plan mode."
+                   : agent_plan_mode(a) ? "Plan mode is on already. Present your plan with ExitPlanMode." : NULL;
+    if (no) {
+        *fail = 1;
+        *out = xstrdup(no);
+    } else if (pd != PERM_ALLOW &&
+               !request_approval(c, "EnterPlanMode", "Enter plan mode?", "",
+                                 "The agent wants to look around and write a plan first. It changes no files until you approve "
+                                 "the plan.", NULL, 0, 1, NULL, &feedback)) {
+        *fail = 0;                       /* the question was put; that is what the tool does */
+        *out = xstrdupf("The user does not want plan mode. Go on without it.%s%s", feedback && *feedback ? "\nUser note: " : "",
+                        feedback ? feedback : "");
+    } else {
+        *fail = 0;
+        mode_by_tool(c->mgr, AGM_PLAN);
+        *out = xstrdup("Plan mode is on. Only read now: look at what matters, weigh the ways to do it, and present your plan "
+                       "with ExitPlanMode. Change nothing before it is approved.");
+    }
+    free(feedback);
+    c->ran_from = now_ms();
+    *outlen = strlen(*out);
+    record_tool_call(c, "EnterPlanMode", "", *fail ? TI_FAILED : TI_OK, *out);
+    if (!no) {
+        eng_lock(a);
+        Msg *m = conv_add_activity(&a->conv, a->mode == AGM_PLAN ? "Entered plan mode" : "Plan mode declined", NULL, ACT_DONE);
+        eng_unlock(a);
+        storage_note_activity(a, m);
+        ev_post(EV_ACT, a->id);
+    }
+    return a->cancel ? -2 : 0;
+}
+
 /* AskUserQuestion: present the model's question(s) through the approval
  * channel and return the user's typed answer. Asking is read-only: only a deny
  * rule stops it; the approval itself is the interaction. */
@@ -863,7 +938,7 @@ static int eng_question_tool(EngCtx *c, const char *p, char **out, size_t *outle
     snprintf(ap->kind, sizeof ap->kind, "question");
     ap->plan = text;                       /* owned by the approval now */
     eng_lock(a);
-    a->req = ap;
+    question_set(a, ap);
     a->status = AG_WAITING;
     a->updated = time(NULL);
     eng_unlock(a);
@@ -1071,6 +1146,70 @@ static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
     return 0;
 }
 
+/* The list is another now: kept, and told to those who look at it. Takes dump. */
+static void todos_store(Engine *e, char *dump) {
+    pthread_mutex_lock(&e->todos_mx);
+    free(e->todos_json);
+    e->todos_json = dump;
+    JVal *pl = j_obj();
+    j_obj_set(pl, "todos", j_parse(dump, strlen(dump)));
+    pthread_mutex_unlock(&e->todos_mx);
+    engev_post(e, "todo.updated", pl);
+    engine_terms_save(e);
+}
+
+static JVal *todos_list(Engine *e) {
+    pthread_mutex_lock(&e->todos_mx);
+    JVal *list = e->todos_json ? j_parse(e->todos_json, strlen(e->todos_json)) : NULL;
+    pthread_mutex_unlock(&e->todos_mx);
+    if (list && list->t == J_ARR) return list;
+    j_free(list);
+    return j_arr();
+}
+
+/* A TaskCreated or TaskCompleted hook, which can say no: its reason, or NULL. */
+static char *task_hook(EngCtx *c, HookEvent ev, const JVal *task) {
+    AgentHook h;
+    char *no = NULL;
+    if (!agent_hook_begin(&h, c->mgr, c->a, ev, NULL)) return NULL;
+    agent_hook_str(&h, "task_id", j_as_str(j_obj_get(task, "id"), ""));
+    agent_hook_str(&h, "task_subject", j_as_str(j_obj_get(task, "content"), ""));
+    const char *desc = j_as_str(j_obj_get(task, "description"), "");
+    if (*desc) agent_hook_str(&h, "task_description", desc);
+    if (agent_hook_fire(&h)) no = xstrdup(h.o.reason && *h.o.reason ? h.o.reason : "A hook refused it.");
+    agent_hook_end(&h);
+    return no;
+}
+
+/* TaskCreate, TaskGet, TaskList, TaskUpdate. They run one at a time; nothing is
+ * stored before the hook has agreed. */
+static int eng_task_tool(EngCtx *c, const char *name, const char *args, char **out, size_t *outlen, int *fail) {
+    static pthread_mutex_t one = PTHREAD_MUTEX_INITIALIZER;
+    Engine *e = c->a->mgr->eng;
+    JVal *in = args && *args ? j_parse(args, strlen(args)) : NULL;
+    pthread_mutex_lock(&one);
+    JVal *list = e ? todos_list(e) : j_arr();
+    TaskResult r = tasks_call(list, name, in);
+    char *no = r.created ? task_hook(c, HOOK_TASK_CREATED, r.created) : r.completed ? task_hook(c, HOOK_TASK_COMPLETED, r.completed) : NULL;
+    if (no) {
+        free(r.said);
+        r.said = no;
+        r.failed = 1;
+    } else if (r.changed && e) {
+        char *dump = j_dump(list);
+        if (dump) todos_store(e, dump);
+    }
+    pthread_mutex_unlock(&one);
+    j_free(list);
+    j_free(in);
+    *out = r.said;
+    *outlen = strlen(*out);
+    *fail = r.failed;
+    record_tool_call(c, name, args ? args : "", r.failed ? TI_FAILED : TI_OK, *out);
+    if (r.failed) note_fail(c, name, args);
+    return 0;
+}
+
 /* TodoWrite: keep the model's checklist as validated JSON on the engine.
  * Touches no files: only a permission rule stops it or asks. */
 static int eng_todo_tool(EngCtx *c, const char *args, char **out, size_t *outlen, int *fail) {
@@ -1106,14 +1245,8 @@ static int eng_todo_tool(EngCtx *c, const char *args, char **out, size_t *outlen
     j_free(clean);
     j_free(in);
     Engine *e = c->a->mgr->eng;
-    if (e && dump) {
-        pthread_mutex_lock(&e->todos_mx);
-        free(e->todos_json);
-        e->todos_json = xstrdup(dump);
-        pthread_mutex_unlock(&e->todos_mx);
-        engine_terms_save(e);
-    }
-    free(dump);
+    if (e && dump) todos_store(e, dump);
+    else free(dump);
     *out = xstrdupf("Todo list updated (%d item%s).", count, count == 1 ? "" : "s");
     *outlen = strlen(*out);
     record_tool_call(c, "todo.write", args ? args : "", TI_OK, *out);
@@ -1383,7 +1516,7 @@ static int eng_offered(void *ud, const char *tool) {
     if (!d) return 1;
     if (!is_lead(c)) {
         /* what no subagent gets, also when its kind lists it */
-        if (!strcasecmp(tool, "AskUserQuestion")) return 0;
+        if (!strcasecmp(tool, "AskUserQuestion") || !strcasecmp(tool, "EnterPlanMode")) return 0;
         if (!strcasecmp(tool, "ExitPlanMode") && d->mode != AGM_PLAN) return 0;
         if (!strcasecmp(tool, "Agent") && c->a->delegation_depth >= c->cfg->agents_max_delegation_depth) return 0;
     } else if (!strcmp(tool, STRUCTURED_OUTPUT)) {
@@ -1542,7 +1675,7 @@ static int skill_command_hooks(SkillUse *u, const char *cmd, char **err) {
     agent_hook_set(&h, "tool_input", in);
     agent_hook_str(&h, "tool_use_id", id);
     agent_hook_str(&h, "command_name", u->sk->name);
-    agent_hook_str(&h, "command_source", u->sk->source == SKILL_SRC_USER ? "userSettings" : "projectSettings");
+    agent_hook_str(&h, "command_source", u->sk->plugin_root ? "plugin" : u->sk->source == SKILL_SRC_USER ? "userSettings" : "projectSettings");
     agent_hook_str(&h, "invoked_by", u->by_user ? "user" : "claude");
     int blocked = agent_hook_fire(&h);
     HookOutcome *o = &h.o;
@@ -1577,7 +1710,10 @@ static char *skill_command(void *ud, const char *cmd, int run, char **err) {
     if (u->at < u->n && u->said[u->at++]) return xstrdupf("[not run: %s]", u->said[u->at - 1]);
     eng_op(c, "Running a command of the skill");
     int code = 0;
+    SandboxUse box = { c->cfg, a_root(c), NULL, NULL, box_asker(c) };
+    if (sandbox_active(c->cfg) && !sandbox_excluded(c->cfg, cmd)) tools_set_runner(sandbox_exec, &box);
     ToolResult tr = tool_run_command(a_root(c), cmd, 120, &c->a->cancel, &code);
+    tools_set_runner(NULL, NULL);
     int ok = tr.ok || (code == 1 && exit_one_is_an_answer(cmd));
     record_tool_call(c, "run", cmd, ok ? TI_OK : TI_FAILED, tr.err ? tr.err : tr.out);
     char *out = NULL;
@@ -2170,7 +2306,7 @@ static int eng_worktree_tool(EngCtx *c, const char *name, const char *args, Perm
 }
 
 static const char *bash_cwd(EngCtx *c);
-static ToolResult run_bash(EngCtx *c, const char *cmd, const char *ms);
+static ToolResult run_bash(EngCtx *c, const char *cmd, const char *ms, int boxed);
 
 /* Read, Write and Edit of a note of the auto memory: its real path. */
 static char *note_of(EngCtx *c, const char *name, const char *p) {
@@ -2247,6 +2383,8 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
     }
     /* a PreToolUse hook that asks is like an ask rule */
     if (c->hook_says == HOOK_ASK && pd != PERM_DENY) pd = PERM_ASK;
+    /* the line with the cd that has happened is for the rules */
+    BoxPlace place = box_place(c, name, c->typed ? c->typed : p, r);
     int outside = c->cfg->perm_block_reads && cls == PC_EXEC && strncmp(name, "git.", 4) &&
                   perm_may_read_outside(a_root(c), p);
     if (outside && pd != PERM_DENY) pd = PERM_ASK;      /* in every mode */
@@ -2257,14 +2395,17 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
     int todo = !strcmp(name, "todo.write"), skill = !strcmp(name, "Skill");
     int question = !strcmp(name, "AskUserQuestion");
     int plan = !strcmp(name, "ExitPlanMode");   /* outside plan mode it says so */
+    int task = tasks_tool(name), enter_plan = !strcmp(name, "EnterPlanMode");
     int cron = !strncmp(name, "Cron", 4) || !strcmp(name, "ScheduleWakeup");
-    if (todo || skill || question || plan || cron) {
+    if (todo || skill || question || plan || task || enter_plan || cron) {
         if (pd == PERM_DENY) return rule_refused(c, name, title, p, out, outlen, fail);
         char *feedback = NULL;
-        if (pd == PERM_ASK && (todo || skill || cron) && !rule_asks(c, name, title, p, &feedback))
+        if (pd == PERM_ASK && (todo || skill || task || cron) && !rule_asks(c, name, title, p, &feedback))
             return user_refused(c, name, title, p, feedback, out, outlen, fail);
         free(feedback);
         if (todo) return eng_todo_tool(c, p, out, outlen, fail);
+        if (task) return eng_task_tool(c, name, p, out, outlen, fail);
+        if (enter_plan) return eng_enter_plan_tool(c, pd, out, outlen, fail);
         if (skill) return eng_skill_tool(c, p, out, outlen, fail);
         if (cron) return eng_cron_tool(c, name, p, out, outlen, fail);
         if (question) return eng_question_tool(c, p, out, outlen, fail);
@@ -2405,6 +2546,18 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
         /* a command that only looks at the project is like the read tools */
         if (!allowed && !strcmp(name, "run") && perm_reads_unasked(c->cfg, a_root(c), p)) allowed = 1;
         if (pd == PERM_ALLOW && !destructive) allowed = 1;
+        /* "auto-allow": the sandbox stands in for the question */
+        if (place == BOX_IN && !destructive && !planmode && !agent_mode_is(a, AGM_AUTO) && sandbox_auto_allows(c->cfg))
+            allowed = 1;
+        /* out of it on the model's wish: only a rule, a hook or bypass mode answers that */
+        int leaves_box = place == BOX_LEFT && pd != PERM_ALLOW && !agent_mode_is(a, AGM_BYPASS);
+        if (leaves_box) {
+            char *key = xstrdupf("unsandboxed %s", remember_key ? remember_key : p ? p : "");
+            free(remember_key);
+            remember_key = key;
+            allowed = 0;
+            title = "Execute command unsandboxed";
+        }
         if (c->note) allowed = 1;
         /* its kind accepts edits: the client only knows the mode of the session */
         if (pd == PERM_NONE && !destructive && a->own_mode == AGM_ACCEPT_EDITS && a->mode == AGM_ACCEPT_EDITS &&
@@ -2440,6 +2593,9 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
                     sb_addf(&reason, "The agent wants to access the network. "
                                      "Approve once, add an allow rule, or set "
                                      "[permissions] network = true.");
+                } else if (leaves_box) {
+                    sb_add(&reason, "The agent wants to run this command outside the sandbox, with your access to files "
+                                    "and the network.");
                 } else if (outside) {
                     sb_add(&reason, "This command may read files outside the project "
                                     "(permissions.blockReadsOutsideWorkingDirectories).");
@@ -2475,7 +2631,8 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
             int ok = permission_hook(c, destructive, name, target, pd, &feedback);
             int by_hook = ok >= 0;
             if (ok < 0) ok = request_approval(c, name, title, target, reason.s, preview,
-                                              destructive, pd == PERM_ASK, remember_key, &feedback);
+                                              destructive, pd == PERM_ASK ? 1 : leaves_box ? APPROVAL_LEAVES_BOX : 0,
+                                              remember_key, &feedback);
             c->ran_from = now_ms();
             free(preview);
             free(remember_key);
@@ -2536,6 +2693,8 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
     tools_set_results(c->results);
     ProcMgr *pm = a->mgr->eng ? engine_procmgr(a->mgr->eng) : NULL;
     ToolResult tr = { 0 };
+    SandboxUse box = { c->cfg, root, NULL, NULL, box_asker(c) };
+    if (place == BOX_IN) tools_set_runner(sandbox_exec, &box);
     tools_set_hidden(c->cfg->perm_deny.n || (c->rules && c->rules->deny.n) ? eng_hidden : NULL, c);
     char *kept = c->note && is_write
         ? automem_refuse(&c->notes, c->note, preview_is_content_tool(name) ? q : r, preview_is_content_tool(name)) : NULL;
@@ -2568,7 +2727,7 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
     else if (!strcmp(name, "notebook.edit")) tr = notebook_tool(root, p, q);
     else if (!strcmp(name, "delete")) tr = tool_delete_file(root, p);
     else if (!strcmp(name, "run")) {
-        tr = run_bash(c, p ? p : "", q);
+        tr = run_bash(c, p ? p : "", q, place == BOX_IN);
     }
     else if (!strcmp(name, "glob")) {
         JVal *args = p ? j_parse(p, strlen(p)) : NULL;
@@ -2639,11 +2798,12 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
         else {
             char err[256];
             const char *cwd = bash_cwd(c);
-            int id = pm_start(pm, cwd ? cwd : root, p ? p : "", a->name, err, sizeof err);
+            int id = place == BOX_IN ? sandbox_start(c->cfg, pm, root, cwd ? cwd : root, p ? p : "", a->name, NULL, 0, box_asker(c), err, sizeof err)
+                                     : pm_start(pm, cwd ? cwd : root, p ? p : "", a->name, err, sizeof err);
             if (id >= 0) {
-                char buf[32];
-                snprintf(buf, sizeof buf, "proc-%d", id);
-                tr = tr_ok(xstrdup(buf));
+                pm_tell_end(pm, id, 1);
+                tr = tr_ok(xstrdupf("proc-%d%s", id, a->mgr->eng->print_mode ? "" :
+                                    "\nYou are told when it ends, also after your turn: do not wait or poll."));
             } else tr = tr_err("%s", err);
         }
     }
@@ -2654,7 +2814,8 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
             const char *cwd = bash_cwd(c);
             long ms = r ? atol(r) : 0, most = a->mgr->eng->print_mode ? 600000 : 1800000;
             ms = ms <= 0 ? 300000 : ms < 1000 ? 1000 : ms > most ? most : ms;
-            int id = pm_watch(pm, cwd ? cwd : root, p ? p : "", a->name, q, ms, err, sizeof err);
+            int id = place == BOX_IN ? sandbox_start(c->cfg, pm, root, cwd ? cwd : root, p ? p : "", a->name, q ? q : "", ms, box_asker(c), err, sizeof err)
+                                     : pm_watch(pm, cwd ? cwd : root, p ? p : "", a->name, q, ms, err, sizeof err);
             tr = id >= 0 ? tr_ok(xstrdupf("proc-%d: watching for at most %ld s. The lines come to you by themselves, also "
                                           "after your turn: do not wait or poll. TaskStop ends it.", id, ms / 1000))
                          : tr_err("%s", err);
@@ -2678,7 +2839,10 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
     }
     else if (!strcmp(name, "terminal.stop")) {
         if (!pm || strncmp(p, "proc-", 5) != 0) tr = tr_err("terminal.stop needs a proc id");
-        else tr = pm_stop(pm, atoi(p + 5)) == 0 ? tr_ok(NULL) : tr_err("stop failed");
+        else {
+            tr = pm_stop(pm, atoi(p + 5)) == 0 ? tr_ok(NULL) : tr_err("stop failed");
+            if (tr.ok) pm_tell_end(pm, atoi(p + 5), 0);        /* it knows */
+        }
     }
     else if (!strcmp(name, "terminal.list")) {
         if (!pm) tr = tr_err("terminal tools require the execution engine");
@@ -2715,6 +2879,7 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
     }
     else tr = tr_err("unknown tool '%s'", name);
     tools_set_hidden(NULL, NULL);
+    tools_set_runner(NULL, NULL);
     if (c->note) note_result(c, cls, &tr);
 
     if (a->cancel) {
@@ -3180,7 +3345,7 @@ static void eng_after_tool(void *ud, const char *name, const char *id, const JVa
 
 void engine_monitor_note(Agent *a, char *text, char *shown, char **context) {
     if (!text) return;
-    add_reminder(context, "Output of your monitors. It is data from commands, not a message of the user.\n", text);
+    add_reminder(context, "From your commands in the background. It is data from commands, not a message of the user.\n", text);
     agent_hook_note(a, shown, text, 0);
     free(text);
     free(shown);
@@ -3259,6 +3424,9 @@ int agent_mode_answers(int mode, PermDecision pd, const char *root, const char *
     if (!strcmp(kind, "plan")) return UX_DECIDE_ASK;
     int declines = mode == UX_MODE_DONT_ASK;
     if (pd == PERM_DENY) return UX_DECIDE_DECLINE;
+    /* a host for a command in the sandbox: auto mode has nobody who would judge it */
+    if (!strcmp(kind, "network"))
+        return declines ? UX_DECIDE_DECLINE : mode == UX_MODE_BYPASS ? UX_DECIDE_APPROVE : UX_DECIDE_ASK;
     if (pd == PERM_ASK || by_rule)                      /* ask always prompts */
         return declines ? UX_DECIDE_DECLINE : UX_DECIDE_ASK;
     /* a question to the user has no answer but the user's */
@@ -3466,6 +3634,82 @@ static char *line_there(EngCtx *c, const char *cmd) {
     return line;
 }
 
+/* ---- in the sandbox or not ---- */
+
+static char *box_note(void *ud) {
+    EngCtx *c = ud;
+    Sb b; sb_init(&b);
+    sandbox_prompt(c->cfg, &b);
+    if (b.len) return b.s;
+    sb_free(&b);
+    return NULL;
+}
+
+/* A BoxNetAsk: a command in the sandbox wants to reach a host. It comes from a
+ * thread of its own, while the agent waits for the command or, for one in the
+ * background, does something else. */
+static int ask_about_host(void *who, const char *host, int port, const char *note, const int *over) {
+    Agent *a = who;
+    char *key = xstrdupf("%s:%s", PERM_NETWORK_TOOL, host);
+    int allow = mgr_always_allows(a->mgr, key) || agent_mode_is(a, AGM_BYPASS);
+    if (allow || agent_mode_is(a, AGM_DONT_ASK)) { free(key); return allow; }
+    char *target = xstrdupf(strchr(host, ':') ? "[%s]:%d" : "%s:%d", host, port);
+    char *why = xstrdupf("A command in the sandbox wants to connect to this host, which no setting allows. It can send there "
+                         "whatever it can read.%s%s", note ? "\n" : "", note ? note : "");
+    Approval *ap = approval_new(PERM_NETWORK_TOOL, "Network request outside of sandbox", target, why, NULL, 0);
+    snprintf(ap->kind, sizeof ap->kind, "network");
+    eng_lock(a);
+    AgentStatus before = a->status;
+    int mine = 0;
+    while (!ap->resolved && !__atomic_load_n(over, __ATOMIC_ACQUIRE)) {
+        if (!mine && !a->req) {
+            mine = 1;
+            before = a->status;
+            a->req = ap;
+            a->status = AG_WAITING;
+            a->updated = time(NULL);
+            eng_unlock(a);
+            ev_post(EV_APPROVAL, a->id);
+            ev_post(EV_STATUS, a->id);
+            if (a->mgr->eng)
+                engine_approval_raise(a->mgr->eng, a, ap->title, target, why, perm_risk_level("run", target, 0));
+            eng_lock(a);
+            continue;
+        }
+        if (mine && a->req != ap) break;
+        wait_a_little(a);
+    }
+    allow = ap->resolved && ap->allow;
+    if (a->req == ap) a->req = NULL;
+    if (mine && a->status == AG_WAITING) a->status = before;
+    a->updated = time(NULL);
+    eng_unlock(a);
+    if (mine) {
+        ev_post(EV_STATUS, a->id);
+        settle_record(a, allow);
+    }
+    if (allow) mgr_always_add(a->mgr, key);
+    approval_free(ap);
+    free(target);
+    free(why);
+    free(key);
+    return allow;
+}
+
+/* The agent whose person can be asked about a host, or NULL. */
+static void *box_asker(EngCtx *c) {
+    boxnet_set_ask(ask_about_host);
+    return c->answer ? NULL : c->a;
+}
+
+static BoxPlace box_place(EngCtx *c, const char *name, const char *line, const char *r) {
+    if (!sandbox_covers(name) || !sandbox_active(c->cfg)) return BOX_NONE;
+    int asks = !strcmp(name, "run") || !strcmp(name, "terminal.start");
+    if ((asks || !strcmp(name, "terminal.watch")) && sandbox_excluded(c->cfg, line)) return BOX_EXCLUDED;
+    if (asks && r && !strcmp(r, "unsandboxed") && !sandbox_strict(c->cfg)) return BOX_LEFT;
+    return BOX_IN;
+}
+
 typedef struct { EngCtx *c; const char *cmd; } Moving;
 
 static int adopt_command(void *ud, pid_t pid, int fd, const char *out, size_t n) {
@@ -3473,12 +3717,14 @@ static int adopt_command(void *ud, pid_t pid, int fd, const char *out, size_t n)
     return pm_adopt(v->c->mgr->eng->pm, v->cmd, v->c->a->name, pid, fd, out, n);
 }
 
-static ToolResult run_bash(EngCtx *c, const char *cmd, const char *ms) {
+static ToolResult run_bash(EngCtx *c, const char *cmd, const char *ms, int boxed) {
     const char *root = a_root(c), *off = getenv("CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR");
     const char *cwd = bash_cwd(c);
     char *env = agent_hooks_env_file(c->mgr);       /* what the hooks wrote into $CLAUDE_ENV_FILE */
     BashCall b = { .root = root, .cwd = cwd ? cwd : root, .cmd = cmd, .env_file = env, .results = c->results,
                    .timeout_ms = ms ? atol(ms) : 0, .effort = effort_name(provider_effort_now(c->a->prov)), .cancel = &c->a->cancel };
+    SandboxUse use = { c->cfg, root, env, c->mgr->eng ? c->mgr->eng->pm : NULL, box_asker(c) };
+    if (boxed) { b.run = sandbox_exec; b.run_ud = &use; }
     Moving v = { c, c->typed ? c->typed : cmd };
     if (!c->answer && c->mgr->eng && c->mgr->eng->pm && moving_allowed(c)) {
         b.move = &c->a->move;
@@ -3734,7 +3980,7 @@ static char *open_prompt(EngCtx *c, char *prompt, int *blocked) {
             skills_init(&set);
             skills_discover(&set, a_root(c));
             const Skill *sk = skills_find(&set, name);
-            if (sk) source = sk->source == SKILL_SRC_USER ? "user" : "project";
+            if (sk) source = sk->plugin_root ? "plugin" : sk->source == SKILL_SRC_USER ? "user" : "project";
             skills_free(&set);
         }
         j_free(in);
@@ -4278,6 +4524,8 @@ static void *engine_main(void *arg) {
     c.ops.subagent = c.mgr->n && c.mgr->a[0] != c.a;
     c.ops.offered = eng_offered;
     c.ops.agent_kinds = eng_agent_kinds;
+    c.ops.box_note = box_note;
+    c.ops.box_version = sandbox_version;
     if (c.a->def) {
         c.ops.agent_prompt = c.a->def->prompt[0] ? c.a->def->prompt : NULL;
         c.ops.no_memory = c.a->def->no_memory;

@@ -10,11 +10,14 @@
 #include "agent/tool_schema.h"
 #include "engine/engine.h"
 #include "mcp_cli.h"
+#include "plugin_cli.h"
+#include "pluginset.h"
 #include "headless.h"
 #include "render.h"
 #include "term.h"
 #include "trust.h"
 #include "session/manager.h"
+#include "agent/boxnet.h"
 #include "agent/mcp.h"
 #include "agent/memory.h"
 #include "agent/provider_registry.h"
@@ -70,6 +73,7 @@ static void usage(void) {
         "      --settings <file|json>   settings for this run, above your files\n"
         "      --setting-sources <list> of user,project,local: the files to read\n"
         "      --mcp-config <file|json...>\n"
+        "      --plugin-dir <folder>       load a plugin for this session (can be repeated)\n"
         "                               MCP servers for this run\n"
         "      --strict-mcp-config      no other MCP servers than those\n"
         "      --tools <list>           built-in tools the model has; \"\" for none\n"
@@ -114,6 +118,10 @@ static void usage(void) {
         "  fdx mcp login <name> [--no-browser]  ·  fdx mcp logout <name>\n"
         "                               sign in to a remote server (OAuth), and out\n"
         "  fdx mcp reset-project-choices  ask again about this folder's .mcp.json\n"
+        "  fdx plugin list [--json]       the plugins of this folder, and which of them load\n"
+        "  fdx plugin details <name>  ·  fdx plugin validate <folder> [--strict]\n"
+        "  fdx plugin marketplace add <owner/repo|git address|folder>  ·  list|update|remove\n"
+        "  fdx plugin install|update|enable|disable|uninstall <plugin>[@<marketplace>] [-s <scope>]\n"
         "  fdx session create [--project DIR] [--task \"...\"] [--model M]\n"
         "                     [--permission-mode MODE] [--json]\n"
         "                               start a detached session (also: session spawn)\n"
@@ -969,6 +977,48 @@ static int trust_prompt(App *ap, int ask) {
     }
 }
 
+/* What Claude Code has installed and enabled, and nobody has said yes or no to
+ * as it is now: one question for all of it. Esc asks again at the next start. */
+static void plugin_prompt(App *ap) {
+    PluginSet set;
+    Sb list;
+    sb_init(&list);
+    plugins_discover(&set, ap->root);
+    for (size_t i = 0; i < set.n; i++) {
+        if (!set.v[i].ask) continue;
+        char *runs = plugin_runs(&set.v[i]), *id = utf8_visible(set.v[i].id);
+        sb_addf(&list, "%s: %s\n", id, runs);
+        free(id);
+        free(runs);
+    }
+    int choice = -1, stop = !list.len, failed = 0;
+    if (!stop) {
+        ap->state = ST_PLUGIN_ASK;
+        ap->plugin_ask = list.s;
+        ap->plugin_ask_sel = 0;
+        msleep(300);                /* keys typed ahead are no answer, as for trust */
+        term_discard_input();
+    }
+    while (choice < 0 && !stop) {
+        ap->dirty = 1;
+        ui_render(ap);
+        Key k;
+        if (!term_read_key(&k, -1)) { stop = term_eof(); continue; }
+        if (k.code == K_UP || k.code == K_DOWN || k.code == K_TAB) ap->plugin_ask_sel = !ap->plugin_ask_sel;
+        else if (k.code == K_ESC || k.code == CTRL_KEY('c')) stop = 1;
+        else if (k.code == K_ENTER) choice = ap->plugin_ask_sel;
+    }
+    for (size_t i = 0; choice >= 0 && i < set.n; i++)
+        if (set.v[i].ask && plugin_claude_answer(&set.v[i], choice) != 0) failed = 1;
+    if (failed) {
+        snprintf(ap->hub_note, sizeof ap->hub_note, "your answer about the plugins could not be stored");
+        ap->hub_note_err = 1;
+    }
+    ap->plugin_ask = NULL;
+    sb_free(&list);
+    plugins_free(&set);
+}
+
 /* The servers that this project brings and nobody has said yes or no to, one
  * after the other. Esc leaves the rest open: they do not start, and the next
  * start asks again. */
@@ -1390,6 +1440,7 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
     if (log_set_file(logpath) != 0) log_set_level(LOG_ERROR);
     app_sync_sessions(&ap);
     if (trust_ok && !ap.attach_id) {
+        plugin_prompt(&ap);
         import_prompt(&ap);
         mcp_prompt(&ap);
     }
@@ -1640,6 +1691,7 @@ static int run_command(int argc, char **argv) {
         if (argc > 1) { fprintf(stderr, "usage: fdx doctor\n"); return 2; }
         return cmd_doctor();
     }
+    if (!strcmp(cmd, "plugin") || !strcmp(cmd, "plugins")) return plugin_cli(argc - 1, argv + 1);
     if (!strcmp(cmd, "mcp")) return mcp_cli(argc - 1, argv + 1);
     if (!strcmp(cmd, "auth")) return auth_cli(argc, argv);     /* no session runtime needed */
     if (!strcmp(cmd, "trust")) return trust_cli(argc, argv);
@@ -1682,11 +1734,23 @@ static int agent_option(const CliArgs *a) {
 }
 
 int main(int argc, char **argv) {
+    int step = boxnet_main(argc, argv);
+    if (step >= 0) return step;
     signal(SIGPIPE, SIG_IGN);
     log_level_from_env();
     if (getenv("FDX_LOG_LEVEL") == NULL)
         log_set_level(LOG_WARN);   /* PRD 22: never flood the terminal */
 
+    /* fdx --plugin-dir X plugin list: about that one, too */
+    int at = 1;
+    while (at + 2 < argc && !strcmp(argv[at], "--plugin-dir")) at += 2;
+    if (at > 1 && (!strcmp(argv[at], "plugin") || !strcmp(argv[at], "plugins"))) {
+        CliArgs dirs;
+        int bad = cli_parse(at, argv, &dirs);
+        if (!bad) bad = cli_run_options(&dirs);
+        cli_args_free(&dirs);
+        return bad ? bad : run_command(argc - at, argv + at);
+    }
     int command = argc >= 2 ? cli_is_command(argv[1]) : 0;
     if (command < 0) return 2;
     if (command) return run_command(argc - 1, argv + 1);

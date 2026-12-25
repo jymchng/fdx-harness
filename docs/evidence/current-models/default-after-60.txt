@@ -1,5 +1,5 @@
  ▟██████▙  fdx 4.0.171
- █  ✻   █  session-be3f33f6 ✗ · claude-opus-5-6
+ █  ✻   █  session-df1ef56e ✗ · claude-opus-5-6
  ▜██████▛  /tmp/demo
 
 > hello
@@ -9,12 +9,12 @@
 ⏺ Run failed  ✗
   ⎿ provider error
 · Auto-compact window: auto, 400k tokens for claude-opus-5-6
-· Context · claude-opus-5-6 · 4.7k of 1M tokens (0%),
+· Context · claude-opus-5-6 · 5.2k of 1M tokens (0%),
   estimated
   ■ ▣ ● □ □ □ □ □ □ □
   □ □ □ □ □ □ □ □ □ □
   □ □ □ □ □ □ □ □ □ □
-  □ □ □ □ ▨ ▨ ▨ ▨ ▨ ▨
+  □ □ □ □ □ □ □ ▨ ▨ ▨
   ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨
   ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨
   ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨
@@ -22,10 +22,10 @@
   ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨
   ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨
   ■ System prompt: 265 (0.0%)
-  ▣ Tools: 4.4k (0.4%)
+  ▣ Tools: 4.9k (0.4%)
   ● Messages: 9 (0.0%)
-  □ Free: 335k (33.5%)
-  ▨ Kept free for compacting: 660k (66.0%)
+  □ Free: 361k (36.1%)
+  ▨ Kept free for compacting: 633k (63.3%)
   /context all lists the tools, the instruction files and
   what tools returned.
 · Model set to anthropic/claude-sonnet-5 · session updated

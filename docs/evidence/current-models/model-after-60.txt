@@ -3,7 +3,7 @@
  ▜██████▛  /tmp/demo
   Completed
   Finished sessions wait here for review
-  ❯ ✗ session-249b7852  claude-opus-5-6 · 0% ctx      FAILED
+  ❯ ✗ session-ed42e6ae  claude-opus-5-6 · 0% ctx      FAILED
       hello
 
 

@@ -12,4 +12,5 @@ stand-in model. `.txt` is the text of the screen, `.ansi` has the colours.
 | 05-stop-agents, 06-stopped | Ctrl+X Ctrl+K, twice |
 | 07-left-again, 08-hub | ← after a deletion asks once more, then the Agents Hub opens |
 | 09-hub-help, 10-help | the help of both |
+| 13-command-ended | the end of the moved command, told in a turn of its own |
 | 11-own-chord, 12-chord-given-up | `ctrl+k ctrl+s` from `keybindings.json`, and the same without its second key |

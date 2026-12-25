@@ -136,6 +136,8 @@ over, or at once on Esc.
 | `PostModelSwitch` | after it | the new model | shown to you |
 | `FileChanged` | a watched file changed, was made or removed | the names of the files, separated by `\|` | shown to you |
 | `DirectoryAdded` | `/add-dir` | `slash_command` | ignored |
+| `TaskCreated` | the agent makes a task with `TaskCreate`; the input has `task_id`, `task_subject`, `task_description` | none | the task is not made; the agent is told why |
+| `TaskCompleted` | the agent sets a task to `completed` with `TaskUpdate`; the same input | none | the task stays as it is; the agent is told why |
 | `SessionEnd` | the session process ends (`other`), also of a conversation left with `/clear` (`clear`) | the reason | shown to you |
 
 These are accepted and listed, and never happen in fdx:
@@ -145,7 +147,6 @@ These are accepted and listed, and never happen in fdx:
 | `Setup` | there are no `--init` and `--maintenance` options |
 | `MessageDisplay` | not done: a hook cannot replace text on the screen |
 | `PermissionDenied` | there is no classifier that refuses calls in auto mode |
-| `TaskCreated`, `TaskCompleted` | there is a todo list, no tasks of this kind |
 | `TeammateIdle` | there are no agent teams |
 | `ConfigChange` | a session reads its settings files only when it starts |
 | `CwdChanged` | every command starts in the project directory |
@@ -297,5 +298,5 @@ changes the file it drops the other lists, so the question comes again.
 - `SessionEnd` says `other` when a session is stopped: the session goes on when
   you leave the terminal.
 - `FileChanged` looks once a second.
-- Hooks in the front matter of skills and agents, of plugins and of managed
-  settings are not read.
+- Hooks in the front matter of skills and agents and of managed settings are not
+  read. Those of [plugins](plugins.md) are.

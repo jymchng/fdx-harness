@@ -66,6 +66,7 @@ Visible commands (menu order):
 /fork [prompt]           Start a copy of this conversation in the background
 /export [file]           Export the conversation to a file
 /doctor      Check runtime and configuration health
+/sandbox [mode]          Keep the commands of the agent inside the project
 /hooks       View configured hooks
 /exit        Exit fdx (sessions keep running)
 /heapdump    (hidden — runs when typed in full; CC parity)
@@ -112,10 +113,11 @@ filtering (`/res` finds `/clear (reset)`) `[OBSERVED]`; `/help` appends
 | `:emoji:` shortcodes | curated set expanded in agent input (`ux_emoji_expand`); typing `:smi` opens a filtered glyph popup (Tab/Enter complete, Esc cancels), searchable by name/glyph/category with recent-first grouping; unknown codes stay literal | Equivalent |
 | `/usage` `/cost` `/login` `/logout` `/upgrade` `/teleport` `/remote-control` `/mobile` `/fast` | Anthropic-account / provider-specific — no fdx equivalent (provider-independent runtime) | N/A |
 | `/effort [level\|auto\|status]` | how much the model thinks: a choice of its levels, saved for the model or (`s`, and always `max`) for the session ([details](cli-reference.md#thinking-and-effort)) | Equivalent, no `ultracode` |
+| `/sandbox [auto-allow\|regular\|off\|strict\|retry\|status]` | the sandbox for commands: without a word a list to choose from; saved in `.fdx/settings.local.json`, running sessions follow (README, "Sandbox for commands") | Equivalent, one list instead of tabs |
 | `/loop [<interval>] [<prompt>]` | sends the prompt again and again, between turns, for at most 30 days; the session does it, while a window is attached or after `/background`; closing the window stops it, a resume brings it back. The interval can stand first (`5m`) or last (`every 2 hours`) and becomes the nearest one that cron can say. Without one the model says after each iteration when the next runs, 1 minute to 1 hour later, or stops; Esc on an empty prompt ends such a loop while it waits. Without a prompt: `.claude/loop.md` (of a trusted project), `~/.claude/loop.md`, or a built-in maintenance prompt. `/loop stop` ends all, `/tasks` then `b` shows them. `CLAUDE_CODE_LOOP_KEEPALIVE=1`: one more iteration after 20 minutes when nothing was scheduled; `CLAUDE_CODE_DISABLE_CRON=1`: none of this | Exact |
 | `/output-style [style]` | lists the output styles or switches to one, from the next message on; also a row in `/config` ([details](output-styles.md)) | Equivalent |
 | `/hooks` | read-only listing of the hooks configured in settings.json (see `docs/ux/hooks-reference.md`) | Exact |
-| `/install-github-app` `/ide` `/mcp` `/plugin` `/chrome` | integrations fdx does not have | N/A |
+| `/install-github-app` `/ide` `/mcp` `/chrome` | integrations fdx does not have | N/A |
 | `/code-review` `/security-review` `/review` | fdx executes an adversarial review in its engine (`/diff` + review surface); not a bundled-skill clone | Adapted |
 | `/focus` `/recap` `/insights` `/export`-class reporting | `/export` implemented; reporting extras P3 | Partial |
 | `/todos` `/keybindings` `/fork` `/branch` `/notifications` `/bug` `/init` `/import` `/reload-*` | not implemented; tracked in roadmap with notes (`/list-agents`, `/peers` and other CC aliases resolve to their fdx target) | Unsupported |

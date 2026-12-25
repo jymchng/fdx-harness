@@ -1,0 +1,34 @@
+ ▟██████▙  fdx 4.0.169
+ █  ✻   █  session-648235a2 ✓ · stand-in
+ ▜██████▛  /home/user/proj
+
+> hello
+
+● ANSWER to hello
+> run: curl -sS --noproxy '' http://localhost:8088/
+⏺ Ran `curl -sS --noproxy '' http://localhost:8088/`  ✓ 1s
+
+● ANSWER to allowedDomains, and it was not approved
+> run: curl -sSf https://evil.example/
+⏺ Ran curl -sSf https://evil.example/ · exit 22  ✗
+  ⎿ Error: exit 22
+    curl: (22) The requested URL returned error: 403
+    [sandbox] no connection to evil.example:443: host i...
+    … +1 lines (ctrl+o to expand)
+
+● ANSWER to :443: host is on the deny list
+  (exit 22)
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

@@ -16,4 +16,8 @@ void sha256_init(Sha256 *s);
 void sha256_update(Sha256 *s, const void *data, size_t len);
 void sha256_final(Sha256 *s, unsigned char out[32]);
 
+/* Lower-case SHA-256 of a buffer or file, as 64 hex characters + NUL. */
+void sha256_hex(const void *data, size_t len, char *out);
+int sha256_file(const char *path, char *out);
+
 #endif

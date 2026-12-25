@@ -1,0 +1,34 @@
+✻ fdx · session-261efb40 ✓                                /work
+
+  Plugins  Discover  Installed  Marketplaces  Errors
+
+  Successfully installed plugin: deploy-tools@acme (scope: user)
+  These run with your rights:
+    hook PostToolUse: "${CLAUDE_PLUGIN_ROOT}/format.sh" || true
+    programs in bin/: deploy
+
+  ❯ + Add marketplace
+
+    acme
+    /dev/shop · 2 plugins
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ↑↓ select · enter details · type to filter · tab next · esc close

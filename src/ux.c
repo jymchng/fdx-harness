@@ -60,6 +60,8 @@ const UxCmd UX_COMMANDS[] = {
     { "/insights",    "",          "Write an HTML report of recent sessions", 0 },
     { "/cd",          "[dir]",     "Change the project directory of this TUI", 0 },
     { "/recap",       "",          "Summarize the conversation so far", 0 },
+    { "/plugin",      "[install|marketplace|list ...]", "Install and manage plugins", 0 },
+    { "/reload-plugins", "[--force]", "Use the plugins as they are now in this session", 0 },
     { "/reload-skills", "",        "Re-scan SKILL.md files and rebuild the menu", 0 },
     { "/init",        "",          "Create a starter AGENTS.md memory file", 0 },
     { "/skills",      "",          "List available skills and their sources", 0 },
@@ -78,6 +80,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/btw",         "<question>", "Ask a side question in a subagent", 0 },
     { "/export",      "[file]",    "Export the conversation to a file", 0 },
     { "/doctor",      "",          "Check runtime and configuration health", 0 },
+    { "/sandbox",     "[auto-allow|regular|off|strict|retry|status]", "Keep the commands of the agent inside the project", 0 },
     { "/hooks",       "",          "View configured hooks", 0 },
     { "/exit",        "",          "Detach from fdx (sessions keep running)", 0 },
     { "/stop",        "",          "End this session and exit", 0 },
@@ -121,6 +124,8 @@ static const struct { const char *alias, *target; } COMMAND_ALIASES[] = {
     { "/allowed-tools", "/permissions" },
     { "/list-agents",   "/agents" },
     { "/peers",         "/agents" },
+    { "/plugins",       "/plugin" },
+    { "/marketplace",   "/plugin" },
     { NULL, NULL }
 };
 
@@ -591,8 +596,13 @@ int ux_hub_hints(int width, int details, char *out, size_t n) {
 int ux_perm_options(int exec, UxPermOption *out) {
     int n = 0;
     out[n++] = UX_PERM_YES;
-    out[n++] = UX_PERM_YES_SESSION;
-    if (exec) {
+    if (exec == UX_PERM_FOR_HOST) {     /* its yes is one for the session */
+        out[n++] = UX_PERM_YES_PROJECT;
+        out[n++] = UX_PERM_NO;
+        return n;
+    }
+    if (exec != UX_PERM_ONLY_ONCE) out[n++] = UX_PERM_YES_SESSION;
+    if (exec == 1 || exec == 2) {
         out[n++] = UX_PERM_YES_PROJECT;
         if (exec == 1) out[n++] = UX_PERM_YES_AUTO;
     }
@@ -812,33 +822,67 @@ char *ux_terminal_setup_text(const char *term) {
     sb_add(&b, "\nfdx always accepts Alt+Enter and Ctrl+J for a newline, in every terminal.\n");
     return b.s;
 }
+static const char *todo_str(const JVal *it, const char *key) { return j_as_str(j_obj_get(it, key), ""); }
+
+static int todo_rank(const JVal *it) {
+    const char *status = todo_str(it, "status");
+    return !strcmp(status, "in_progress") ? 0 : !strcmp(status, "completed") ? 2 : 1;
+}
+
+size_t ux_todo_pick(const JVal *todos, size_t max, size_t *out) {
+    size_t n = j_arr_len(todos), got = 0;
+    char *in = xcalloc(n + 1, 1);
+    for (int rank = 0; rank < 3; rank++)
+        for (size_t k = 0; k < n && got < max; k++) {
+            size_t i = rank == 2 ? n - 1 - k : k;
+            if (todo_rank(j_arr_get(todos, i)) == rank) { in[i] = 1; got++; }
+        }
+    for (size_t i = 0, k = 0; i < n; i++) if (in[i]) out[k++] = i;
+    free(in);
+    return got;
+}
+
+char *ux_todo_line(const JVal *todos, size_t i) {
+    static const char *const MARK[] = { "◐", "☐", "☑" };
+    const JVal *it = j_arr_get(todos, i), *by = j_obj_get(it, "blockedBy");
+    int rank = todo_rank(it);
+    const char *doing = todo_str(it, "activeForm");
+    Sb b, wait;
+    sb_init(&b);
+    sb_init(&wait);
+    sb_addf(&b, "%s ", MARK[rank]);
+    if (*todo_str(it, "id")) sb_addf(&b, "#%s ", todo_str(it, "id"));
+    sb_add(&b, !rank && *doing ? doing : todo_str(it, "content"));
+    if (*todo_str(it, "owner")) sb_addf(&b, " (%s)", todo_str(it, "owner"));
+    for (size_t k = 0; rank != 2 && k < j_arr_len(by); k++) {
+        const char *id = j_as_str(j_arr_get(by, k), "");
+        for (size_t o = 0; o < j_arr_len(todos); o++) {
+            const JVal *on = j_arr_get(todos, o);
+            if (!strcmp(todo_str(on, "id"), id) && todo_rank(on) != 2) sb_addf(&wait, "%s#%s", wait.len ? ", " : "", id);
+        }
+    }
+    if (wait.len) sb_addf(&b, " · waits for %s", wait.s);
+    sb_free(&wait);
+    for (size_t k = 0; k < b.len; k++) if ((unsigned char)b.s[k] < ' ') b.s[k] = ' ';
+    return b.s;
+}
+
 char *ux_todo_list_text(JVal *resp) {
-    Sb b; sb_init(&b);
-    JVal *arr = resp ? j_obj_get(resp, "todos") : NULL;
-    size_t n = arr ? j_arr_len(arr) : 0;
-    if (n == 0) {
-        sb_add(&b, "No todos. The agent writes them with TodoWrite.");
-        return b.s;
-    }
-    size_t done = 0, active = 0;
+    const JVal *todos = resp ? j_obj_get(resp, "todos") : NULL;
+    size_t n = j_arr_len(todos), count[3] = { 0 };
+    if (!n) return xstrdup("No tasks. The agent writes them with its task tools.");
+    for (size_t i = 0; i < n; i++) count[todo_rank(j_arr_get(todos, i))]++;
+    Sb b;
+    sb_init(&b);
+    sb_addf(&b, "Tasks (%zu/%zu done", count[2], n);
+    if (count[0]) sb_addf(&b, ", %zu in progress", count[0]);
+    sb_add(&b, "):\n");
     for (size_t i = 0; i < n; i++) {
-        JVal *it = j_arr_get(arr, i);
-        const char *status = j_as_str(j_obj_get(it, "status"), "pending");
-        const char *content = j_as_str(j_obj_get(it, "content"), "");
-        if (!strcmp(status, "completed")) { done++; sb_addf(&b, "  ☑ %s\n", content); }
-        else if (!strcmp(status, "in_progress")) { active++; sb_addf(&b, "  ◐ %s\n", content); }
-        else sb_addf(&b, "  ☐ %s\n", content);
+        char *line = ux_todo_line(todos, i);
+        sb_addf(&b, "  %s\n", line);
+        free(line);
     }
-    Sb head; sb_init(&head);
-    sb_addf(&head, "Todos (%zu/%zu done", done, n);
-    if (active) sb_addf(&head, ", %zu in progress", active);
-    sb_add(&head, "):\n");
-    char *h = head.s;
-    Sb out; sb_init(&out);
-    sb_add(&out, h);
-    sb_add(&out, b.s);
-    sb_free(&head); sb_free(&b);
-    return out.s;
+    return b.s;
 }
 static void html_escape(Sb *b, const char *s) {
     for (const char *p = s ? s : ""; *p; p++) {

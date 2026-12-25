@@ -53,6 +53,8 @@ static void test_models(void) {
         CHECK(compact_window_auto(SIZES[i].name, 1000000) == (w == 1000000 ? 400000 : 1000000));
         CHECK(compact_window_auto(SIZES[i].name, 200000) == 200000);
     }
+    CHECK(compact_auto_point(400000, 85) == 367000 && compact_auto_point(400000, 50) == 200000);
+    CHECK(compact_auto_point(200000, 85) == 170000);
     setenv("CLAUDE_CODE_DISABLE_1M_CONTEXT", "1", 1);
     CHECK(model_window("claude-opus-5-6") == 200000 && compact_window_auto("claude-opus-5-6", 200000) == 200000);
     setenv("CLAUDE_CODE_DISABLE_1M_CONTEXT", "0", 1);

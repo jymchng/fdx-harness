@@ -1,5 +1,5 @@
  ▟██████▙  fdx 4.0.171
- █  ✻   █  session-249b7852 ✗
+ █  ✻   █  session-ed42e6ae ✗
  ▜██████▛  /tmp/demo
 
 > hello

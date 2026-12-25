@@ -60,7 +60,8 @@ ROWS, COLS = 30, 100
 
 
 class Model(http.server.BaseHTTPRequestHandler):
-    """The last text picks the answer: `run: CMD` calls bash (`again: CMD` in
+    """The last text picks the answer: `run: CMD` calls bash (`outside run: CMD`
+    asks for no sandbox, `again: CMD` in
     the output of a command does it once more), `read: FILE` and
     `write: FILE` do that, `hang` says
     nothing at all, `column` puts a number on each line, `busy` gets a 429, `slowly` streams for a while, the rest is echoed."""
@@ -99,7 +100,8 @@ class Model(http.server.BaseHTTPRequestHandler):
         self.end_headers()
         try:
             if last["role"] == "user" and "run: " in text:
-                args = json.dumps({"command": text.split("run: ", 1)[1].split("\n")[0]})
+                args = json.dumps(dict({"command": text.split("run: ", 1)[1].split("\n")[0]},
+                                       **({"dangerouslyDisableSandbox": True} if "outside" in text else {})))
                 call = {"index": 0, "id": "call_1", "type": "function",
                         "function": {"name": "bash", "arguments": args}}
                 self.chunk({"role": "assistant", "tool_calls": [call]}, "tool_calls")
@@ -801,6 +803,16 @@ def test_project_rules(w):
     b.see(CARD)
 
 
+def no_sandbox(base):
+    """A folder for PATH with a bwrap that cannot start."""
+    path = os.path.join(base, "no-bwrap")
+    os.mkdir(path)
+    with open(path + "/bwrap", "w") as f:
+        f.write("#!/bin/sh\necho 'no namespaces here' >&2\nexit 1\n")
+    os.chmod(path + "/bwrap", 0o755)
+    return path
+
+
 def test_restricting_settings(w):
     folder = os.path.join(w.env["HOME"], ".config", "fdx")
     os.makedirs(folder)
@@ -842,8 +854,9 @@ def test_restricting_settings(w):
     assert CARD not in b.text() and not os.path.exists(os.path.join(w.proj, "two")), b.text()
     b.close()
     settings(sandbox={"enabled": True, "failIfUnavailable": True})
+    w.env["PATH"] = no_sandbox(w.base) + ":" + w.env["PATH"]
     c = w.app()
-    assert "demand a sandbox" in c.output_after_exit()
+    assert "sandbox required but unavailable" in c.output_after_exit()
 
 
 def test_idle_with_subagent(w):

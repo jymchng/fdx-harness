@@ -1,6 +1,7 @@
 /* fdx - sha256.c: SHA-256 (FIPS 180-4). */
 #include "sha256.h"
 
+#include <stdio.h>
 #include <string.h>
 
 static const uint32_t K256[64] = {
@@ -87,4 +88,39 @@ void sha256_final(Sha256 *s, unsigned char out[32]) {
         out[i * 4 + 2] = (unsigned char)(s->h[i] >> 8);
         out[i * 4 + 3] = (unsigned char)s->h[i];
     }
+}
+
+static void in_hex(const unsigned char digest[32], char *out) {
+    static const char hex[] = "0123456789abcdef";
+    for (int i = 0; i < 32; i++) {
+        out[i * 2] = hex[digest[i] >> 4];
+        out[i * 2 + 1] = hex[digest[i] & 15];
+    }
+    out[64] = 0;
+}
+
+void sha256_hex(const void *data, size_t len, char *out) {
+    Sha256 s;
+    sha256_init(&s);
+    sha256_update(&s, data, len);
+    unsigned char digest[32];
+    sha256_final(&s, digest);
+    in_hex(digest, out);
+}
+
+int sha256_file(const char *path, char *out) {
+    FILE *f = path ? fopen(path, "rb") : NULL;
+    if (!f) return -1;
+    Sha256 s;
+    sha256_init(&s);
+    unsigned char buf[65536];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) sha256_update(&s, buf, n);
+    int err = ferror(f);
+    fclose(f);
+    if (err) return -1;
+    unsigned char digest[32];
+    sha256_final(&s, digest);
+    in_hex(digest, out);
+    return 0;
 }

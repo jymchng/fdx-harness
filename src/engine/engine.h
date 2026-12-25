@@ -168,18 +168,29 @@ void pm_free(ProcMgr *m);
 /* start /bin/sh -c cmd in cwd (own process group). Returns proc id >= 0. */
 int  pm_start(ProcMgr *m, const char *cwd, const char *cmd, const char *agent,
               char *err, size_t errn);
+/* The same with an argv in place of /bin/sh; watch is NULL or as `desc` of
+ * pm_watch(). ended(ud) is called once, when it is over, not when it could not
+ * be started; nothing that fdx has open goes along but pass_fd (-1: none), as
+ * number 3. */
+int  pm_start_argv(ProcMgr *m, const char *cwd, const char *const *argv, const char *cmd, const char *agent,
+                   const char *watch, long ms, int pass_fd, void (*ended)(void *), void *ud, char *err, size_t errn);
 /* take over a command that runs already: pid leads its process group, fd is the
  * non-blocking pipe with its output, of which out was read. -1: no room. */
 int  pm_adopt(ProcMgr *m, const char *cmd, const char *agent, pid_t pid, int fd,
               const char *out, size_t n);
+/* ended(ud) once when it is over: at once when it is already. */
+void pm_on_end(ProcMgr *m, int id, void (*ended)(void *), void *ud);
 /* pump output + reap exits; call periodically from the owning thread */
 void pm_pump(ProcMgr *m);
 /* The Monitor tool: a background command whose lines are for the model of
  * `agent`. It ends after `ms`. */
 int  pm_watch(ProcMgr *m, const char *cwd, const char *cmd, const char *agent, const char *desc,
               long ms, char *err, size_t errn);
-/* What the watched commands of an agent have written since the last call, or
- * that they ended; NULL when nothing. `settled`: not while more may follow at
+/* The end of the command is told to its agent, once, by pm_watch_take(). A
+ * command of pm_adopt() starts that way. */
+void pm_tell_end(ProcMgr *m, int id, int on);
+/* What the watched commands of an agent have written since the last call, and
+ * which of its commands ended; NULL when nothing. `settled`: not while more may follow at
  * once. *shown: the same in one line. The caller frees both. */
 char *pm_watch_take(ProcMgr *m, const char *agent, int settled, char **shown);
 void pm_stop_watches(ProcMgr *m, const char *agent);
