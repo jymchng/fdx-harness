@@ -2,8 +2,8 @@
  *
  * A deliberately small YAML subset: top-level scalars (plain, quoted, folded
  * `>` or literal `|` blocks) and lists. The lines of nested maps such as
- * `metadata:` or `hooks:` are skipped, so real files load without a YAML
- * library. */
+ * `metadata:` are skipped, so real files load without a YAML library; those of
+ * a FM_RAW field are kept as they are, for yaml.h. */
 #ifndef FDX_FRONTMATTER_H
 #define FDX_FRONTMATTER_H
 
@@ -12,7 +12,8 @@
 #define FM_MAX 32                    /* field numbers are below this */
 
 /* One key a file may have. list: one entry on each line may follow, and the
- * lines are kept apart for fm_list_parse(). */
+ * lines are kept apart for fm_list_parse(); FM_RAW: nothing is taken away. */
+#define FM_RAW 2
 typedef struct { const char *key; int field, list; } FmField;
 
 typedef struct {
@@ -22,7 +23,7 @@ typedef struct {
     /* while it is read */
     const FmField *fields;
     size_t nfields;
-    int field, list, mode;           /* mode: 0 none, 1 plain, 2 folded (>), 3 literal (|) */
+    int field, list, mode;           /* mode: 0 none, 1 plain, 2 folded (>), 3 literal (|), 4 raw */
 } Fm;
 
 typedef struct { char **v; size_t n; } FmList;

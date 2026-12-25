@@ -707,8 +707,8 @@ char *perm_remember_key(const char *tool, const char *arg) {
 int perm_allows(const Config *cfg, PermClass cls) {
     switch (cls) {
         case PC_READ: return cfg->auto_approve_reads;
-        case PC_WRITE: return cfg->auto_approve_writes;
-        case PC_EXEC: return cfg->auto_approve_commands;
+        case PC_WRITE: return cfg->auto_approve_writes && !cfg->managed_rules_only;
+        case PC_EXEC: return cfg->auto_approve_commands && !cfg->managed_rules_only;
     }
     return 0;
 }
@@ -867,9 +867,11 @@ static const struct { const char *tool, *name, *field, *params; } TOOL_NAMES[] =
     { "tool.search",    "ToolSearch",      "",              "" },
     { "ListMcpResourcesTool", "ListMcpResourcesTool", "",   "server" },
     { "ReadMcpResourceTool",  "ReadMcpResourceTool",  "",   "server uri" },
-    { "spawn_agent",    "Agent",           "",              "description prompt subagent_type" },
+    { "spawn_agent",    "Agent",           "",              "description prompt subagent_type model effort" },
     { "wait_agent",     "TaskOutput",      "",              "agent task_id block timeout" },
     { "stop_agent",     "TaskStop",        "",              "agent task_id" },
+    { "send_message",   "SendMessage",     "",              "to message" },
+    { "list_agents",    "ListAgents",      "",              "" },
     { "Skill",          "Skill",           "",              "skill args" },
     { "todo.write",     "TodoWrite",       "",              "" },
     { "TaskCreate",     "TaskCreate",      "",              "subject description activeForm" },
@@ -885,7 +887,7 @@ static const struct { const char *tool, *name, *field, *params; } TOOL_NAMES[] =
     { "ExitPlanMode",   "ExitPlanMode",    "",              "plan" },
     { "EnterWorktree",  "EnterWorktree",   "",              "name path" },
     { "ExitWorktree",   "ExitWorktree",    "",              "action discard_changes" },
-    { "local_fdx_session",  "LocalFDXSession",  "", "action handle project task text allow timeout_ms" },
+    { "local_fdx_session",  "LocalFDXSession",  "", "action handle project host task text allow timeout_ms" },
     { "remote_fdx_session", "RemoteFDXSession", "", "action socket handle text allow timeout_ms" },
 };
 #define NTOOL_NAMES (sizeof TOOL_NAMES / sizeof TOOL_NAMES[0])
@@ -1442,6 +1444,10 @@ PermDecision perm_evaluate_in(const Config *cfg, const char *root, const char *t
     return perm_evaluate_call(cfg, root, tool, arg, NULL);
 }
 
+int perm_allow_counts(const Config *cfg, const PermRule *r) {
+    return !cfg->managed_rules_only || r->source == PERM_SRC_MANAGED;
+}
+
 PermDecision perm_evaluate_call(const Config *cfg, const char *root, const char *tool,
                                 const char *arg, const char *input_json) {
     if (!cfg || !tool) return PERM_NONE;
@@ -1449,8 +1455,9 @@ PermDecision perm_evaluate_call(const Config *cfg, const char *root, const char 
     static const PermDecision result[] = { PERM_DENY, PERM_ASK, PERM_ALLOW };
     for (int s = 0; s < 3; s++) {
         const char *rules[FDX_PERM_MAX_RULES];
-        size_t n = (size_t)sets[s]->n;
-        for (size_t i = 0; i < n; i++) rules[i] = sets[s]->v[i].text;
+        size_t n = 0;
+        for (int i = 0; i < sets[s]->n; i++)
+            if (s < 2 || perm_allow_counts(cfg, &sets[s]->v[i])) rules[n++] = sets[s]->v[i].text;
         if (s < 2 ? rules_hit_call(rules, n, root, tool, arg, input_json)
                   : perm_rules_allow(rules, n, root, tool, arg))
             return result[s];
@@ -1831,7 +1838,7 @@ int perm_cd_refused(const Config *cfg, const char *root, const char *target) {
     for (int i = 0; i < cfg->perm_deny.n && !refused; i++)
         refused = cd_rule_hits(cfg->perm_deny.v[i].text, root, real, NULL);
     for (int i = 0; i < cfg->perm_allow.n && !allowed; i++)
-        allowed = cd_rule_hits(cfg->perm_allow.v[i].text, root, real, &listed);
+        allowed = perm_allow_counts(cfg, &cfg->perm_allow.v[i]) && cd_rule_hits(cfg->perm_allow.v[i].text, root, real, &listed);
     return refused || (listed && !allowed);
 }
 

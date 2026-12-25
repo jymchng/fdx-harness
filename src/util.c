@@ -497,6 +497,12 @@ int fuzzy_match(const char *pattern, const char *text) {
 }
 
 /* ---- misc ---- */
+long bash_output_setting(long set) {
+    static long now;
+    if (set >= 0) __atomic_store_n(&now, set, __ATOMIC_RELAXED);
+    return __atomic_load_n(&now, __ATOMIC_RELAXED);
+}
+
 long env_number(const char *name, long dflt) {
     const char *v = getenv(name);
     char *end;
@@ -625,6 +631,25 @@ char *base64_encode(const unsigned char *data, size_t len) {
         out[o++] = i + 2 < len ? tbl[v & 63] : '=';
     }
     out[o] = 0;
+    return out;
+}
+
+unsigned char *base64_decode(const char *text, size_t *len) {
+    unsigned char *out = xmalloc(strlen(text) / 4 * 3 + 4);
+    size_t o = 0;
+    unsigned v = 0;
+    int bits = 0, end = 0;
+    for (const char *p = text; *p; p++) {
+        unsigned char c = (unsigned char)*p;
+        int d = c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26
+              : c >= '0' && c <= '9' ? c - '0' + 52 : c == '+' ? 62 : c == '/' ? 63 : -1;
+        if (c == ' ' || (c >= '\t' && c <= '\r')) continue;
+        if (c == '=') { end = 1; continue; }
+        if (d < 0 || end) { free(out); return NULL; }
+        v = (v << 6 | (unsigned)d) & 0xffffff;
+        if ((bits += 6) >= 8) out[o++] = (unsigned char)(v >> (bits -= 8));
+    }
+    *len = o;
     return out;
 }
 

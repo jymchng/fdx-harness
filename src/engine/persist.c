@@ -20,7 +20,9 @@
 #define _GNU_SOURCE
 #endif
 #include "engine.h"
+#include "goal.h"
 #include "../util.h"
+#include "../skills.h"
 #include "../log.h"
 
 #include <stdlib.h>
@@ -113,6 +115,9 @@ static JVal *engine_state_doc(Engine *e) {
         if (a->model) j_obj_set(o, "model", j_str(a->model));
         if (a->own_mode >= 0) j_obj_set(o, "mode", j_num(a->own_mode));
         if (a->max_turns) j_obj_set(o, "max_turns", j_num(a->max_turns));
+        if (a->effort) j_obj_set(o, "effort", j_num(a->effort));
+        if (a->by_user) j_obj_set(o, "by_user", j_bool(1));
+        if (a->first) j_obj_set(o, "first", j_str(a->first));
         j_obj_set(o, "restarts", j_num(a->restarts));
         j_obj_set(o, "primary", j_bool(i == 0));
         j_obj_set(o, "depth", j_num(a->delegation_depth));
@@ -260,12 +265,11 @@ static int engine_state_apply(Engine *e, JVal *doc) {
         JVal *o = j_arr_get(agents, i);
         if (j_as_bool(j_obj_get(o, "primary"), 0)) continue;   /* restored by storage */
         const char *name = j_as_str(j_obj_get(o, "name"), "");
-        if (mgr_by_name(e->mgr, name)) continue;
         AgentRole role = ROLE_CODER;
         agent_role_from_str(j_as_str(j_obj_get(o, "role"), "coder"), &role);
         unsigned caps = (unsigned)j_as_long(j_obj_get(o, "caps"), CAP_DEFAULT);
-        Agent *a = mgr_create_idle(e->mgr, NULL);
-        snprintf(a->name, sizeof a->name, "%s", name);
+        Agent *a = mgr_by_name(e->mgr, name);       /* its conversation came with the storage */
+        if (!a) a = mgr_create_idle(e->mgr, NULL);
         mgr_set_role(a, role, caps);
         a->caps = caps;
         snprintf(a->name, sizeof a->name, "%s", name);
@@ -275,6 +279,11 @@ static int engine_state_apply(Engine *e, JVal *doc) {
         if (a->own_mode >= AGM_COUNT) a->own_mode = AGM_PLAN;
         a->mode = agent_mode_under(a->mode, a->own_mode);
         a->max_turns = (int)j_as_long(j_obj_get(o, "max_turns"), 0);
+        a->effort = (int)j_as_long(j_obj_get(o, "effort"), 0);
+        a->by_user = j_as_bool(j_obj_get(o, "by_user"), 0);
+        const char *first = j_as_str(j_obj_get(o, "first"), "");
+        if (*first) a->first = xstrdup(first);
+        a->restore_due = 1;
         a->restarts = (int)j_as_long(j_obj_get(o, "restarts"), 0);
         a->delegation_depth = (int)j_as_long(j_obj_get(o, "depth"), 0);
         snprintf(a->ws_id, sizeof a->ws_id, "%s", j_as_str(j_obj_get(o, "ws"), ""));
@@ -358,6 +367,15 @@ static int engine_state_apply(Engine *e, JVal *doc) {
     return restored;
 }
 
+void engine_skills_changed(Engine *e) {
+    char *dirs = skills_nested_list();
+    JVal *pl = j_obj();
+    j_obj_set(pl, "skill_dirs", j_str(dirs));
+    free(dirs);
+    engev_post(e, "session.skills_changed", pl);
+    engine_terms_save(e);
+}
+
 /* The permission mode and the todo list: kept apart from the state above,
  * because every thread may change them at any time. */
 static char *terms_dump(Engine *e) {
@@ -367,7 +385,13 @@ static char *terms_dump(Engine *e) {
     if (e->todos_json) j_obj_set(doc, "todos", j_str(e->todos_json));
     if (e->agent) j_obj_set(doc, "agent", j_str(e->agent));
     pthread_mutex_unlock(&e->todos_mx);
+    char *nested = skills_nested_list();
+    if (*nested) j_obj_set(doc, "skill_dirs", j_str(nested));
+    free(nested);
     if (e->sched && sched_count(e->sched)) j_obj_set(doc, "crons", sched_list(e->sched));
+    char *goal = e->goal ? goal_text(e->goal) : NULL;
+    if (goal) j_obj_set(doc, "goal", j_str(goal));
+    free(goal);
     char *json = j_dump(doc);
     j_free(doc);
     return json;
@@ -397,7 +421,10 @@ static void terms_apply(Engine *e, const char *json, size_t len) {
         e->todos_json = xstrdup(todos);
         pthread_mutex_unlock(&e->todos_mx);
     }
+    skills_nested_set(j_as_str(j_obj_get(doc, "skill_dirs"), ""));
     if (e->sched) sched_restore(e->sched, j_obj_get(doc, "crons"), time(NULL));
+    const char *goal = j_as_str(j_obj_get(doc, "goal"), "");
+    if (*goal && e->goal) goal_restore(e->goal, goal, now_ms());
     const char *agent = j_as_str(j_obj_get(doc, "agent"), "");
     if (*agent) {
         free(e->agent);

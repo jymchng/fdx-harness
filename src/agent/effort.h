@@ -84,8 +84,9 @@ void effort_terms(const EffortAsk *ask, EffortTerms *out);
 long compact_window_of(const Config *c, const char *model);
 /* Without one: what "auto" is for a model with this window. */
 long compact_window_auto(const char *model, long window);
-/* The size at which such an "auto" window is compacted, with fdx's percentage. */
-long compact_auto_point(long window, int pct);
+/* The size at which a window is compacted, with fdx's percentage. The
+ * documentation has two: 367,000 for a window of 400,000 and 967,000 for 1M. */
+long compact_point(long window, int pct);
 /* The documented context window of a Claude model at Anthropic's own address,
  * 0 for any other model. CLAUDE_CODE_DISABLE_1M_CONTEXT makes it 200,000. */
 long model_window(const char *model);

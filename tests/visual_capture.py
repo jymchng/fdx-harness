@@ -106,7 +106,7 @@ def start_app(cols, rows, trusted=True, mcp=False):
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
     env = dict(os.environ, TERM="xterm-256color", FDX_CONFIG=cfg.name,
                FDX_PROVIDER="mock",
-               FDX_RUNTIME_DIR=rtdir, FDX_TRUST_FILE=trust_file,
+               HOME=rtdir, FDX_RUNTIME_DIR=rtdir, FDX_TRUST_FILE=trust_file,
                FDX_SESSION_BIN=os.environ.get("FDX_SESSION_BIN_OVERRIDE")
                or os.path.abspath(BIN + "-session"))
     env["FDX_SETTINGS"] = settings_path

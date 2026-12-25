@@ -3,6 +3,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "automem.h"
 #include "sysprompt.h"
 #include "memory.h"
 #include "../runopts.h"
@@ -174,6 +175,8 @@ static char *build(const struct Config *cfg, const char *root, int texts, const 
         sb_add(&out, added);
     }
     free(added);
+
+    if (texts) automem_prompt(cfg, root, &out);
 
     if (mem.len) {
         sb_add(&out, "\n# Instructions from memory files\n"

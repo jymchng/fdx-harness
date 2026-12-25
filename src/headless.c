@@ -19,6 +19,7 @@
 #endif
 #include "agent/sandbox.h"
 #include "agents.h"
+#include "managed.h"
 #include "pluginset.h"
 #include "headless.h"
 #include "runopts.h"
@@ -40,6 +41,7 @@
 #include "engine/hooks.h"
 #include "ipc/json.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <limits.h>
 #include <poll.h>
@@ -83,6 +85,12 @@ typedef struct {
     size_t calls_out;        /* tool calls of this turn that have been given out */
     char *stopped;           /* what a hook said that ended this turn, or NULL */
     int stopped_early;       /* and it was not at its end */
+    int by_itself;           /* this turn began because a command in the background ended, */
+    unsigned begun;          /* after so many turns */
+    size_t seen;             /* items of the history that have been given out */
+    int one_result;          /* --output-format json: */
+    JVal *held;              /* the last result, while another may follow, or NULL */
+    JVal *earlier;           /* and what the ones before said */
     int out_lost;            /* nobody can read the output any more */
     char session_id[FDX_SESSION_ID_LEN + 1];
     char *allow[HEADLESS_MAX_RULES]; size_t nallow;
@@ -168,6 +176,15 @@ static void warn_flag_rules(const char *list, const char *flag, char **v, size_t
     for (size_t i = 0; i < n; i++)
         if (perm_rule_problem(list, v[i], why, sizeof why))
             fprintf(stderr, "fdx: warning: %s rule %s is not understood: %s\n", flag, v[i], why);
+}
+
+/* An administrator who lets only the rules of the managed settings allow
+ * something means these too; those that deny stay. */
+static void managed_rules(Run *r) {
+    if (!r->nallow || !managed_flag(managed_settings(0), "allowManagedPermissionRulesOnly")) return;
+    fprintf(stderr, "fdx: warning: --allowed-tools allows nothing on this machine: only the rules of the managed settings do\n");
+    rules_free(r->allow, r->nallow);
+    r->nallow = 0;
 }
 
 static int approval_rule_decision(Run *r) {
@@ -483,7 +500,8 @@ static void add_usage(Run *r, JVal *o) {
         double n = j_as_num(j_obj_get(now, KEYS[i]), 0) - j_as_num(j_obj_get(r->used, KEYS[i]), 0);
         j_obj_set(usage, KEYS[i], known && n >= 0 ? j_num(n) : j_null());
     }
-    if (now) { j_free(r->used); r->used = now; }
+    if (now && !r->one_result) { j_free(r->used); r->used = now; }     /* one result has it all */
+    else j_free(now);
     j_free(stats);
     JVal *cost = j_obj_take(total, "total_cost_usd"), *ms = j_obj_take(total, "api_ms");
     JVal *models = j_obj_take(total, "models");
@@ -540,7 +558,25 @@ static void emit_result(Run *r, const char *subtype, const char *text,
     char u[48];
     uuid_for(r, u, sizeof u);
     j_obj_set(o, "uuid", j_str(u));
-    out_line(r, o);
+    if (!r->one_result) { out_line(r, o); return; }
+    /* json has one result: it waits for what the background still brings */
+    if (r->held) {
+        const char *before = j_as_str(j_obj_get(r->held, "result"), "");
+        if (!r->earlier) r->earlier = j_arr();
+        if (*before) j_arr_add(r->earlier, j_str(before));
+        JVal *fits = j_obj_take(r->held, "structured_output");
+        if (fits && !j_obj_get(o, "structured_output")) j_obj_set(o, "structured_output", fits);
+        else j_free(fits);
+        j_free(r->held);
+    }
+    r->held = o;
+}
+
+static void emit_held(Run *r) {
+    if (!r->held) return;
+    if (j_arr_len(r->earlier)) { j_obj_set(r->held, "earlier_results", r->earlier); r->earlier = NULL; }
+    out_line(r, r->held);
+    r->held = NULL;
 }
 
 /* ------------------------------------------------------------------ */
@@ -670,6 +706,8 @@ static char *collect_answer(Run *r, size_t base) {
             JVal *m = j_arr_get(hist, i);
             if (!strcmp(j_as_str(j_obj_get(m, "type"), ""), "user")) start = i + 1;
         }
+        if (r->by_itself && r->seen <= n && r->seen > start) start = r->seen;    /* no prompt began it */
+        r->seen = n;
         /* as documented, the result is the final text: what was said between
          * the tool calls is in the assistant events */
         Sb last;
@@ -718,21 +756,37 @@ static char *prompt_blocked(TuiSession *t) {
     return why;
 }
 
+/* prompt NULL: the turn began by itself (wait_background) */
 static int run_turn(Run *r, const char *prompt, int turn_no) {
     TuiSession *t = r->t;
     size_t base = t->conv.n;
     int queued = 0;
-    unsigned begun = t->turns_begun;
+    unsigned begun = prompt ? t->turns_begun : r->begun;
     r->part = r->part_open = 0;
     r->error = NULL;
-    j_free(t->run_calls);
-    t->run_calls = j_arr();
-    r->calls_out = 0;
+    if (prompt) {
+        j_free(t->run_calls);
+        t->run_calls = j_arr();
+        r->calls_out = 0;
+    }
     free(r->stopped);
     r->stopped = NULL;
     r->stopped_early = 0;
-    t->status = AG_IDLE;             /* the end of an earlier turn is not the end of this one */
-    int send_rc = tui_send(t, prompt, NULL, &queued);
+    if (prompt) t->status = AG_IDLE;             /* the end of an earlier turn is not the end of this one */
+    int send_rc;
+    const char *goal = prompt && !run_options()->no_commands && !strncmp(prompt, "/goal ", 6) ? prompt + 6 + strspn(prompt + 6, " ") : "";
+    if (*goal && !ux_goal_clears(goal)) {       /* the turns toward it are one run */
+        char why[256] = "";
+        JVal *set = tui_goal(t, NULL, goal, why, sizeof why);
+        send_rc = set ? 0 : -1;
+        if (!set) fprintf(stderr, "fdx: /goal: %s\n", why);
+        j_free(set);
+    } else {
+        char *init = prompt && !run_options()->no_commands && !strncmp(prompt, "/init", 5) && (!prompt[5] || isspace((unsigned char)prompt[5]))
+                   ? ux_init_prompt(r->project, prompt + 5 + strspn(prompt + 5, " \t\r\n")) : NULL;
+        send_rc = prompt ? tui_send(t, init ? init : prompt, NULL, &queued) : 0;
+        free(init);
+    }
 
     int done = 0, failed = 0, interrupted = 0, timed_out = 0, lost = 0;
     if (send_rc != 0) {
@@ -809,7 +863,7 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
 
     if (g_interrupted == SIGTERM || g_interrupted == SIGHUP) return 128 + g_interrupted;
     char *answer = collect_answer(r, base);
-    const char *why = send_rc != 0 ? (strlen(prompt) > 4000000 ? "the prompt is too long to send" :
+    const char *why = send_rc != 0 ? (prompt && strlen(prompt) > 4000000 ? "the prompt is too long to send" :
                                       t->is_controller ? "could not send the prompt" :
                                       "this conversation is open in another terminal")
                     : timed_out   ? "timed out waiting for the agent"
@@ -869,6 +923,51 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
     free(answer);
     if (g_interrupted) return 130;
     return done && !r->out_lost ? 0 : 1;
+}
+
+/* As documented, the run stays while commands of the main agent are in the
+ * background, each until its time limit, and up to 10 minutes for a Monitor.
+ * The model answers once more when one ends. */
+static int wait_background(Run *r, int rc) {
+    TuiSession *t = r->t;
+    const char *given = getenv("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS");
+    long ceiling = given && !strcmp(given, "0") ? 0 : env_number("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS", 600000);
+    int64_t since = now_ms(), told = 0;
+    while (t->cl && t->responds && !r->out_lost) {
+        JVal *owed = NULL;
+        int ok = 0;
+        r->begun = t->turns_begun;
+        t->status = AG_IDLE;
+        if (g_interrupted || ipc_client_request(t->cl, "agent.await_background", j_obj(), 3000, &ok, &owed) != 0 || !ok) {
+            j_free(owed);
+            break;
+        }
+        long commands = j_as_long(j_obj_get(owed, "commands"), 0), watches = j_as_long(j_obj_get(owed, "watches"), 0);
+        int working = j_as_bool(j_obj_get(owed, "working"), 0);
+        j_free(owed);
+        for (int i = 0; i < 5 && t->turns_begun == r->begun && !g_interrupted; i++) tui_pump(t, HEADLESS_PUMP_MS);
+        if (t->turns_begun != r->begun) {
+            r->by_itself = 1;
+            rc = run_turn(r, NULL, ++r->turns);
+            if (rc != 0) return rc;         /* also a limit such as --max-budget-usd */
+            since = now_ms();
+            told = 0;
+            continue;
+        }
+        if (working) continue;                  /* it is about to say so */
+        if (!commands && (!watches || (ceiling && now_ms() - since > ceiling))) break;
+        if (!told && now_ms() - since > 5000 && isatty(STDERR_FILENO) && (!strcmp(r->o->format, "text") || !isatty(STDOUT_FILENO))) {
+            told = 1;
+            fprintf(stderr, "Waiting for background work to finish: %ld command%s, %ld Monitor%s\n", commands,
+                    commands == 1 ? "" : "s", watches, watches == 1 ? "" : "s");
+        }
+        struct pollfd out = { .fd = STDOUT_FILENO, .events = POLLOUT };
+        if (poll(&out, 1, 0) > 0 && (out.revents & (POLLERR | POLLHUP))) {
+            fprintf(stderr, "fdx: nothing reads the output any more\n");
+            r->out_lost = 1;
+        }
+    }
+    return g_interrupted ? 128 + g_interrupted : rc;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1213,7 +1312,7 @@ int headless_main(const char *project, const char *prompt_arg,
             runs.n = runs.allow = runs.dirs = runs.mode = runs.other = runs.status = runs.agents = runs.plugins = runs.styles = 0;
             runs.skills = skills_project_acting(proj);
             if (!hooks_trusted(&eff.hooks, HOOK_SRC_PROJECT)) runs.helper = 0;
-            else runs.n = eff.hooks.disabled ? ph.helper : ph.n;
+            else runs.n = hooks_off(&eff.hooks, HOOK_SRC_PROJECT) ? ph.helper : ph.n;
             config_project_has(&runs, &has);
             int taken = agents_replacing(proj, level);
             if (taken) sb_addf(&has, "%s%d agent%s in place of your own or a built-in one", has.len ? ", " : "", taken,
@@ -1285,6 +1384,8 @@ int headless_main(const char *project, const char *prompt_arg,
         r.mode = run_mode(opts, &eff);
         agents_announce(proj, eff.project_level, 1);
         Sb bad; sb_init(&bad);
+        if (managed_settings(0)->notes)
+            fprintf(stderr, "fdx: warning: about the managed settings of this machine:\n%s", managed_settings(0)->notes);
         if (perm_rules_report(&eff, &bad))
             fprintf(stderr, "fdx: warning: permission rules that are not understood:\n%s", bad.s);
         sb_clear(&bad);
@@ -1319,6 +1420,7 @@ int headless_main(const char *project, const char *prompt_arg,
             fprintf(stderr, "fdx: warning: no model provider is configured; "
                             "this answer comes from the built-in simulator\n");
     }
+    managed_rules(&r);
     SessionManager mgr;
     if (smgr_init(&mgr, &cfg) != 0) {
         fprintf(stderr, "fdx: runtime directory unavailable "
@@ -1386,7 +1488,10 @@ int headless_main(const char *project, const char *prompt_arg,
         rc = 128 + g_interrupted;
     } else if (!stream_in) {
         r.turns = 1;
+        r.one_result = !strcmp(opts->format, "json");
         rc = run_turn(&r, prompt, 1);
+        if (rc == 0) rc = wait_background(&r, rc);
+        emit_held(&r);
     } else {
         rc = 0;
         int turns = 0, limited = 0;
@@ -1415,6 +1520,7 @@ int headless_main(const char *project, const char *prompt_arg,
             limited |= r.limited;
         }
         free(line);
+        if (rc == 0 && turns && !g_interrupted && !r.out_lost) rc = wait_background(&r, rc);
         if (rc == 0 && turns == 0) {
             fprintf(stderr, "fdx: empty prompt\n");
             rc = 2;
@@ -1428,6 +1534,8 @@ int headless_main(const char *project, const char *prompt_arg,
     smgr_free(&mgr);
     free(prompt);
     j_free(r.used);
+    j_free(r.held);
+    j_free(r.earlier);
     free(r.stopped);
     rules_free(r.allow, r.nallow);
     rules_free(r.deny, r.ndeny);

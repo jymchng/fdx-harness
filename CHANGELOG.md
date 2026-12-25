@@ -15,6 +15,12 @@ Every merge is a release of its own; the number in brackets is the pull request.
   maintenance prompt.
 - `Monitor`: the model watches a background command, whose lines reach it as they
   come, for 5 minutes by default and 30 at most. The rules for `Bash` apply.
+- Auto memory: in a trusted folder the model keeps notes about the project for
+  later conversations, in `~/.local/state/fdx/memory/`, and reads those that
+  Claude Code kept. The first 200 lines or 25 KB of `MEMORY.md` are sent with
+  every conversation, as notes and not as instructions. `/memory`,
+  `autoMemoryEnabled: false` or `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` turns it off.
+- `/memory` opens an instruction file or a note in your editor.
 - `/rewind` restores code and conversation, only one of them, or summarizes from
   or up to the prompt you choose. It names the files that would go back first.
   (#357)
@@ -44,8 +50,68 @@ Every merge is a release of its own; the number in brackets is the pull request.
   `sandbox.network.allowedDomains` and `deniedDomains`, and a question for every
   other host, which `strictAllowlist` refuses instead. It filters by name and does
   not look into TLS.
+- Skills come from every folder up to the root of the repository, and from a
+  folder below once a file there is used; `/folder:name` when the name is taken.
+- `hooks` in the front matter of skills and agents. Those of a skill run from its
+  use to `/clear`, those of an agent while it works. A project's skill follows the
+  rule for its settings files; hooks of its agents always take your trust.
+- `/skills` changes who sees a skill: Space, then Esc saves it as `skillOverrides`
+  in the project's local settings.
+- `model` and `effort` for one `Agent` call.
+- `SendMessage`: the model goes on with a subagent that has finished, with all it
+  knew, or tells one at work something; also after `--resume`. One that you stopped
+  takes messages from you only. `ListAgents` names them.
+- Managed settings: rules for everybody on a machine from
+  `/etc/claude-code/` (macOS: `/Library/Application Support/ClaudeCode/`), as
+  Claude Code documents them: `managed-settings.json`, `managed-settings.d/`,
+  `managed-mcp.json` and `CLAUDE.md`. They win over every file and option, and the
+  keys that count only there work, such as `allowManagedHooksOnly` and
+  `strictKnownMarketplaces`. Only files that nobody but root can change count, and
+  one that cannot be read ends the start with its name. `/status` shows that they
+  are in force.
+- A command that reaches its time limit goes on in the background instead of being
+  stopped; the model gets the file with its output and hears of its end. A
+  subagent's command moves after 3 minutes. `fdx -p` waits for commands in the
+  background, 10 minutes each unless the model asks for more, and prints what the
+  model says about their end; `json` output has the earlier answers in
+  `earlier_results`.
+- `bashOutputMaxChars`: how much of a good command's output the model gets.
+- MCP servers can ask you something during a call, with a form or a link; the hooks
+  `Elicitation` and `ElicitationResult` can answer. Only `http://` and `https://`
+  links are opened.
+- The model sees pictures that MCP servers return.
+- fdx rings the bell or sends a desktop notification when a question or an answer
+  waits for you: `preferredNotifChannel`, or "Local notifications" in `/config`.
+- `keybindings.json` also has the actions for selected text, pages, the pickers and
+  `/diff`.
+- `WaitForMcpServers` lets the model wait for a server that still connects, when
+  tool search is off.
 
 ### Changed
+- `Agent` without a type starts `general-purpose`, which works in the project itself,
+  not `coder` in a copy. 64 subagents may work at once (32 with 4 GB of memory or
+  less), three levels deep; `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` and
+  `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` change that.
+- A project's skill with hooks, and an agent file with hooks, count as something that
+  asks for trust. In a folder nobody has decided about, `fdx -p` runs such hooks of
+  skills and says so on stderr.
+- Documentation: a short README for new users; settings, permissions, sandbox, MCP
+  servers, themes, worktrees, auto memory and architecture have pages of their own;
+  the pages on the command line, commands, keys, providers, print mode, skills and
+  web search describe the program as it is now. (#368)
+- An MCP call that takes more than two minutes goes on in the background, and one
+  without a sign of life ends after a limit (5 minutes for remote servers, 30 for
+  local ones). `timeout` in the entry of a server limits each call.
+- MCP calls name their server and tool, and several in a row are one line.
+- `/init` lets the model read the project and write or improve `CLAUDE.md`, also in
+  `fdx -p`. Before, it wrote a template of `AGENTS.md`.
+- `/goal` works on until its condition is met: after each turn another model
+  judges by the conversation, and "not yet" starts the next turn with what is
+  missing. Also with `fdx -p "/goal ..."`. Before, the text only went along with
+  your messages.
+- `/autocompact 1M` compacts at 967,000 tokens, and every window from 400,000 on
+  33,000 below its size. When the provider counts more tokens than fdx had
+  estimated, its count decides.
 - Claude's current models: `opus`, `sonnet`, `haiku`, `fable` and `best` mean
   Opus 5.6, Sonnet 5.6, Haiku 5.5 and Fable 5.2, and `/model default` goes back.
   At Anthropic's own address the models with 1M tokens have that window, and fdx
@@ -66,6 +132,8 @@ Every merge is a release of its own; the number in brackets is the pull request.
 ### Fixed
 - Conversations in a folder with an apostrophe in its name, or with a very long
   path, are saved.
+- The model learns that it can start a session on another machine over SSH
+  (`spawn_ssh`), which its tool could do without saying so. (#368)
 - `/rewind` could go back to a later prompt than the chosen one, or fail, when
   fdx had shown notices of its own. A file edited in several turns stayed as it
   was when going back to a later one of them. (#357)

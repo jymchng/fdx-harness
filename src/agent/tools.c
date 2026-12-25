@@ -62,6 +62,8 @@ void tr_free(ToolResult *t) {
     t->out = t->err = NULL;
 }
 
+static _Thread_local const char *g_results, *g_note;      /* tools_set_results(), tools_set_note() */
+
 /* a path below root, and nowhere else */
 static int validate_in(const char *root, const char *rel, char **abs_out) {
     *abs_out = NULL;
@@ -126,6 +128,7 @@ int tools_path_own(const char *root, const char *path) {
 }
 
 int tools_validate_path(const char *root, const char *rel, char **abs_out) {
+    if (g_note) { *abs_out = xstrdup(g_note); return 0; }
     if (validate_in(root, rel, abs_out) == 0) return 0;
     char rootreal[PATH_MAX];
     if (!rel || !*rel || !realpath(root, rootreal)) return -1;
@@ -151,9 +154,10 @@ int tools_validate_path(const char *root, const char *rel, char **abs_out) {
     return *abs_out ? 0 : -1;
 }
 
-static _Thread_local const char *g_results;
 
 void tools_set_results(const char *dir) { g_results = dir; }
+
+void tools_set_note(const char *file) { g_note = file; }
 
 int tools_validate_read(const char *root, const char *rel, char **abs_out) {
     if (tools_validate_path(root, rel, abs_out) == 0) return 0;
@@ -673,6 +677,14 @@ static void cmd_spill(CmdOutput *o, const char *buf, size_t n) {
     }
 }
 
+/* The file, with what was kept so far. */
+static void cmd_spill_open(CmdOutput *o) {
+    if (!o->spill) return;
+    o->fd = open(o->spill, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (o->fd < 0) o->spill = NULL;
+    else if (o->out.len) cmd_spill(o, o->out.s, o->out.len);
+}
+
 /* read what is available now (at most CMD_DRAIN_PASS); returns bytes read */
 static size_t cmd_drain(int fd, CmdOutput *o, char *buf) {
     size_t got = 0;
@@ -680,11 +692,7 @@ static size_t cmd_drain(int fd, CmdOutput *o, char *buf) {
         ssize_t rn = read(fd, buf, CMD_READ_CHUNK);
         if (rn > 0) {
             size_t room = o->keep - o->out.len;
-            if (o->spill && o->fd < 0 && (size_t)rn > room) {
-                o->fd = open(o->spill, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
-                if (o->fd < 0) o->spill = NULL;
-                else if (o->out.len) cmd_spill(o, o->out.s, o->out.len);
-            }
+            if (o->fd < 0 && (size_t)rn > room) cmd_spill_open(o);
             if (o->fd >= 0) cmd_spill(o, buf, (size_t)rn);
             sb_addn(&o->out, buf, (size_t)rn < room ? (size_t)rn : room);
             o->total += (size_t)rn;
@@ -800,19 +808,26 @@ ToolResult tool_exec(ExecSpec *x) {
     char *buf = xmalloc(CMD_READ_CHUNK);
     int status = 0, killed = 0, wait_ms = 1;
     int64_t deadline = now_ms() + x->timeout_ms, looked = now_ms();
-    int may_move = x->move && x->adopt;
+    int may_move = x->adopt != NULL;
     x->moved = 0;
     for (;;) {
         int64_t now = now_ms();
         if (x->hold && __atomic_load_n(x->hold, __ATOMIC_ACQUIRE)) deadline += now - looked;
         looked = now;
         if (cancel && *cancel) { killed = 1; cmd_kill(pid, &status); break; }
-        if (may_move && *x->move) {
+        pid_t w = waitpid(pid, &status, WNOHANG);
+        if (w == pid) break;
+        if (w < 0 && errno != EINTR) { status = -1; break; }
+        int why = !may_move ? -1 : x->move && *x->move ? MOVED_BY_USER : now > deadline && x->move_at_limit ? MOVED_AT_LIMIT
+                : x->move_after_ms && now > deadline - x->timeout_ms + x->move_after_ms ? MOVED_AFTER : -1;
+        if (why >= 0) {
             cmd_drain(fds[0], &o, buf);
-            int id = x->adopt(x->adopt_ud, pid, fds[0], o.out.s, o.out.len);
+            if (o.fd < 0) cmd_spill_open(&o);
+            int id = x->adopt(x->adopt_ud, pid, fds[0], o.out.s, o.out.len, o.fd >= 0 ? o.spill : NULL);
             if (id >= 0) {
                 free(buf);
                 x->moved = id + 1;
+                x->moved_why = why;
                 x->total = o.total;
                 x->spilled = o.fd >= 0;
                 if (o.fd >= 0) close(o.fd);
@@ -820,9 +835,6 @@ ToolResult tool_exec(ExecSpec *x) {
             }
             may_move = 0;
         }
-        pid_t w = waitpid(pid, &status, WNOHANG);
-        if (w == pid) break;
-        if (w < 0 && errno != EINTR) { status = -1; break; }
         if (now > deadline) { killed = 2; cmd_kill(pid, &status); break; }
         if (o.total > CMD_TOTAL_MAX) { killed = 3; cmd_kill(pid, &status); break; }
         if (cmd_drain(fds[0], &o, buf) > 0) { wait_ms = 1; continue; }

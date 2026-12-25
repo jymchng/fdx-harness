@@ -14,6 +14,8 @@ keybindings.json.
   file                keybindings.json counts at once: actions, null, chords, commands;
                       the old names of settings.json too; not that of a project
   keybindings_command /keybindings makes the file and opens it
+  notify              a question and an answer reach a person who is away, once
+  views               text selected by key, the ends of a list, pages of the conversation
 """
 import io
 import json
@@ -268,6 +270,70 @@ def test_keybindings_command(w):
         assert json.load(f)["bindings"][0]["context"] == "Chat"
     a.say("/keybindings")
     a.see("Opened")
+
+
+def test_views(w):
+    a = start(w)
+    # selecting: Shift and the arrows, copied with Ctrl+Shift+C
+    a.keys("\x1bv\x1b[1;2B\x1b[1;2F\x1b[99;6u")
+    a.see("selection")
+    a.keys("/theme\r")
+    a.see("Gallery")
+    first = a.text()
+    a.keys("\x1b[F")
+    a.until("another part of the list", lambda: a.text() != first)
+    a.keys("\x1b[H")
+    a.until("the top again", lambda: a.text() == first)
+    a.keys("\x1b")
+    a.gone("Gallery")
+    # half of what is shown, and with a binding all of it
+    bind(w, "Scroll", {"meta+u": "scroll:fullPageUp"})
+    for i in range(8):
+        a.say("number %d column" % i)
+        a.see("number %d column" % i)
+        a.until("the answer", lambda: "row8" in a.text().split("number %d column" % i)[-1])
+        a.gone("esc to interrupt")
+
+    def top():
+        """The first prompt on the screen."""
+        return int(a.text().split("number ")[1].split()[0])
+    last = top()
+    assert last >= 5, a.text()
+    a.keys("\x1b[5~")
+    half = top()
+    assert half < last, a.text()
+    a.keys("\x1b[6~")
+    a.until("the end again", lambda: top() == last)
+    a.keys("\x1bu")
+    assert top() < half, a.text()
+
+
+def test_notify(w):
+    folder = os.path.join(w.env["HOME"], ".claude")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "settings.json"), "w") as f:
+        json.dump({"preferredNotifChannel": "ghostty"}, f)
+    w.env.pop("TMUX", None)
+    a = w.app()
+    a.new_session("hello")
+    a.see("ANSWER to hello")
+    ended = time.time()
+    asks = b"\x1b]777;notify;fdx;fdx needs your permission to use Bash\x07"
+    waits = b"\x1b]777;notify;fdx;fdx is waiting for your input\x07"
+    assert b"\x1b[?1004h" in a.raw
+    a.until("a word about the answer", lambda: waits in a.raw, 75)
+    assert time.time() - ended > 55, time.time() - ended
+    a.keys("\x1b[I")                       # the person is there
+    a.say("run: rm x")
+    a.see("Do you want to proceed?")
+    a.pump(8)
+    assert asks not in a.raw, "told a person who is there"
+    a.keys("\x1b[O")
+    a.pump(4)
+    assert asks not in a.raw, "too early"
+    a.until("a word about the question", lambda: asks in a.raw, 6)
+    a.pump(3)
+    assert a.raw.count(asks) == 1 and a.raw.count(waits) == 1
 
 
 if __name__ == "__main__":

@@ -521,6 +521,7 @@ static void test_popup_rows(void) {
 static void test_claude_model(void) {
     CHECK(!strcmp(provider_claude_model("anthropic", "claude-x-9"), "claude-x-9"));
     CHECK(provider_claude_model("anthropic", "opus") && strstr(provider_claude_model("anthropic", "Opus"), "opus"));
+    CHECK(!strcmp(provider_claude_model("anthropic", "haiku"), "claude-haiku-5-5"));
     CHECK(!provider_claude_model("anthropic", "") && !provider_claude_model("anthropic", "[1m]"));
     CHECK(!provider_claude_model("openai", "opus") && !provider_claude_model("openai", "claude-x-9"));
 }

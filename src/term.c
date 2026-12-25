@@ -104,7 +104,7 @@ int term_init(void) {
     sb_init(&PEND);
     sb_init(&PASTE);
 
-    term_write_str("\033[?1049h\033[?25l\033[?2004h\033[?1000h\033[?1006h\033[?1003h");
+    term_write_str("\033[?1049h\033[?25l\033[?2004h\033[?1000h\033[?1006h\033[?1003h\033[?1004h");
     keys_report(1);
     term_write_str("\033[2J\033[H");
     inited = 1;
@@ -116,7 +116,7 @@ int term_init(void) {
  * terminal or a logout. Only async-signal-safe calls are used. */
 static void term_on_fatal_signal(int sig) {
     static const char seq[] =
-        "\033[0m\033[?25h\033[?2004l\033[?1006l\033[?1003l\033[?1000l\033[?1049l";
+        "\033[0m\033[?25h\033[?2004l\033[?1006l\033[?1004l\033[?1003l\033[?1000l\033[?1049l";
     ssize_t ignored = reports ? write(STDOUT_FILENO, KEYS_OFF, sizeof KEYS_OFF - 1) : 0;
     ignored = write(STDOUT_FILENO, seq, sizeof seq - 1);
     (void)ignored;
@@ -157,7 +157,7 @@ void term_set_title(const char *title) {
 void term_restore(void) {
     if (!inited) return;
     keys_report(0);
-    term_write_str("\033[0m\033[?25h\033[?2004l\033[?1006l\033[?1003l\033[?1000l\033[?1049l\033]0;\007");
+    term_write_str("\033[0m\033[?25h\033[?2004l\033[?1006l\033[?1004l\033[?1003l\033[?1000l\033[?1049l\033]0;\007");
     if (raw_on) { tcsetattr(0, TCSANOW, &ORIG); raw_on = 0; }
     inited = 0;
 }
@@ -168,7 +168,7 @@ void term_restore(void) {
 void term_suspend(void) {
     if (!inited) return;
     keys_report(0);
-    term_write_str("\033[0m\033[?25h\033[?2004l\033[?1006l\033[?1003l\033[?1000l\033[?1049l");
+    term_write_str("\033[0m\033[?25h\033[?2004l\033[?1006l\033[?1004l\033[?1003l\033[?1000l\033[?1049l");
     if (raw_on) { tcsetattr(0, TCSANOW, &ORIG); raw_on = 0; }
 }
 
@@ -178,7 +178,7 @@ void term_resume(void) {
     cfmakeraw(&t);
     tcsetattr(0, TCSANOW, &t);
     raw_on = 1;
-    term_write_str("\033[?1049h\033[?25l\033[?2004h\033[?1000h\033[?1006h\033[?1003h");
+    term_write_str("\033[?1049h\033[?25l\033[?2004h\033[?1000h\033[?1006h\033[?1003h\033[?1004h");
     keys_report(1);
     term_write_str("\033[2J\033[H");
     /* the editor may have changed the size: term_check_resize() in the main
@@ -472,6 +472,9 @@ static int numbered_key(Key *k, int key, int shifted, int base, int m) {
     return 1;
 }
 
+static int focus = -1;
+int term_focus(void) { return focus; }
+
 int term_plain_key(Key *k) {
     if (k->code != K_MODKEY) return 1;
     if (k->cp == 13) k->code = K_ENTER;
@@ -529,6 +532,11 @@ static int parse_one(Key *k, int allow_lone_esc) {
                 return 0; /* incomplete sequence, wait */
             }
             char fin = PEND.s[j];
+            if (c1 == '[' && j == 2 && (fin == 'I' || fin == 'O')) {
+                focus = fin == 'I';
+                pend_take(3);
+                return 0;
+            }
 
             /* SGR mouse report: ESC [ < button ; x ; y M/m. Wheel up/down
              * (64/65) is what a touchpad/touchscreen scroll becomes. */

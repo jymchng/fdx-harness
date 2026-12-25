@@ -7,7 +7,7 @@
 ● probe mcp__visual-mcp__tool_0: Operation denied by the user. User feedback:
   use a safer tool
 > probe mcp__visual-mcp__tool_0 {"rich":true}
-⏺ Called {"rich":true}  ✓
+⏺ Called visual-mcp · tool_0  ✓
   ⎿ Probing tool
 
 ● probe mcp__visual-mcp__tool_0: plain text part

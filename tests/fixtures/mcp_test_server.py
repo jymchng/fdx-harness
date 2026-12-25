@@ -14,7 +14,8 @@ Options:
                    (default FDX_MCP_TEST_ENV)
   --touch PATH     create PATH at startup (proves the server was spawned)
 
-tools/call arguments with a meaning: rich, huge, error, sleep (seconds before
+tools/call arguments with a meaning: ask (the parameters of a question to the
+person, whose answer is the result), rich, huge, error, sleep (seconds before
 the answer), env (a variable to report), cancelled (report the ids of the
 requests the client gave up on), sameid (send a request of our own with the id
 of the call, and a line with a NUL byte, before the answer), flood (one line that
@@ -203,6 +204,10 @@ def main():
             params = msg.get("params") or {}
             name = params.get("name")
             arguments = params.get("arguments") or {}
+            answer = None
+            if arguments.get("ask"):
+                send({"jsonrpc": "2.0", "id": "question-1", "method": "elicitation/create", "params": arguments["ask"]})
+                answer = json.loads(sys.stdin.readline()).get("result")
             if arguments.get("sleep"):
                 time.sleep(arguments["sleep"])
             if arguments.get("env"):
@@ -233,6 +238,8 @@ def main():
                           "isError": True}
             else:
                 text = "called %s %s" % (name, json.dumps(arguments, sort_keys=True))
+                if answer:
+                    text = "the person says " + json.dumps(answer, sort_keys=True)
                 result = {"content": [{"type": "text", "text": text}]}
             if arguments.get("flood"):
                 while True:

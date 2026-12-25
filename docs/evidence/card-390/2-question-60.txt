@@ -1,0 +1,40 @@
+✻ fdx / Permission Required
+ Execute command
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ touch made
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ The agent wants to run this command in the project
+ │ directory.
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No, tell fdx what to do differently (esc)
+ Tab to add a comment
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                            notices paused
+  ✗ These settings restrict something and have no effect...
+  ✗ About the managed settings of this machine: allowMana..
+                            ! session-f62fe021 needs input
+
+  Esc to cancel · Tab to amend · Enter to confirm

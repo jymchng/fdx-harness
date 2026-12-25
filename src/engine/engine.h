@@ -175,9 +175,20 @@ int  pm_start(ProcMgr *m, const char *cwd, const char *cmd, const char *agent,
 int  pm_start_argv(ProcMgr *m, const char *cwd, const char *const *argv, const char *cmd, const char *agent,
                    const char *watch, long ms, int pass_fd, void (*ended)(void *), void *ud, char *err, size_t errn);
 /* take over a command that runs already: pid leads its process group, fd is the
- * non-blocking pipe with its output, of which out was read. -1: no room. */
+ * non-blocking pipe with its output, of which out was read. What comes later is
+ * added to `file`, too (or NULL). -1: no room. */
 int  pm_adopt(ProcMgr *m, const char *cmd, const char *agent, pid_t pid, int fd,
-              const char *out, size_t n);
+              const char *out, size_t n, const char *file);
+/* It is stopped after `ms` from now, and its agent is told why. */
+void pm_limit(ProcMgr *m, int id, long ms);
+/* How many commands there are whose end the agent will be told, those of
+ * pm_adopt() among them, and how many Monitors. The last two may be NULL. */
+int  pm_owes(ProcMgr *m, const char *agent, int *moved, int *watches);
+/* A call of an MCP tool that goes on in the background, told and listed like a
+ * command. pm_stop() sets *cancel, which stays valid until pm_call_end(). */
+int  pm_call(ProcMgr *m, const char *label, const char *agent, volatile int *cancel);
+void pm_call_end(ProcMgr *m, int id, int ok, const char *text);
+void pm_end_calls(ProcMgr *m);       /* cancels them and waits until they have ended */
 /* ended(ud) once when it is over: at once when it is already. */
 void pm_on_end(ProcMgr *m, int id, void (*ended)(void *), void *ud);
 /* pump output + reap exits; call periodically from the owning thread */
@@ -502,6 +513,7 @@ typedef struct Engine {
     pthread_mutex_t todos_mx;
 
     Sched *sched;                 /* the lead agent's prompts for later */
+    struct Goal *goal;            /* /goal (goal.h) */
 
     /* persistence handle (PRD 13) */
     struct EPersist *ep;
@@ -548,9 +560,10 @@ int  engine_agent_create(Engine *e, const char *role, const char *task,
  * knows it (malloc'd), or NULL with why: another provider's cannot answer. */
 char *engine_model_for(const Config *cfg, const char *spec, char *why, size_t whyn);
 /* The model of a new subagent (malloc'd), NULL: that of `parent`, the model of
- * the agent that starts it. The order is the documented one: its definition,
- * CLAUDE_CODE_SUBAGENT_MODEL, the parent. */
-char *engine_subagent_model(const Config *cfg, const struct AgentDef *def, const char *parent, char *why, size_t whyn);
+ * the agent that starts it. The order is the documented one: the call (asked
+ * or NULL), its definition, CLAUDE_CODE_SUBAGENT_MODEL, the parent. */
+char *engine_subagent_model(const Config *cfg, const struct AgentDef *def, const char *asked, const char *parent,
+                            char *why, size_t whyn);
 /* The small fast model (malloc'd): Haiku at Anthropic's own address or as set in
  * ANTHROPIC_DEFAULT_HAIKU_MODEL, else the model of the session. */
 char *engine_small_model(const Config *cfg);
@@ -561,7 +574,13 @@ int  engine_agent_spawn(Engine *e, Agent *parent, const char *prompt,
 int  engine_agent_spawn_item(Engine *e, Agent *parent, const JVal *item,
                              const char *role, const char *label,
                              char *name_out, size_t n, char *err, size_t errn);
-/* `role` is a kind of agent (agents.h), one of the seven roles or "" (coder).
+/* What one call wants: the alias of a model and a level (0 = none); `above` is
+ * the level of who starts it. A call counts before the agent's file. */
+typedef struct { const char *model; int effort, above; } SpawnAsk;
+int  engine_agent_spawn_asked(Engine *e, Agent *parent, const char *prompt, const JVal *item,
+                              const char *role, const char *label, const SpawnAsk *ask,
+                              char *name_out, size_t n, char *err, size_t errn);
+/* `role` is a kind of agent (agents.h), one of the seven roles or "" (general-purpose).
  * What the kind asks for and does not get is said in agent->def->problems. */
 /* wait for a subagent (name, numeric id, or "all" = the caller's children)
  * and retrieve its status + last result message. timeout_ms 0 = poll only.
@@ -573,6 +592,14 @@ int  engine_agent_message(Engine *e, const char *to, const char *text,
 int  engine_agent_pause(Engine *e, const char *name, char *err, size_t errn);
 int  engine_agent_resume(Engine *e, const char *name, char *err, size_t errn);
 int  engine_agent_stop(Engine *e, const char *name, char *err, size_t errn);
+/* The person stops it: from then on it takes messages from the person alone. */
+int  engine_agent_stop_by_user(Engine *e, const char *name, char *err, size_t errn);
+/* A message of one agent to a subagent (its name or number): one at work reads it
+ * at its next step, one that has ended goes on with all it knows. *said: which. */
+int  engine_agent_send(Engine *e, Agent *from, const char *to, const char *text,
+                       char **said, char *err, size_t errn);
+/* The subagents of the session as text (malloc'd). */
+char *engine_agent_list(Engine *e, const Agent *caller);
 
 /* tool execution from IPC (controller only; goes through the same
  * permission gate as agent tool calls, PRD 6/14.2) */
@@ -582,7 +609,16 @@ int  engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
 
 /* persistence glue (PRD 12.5/13) */
 void engine_state_save(Engine *e);
-void engine_terms_save(Engine *e);          /* permission mode, todos, scheduled prompts; any thread */
+void engine_skills_changed(Engine *e);      /* the folders below the project with skills; any thread */
+void engine_terms_save(Engine *e);          /* permission mode, todos, scheduled prompts, goal; any thread */
+
+/* /goal, in agent/engine.c; its state is goal.h */
+char *engine_goal_prompt(const char *goal);     /* what the model gets when one is set */
+long  engine_goal_tokens(void);                 /* written by the models of this session */
+/* Subagents and commands in the background, without monitors; `list` (or NULL): one line for each. */
+int   engine_goal_running(struct AgentMgr *m, Sb *list);
+/* `running`: that list, "" when nothing runs any more. `last`: the last one before the person is back. */
+char *engine_goal_check_in(const char *goal, const char *running, int last);
 
 /* persistence backend (persist.c) */
 typedef struct EPersist EPersist;

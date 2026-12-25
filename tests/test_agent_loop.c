@@ -284,7 +284,7 @@ static void test_schema(void) {
         JVal *a = tool_schema_build(anthropic), *b = tool_schema_build(anthropic);
         char *sa = j_dump(a), *sb = j_dump(b);
         CHECK(!strcmp(sa, sb));
-        CHECK(j_arr_len(a) == 32);
+        CHECK(j_arr_len(a) == 34);
         for (size_t i = 0; i < j_arr_len(a); i++) {
             JVal *d = j_arr_get(a, i);
             if (!anthropic) d = j_obj_get(d, "function");
@@ -835,7 +835,7 @@ static void test_models_of_today(void) {
             JVal *st = j_obj();
             provider_context_stats(p, st);
             CHECK(j_as_long(j_obj_get(st, "context_window"), 0) == (own ? 1000000 : W[i].window));
-            CHECK(j_as_long(j_obj_get(st, "autocompact_threshold"), 0) == (own ? 850000 : W[i].full));
+            CHECK(j_as_long(j_obj_get(st, "autocompact_threshold"), 0) == (own ? 967000 : W[i].full));
             j_free(st);
             p->free(p);
         }
@@ -859,8 +859,8 @@ static void test_models_of_today(void) {
         own.inherit = M[i].inherit;
         if (M[i].env) setenv("CLAUDE_CODE_SUBAGENT_MODEL", M[i].env, 1);
         if (M[i].force) setenv("CLAUDE_CODE_SUBAGENT_MODEL_FORCE", M[i].force, 1);
-        char *a = engine_subagent_model(c, &own, c->default_model, why, sizeof why);
-        char *b = engine_subagent_model(c, &look, c->default_model, why, sizeof why);
+        char *a = engine_subagent_model(c, &own, NULL, c->default_model, why, sizeof why);
+        char *b = engine_subagent_model(c, &look, NULL, c->default_model, why, sizeof why);
         if (!M[i].want ? a != NULL : !a || strcmp(a, M[i].want)) { fprintf(stderr, "case %zu: %s\n", i, a ? a : "-"); CHECK(!"the model of an own agent"); }
         if (!M[i].want_look ? b != NULL : !b || strcmp(b, M[i].want_look)) { fprintf(stderr, "case %zu: %s\n", i, b ? b : "-"); CHECK(!"the model of Explore"); }
         free(a); free(b);

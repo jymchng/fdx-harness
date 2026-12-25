@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #endif
 #include "tui_client.h"
+#include "form.h"
 #include "agent/effort.h"
 #include "runtime/runtime.h"
 #include "util.h"
@@ -47,6 +48,7 @@ void tui_free(TuiSession *t) {
     free(t->appr_plan);
     free(t->appr_plan_diff);
     free(t->goal);
+    free(t->skill_dirs);
     free(t->dirs);
     free(t->tree);
     j_free(t->todos);
@@ -79,6 +81,8 @@ void tui_detach(TuiSession *t) {
 }
 
 static void approval_clear(TuiSession *t) {
+    form_free(t->form);
+    t->form = NULL;
     free(t->appr_tool); free(t->appr_title); free(t->appr_target); free(t->appr_reason);
     free(t->appr_preview);
     free(t->appr_plan);
@@ -100,10 +104,14 @@ static void approval_show(TuiSession *t, JVal *pl) {
     t->appr_target = xstrdup(j_as_str(j_obj_get(pl, "target"), ""));
     t->appr_reason = xstrdup(j_as_str(j_obj_get(pl, "reason"), ""));
     t->appr_preview = xstrdup(j_as_str(j_obj_get(pl, "preview"), ""));
+    t->asked_at = 0;
     snprintf(t->appr_kind, sizeof t->appr_kind, "%s",
              j_as_str(j_obj_get(pl, "kind"), "tool"));
     const char *plan = j_as_str(j_obj_get(pl, "plan"), NULL);
-    if (plan) ux_plan_history_push(&t->plan_hist, plan);
+    form_free(t->form);
+    t->form = NULL;
+    if (plan && (!strcmp(t->appr_kind, "form") || !strcmp(t->appr_kind, "link"))) t->form = form_new(plan);
+    else if (plan) ux_plan_history_push(&t->plan_hist, plan);
     const char *current = ux_plan_history_current(&t->plan_hist);
     t->appr_plan = current ? xstrdup(current) : NULL;
     free(t->appr_plan_diff);
@@ -117,6 +125,14 @@ static void approval_show(TuiSession *t, JVal *pl) {
     t->appr_pending = 1;
     /* a subagent that asks does not stop the turn shown here */
     if (!j_as_bool(j_obj_get(pl, "worker"), 0)) t->status = AG_WAITING;
+}
+
+static void mirror_goal(TuiSession *t, const JVal *o) {
+    free(t->goal);
+    t->goal = NULL;
+    if (!j_as_bool(j_obj_get(o, "active"), 0)) return;
+    t->goal = xstrdup(j_as_str(j_obj_get(o, "condition"), ""));
+    t->goal_since = now_ms() - j_as_long(j_obj_get(o, "seconds"), 0) * 1000;
 }
 
 static void mirror_tree(TuiSession *t, const char *tree) {
@@ -293,6 +309,9 @@ int tui_attach(TuiSession *t, const char *socket_path, char *err, size_t errn) {
     mirror_tree(t, j_as_str(j_obj_get(hello, "tree"), ""));
     j_free(t->todos);
     t->todos = j_obj_take(hello, "todos");
+    free(t->skill_dirs);
+    t->skill_dirs = xstrdup(j_as_str(j_obj_get(hello, "skill_dirs"), ""));
+    mirror_goal(t, j_obj_get(hello, "goal"));
     if (hello_model && hello_model[0]) snprintf(t->model, sizeof t->model, "%s", hello_model);
     long hello_window = j_as_long(j_obj_get(hello, "context_window"), 0);
     if (hello_window > 0) {
@@ -521,6 +540,9 @@ int tui_pump(TuiSession *t, int timeout_ms) {
         } else if (!strcmp(ev, "agent.report")) {       /* of /btw or /subtask */
             conv_add_system(&t->conv, j_as_str(j_obj_get(pl, "text"), ""))->mirrored = 1;
             changed = 1;
+        } else if (!strcmp(ev, "goal.changed")) {
+            mirror_goal(t, pl);
+            changed = 1;
         } else if (!strcmp(ev, "agent.notice")) {
             conv_add_system(&t->conv, j_as_str(j_obj_get(pl, "text"), ""))->mirrored = 1;
             changed = 1;
@@ -537,6 +559,10 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             changed = 1;
         } else if (!strcmp(ev, "session.tree_changed")) {
             mirror_tree(t, j_as_str(j_obj_get(pl, "tree"), ""));
+            changed = 1;
+        } else if (!strcmp(ev, "session.skills_changed")) {
+            free(t->skill_dirs);
+            t->skill_dirs = xstrdup(j_as_str(j_obj_get(pl, "skill_dirs"), ""));
             changed = 1;
         } else if (!strcmp(ev, "todo.updated")) {
             j_free(t->todos);
@@ -561,6 +587,9 @@ int tui_pump(TuiSession *t, int timeout_ms) {
                 t->terminal_sequence = xstrdup(j_as_str(j_obj_get(pl, "sequence"), ""));
                 changed = 1;
             }
+        } else if (!strcmp(ev, "session.idle")) {
+            /* like hook.terminal: only while it is news */
+            t->idle_long = time(NULL) - (time_t)j_as_num(j_obj_get(pl, "at"), 0) < 10;
         } else if (!strcmp(ev, "session.theme_changed")) {
             int override = j_as_bool(j_obj_get(pl, "override"), 0);
             /* A session-level override is not clobbered by a global change. */
@@ -604,7 +633,6 @@ int tui_send(TuiSession *t, const char *text, JVal *attachments, int *queued) {
     if (!t->cl || !t->attached || !t->is_controller) return -1;
     JVal *pl = j_obj();
     j_obj_set(pl, "text", j_str(text));
-    if (t->goal) j_obj_set(pl, "goal", j_str(t->goal));
     if (t->max_turns > 0) j_obj_set(pl, "max_turns", j_num(t->max_turns));
     if (attachments && j_arr_len(attachments) > 0)
         j_obj_set(pl, "attachments", attachments);   /* consumed */
@@ -628,7 +656,6 @@ int tui_run_skill(TuiSession *t, const char *name, const char *args, char *err, 
     JVal *pl = j_obj(), *resp = NULL;
     j_obj_set(pl, "name", j_str(name));
     j_obj_set(pl, "args", j_str(args ? args : ""));
-    if (t->goal) j_obj_set(pl, "goal", j_str(t->goal));
     int ok = 0;
     int rc = ipc_client_request(t->cl, "agent.run_skill", pl, 3000, &ok, &resp);
     if (rc != 0 || !ok) {
@@ -987,6 +1014,29 @@ int tui_scheduled(TuiSession *t, int *background) {
     return n;
 }
 
+JVal *tui_goal(TuiSession *t, const char *method, const char *text, char *err, size_t errn) {
+    if (!t || !t->cl || !t->attached) { snprintf(err, errn, "no session attached"); return NULL; }
+    JVal *pl = j_obj(), *resp = NULL;
+    int ok = 0;
+    if (text) j_obj_set(pl, "text", j_str(text));
+    int rc = ipc_client_request(t->cl, text ? "goal.set" : method, pl, 3000, &ok, &resp);
+    if (rc == 0 && ok) {
+        if (text) {
+            char *shown = xstrdupf("/goal %s", text);
+            conv_add_user(&t->conv, shown, NULL, 0);
+            if (!t->task[0]) snprintf(t->task, sizeof t->task, "%s", shown);
+            free(shown);
+        }
+        return resp;
+    }
+    int old = !rc && !strcmp(j_as_str(j_obj_get(resp, "error"), ""), "unknown_method");
+    snprintf(err, errn, "%s", rc ? "the session does not answer"
+             : old ? "This session was started by an earlier fdx; end it with /stop and open it again to use /goal."
+                   : j_as_str(j_obj_get(resp, "message"), "refused"));
+    j_free(resp);
+    return NULL;
+}
+
 JVal *tui_loop(TuiSession *t, TuiLoop what, long seconds, const char *prompt, char *err, size_t errn) {
     static const char *const METHOD[] = { "schedule.loop", "schedule.stop_loops", "schedule.stop_wakeup" };
     if (!t || !t->cl || !t->attached) { snprintf(err, errn, "no session attached"); return NULL; }
@@ -1075,12 +1125,32 @@ static int effort_request(TuiSession *t, const char *level, int turn_thinking, T
     return rc == 0 && ok ? 0 : -1;
 }
 
+JVal *tui_memory(TuiSession *t, int on) {
+    if (!t || !t->cl || !t->attached) return NULL;
+    JVal *pl = j_obj(), *resp = NULL;
+    if (on >= 0) j_obj_set(pl, "on", j_bool(on));
+    int ok = 0;
+    if (ipc_client_request(t->cl, on >= 0 ? "session.set_automemory" : "agent.memory", pl, 3000, &ok, &resp) == 0 && ok)
+        return resp;
+    j_free(resp);
+    return NULL;
+}
+
 int tui_style(TuiSession *t, const char *style, char *now, size_t n) {
     if (!t || !t->cl || !t->attached) return -1;
     JVal *pl = j_obj(), *resp = NULL;
     if (style) j_obj_set(pl, "style", j_str(style));
     int ok = 0, rc = ipc_client_request(t->cl, "session.set_style", pl, 1500, &ok, &resp);
     if (rc == 0 && ok) snprintf(now, n, "%s", j_as_str(j_obj_get(resp, "style"), ""));
+    j_free(resp);
+    return rc == 0 && ok ? 0 : -1;
+}
+
+int tui_set_skills(TuiSession *t, const char *states) {
+    if (!t || !t->cl || !t->attached) return -1;
+    JVal *pl = j_obj(), *resp = NULL;
+    j_obj_set(pl, "states", j_str(states));
+    int ok = 0, rc = ipc_client_request(t->cl, "session.set_skills", pl, 1500, &ok, &resp);
     j_free(resp);
     return rc == 0 && ok ? 0 : -1;
 }

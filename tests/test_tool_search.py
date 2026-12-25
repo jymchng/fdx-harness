@@ -4,7 +4,7 @@ model on 127.0.0.1. No network, no key.
 
   python3 tests/test_tool_search.py [name...]      FDX=path of another fdx
 """
-import http.server, json, os, re, shutil, subprocess, sys, tempfile, threading
+import base64, http.server, json, os, re, shutil, subprocess, sys, tempfile, threading
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FDX = os.path.abspath(os.environ.get("FDX", os.path.join(ROOT, "fdx")))
@@ -29,6 +29,23 @@ for line in sys.stdin:
                                         "What the thing is to be done with"}}}} for i in range(opts["n"])]}
     elif m == "tools/call":
         r = {"content": [{"type": "text", "text": "did %s" % q["params"]["name"]}]}
+        what = q["params"].get("arguments", {}).get("what", "")
+        if what == "fail": r["isError"] = True
+        if what.startswith("sleep "): time.sleep(float(what[6:]))
+        if what == "beat":
+            for i in range(6):
+                print(json.dumps({"jsonrpc": "2.0", "method": "notifications/progress",
+                                  "params": {"progressToken": q["params"]["_meta"]["progressToken"], "progress": i}}), flush=True)
+                time.sleep(0.5)
+        if what in ("form", "link"):
+            ask = {"message": "Which one?", "requestedSchema": {"type": "object", "required": ["name"], "properties": {
+                "name": {"type": "string", "title": "Your name"}, "big": {"type": "boolean"},
+                "size": {"type": "integer", "minimum": 2}, "color": {"type": "string", "enum": ["red", "green"]}}}}
+            if what == "link": ask = {"message": "Sign in", "mode": "url", "url": "https://example.test/in?a=1", "elicitationId": "e1"}
+            print(json.dumps({"jsonrpc": "2.0", "id": "q1", "method": "elicitation/create", "params": ask}), flush=True)
+            r["content"] = [{"type": "text", "text": "GOT " + json.dumps(json.loads(sys.stdin.readline())["result"], sort_keys=True)}]
+        if what.startswith("picture "):
+            r["content"] += [{"type": "image", "mimeType": "image/png", "data": what[8:]}] * 2
     print(json.dumps({"jsonrpc": "2.0", "id": q["id"], "result": r}), flush=True)
 '''
 
@@ -62,8 +79,11 @@ class Model(http.server.BaseHTTPRequestHandler):
         d, end = {"role": "assistant", "content": text}, "stop"
         if done < len(steps) and req.get("tools"):
             end = "tool_calls"
-            d = {"role": "assistant", "tool_calls": [{"index": 0, "id": "c%d" % len(req["messages"]), "type": "function",
-                 "function": {"name": steps[done][0], "arguments": json.dumps(steps[done][1])}}]}
+            calls = [steps[done]]
+            while done + len(calls) < len(steps) and steps[done + len(calls)][0][0] == "+":     # in the same reply
+                calls.append(steps[done + len(calls)])
+            d = {"role": "assistant", "tool_calls": [{"index": i, "id": "c%d_%d" % (len(req["messages"]), i), "type": "function",
+                 "function": {"name": n.lstrip("+"), "arguments": json.dumps(a)}} for i, (n, a) in enumerate(calls)]}
         out = b""
         for delta, fin in ((d, None), ({}, end)):
             out += b"data: " + json.dumps({"id": "x", "object": "chat.completion.chunk", "model": req["model"],
@@ -202,7 +222,101 @@ def failed(w):
           told(seen[-1])[-600:])
 
 
-TESTS = [load_and_call, compaction, words, upfront, switched_off, too_many, failed]
+PNG = b"\x89PNG\r\n\x1a\n" + bytes(range(200))
+
+
+def pictures(w):
+    """a picture reaches the model, and its bytes are in a private file"""
+    conf = w.servers(small=({"n": 2}, {"alwaysLoad": True}))
+    call = [["mcp__small__tool_0", {"what": "picture " + base64.b64encode(PNG).decode()}]]
+    for args in ((), ("--no-session-persistence",)):
+        w.run(call, *conf, *args)
+        text = told(seen[-1])
+        check(text.count("data:image/png;base64," + base64.b64encode(PNG).decode()) == 2, "both pictures %s" % (args,), text[-900:])
+        paths = re.findall(r"saved as (/[^ \]]+)", text)
+        if args:
+            check(not paths, "no file when nothing is to be kept", paths)
+            continue
+        check(len(set(paths)) == 2, "two files", text[-900:])
+        for p in paths:
+            with open(p, "rb") as f:
+                check(f.read() == PNG and os.stat(p).st_mode & 0o777 == 0o600, "the bytes, for me only", p)
+
+
+def stored(w):
+    """all bytes under the home folder: the rows of the conversation are there"""
+    out = b""
+    for at, _, files in os.walk(w.d + "/home"):
+        for f in files:
+            with open(os.path.join(at, f), "rb") as g:
+                out += g.read()
+    return out.decode("utf-8", "replace")
+
+
+def rows(w):
+    """the row of a call names server and tool; calls in a row are counted"""
+    conf = w.servers(small=({"n": 3}, {"alwaysLoad": True}), slow=({"n": 1}, {"alwaysLoad": True}))
+    w.run([["mcp__small__tool_0", {"what": "a"}], ["+mcp__small__tool_1", {"what": "bee"}], ["+mcp__small__tool_2", {"what": "c"}],
+           ["+mcp__slow__tool_0", {"what": "d"}]], *conf)
+    kept = stored(w)
+    check("Called small 3 times" in kept and "Called slow · tool_0" in kept, "the rows", re.findall(r"Called [ -~·]{0,60}", kept))
+    check('args: mcp__small__tool_1 {"what":"bee"}' in kept.replace('": "', '":"').replace('\\"', '"'), "each call with its input")
+    w.run([["mcp__small__tool_0", {"what": "a"}], ["+mcp__small__tool_1", {"what": "fail"}]], *conf)
+    check("Called small 2 times · 1 failed" in stored(w), "one failed", re.findall(r"Called [ -~·]{0,60}", stored(w)))
+
+
+def init(w):
+    """/init asks the model for the file, or to improve the one that is there"""
+    w.run("/init look at the tests")
+    check("write a CLAUDE.md in its top folder" in told(seen[0]) and "The person adds: look at the tests" in told(seen[0]),
+          "a new file", told(seen[0])[-900:])
+    os.mkdir(w.d + "/proj/.cursor")
+    os.mkdir(w.d + "/proj/.cursor/rules")
+    for name in ("AGENTS.md", "CLAUDE.md"):
+        with open(w.d + "/proj/" + name, "w") as f: f.write("mine")
+        w.run("/init")
+        check("improve its " + name in told(seen[0]) and ".cursor/rules." in told(seen[0]), "improves " + name, told(seen[0])[-900:])
+    w.run("/init", "--disable-slash-commands")
+    check("improve its" not in told(seen[0]), "only text without commands")
+
+
+def questions(w):
+    """a server asks: cancelled with -p, unless a hook answers"""
+    conf = w.servers(small=({"n": 1}, {"alwaysLoad": True}))
+    ask = [["mcp__small__tool_0", {"what": "form"}]]
+    w.run(ask, *conf)
+    check('GOT {\\"action\\": \\"cancel\\"}' in told(seen[-1]), "cancelled", told(seen[-1])[-600:])
+    os.mkdir(w.d + "/home/.claude")
+    log = w.d + "/asked.json"
+
+    def hook(text, end=0):
+        with open(w.d + "/hook.sh", "w") as f:
+            f.write("cat > %s\ncat <<'EOF'\n%s\nEOF\nexit %d\n" % (log, text, end))
+        with open(w.d + "/home/.claude/settings.json", "w") as f:
+            json.dump({"hooks": {"Elicitation": [{"matcher": "small", "hooks": [{"type": "command", "command": "sh " + w.d + "/hook.sh"}]}]}}, f)
+        w.run(ask, *conf)
+        return told(seen[-1])
+    text = hook('{"hookSpecificOutput": {"hookEventName": "Elicitation", "action": "accept", "content": {"name": "Ann"}}}')
+    check('\\"action\\": \\"accept\\", \\"content\\": {\\"name\\": \\"Ann\\"}' in text, "a hook answers", text[-600:])
+    with open(log) as f: got = json.load(f)
+    check(got["mcp_server_name"] == "small" and got["message"] == "Which one?" and got["mode"] == "form" and
+          "name" in got["requested_schema"]["properties"], "what the hook gets", got)
+    check("decline" in hook("", 2), "exit 2 declines", told(seen[-1])[-600:])
+
+
+def idle(w):
+    """a call without a word of the server ends; one with progress goes on"""
+    conf = w.servers(small=({"n": 1}, {"alwaysLoad": True}))
+    w.run([["mcp__small__tool_0", {"what": "sleep 4"}]], *conf, CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT="1200")
+    check("no answer and no progress for 1 s" in told(seen[-1]), "too quiet", told(seen[-1])[-600:])
+    w.run([["mcp__small__tool_0", {"what": "beat"}]], *conf, CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT="1200")
+    check("did tool_0" in told(seen[-1]), "progress counts", told(seen[-1])[-600:])
+    conf = w.servers(small=({"n": 1}, {"alwaysLoad": True, "timeout": 1000}))
+    w.run([["mcp__small__tool_0", {"what": "sleep 3"}]], *conf)
+    check("longer than its time limit" in told(seen[-1]), "the limit of the server", told(seen[-1])[-600:])
+
+
+TESTS = [questions, idle, init, pictures, rows, load_and_call, compaction, words, upfront, switched_off, too_many, failed]
 
 if __name__ == "__main__":
     for t in TESTS:

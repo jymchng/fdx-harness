@@ -34,6 +34,7 @@ typedef enum {
     ST_PLUGIN_ASK,         /* plugins that Claude Code installed: use them here, too? */
     ST_PLUGINS,            /* the /plugin panel */
     ST_TREE_ASK,           /* at the end: keep or remove the worktree */
+    ST_SKILLS,             /* /skills: what the model and the menu see of each */
     ST_TRUST_MANAGER,      /* trusted directories: revoke/reset (settings view) */
     ST_AGENTS_HUB,
     ST_TEAM,               /* in-session agents panel (PRD 15.1) */
@@ -49,7 +50,7 @@ typedef enum {
     ST_EXIT
 } AppState;
 
-enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS, POPUP_PROFILES, POPUP_SHELL, POPUP_JOB_OUTPUT, POPUP_EMOJI, POPUP_AUTOCOMPACT, POPUP_EFFORT, POPUP_STYLE, POPUP_SANDBOX };
+enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS, POPUP_PROFILES, POPUP_SHELL, POPUP_JOB_OUTPUT, POPUP_EMOJI, POPUP_AUTOCOMPACT, POPUP_EFFORT, POPUP_STYLE, POPUP_SANDBOX, POPUP_MEMORY };
 
 /* one rewind checkpoint (a user message); the label is a one-line excerpt */
 typedef struct {
@@ -198,6 +199,7 @@ typedef struct {
     size_t nextra_files;
     char *hist_path;     /* persistent prompt history for this project dir */
 
+    char *skill_dirs;                /* TuiSession.skill_dirs that `skills` was read with */
     SkillSet skills;                 /* discovered SKILL.md commands */
 
     SessionManager smgr;             /* discovery + lifecycle (PRD 6) */
@@ -234,6 +236,8 @@ typedef struct {
     char trust_parent[1024];         /* nearest trusted ancestor, for the explanation */
     char **trust_v;                  /* trust manager: trusted directories (owned) */
     size_t trust_n;
+    int skills_sel;
+    unsigned char *skills_state;    /* of ap->skills, while /skills is open */
     int trustm_sel;
     int64_t trustm_reset_ms;         /* when trustm_ask was asked */
     char trustm_ask;                 /* 'r' revoke one / 'R' reset all waits for ctrl+x */
@@ -512,6 +516,7 @@ typedef struct {
     int start_resumed;               /* the options are for a resumed session */
     int start_prompt_kept;           /* the resumed conversation keeps its own system prompt */
     int verbose_asked;               /* --verbose */
+    int64_t last_input;              /* ms of the last key or click */
     int progress_on;                 /* the terminal shows that something runs */
     int start_model;                 /* --model was given; cfg already has it */
 } App;
