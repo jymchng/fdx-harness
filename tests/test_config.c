@@ -1,5 +1,6 @@
 /* fdx - tests/test_config.c */
 #include "../src/config.h"
+#include "../src/ux.h"
 #include "../src/trust.h"
 #include "../src/runopts.h"
 #include "../src/ipc/json.h"
