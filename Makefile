@@ -320,7 +320,7 @@ SMOKE = tests/pty_smoke.py \
         tests/pty_keys.py \
         tests/pty_command_line.py \
         tests/pty_resume_anywhere.py \
-        tests/pty_past_conversations.py \
+        \
         tests/pty_past_conversations.py \
         tests/pty_branch_fork.py \
         tests/pty_new_conversation.py \
