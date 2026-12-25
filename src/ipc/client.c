@@ -113,8 +113,11 @@ static void ev_push(FdxIpcClient *c, const char *name, JVal *payload, long seq, 
         c->dropped_events++;
     }
     if (c->ev_count == c->ev_cap) {
-        c->ev_cap = c->ev_cap ? c->ev_cap * 2 : 16;
+        size_t old = c->ev_cap;
+        c->ev_cap = old ? old * 2 : 16;
         c->events = xrealloc(c->events, c->ev_cap * sizeof *c->events);
+        /* those that went round the old end now stand behind it */
+        if (c->ev_head) memcpy(c->events + old, c->events, c->ev_head * sizeof *c->events);
     }
     PendEvent *e = &c->events[(c->ev_head + c->ev_count) % c->ev_cap];
     e->name = xstrdup(name);
