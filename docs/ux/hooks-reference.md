@@ -72,7 +72,7 @@ Something fdx does not know (an event, a field, a handler type) is a warning in
 | `command` | run with `/bin/sh -c`; with `args` it is a program and starts without a shell. `${CLAUDE_PROJECT_DIR}` is replaced |
 | `args` | the arguments, each passed as it is |
 | `if` | a permission rule; tool events only. A command that cannot be taken apart runs the hook |
-| `timeout` | seconds. The default is 600; 30 for `prompt`, 60 for `agent`; 30 for `UserPromptSubmit`, `PreModelSwitch`, `PostModelSwitch` and `Interrupt`; 1.5 for `SessionEnd` (`CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS`), where a timeout of your own counts up to 60 |
+| `timeout` | seconds. The default is 600; 30 for `prompt`, 60 for `agent`; 10 for `MessageDisplay`; 30 for `UserPromptSubmit`, `PreModelSwitch`, `PostModelSwitch` and `Interrupt`; 1.5 for `SessionEnd` (`CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS`), where a timeout of your own counts up to 60 |
 | `statusMessage` | shown while the hook of a tool call runs |
 | `async` | commands only: do not wait. What it prints reaches the model with the next request |
 | `asyncRewake` | as `async`; exit code 2 starts a turn if the session is idle |
@@ -129,15 +129,18 @@ over, or at once on Esc.
 | Event | When | Matcher | Exit code 2 |
 | :- | :- | :- | :- |
 | `SessionStart` | before the first prompt | `startup`, `resume`, `clear`, `compact` | shown to you |
+| `Setup` | before `SessionStart`, only with `fdx -p --init`, `fdx -p --maintenance` or `fdx --init-only` | `init`, `maintenance` | ignored |
 | `InstructionsLoaded` | with `SessionStart` for each instruction file, and when one is loaded later | `session_start`, `include`, `nested_traversal`, `path_glob_match`, `compact` | ignored |
 | `UserPromptSubmit` | a prompt is about to go to the model, also one from another session | - | refuses the prompt |
 | `UserPromptExpansion` | a skill command became a prompt | the command | refuses the prompt |
 | `PreSkillShellCommand` | a command in a skill (`` !`cmd` ``) is about to run while the skill loads | `Bash` | the skill loads without the output of the command |
 | `PreToolUse` | before a tool call | the tool | refuses the call |
 | `PermissionRequest` | the user would be asked, or the call refused because nobody can be | the tool | shown to you; use JSON |
+| `PermissionDenied` | auto mode refused a call in `fdx -p`, because it leaves that call to a person | the tool | ignored |
 | `PostToolUse` | a tool call succeeded | the tool | the model reads stderr |
 | `PostToolUseFailure` | a tool call failed | the tool | the model reads stderr |
 | `PostToolBatch` | every call of one reply has a result | - | ends the turn |
+| `MessageDisplay` | complete lines of an answer are about to be shown; in `fdx -p` once for the whole message | - | the original is shown |
 | `Notification` | a question has been open for 6 seconds; a session has waited for a minute and no agent works in the background | `permission_prompt`, `idle_prompt`, `elicitation_dialog`, `elicitation_url_dialog` | ignored |
 | `SubagentStart` | a subagent begins | the agent type | shown to you |
 | `SubagentStop` | a subagent is done | the agent type | sends it back to work |
@@ -149,6 +152,10 @@ over, or at once on Esc.
 | `PreModelSwitch` | before `/model` changes the model of the session | the new model | keeps the model; so does a timeout |
 | `PostModelSwitch` | after it | the new model | shown to you |
 | `FileChanged` | a watched file changed, was made or removed | the names of the files, separated by `\|` | shown to you |
+| `CwdChanged` | a command of the main conversation ended in another directory | - | shown to you |
+| `ConfigChange` | a settings, skill, command or agent file changed during the session, not by fdx for this session itself | `user_settings`, `project_settings`, `local_settings`, `policy_settings`, `skills` | nothing: fdx reads settings at the start of a session, there is no reload to stop |
+| `WorktreeCreate` | fdx needs a [worktree](../worktrees.md#without-git): the hook makes it instead of git | - | no worktree; so does any other code but 0 |
+| `WorktreeRemove` | such a worktree is to go | - | it stays if its folder is still there; so with any other code but 0 |
 | `DirectoryAdded` | `/add-dir` | `slash_command` | ignored |
 | `Elicitation` | an MCP server asks the person something | the server | declines |
 | `ElicitationResult` | the person has answered, before the server gets it | the server | declines |
@@ -160,13 +167,7 @@ These are accepted and listed, and never happen in fdx:
 
 | Event | Why |
 | :- | :- |
-| `Setup` | there are no `--init` and `--maintenance` options |
-| `MessageDisplay` | not done: a hook cannot replace text on the screen |
-| `PermissionDenied` | there is no classifier that refuses calls in auto mode |
 | `TeammateIdle` | there are no agent teams |
-| `ConfigChange` | a session reads its settings files only when it starts |
-| `CwdChanged` | not done: a `cd` of the agent is not told to hooks |
-| `WorktreeCreate`, `WorktreeRemove` | not done: fdx makes worktrees with git only |
 
 ## Input
 
@@ -177,15 +178,18 @@ where they are known `prompt_id`, `permission_mode`, `agent_id` and `agent_type`
 | Event | Fields |
 | :- | :- |
 | `SessionStart` | `source`, `model`, `session_title` |
+| `Setup` | `trigger` (`init`, `maintenance`) |
 | `InstructionsLoaded` | `file_path`, `memory_type` (`User`, `Project`, `Local`), `load_reason`, and where they apply `globs`, `trigger_file_path`, `parent_file_path` |
 | `UserPromptSubmit` | `prompt`, `session_title` (a name you gave the session), `attachments` (`type`, `media_type`). For a skill command the prompt is the line as you typed it |
 | `UserPromptExpansion` | `prompt`, `expansion_type`, `command_name`, `command_args`, `command_source` |
 | `PreSkillShellCommand` | `tool_name`, `tool_input`, `tool_use_id`, `command_name`, `command_source`, `invoked_by` (`user`, `claude`). It can only block: `ask`, `defer` and `updatedInput` count as a refusal, too |
 | `PreToolUse` | `tool_name`, `tool_input`, `tool_use_id`; `mcp_server` for MCP tools |
 | `PermissionRequest` | `tool_name`, `tool_input`, `permission_suggestions` |
+| `PermissionDenied` | as `PreToolUse`, and `reason` |
 | `PostToolUse` | as `PreToolUse`, and `tool_response`, `duration_ms` |
 | `PostToolUseFailure` | as `PreToolUse`, and `error`, `is_interrupt`, `duration_ms` |
 | `PostToolBatch` | `tool_calls`: a list of `tool_name`, `tool_input`, `tool_use_id`, `tool_response` |
+| `MessageDisplay` | `turn_id`, `message_id`, `index` (from 0), `final`, `delta` (the new lines; the last one may end anywhere) |
 | `Notification` | `message`, `notification_type` |
 | `Stop`, `SubagentStop` | `stop_hook_active`, `last_assistant_message`, `background_tasks`, `session_crons` |
 | `StopFailure` | `error`, `error_details`, `last_assistant_message` |
@@ -194,6 +198,10 @@ where they are known `prompt_id`, `permission_mode`, `agent_id` and `agent_type`
 | `PostCompact` | `trigger`, `compact_summary` |
 | `PreModelSwitch`, `PostModelSwitch` | `from_model`, `to_model`, `requested_model`, `source`, `context_tokens` |
 | `FileChanged` | `file_path`, `event` (`change`, `add`, `unlink`) |
+| `CwdChanged` | `old_cwd`, `new_cwd` |
+| `ConfigChange` | `source` (as the matcher), `file_path` |
+| `WorktreeCreate` | `name`. Before a session exists, with `--worktree`, only this, `cwd` and `hook_event_name` |
+| `WorktreeRemove` | `worktree_path` |
 | `DirectoryAdded` | `directory`, `source` |
 | `Elicitation` | `mcp_server_name`, `message`, `mode` (`form`, `url`), `url`, `elicitation_id`, `requested_schema` |
 | `ElicitationResult` | `mcp_server_name`, `action`, `mode`, `elicitation_id`, `content` |
@@ -236,7 +244,7 @@ A hook that succeeds and says nothing leaves no line.
 ## JSON answers
 
 For every event: `continue` (`false` ends the turn), `stopReason`,
-`systemMessage` (shown to you), `terminalSequence` (window title, notification or
+`systemMessage` (shown to you, but not of `Setup`, `ConfigChange` and `MessageDisplay`), `terminalSequence` (window title, notification or
 bell, nothing else), `suppressOutput`.
 
 | Event | Answer |
@@ -249,7 +257,10 @@ bell, nothing else), `suppressOutput`.
 | `Stop`, `SubagentStop` | `decision: "block"` with `reason`, `additionalContext`: both send the agent back |
 | `PreCompact`, `PreModelSwitch` | `decision: "block"`; `PreModelSwitch` also `permissionDecision` |
 | `SessionStart` | `additionalContext`, `sessionTitle`, `watchPaths`, `initialUserMessage` (only `fdx -p`) |
-| `FileChanged` | `watchPaths` |
+| `FileChanged`, `CwdChanged` | `watchPaths` |
+| `MessageDisplay` | `displayContent`: on the screen in place of `delta`. The model, the saved conversation, `"verbose": true` and the JSON formats of `fdx -p` keep the original |
+| `WorktreeCreate` | no JSON: the last line of stdout is the path. Of an `http` hook `worktreePath` |
+| `PermissionDenied` | `retry: true`: the model reads that it may try the call again; the refusal stays |
 
 - Where hooks disagree, `deny` beats `defer`, `ask` and `allow`, in this order.
 - Text for the model is wrapped in a system reminder. More than 10,000 characters
@@ -270,8 +281,9 @@ and `setMode`, holds for the session and cannot switch to `bypassPermissions`.
 ## Environment
 
 - the working directory is the agent's; `CLAUDE_PROJECT_DIR` is the project;
-- `CLAUDE_ENV_FILE` for `SessionStart` and `FileChanged`: what they append to it
-  runs before every command of the session;
+- `CLAUDE_ENV_FILE` for `Setup`, `SessionStart`, `FileChanged` and `CwdChanged`: what
+  they append to it runs before every command of the session; that of `CwdChanged` until
+  the directory changes again;
 - variables that look like credentials are removed (names with `TOKEN`, `SECRET`,
   `PASSWORD`, `PASSWD`, `API_KEY`, `APIKEY`, `CREDENTIAL` or `PRIVATE_KEY`).
 
