@@ -44,6 +44,14 @@ Every merge is a release of its own; the number in brackets is the pull request.
   `sandbox.network.allowedDomains` and `deniedDomains`, and a question for every
   other host, which `strictAllowlist` refuses instead. It filters by name and does
   not look into TLS.
+- An answer survives a bad network: a request that fails on the way or finds no
+  room is sent again up to 10 times instead of 2, with growing waits
+  (`CLAUDE_CODE_MAX_RETRIES`, `CLAUDE_CODE_RETRY_WATCHDOG`). When the connection
+  breaks in the middle, what was complete is kept and a complete tool call runs
+  once; a subagent and `fdx -p` go on by themselves.
+- The status line says when nothing comes from the provider and counts down to the
+  next try. `API_TIMEOUT_MS`, `CLAUDE_STREAM_IDLE_TIMEOUT_MS` and their relatives
+  set the times; `fdx -p` tells of each retry with `system`/`api_retry`.
 
 ### Changed
 - Claude's current models: `opus`, `sonnet`, `haiku`, `fable` and `best` mean

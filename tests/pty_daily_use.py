@@ -152,7 +152,7 @@ class World:
         self.server.daemon_threads = True
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.env = dict(
-            os.environ, TERM="xterm-256color", HOME=os.path.join(self.base, "home"),
+            os.environ, CLAUDE_CODE_MAX_RETRIES="2", TERM="xterm-256color", HOME=os.path.join(self.base, "home"),
             TMPDIR=os.path.join(self.base, "tmp"), FDX_CONFIG="/dev/null",
             FDX_RUNTIME_DIR=self.rt, FDX_SESSION_BIN=BIN + "-session",
             FDX_TRUST_FILE=trust_env(self.proj, self.rt),
@@ -482,7 +482,7 @@ def test_busy_model(w):
     a.see("ANSWER to hello")
     a.gone("esc to interrupt")
     a.say("busy please")
-    a.see("attempt 2/3 · HTTP 429")
+    a.see("attempt 1/2 · HTTP 429")
     a.see("HTTP 429: slow down", 20)
     a.gone("attempt ")
 

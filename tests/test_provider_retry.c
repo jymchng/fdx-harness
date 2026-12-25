@@ -8,6 +8,7 @@
 #endif
 #include "../src/agent/provider.h"
 #include "../src/agent/provider_http.h"
+#include "../src/agent/http_retry.h"
 #include "../src/agent/provider_registry.h"
 #include "../src/config.h"
 #include "../src/log.h"
@@ -57,14 +58,20 @@ static void cap_text(void *ud, const char *s, size_t n) {
 static void noop_brk(void *ud) { (void)ud; }
 static void noop_op(void *ud, const char *desc) { (void)ud; (void)desc; }
 
-static void cap_retry(void *ud, int attempt, int max_attempts, long delay_ms,
-                      const char *reason) {
+static void cap_retry(void *ud, const RetryNote *n) {
     Capture *c = ud;
     c->retries++;
-    c->last_attempt = attempt;
-    c->last_max = max_attempts;
-    c->last_delay = delay_ms;
-    snprintf(c->last_reason, sizeof c->last_reason, "%s", reason ? reason : "");
+    c->last_attempt = n->attempt;
+    c->last_max = n->max;
+    c->last_delay = n->delay_ms;
+    snprintf(c->last_reason, sizeof c->last_reason, "%s", n->reason ? n->reason : "");
+}
+
+/* what a person sees: a text that is void goes */
+static void cap_anew(void *ud) {
+    Capture *c = ud;
+    c->len = 0;
+    c->text[0] = 0;
 }
 
 static int noop_tool(void *ud, const char *name, const char *p, const char *q,
@@ -303,7 +310,7 @@ static void run_case(const Case *c, const char *argv0) {
      * bounded delay and a reason */
     CHECK(cap.retries == retry_logs);
     if (retry_logs > 0) {
-        CHECK(cap.last_attempt == retry_logs + 1);
+        CHECK(cap.last_attempt == retry_logs);
         CHECK(cap.last_max >= cap.last_attempt);
         CHECK(cap.last_delay >= 0);
         CHECK(strstr(cap.last_reason, "HTTP ") != NULL);
@@ -315,6 +322,197 @@ static void run_case(const Case *c, const char *argv0) {
         fprintf(stderr, "   %s: rc=%d requests=%d assistant=%d retries=%d "
                 "took=%ldms text=%s\n", c->name, rc, requests, assistant,
                 retry_logs, took, cap.text);
+}
+
+/* ---- an answer that is lost on the way ---- */
+
+static int tools_run;
+static int count_tool(void *ud, const char *name, const char *p, const char *q,
+                      const char *r, char **out, size_t *outlen, int *fail) {
+    tools_run += p && strstr(p, "whole") != NULL;
+    return noop_tool(ud, name, p, q, r, out, outlen, fail);
+}
+
+typedef struct {
+    const char *prompt;
+    int rc, requests, tools;
+    const char *seen, *not_seen;       /* by the person */
+    int thoughts;                      /* requests that hold the thinking of the lost answer */
+} Lost;
+
+static void test_lost_answers(const char *argv0) {
+    static const Lost L[] = {
+        /* nothing was complete: asked again, and the first text is gone */
+        { "MOCK_BREAK=textx3", 0, 4, 0, "local mock", "THE FIRST PART", 0 },
+        { "MOCK_BREAK=errorx2", 0, 3, 0, "local mock", "THE FIRST PART", 0 },
+        /* a complete block stays, the half of a call does not run */
+        { "MOCK_BREAK=blockx1", 0, 1, 0, "THE FIRST PART\n\n(This answer is incomplete", "local mock", 0 },
+        /* a complete call runs once, and the turn goes on from its result */
+        { "MOCK_BREAK=toolx1", 0, 2, 1, "(This answer is incomplete", NULL, 0 },
+        /* behind the thinking: twice, then it is over */
+        { "MOCK_BREAK=thinkx2", 0, 3, 0, "local mock", "incomplete", 0 },
+        { "MOCK_BREAK=thinkx9", -1, 3, 0, "connection", NULL, 0 },
+    };
+    setenv("CLAUDE_CODE_MAX_RETRIES", "4", 1);
+    for (size_t i = 0; i < sizeof L / sizeof *L; i++) {
+        fprintf(stderr, "-- %s\n", L[i].prompt);
+        MockServer srv;
+        if (server_start(&srv, argv0) != 0) { CHECK(!"mock server"); return; }
+        Config cfg;
+        memset(&cfg, 0, sizeof cfg);
+        snprintf(cfg.provider, sizeof cfg.provider, "anthropic");
+        snprintf(cfg.default_model, sizeof cfg.default_model, "claude-mock");
+        snprintf(cfg.provider_base_url, sizeof cfg.provider_base_url, "http://127.0.0.1:%d", srv.port);
+        setenv("TMPDIR", srv.tmpdir, 1);
+        Provider *p = provider_http_new(&cfg);
+        Capture cap;
+        memset(&cap, 0, sizeof cap);
+        AgentOps ops = { .ud = &cap, .text = cap_text, .brk = noop_brk, .op = noop_op, .retry = cap_retry,
+                         .anew = cap_anew, .tool = count_tool, .root = ".", .prov_ctx = p->ctx };
+        tools_run = 0;
+        int rc = p->run(&ops, L[i].prompt);
+        int requests = log_count(srv.request_log, "POST /v1/messages");
+        int ok = rc == L[i].rc && requests == L[i].requests && tools_run == L[i].tools &&
+                 strstr(cap.text, L[i].seen) && !(L[i].not_seen && strstr(cap.text, L[i].not_seen));
+        CHECK(ok);
+        CHECK(log_count(srv.request_log, "A LOST THOUGHT") == L[i].thoughts);
+        CHECK(log_count(srv.request_log, "toolu_half") == 0);
+        if (!ok) fprintf(stderr, "   rc=%d requests=%d tools=%d text=%s\n", rc, requests, tools_run, cap.text);
+        p->free(p);
+        server_stop(&srv);
+    }
+    setenv("CLAUDE_CODE_MAX_RETRIES", "2", 1);
+}
+
+/* Nobody is there to say "go on": the model is asked to. */
+static void test_goes_on_alone(const char *argv0) {
+    MockServer srv;
+    if (server_start(&srv, argv0) != 0) { CHECK(!"mock server"); return; }
+    Config cfg;
+    memset(&cfg, 0, sizeof cfg);
+    snprintf(cfg.provider, sizeof cfg.provider, "anthropic");
+    snprintf(cfg.default_model, sizeof cfg.default_model, "claude-mock");
+    snprintf(cfg.provider_base_url, sizeof cfg.provider_base_url, "http://127.0.0.1:%d", srv.port);
+    static const struct { const char *prompt; int requests, incomplete; } G[] = {
+        { "MOCK_BREAK=blockx2", 3, 0 }, { "MOCK_BREAK=blockx9", 4, 1 } };
+    for (int i = 0; i < 2; i++) {
+        Provider *p = provider_http_new(&cfg);
+        Capture cap;
+        memset(&cap, 0, sizeof cap);
+        AgentOps ops = { .ud = &cap, .text = cap_text, .brk = noop_brk, .op = noop_op, .tool = noop_tool,
+                         .root = ".", .prov_ctx = p->ctx, .unattended = 1 };
+        int had = log_count(srv.request_log, "POST /v1/messages");
+        CHECK(p->run(&ops, G[i].prompt) == 0);
+        CHECK(log_count(srv.request_log, "POST /v1/messages") - had == G[i].requests);
+        CHECK(!strstr(cap.text, "incomplete") == !G[i].incomplete);
+        p->free(p);
+    }
+    server_stop(&srv);
+}
+
+/* The head of an answer does not come. */
+static void test_silence(const char *argv0) {
+    MockServer srv;
+    if (server_start(&srv, argv0) != 0) { CHECK(!"mock server"); return; }
+    char base[100];
+    snprintf(base, sizeof base, "http://127.0.0.1:%d", srv.port);
+    Config cfg;
+    memset(&cfg, 0, sizeof cfg);
+    snprintf(cfg.provider, sizeof cfg.provider, "anthropic");
+    snprintf(cfg.default_model, sizeof cfg.default_model, "claude-mock");
+    snprintf(cfg.provider_base_url, sizeof cfg.provider_base_url, "%s", base);
+    setenv("API_TIMEOUT_MS", "700", 1);
+    Provider *p = provider_http_new(&cfg);
+    Capture cap;
+    memset(&cap, 0, sizeof cap);
+    AgentOps ops = { .ud = &cap, .text = cap_text, .brk = noop_brk, .op = noop_op, .retry = cap_retry,
+                     .tool = noop_tool, .root = ".", .prov_ctx = p->ctx };
+    CHECK(p->run(&ops, "MOCK_BREAK=silentx1") == 0);
+    CHECK(cap.retries == 1 && !strcmp(cap.last_reason, "no answer") && strstr(cap.text, "local mock"));
+    memset(&cap, 0, sizeof cap);
+    setenv("CLAUDE_CODE_MAX_RETRIES", "0", 1);
+    CHECK(p->run(&ops, "MOCK_BREAK=silentx2") == -1);
+    CHECK(cap.retries == 0 && strstr(cap.text, "API_TIMEOUT_MS"));
+    p->free(p);
+    unsetenv("API_TIMEOUT_MS");
+    setenv("CLAUDE_CODE_MAX_RETRIES", "2", 1);
+    server_stop(&srv);
+}
+
+static int waits(FailKind why, int status, long retry_after, int spare, long *first, long *last) {
+    Attempts a = { 0 };
+    Again next = { 0 };
+    int n = 0;
+    while (n < 400 && retry_again(&a, why, status, retry_after, spare, &next)) {
+        if (!n++) *first = next.delay;
+        *last = next.delay;
+    }
+    return n;
+}
+
+static void test_how_often(void) {
+    static const char *const V[] = { "CLAUDE_CODE_MAX_RETRIES", "CLAUDE_CODE_RETRY_WATCHDOG", "CLAUDE_CODE_RETRY_WATCHDOG_MAX_WAIT_MS",
+        "CLAUDE_CODE_OVERLOADED_RETRY_BASE_DELAY_MS", "CLAUDE_CODE_OVERLOADED_RETRY_MAX_DELAY_MS" };
+    for (size_t i = 0; i < sizeof V / sizeof *V; i++) unsetenv(V[i]);
+    long a = 0, z = 0;
+    CHECK(waits(FAIL_FINAL, 400, -1, 0, &a, &z) == 0);
+    CHECK(waits(FAIL_SERVER, 0, -1, 0, &a, &z) == 10 && a >= 500 && a <= 625 && z == 32000);
+    CHECK(waits(FAIL_BUSY, 429, 7000, 0, &a, &z) == 10 && a == 7000 && z == 7000);
+    CHECK(waits(FAIL_BUSY, 429, 3600000, 0, &a, &z) == 10 && a == 32000);       /* not an hour */
+    CHECK(waits(FAIL_BUSY, 529, -1, 1, &a, &z) == 2);         /* the next model waits */
+    CHECK(waits(FAIL_THOUGHT, 0, -1, 0, &a, &z) == 2 && waits(FAIL_STALLED, 0, -1, 0, &a, &z) == 1 &&
+          waits(FAIL_SILENT, 0, -1, 0, &a, &z) == 1);
+    setenv(V[0], "99", 1);
+    CHECK(waits(FAIL_SERVER, 500, -1, 0, &a, &z) == 15);
+    setenv(V[0], "1", 1);
+    CHECK(waits(FAIL_SERVER, 500, -1, 0, &a, &z) == 1);
+    setenv(V[0], "0", 1);
+    CHECK(waits(FAIL_SERVER, 500, -1, 0, &a, &z) == 0);
+    setenv(V[0], "-3", 1);                                    /* no number: as without it */
+    CHECK(waits(FAIL_SERVER, 500, -1, 0, &a, &z) == 10);
+    unsetenv(V[0]);
+    setenv(V[3], "4000", 1);
+    setenv(V[4], "60000", 1);
+    CHECK(waits(FAIL_BUSY, 529, -1, 0, &a, &z) == 10 && a >= 4000 && a <= 5000 && z == 60000);
+    CHECK(waits(FAIL_BUSY, 429, -1, 0, &a, &z) == 10 && a <= 625 && z == 32000);
+    setenv(V[3], "400", 1);                                   /* outside the range */
+    CHECK(waits(FAIL_BUSY, 529, -1, 0, &a, &z) == 10 && a <= 625);
+    setenv(V[1], "1", 1);
+    CHECK(waits(FAIL_BUSY, 529, -1, 0, &a, &z) == 400 && z == 32000);
+    CHECK(waits(FAIL_BUSY, 429, 3600000, 0, &a, &z) == 400 && a == 3600000);
+    CHECK(waits(FAIL_SERVER, 500, -1, 0, &a, &z) == 300);
+    setenv(V[2], "10000", 1);
+    CHECK(waits(FAIL_BUSY, 429, 4000, 0, &a, &z) == 3 && z == 2000);
+    for (size_t i = 0; i < sizeof V / sizeof *V; i++) unsetenv(V[i]);
+}
+
+static void test_how_long(void) {
+    static const char *const V[] = { "API_TIMEOUT_MS", "CLAUDE_STREAM_IDLE_TIMEOUT_MS", "CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS",
+                                     "CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS" };
+    for (size_t i = 0; i < sizeof V / sizeof *V; i++) unsetenv(V[i]);
+    HttpLimits l;
+    http_limits(&l, 1, 65536, 0);
+    CHECK(l.first == 182000 && l.idle == 180000 && l.note == 20000 && l.silent);
+    http_limits(&l, 1, 65536, 1);
+    CHECK(l.first == 599000);
+    http_limits(&l, 0, 65536, 0);
+    CHECK(l.first == 300000 && l.idle == 300000 && l.note == 45000 && !l.silent);
+    setenv(V[0], "60000", 1);
+    http_limits(&l, 0, 0, 0);
+    CHECK(l.first == 60000 && l.idle == 300000);
+    http_limits(&l, 1, 0, 0);
+    CHECK(l.first == 59000);
+    setenv(V[0], "0", 1);
+    http_limits(&l, 1, 0, 1);
+    CHECK(l.first == 600000);
+    setenv(V[1], "1000", 1);                    /* raised to 5 minutes */
+    http_limits(&l, 1, 0, 0);
+    CHECK(l.first == 300000 && l.idle == 300000);
+    setenv(V[2], "1000", 1);                    /* its own least is 10 s */
+    setenv(V[3], "99999999", 1);
+    http_limits(&l, 1, 0, 0);
+    CHECK(l.first == 1800000 && l.idle == 10000);
+    for (size_t i = 0; i < sizeof V / sizeof *V; i++) unsetenv(V[i]);
 }
 
 /* ---- configuration of real endpoints ---- */
@@ -508,6 +706,9 @@ int main(int argc, char **argv) {
     /* requests now start with tools + system: log them in full */
     setenv("MOCK_LOG_MAX", "1000000", 1);
     const char *argv0 = argc > 0 ? argv[0] : "tests/test_provider_retry";
+    test_how_often();
+    test_how_long();
+    setenv("CLAUDE_CODE_MAX_RETRIES", "2", 1);      /* nobody waits here for minutes */
     static const Case CASES[] = {
         /* 429 once then 200: one call succeeds and a follow-up turn sees
          * exactly one assistant message (no duplicate from the failed try) */
@@ -526,6 +727,9 @@ int main(int argc, char **argv) {
 
     for (size_t i = 0; i < sizeof CASES / sizeof CASES[0]; i++)
         run_case(&CASES[i], argv0);
+    test_lost_answers(argv0);
+    test_goes_on_alone(argv0);
+    test_silence(argv0);
     test_limit_field(argv0);
     test_config_errors(argv0);
     test_network_error_text();

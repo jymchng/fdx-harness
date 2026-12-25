@@ -1,0 +1,30 @@
+ ▟██████▙  fdx 4.0.172
+ █  ✻   █  session-5009d5f0 ● · stand-in
+ ▜██████▛  /home/user/proj
+
+> are you crowded
+
+● The whole answer.
+· Worked for 10s · done 08:27
+> in a tunnel
+
+● The first half of the answer, and
+
+
+
+
+
+
+
+
+
+
+
+
+
+✽ Musing… (0s) · ↓ 9 tokens
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  ⏸ manual mode on (shift+tab to cycle) · esc to interrupt · 1 background task

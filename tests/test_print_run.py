@@ -99,7 +99,7 @@ class World:
                     if not k.startswith(("FDX", "MCP_", "XDG_", "OPENAI", "ANTHROPIC"))}
         self.env.update(HOME=self.home, XDG_RUNTIME_DIR=self.d + "/run", FDX_RUNTIME_DIR=self.d + "/rt",
                         FDX_SESSION_BIN=FDX + "-session", FDX_CONFIG="/dev/null", FDX_PROVIDER="openai", ENABLE_TOOL_SEARCH="false",
-                        FDX_MODEL="stand-in-1", OPENAI_API_KEY="stand-in")
+                        FDX_MODEL="stand-in-1", OPENAI_API_KEY="stand-in", CLAUDE_CODE_MAX_RETRIES="2")
 
     def start(self, *args, mode="ok", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, **env):
         e = dict(self.env, FDX_BASE_URL="http://127.0.0.1:%d/%s/v1" % (self.port, mode), **env)

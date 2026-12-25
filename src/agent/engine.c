@@ -438,33 +438,65 @@ static void eng_op(void *ud, const char *desc) {
     if (live_update) ev_post(EV_ACT, c->a->id);
 }
 
-/* The retry line is transient: the first sign of a successful attempt (text
- * or the next operation) removes it again. */
+/* Why nothing happens is transient: the first sign of an answer removes it. */
 static void clear_retry_note(EngCtx *c) {
     if (!c->retry_note) return;
     c->retry_note = 0;
     free(c->a->op);
     c->a->op = NULL;
-    if (c->bucket.live) conv_set_activity(c->bucket.live, NULL, "", ACT_RUNNING);
 }
 
-/* Visible retry progress (attempt, delay, reason), matching the reference's
- * "retrying in Ns · attempt X/Y" line. The provider's wait stays cancellable
- * (Esc sets the agent's cancel flag), so this never traps the user. */
-static void eng_retry(void *ud, int attempt, int max_attempts, long delay_ms,
-                      const char *reason) {
-    EngCtx *c = ud;
-    char msg[256];
-    snprintf(msg, sizeof msg, "retrying in %lds · attempt %d/%d%s%s",
-             (delay_ms + 999) / 1000, attempt, max_attempts,
-             reason && reason[0] ? " · " : "", reason ? reason : "");
+/* It stands in the line of the status, where it counts down (ux_countdown). */
+static void wait_note(EngCtx *c, char *msg) {
     eng_lock(c->a);
     free(c->a->op);
-    c->a->op = xstrdup(msg);
-    if (c->bucket.live) conv_set_activity(c->bucket.live, NULL, msg, ACT_RUNNING);
+    c->a->op = msg;
     c->retry_note = 1;
     eng_unlock(c->a);
     ev_post(EV_ACT, c->a->id);
+}
+
+static void tell_run(EngCtx *c, const char *event, JVal *pl);
+
+/* The provider's wait stays cancellable (Esc sets the agent's cancel flag), so
+ * this never traps the user. */
+static void eng_retry(void *ud, const RetryNote *n) {
+    EngCtx *c = ud;
+    wait_note(c, xstrdupf(OP_RETRY "in %lds · attempt %d/%d%s%s", (n->delay_ms + 999) / 1000, n->attempt, n->max,
+                          n->reason && n->reason[0] ? " · " : "", n->reason ? n->reason : ""));
+    JVal *pl = j_obj();
+    j_obj_set(pl, "attempt", j_num(n->attempt));
+    j_obj_set(pl, "max_retries", j_num(n->max));
+    j_obj_set(pl, "retry_delay_ms", j_num((double)n->delay_ms));
+    j_obj_set(pl, "error_status", n->status ? j_num(n->status) : j_null());
+    j_obj_set(pl, "error", j_str(n->error));
+    if (n->waited_ms) {
+        JVal *no = j_obj();
+        j_obj_set(no, "waited_ms", j_num((double)n->waited_ms));
+        j_obj_set(no, "retry_wait_ms", j_num((double)n->next_wait_ms));
+        j_obj_set(pl, "no_response", no);
+    }
+    tell_run(c, "agent.api_retry", pl);
+}
+
+static void eng_quiet(void *ud, long left_ms) {
+    EngCtx *c = ud;
+    if (left_ms >= 0) {
+        wait_note(c, xstrdupf(OP_WAIT "will retry in %lds · check your network", (left_ms + 999) / 1000));
+        return;
+    }
+    eng_lock(c->a);
+    clear_retry_note(c);
+    eng_unlock(c->a);
+    ev_post(EV_ACT, c->a->id);
+}
+
+static void eng_anew(void *ud) {
+    EngCtx *c = ud;
+    eng_lock(c->a);
+    if (c->text_open && c->cur_msg) msg_restart(c->cur_msg);
+    eng_unlock(c->a);
+    ev_post(EV_MSG, c->a->id);
 }
 
 /* classify tools (canonical engine names and short provider names) */
@@ -4413,6 +4445,9 @@ static void *engine_main(void *arg) {
     c.ops.compacted = eng_compacted;
     c.ops.op = eng_op;
     c.ops.retry = eng_retry;
+    c.ops.quiet = eng_quiet;
+    c.ops.anew = eng_anew;
+    c.ops.unattended = !is_lead(&c) || (c.mgr->eng && c.mgr->eng->print_mode);
     c.ops.tool = eng_tool;
     c.ops.tool_json = eng_tool_json;
     c.ops.media = &c.media;

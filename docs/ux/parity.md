@@ -470,7 +470,9 @@ is likely to set.
 | `CLAUDE_CODE_SUBAGENT_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL_FORCE`, `CLAUDE_CODE_DISABLE_1M_CONTEXT` | same | `test_own_agents.py`, `test_agent_loop`, `test_effort` |
 | `DISABLE_AUTO_COMPACT`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | same | `test_config` |
 | `HTTPS_PROXY`, `NO_PROXY` | same | `curl` reads them; `test_documented_settings.py` proxy |
-| `API_TIMEOUT_MS` | missing | no card; a silent connection ends after a fixed time |
+| `API_TIMEOUT_MS`, `CLAUDE_STREAM_IDLE_TIMEOUT_MS`, `CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS`, `CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS` | same | `http_limits()`, `test_provider_retry` |
+| `CLAUDE_CODE_MAX_RETRIES`, `CLAUDE_CODE_RETRY_WATCHDOG`, `CLAUDE_CODE_RETRY_WATCHDOG_MAX_WAIT_MS`, `CLAUDE_CODE_OVERLOADED_RETRY_BASE_DELAY_MS`, `CLAUDE_CODE_OVERLOADED_RETRY_MAX_DELAY_MS` | same | `retry_again()`, `test_provider_retry`. Not: the two variables for usage limits of a subscription |
+| Retries and answers that break off | partly | as documented, and `system`/`api_retry` with `-p` (`test_print_mode.py` retries). Not: a watchdog for a stream of pings only, a smaller `max_tokens` when the input leaves too little room, noticing that the computer slept. The reason of a retry is named at once, not from the third on |
 | `ENABLE_TOOL_SEARCH` | same | |
 | `NO_COLOR`, `EDITOR`, `VISUAL` | same | `open_external_editor()` in `src/app.c` |
 

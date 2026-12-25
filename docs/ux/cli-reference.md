@@ -120,7 +120,7 @@ was allowed.
   **`--agents JSON`** defines agents for this run, with `-p` also from a file
   ([Subagents](subagents.md)).
 - **`--fallback-model a,b`** (setting: `fallbackModel`, a list) names up to three
-  models. When the model answers with a server error (5xx, after the usual
+  models. When the model answers with a server error (5xx, after two
   retries) or is not there (404), the next one answers instead, for this prompt;
   the next prompt begins with the first model again. fdx says so in the
   conversation. The models are asked at the same address with the same key.
@@ -229,6 +229,7 @@ name the files that were read and the keys in them that do nothing in fdx.
 | `CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH` | where the description of an MCP tool and the instructions of a server are cut |
 | `MAX_MCP_OUTPUT_TOKENS` | where the result of an MCP tool is cut |
 | `HTTPS_PROXY`, `NO_PROXY` | the way to the model |
+| `CLAUDE_CODE_MAX_RETRIES`, `CLAUDE_CODE_RETRY_WATCHDOG`, `API_TIMEOUT_MS`, `CLAUDE_STREAM_IDLE_TIMEOUT_MS` | how often a failed request is sent again and how long one is waited for: [Transient failures and retries](provider-reference.md#transient-failures-and-retries), with the rarer ones |
 | `DISABLE_AUTO_COMPACT`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | as the two keys, before `--autocompact` and the settings; also `200k` or `1M` |
 
 From the files of a project the addresses, tokens, headers and proxies, and

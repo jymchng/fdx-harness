@@ -39,6 +39,7 @@ void tui_free(TuiSession *t) {
     ed_free(&t->ed);
     free(t->terminal_sequence);
     j_free(t->run_calls);
+    j_free(t->run_retries);
     free(t->appr_tool);
     free(t->appr_title);
     free(t->appr_target);
@@ -440,6 +441,10 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             t->retry_note[0] = 0;
             t->text_open = 0;
             changed = 1;
+        } else if (!strcmp(ev, "agent.message.restarted")) {
+            for (size_t i = t->conv.n; i > 0 && t->mirror_msg_id == (int)j_as_long(j_obj_get(pl, "message_id"), -1); i--)
+                if (t->conv.msgs[i - 1]->type == MSG_AGENT) { msg_restart(t->conv.msgs[i - 1]); break; }
+            changed = 1;
         } else if (!strcmp(ev, "agent.message.completed")) {
             t->text_open = 0;
             changed = 1;
@@ -464,11 +469,11 @@ int tui_pump(TuiSession *t, int timeout_ms) {
                 changed = 1;
             }
         } else if (!strcmp(ev, "agent.activity") && !*j_as_str(j_obj_get(pl, "description"), "") &&
-                   (!strncmp(j_as_str(j_obj_get(pl, "operation"), ""), "retrying ", 9) ||
-                    t->retry_note[0])) {
+                   (op_waits(j_as_str(j_obj_get(pl, "operation"), "")) || t->retry_note[0])) {
             const char *op = j_as_str(j_obj_get(pl, "operation"), "");
             snprintf(t->retry_note, sizeof t->retry_note, "%s",
-                     strncmp(op, "retrying ", 9) ? "" : op);
+                     op_waits(op) ? op : "");
+            t->retry_at = now_ms();
             changed = 1;
         } else if (!strcmp(ev, "agent.activity") && !*j_as_str(j_obj_get(pl, "description"), "")) {
             /* Only the operation changed and no activity exists yet: nothing
@@ -552,6 +557,11 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             if (*said) fprintf(stderr, "fdx: warning: %s\n", said);        /* nobody sees the row */
         } else if (t->run_calls && (!strcmp(ev, "agent.tool_call") || !strcmp(ev, "agent.hook_stopped"))) {
             j_arr_add(t->run_calls, pl);
+            pl = NULL;
+            changed = 1;
+        } else if (t->run_calls && !strcmp(ev, "agent.api_retry")) {
+            if (!t->run_retries) t->run_retries = j_arr();
+            j_arr_add(t->run_retries, pl);
             pl = NULL;
             changed = 1;
         } else if (!strcmp(ev, "hook.terminal")) {

@@ -767,6 +767,12 @@ void ux_tokens_short(long tokens, char *buf, size_t n);
 long ux_estimate_tokens(size_t chars);
 /* "↓ 123 tokens" / "↓ 1.2k tokens". */
 void ux_token_counter(long tokens, char *buf, size_t n);
+/* How an agent's operation begins that says why nothing happens. */
+#define OP_RETRY "retrying "
+#define OP_WAIT  "Waiting for API response · "
+int op_waits(const char *op);
+/* Such a line `gone_ms` after it was written: its "in 217s" counts down, "3m 37s" to 0. */
+void ux_countdown(const char *op, long gone_ms, char *buf, size_t n);
 /* " · <cwd> · N exports" state suffix for the shell badge. */
 void ux_shell_state_suffix(const char *cwd, int exports, char *buf, size_t n);
 /* Notice shown after an opt-in shell restore. */

@@ -79,7 +79,7 @@ typedef struct {
     JVal *structured;        /* the answer to --json-schema of this turn, or NULL */
     int part;                /* --include-partial-messages: messages of this turn begun, */
     int part_open;           /* the last of them is not closed */
-    size_t part_len;         /* and how much of it has been given out */
+    char *part_said;         /* and what of it has been given out, or NULL */
     size_t calls_out;        /* tool calls of this turn that have been given out */
     char *stopped;           /* what a hook said that ended this turn, or NULL */
     int stopped_early;       /* and it was not at its end */
@@ -315,11 +315,16 @@ static void part_close(Run *r) {
  * characters; `last`: nothing more comes. */
 static void part_text(Run *r, int idx, const char *text, int last) {
     if (!r->o->partial || !text || idx < r->part) return;
+    if (idx == r->part && r->part_said && strncmp(text, r->part_said, strlen(r->part_said))) {
+        part_close(r);              /* the answer began anew: what was given out is void */
+        r->part--;
+    }
     if (idx > r->part) {
         if (!*text) return;
         part_close(r);
         r->part = idx;
-        r->part_len = 0;
+        free(r->part_said);
+        r->part_said = xstrdup("");
         r->part_open = 1;
         JVal *e = part_event("message_start", 0), *m = j_obj(), *b = j_obj();
         char mid[64];
@@ -343,15 +348,16 @@ static void part_text(Run *r, int idx, const char *text, int last) {
         while (k && n - k < 3 && ((unsigned char)text[k - 1] & 0xc0) == 0x80) k--;
         if (k && (unsigned char)text[k - 1] >= 0xc0) n = k - 1;
     }
-    if (r->part_open && n > r->part_len) {
+    if (r->part_open && n > strlen(r->part_said)) {
         JVal *e = part_event("content_block_delta", 1), *d = j_obj();
-        char *s = xstrndup(text + r->part_len, n - r->part_len);
+        char *s = xstrndup(text + strlen(r->part_said), n - strlen(r->part_said));
         j_obj_set(d, "type", j_str("text_delta"));
         j_obj_set(d, "text", j_str(s));
         j_obj_set(e, "delta", d);
         emit_part(r, e);
         free(s);
-        r->part_len = n;
+        free(r->part_said);
+        r->part_said = xstrndup(text, n);
     }
     if (last) part_close(r);
 }
@@ -379,6 +385,29 @@ static void emit_line(Run *r, JVal *o, int parent) {
     uuid_for(r, u, sizeof u);
     j_obj_set(o, "uuid", j_str(u));
     out_line(r, o);
+}
+
+/* The requests that failed and are sent again, as they come. Returns the ms
+ * until the last of them. */
+static long emit_retries(Run *r) {
+    static const char *const KEYS[] = { "attempt", "max_retries", "retry_delay_ms", "error_status", "no_response", "error" };
+    JVal *all = r->t->run_retries;
+    long wait = 0;
+    r->t->run_retries = NULL;
+    for (size_t i = 0; i < j_arr_len(all); i++) {
+        JVal *n = j_arr_get(all, i), *o = j_obj();
+        wait = j_as_long(j_obj_get(n, "retry_delay_ms"), 0);
+        j_obj_set(o, "type", j_str("system"));
+        j_obj_set(o, "subtype", j_str("api_retry"));
+        for (size_t k = 0; k < sizeof KEYS / sizeof *KEYS; k++) {
+            JVal *v = j_obj_take(n, KEYS[k]);
+            if (v) j_obj_set(o, KEYS[k], v);
+        }
+        if (r->stream_out) emit_line(r, o, 0);
+        else j_free(o);
+    }
+    j_free(all);
+    return wait;
 }
 
 /* One assistant message with one block. Takes `block`. */
@@ -724,6 +753,8 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
     int queued = 0;
     unsigned begun = t->turns_begun;
     r->part = r->part_open = 0;
+    free(r->part_said);
+    r->part_said = NULL;
     r->error = NULL;
     j_free(t->run_calls);
     t->run_calls = j_arr();
@@ -744,6 +775,8 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
         while (now_ms() < deadline) {
             if (g_interrupted) { interrupted = 1; tui_interrupt(t); break; }
             if (tui_pump(t, HEADLESS_PUMP_MS) && !limit) deadline = now_ms() + HEADLESS_SILENCE_MS;
+            long wait = emit_retries(r);
+            if (wait && !limit) deadline = now_ms() + wait + HEADLESS_SILENCE_MS;
             part_pump(r, base);
             /* the reader of the pipe has gone */
             if (poll(&out, 1, 0) > 0 && (out.revents & (POLLERR | POLLHUP))) {
@@ -1429,6 +1462,7 @@ int headless_main(const char *project, const char *prompt_arg,
     free(prompt);
     j_free(r.used);
     free(r.stopped);
+    free(r.part_said);
     rules_free(r.allow, r.nallow);
     rules_free(r.deny, r.ndeny);
     for (size_t i = 0; i < r.ndenial; i++) {
