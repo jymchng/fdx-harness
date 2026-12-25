@@ -478,6 +478,13 @@ def test_whole_question(w):
             assert "the-end" in told and "<202E><001B>[2Jrm" in told and "\x1b" not in told, told[-2000:]
             a.keys("\x1b")
             a.gone(CARD)
+            a.gone("esc to interrupt")
+            a.say("call: bash " + json.dumps({"command": "touch %d\u00a0b" % COLS}))
+            a.see("touch %d<00A0>b" % COLS)
+            a.pump(0.5)
+            a.keys("3")
+            a.keys("\r")
+            a.see("Saved permission rule Bash(touch %d<00A0>b)" % COLS)
             a.close()
     finally:
         COLS = was
