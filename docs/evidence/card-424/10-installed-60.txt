@@ -1,0 +1,34 @@
+✻ fdx · session-3f/work
+
+  Plugins  Discover  Installed  Marketplaces  Errors
+
+  Successfully installed plugin: deploy-tools@acme
+  (scope: user)
+  These run with your rights:
+    hook PostToolUse: "${CLAUDE_PLUGIN_ROOT}/format.sh"
+  || true
+    programs in bin/: deploy
+
+  ❯ notes@acme
+    enabled · user · Keeps release notes
+    deploy-tools@acme
+    enabled · user · Deploys and reviews
+    formatter@team
+    installed in Claude Code, not used · user · Formats
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ↑↓ select · space on/off · enter details · tab next · e...
