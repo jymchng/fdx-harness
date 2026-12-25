@@ -35,7 +35,7 @@ override CFLAGS += $(SAN)
 
 # ---- shared core (conversation, agent engine, tools, persistence) ----
 CORE = src/util.c src/runopts.c src/text.c src/conversation.c src/contextview.c src/diffutil.c src/permissions.c src/shellwords.c \
-       src/input.c src/ux.c src/skills.c src/frontmatter.c src/agents.c src/plugins.c src/pluginset.c src/styles.c src/config.c src/shellstate.c src/events.c src/log.c \
+       src/input.c src/ux.c src/skills.c src/frontmatter.c src/yaml.c src/agents.c src/plugins.c src/pluginset.c src/styles.c src/config.c src/shellstate.c src/events.c src/log.c \
        src/auth.c src/mention.c src/notebook.c \
        src/agent/manager.c src/agent/checkpoint.c src/agent/engine.c src/agent/agent_hooks.c src/agent/tools.c src/agent/grep.c src/agent/bash.c src/agent/media.c src/agent/weburl.c src/agent/mcp.c src/agent/mcp_http.c src/agent/mcp_oauth.c src/sha256.c src/agent/provider_mock.c \
        src/agent/provider_registry.c \
@@ -93,7 +93,7 @@ TESTS = tests/test_util tests/test_text tests/test_diff tests/test_config \
 	tests/test_approvals tests/test_orchestrator tests/test_subagents \
 	tests/test_background tests/test_plan_mode \
 	tests/test_engine_ipc tests/test_recovery2 tests/test_ux tests/test_input \
-	tests/test_skills \
+	tests/test_skills tests/test_yaml \
 	tests/test_prompt_cache tests/test_mcp tests/test_hooks tests/test_provider_retry \
 	tests/test_tools_exec tests/test_media tests/test_fileindex tests/test_sweep tests/test_headless tests/test_agent_loop \
 	tests/test_resume tests/test_rewind tests/test_checkpoint tests/test_contextview tests/test_tool_search tests/test_auth tests/test_model_discovery \
@@ -130,8 +130,10 @@ tests/test_keymap: tests/test_keymap.c src/keymap.c src/term.c src/text.c src/ut
 	$(CC) $(CFLAGS) -o $@ tests/test_keymap.c src/keymap.c src/text.c src/util.c src/log.c src/ipc/json.c $(LDLIBS)
 tests/test_input: tests/test_input.c src/input.c src/term.c src/text.c src/util.c
 	$(CC) $(CFLAGS) -o $@ tests/test_input.c src/input.c src/term.c src/text.c src/util.c $(LDLIBS)
-AGENTS_SRC = src/agents.c src/plugins.c src/pluginset.c src/sha256.c src/frontmatter.c src/permissions.c src/shellwords.c src/config.c src/engine/hooks.c \
+AGENTS_SRC = src/agents.c src/plugins.c src/pluginset.c src/sha256.c src/frontmatter.c src/yaml.c src/permissions.c src/shellwords.c src/config.c src/engine/hooks.c \
 	src/trust.c src/ux.c src/text.c src/util.c src/runopts.c src/ipc/json.c
+tests/test_yaml: tests/test_yaml.c src/yaml.c src/util.c src/ipc/json.c
+	$(CC) $(CFLAGS) -o $@ tests/test_yaml.c src/yaml.c src/util.c src/ipc/json.c $(LDLIBS)
 tests/test_skills: tests/test_skills.c src/skills.c $(AGENTS_SRC)
 	$(CC) $(CFLAGS) -o $@ tests/test_skills.c src/skills.c $(AGENTS_SRC) $(LDLIBS)
 # what mcp.c needs, here and for its fuzz program
@@ -375,7 +377,7 @@ FUZZ_FMT  = src/ipc/json.c src/util.c src/runopts.c src/log.c
 FUZZ_CONF = src/config.c src/trust.c src/engine/hooks.c src/ux.c src/text.c src/permissions.c src/shellwords.c
 FUZZ_HTTP = src/agent/provider_registry.c src/agent/prompt_cache.c src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/effort.c \
 	src/agent/sysprompt.c src/agent/memory.c src/agent/tasks.c src/agent/tool_schema.c src/agent/tool_search.c src/agent/media.c src/agent/tools.c src/agent/grep.c src/agent/weburl.c src/diffutil.c src/auth.c
-FUZZ = json sse ipc mcp config keys shell
+FUZZ = json sse ipc mcp config keys shell yaml
 
 fuzz_src_json   = $(FUZZ_FMT)
 fuzz_src_sse    = $(FUZZ_FMT) $(FUZZ_HTTP) $(MEMORY_NEEDS)
@@ -383,6 +385,7 @@ fuzz_src_ipc    = $(FUZZ_FMT) src/ipc/framing.c src/ipc/protocol.c
 fuzz_src_mcp    = $(MCP_NEEDS)
 fuzz_src_config = $(FUZZ_FMT) $(FUZZ_CONF)
 fuzz_src_shell  = $(FUZZ_FMT) $(FUZZ_CONF)
+fuzz_src_yaml   = $(FUZZ_FMT) src/yaml.c
 fuzz_src_keys   = src/input.c src/text.c src/util.c
 
 fuzz:
