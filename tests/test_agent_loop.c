@@ -283,7 +283,7 @@ static void test_schema(void) {
         JVal *a = tool_schema_build(anthropic), *b = tool_schema_build(anthropic);
         char *sa = j_dump(a), *sb = j_dump(b);
         CHECK(!strcmp(sa, sb));
-        CHECK(j_arr_len(a) == 21);
+        CHECK(j_arr_len(a) == 24);
         for (size_t i = 0; i < j_arr_len(a); i++) {
             JVal *d = j_arr_get(a, i);
             if (!anthropic) d = j_obj_get(d, "function");
@@ -1790,9 +1790,7 @@ static void test_tools_of_the_talk(int anthropic) {
         "[\"TodoWrite\",{\"todos\":[{\"content\":\"one\",\"status\":\"pending\",\"activeForm\":\"One\"}]}],"
         "[\"AskUserQuestion\",{\"questions\":[{\"question\":\"Which?\",\"options\":[{\"label\":\"A\"}]}]}],"
         "[\"ExitPlanMode\",{\"plan\":\"THE PLAN\"}],"
-        "[\"TodoWrite\",{\"todos\":\"none\"}],"
-        "[\"CronCreate\",{\"cron\":\"3 9 * * 1-5\",\"prompt\":\"look\"}],[\"CronList\",{}],"
-        "[\"CronCreate\",{\"cron\":\"soon\",\"prompt\":\"look\"}],[\"CronDelete\",{\"id\":\"0\"}]]]";
+        "[\"TodoWrite\",{\"todos\":\"none\"}]]]";
     Run r;
     run_init(&r, anthropic);
     run_open(&r);
@@ -1805,10 +1803,6 @@ static void test_tools_of_the_talk(int anthropic) {
     CHECK(strstr(res, "|0|The user did not answer the question.") != NULL);
     CHECK(strstr(res, "|1|ExitPlanMode is only available in plan mode") != NULL);
     CHECK(strstr(res, "|1|TodoWrite: argument 'todos' must be an array") != NULL);
-    CHECK(strstr(res, "3 9 * * 1-5, repeated for 30 days, next run ") != NULL);
-    CHECK(strstr(res, "3 9 * * 1-5 · repeated · next run ") != NULL);
-    CHECK(strstr(res, "|1|CronCreate: 'soon' is not a cron expression") != NULL);
-    CHECK(strstr(res, "|1|CronDelete: no scheduled task '0'") != NULL);
     free(res);
     j_free(req);
 
@@ -1819,15 +1813,15 @@ static void test_tools_of_the_talk(int anthropic) {
 
     /* a deny rule holds for each of them */
     run_init(&r, anthropic);
-    static const char *const DENY[] = { "Skill(greet)", "TodoWrite", "CronCreate", "AskUserQuestion", "ExitPlanMode" };
-    for (int i = 0; i < 5; i++) CHECK(config_perm_add(&r.cfg.perm_deny, DENY[i], PERM_SRC_RUNTIME) == 0);
+    static const char *const DENY[] = { "Skill(greet)", "TodoWrite", "AskUserQuestion", "ExitPlanMode" };
+    for (int i = 0; i < 4; i++) CHECK(config_perm_add(&r.cfg.perm_deny, DENY[i], PERM_SRC_RUNTIME) == 0);
     run_open(&r);
     mgr_set_mode(&r.mgr, AGM_PLAN);
     drain_requests();
     CHECK(run_prompt(&r, calls, 1, NULL) == 0);
     req = check_requests(&r, 2);
     res = results_of(&r, req);
-    CHECK(count(res, "|1|Operation denied by a permission rule.") == 6);
+    CHECK(count(res, "|1|Operation denied by a permission rule.") == 4);
     CHECK(mgr_mode(&r.mgr) == AGM_PLAN);
     free(res);
     j_free(req);
@@ -1835,6 +1829,40 @@ static void test_tools_of_the_talk(int anthropic) {
     del(dir, "SKILL.md");
     rmdir(dir);
     free(dir);
+}
+
+/* The scheduled prompts of a session, by the tools of the model. */
+static void test_schedule_tools(int anthropic) {
+    static const char calls[] =
+        "MOCK_STEPS=[[[\"CronCreate\",{\"cron\":\"3 9 * * 1-5\",\"prompt\":\"look\"}],[\"CronList\",{}],"
+        "[\"CronCreate\",{\"cron\":\"soon\",\"prompt\":\"look\"}],[\"CronDelete\",{\"id\":\"0\"}]]]";
+    for (int deny = 0; deny < 2; deny++) {
+        Run r;
+        Engine eng;
+        char err[256] = "";
+        run_init(&r, anthropic);
+        if (deny) CHECK(config_perm_add(&r.cfg.perm_deny, "CronCreate", PERM_SRC_RUNTIME) == 0);
+        run_open(&r);
+        CHECK(engine_init(&eng, &r.mgr, &r.cfg, "cron0001", proj, err, sizeof err) == 0);
+        drain_requests();
+        CHECK(run_prompt(&r, calls, 1, NULL) == 0);
+        JVal *req = check_requests(&r, 2);
+        char *res = results_of(&r, req);
+        CHECK(strstr(res, "|1|CronDelete: no scheduled task '0'") != NULL);
+        if (deny) {
+            CHECK(count(res, "|1|Operation denied by a permission rule.") == 2 && strstr(res, "No scheduled prompts."));
+        } else {
+            CHECK(strstr(res, "3 9 * * 1-5, repeated for 30 days, next run ") != NULL);
+            CHECK(strstr(res, "3 9 * * 1-5 · repeated · next run ") != NULL);
+            CHECK(strstr(res, "|1|CronCreate: 'soon' is not a cron expression") != NULL);
+        }
+        free(res);
+        j_free(req);
+        r.mgr.eng = NULL;
+        r.a->eng = NULL;
+        engine_free(&eng);
+        mgr_free(&r.mgr);
+    }
 }
 
 /* The simulator asked to create something without a file name freed the word
@@ -2201,7 +2229,9 @@ int main(int argc, char **argv) {
         test_every_tool(1);
         test_every_tool(0);
         test_tools_of_the_talk(1);
+        test_schedule_tools(1);
         test_tools_of_the_talk(0);
+        test_schedule_tools(0);
     }
     if (server > 0) { kill(server, SIGTERM); waitpid(server, NULL, 0); }
 
