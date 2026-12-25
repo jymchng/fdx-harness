@@ -4736,7 +4736,7 @@ static void cmd_permissions(App *ap, const char *arg) {
             while (*p && *p != ' ' && *p != '\t' && n + 1 < sizeof name) name[n++] = *p++;
             name[n] = 0;
             if (!name[0]) {
-                sys_msg(ap, xstrdupf("Permission mode: %s (Shift+Tab cycles the common modes).\n"
+                sys_msg(ap, xstrdupf("Permission mode: %s (Shift+Tab goes through the modes).\n"
                                      "Set: /permissions mode manual|acceptEdits|plan|auto|dontAsk|bypassPermissions",
                                      ux_mode_label(ap->mode)));
                 return;

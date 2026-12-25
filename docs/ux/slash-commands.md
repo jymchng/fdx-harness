@@ -35,7 +35,7 @@ Claude Code, `[FDX]` how fdx does it.
 | `/goal [condition\|clear]` | works on, turn after turn, until a condition is met, see [below](#goal) |
 | `/loop [<interval>] [<prompt>]` | send a prompt again and again, see [below](#loop) |
 | `/todos` | the whole task list of the agent (Ctrl+T shows the first tasks) |
-| `/tasks` | the board of agents; `b` there shows commands in the background and scheduled prompts |
+| `/tasks`, `/bashes` | what runs in the background: subagents, commands, monitors, MCP calls and scheduled prompts, then what has ended. `Enter` shows one, `x` stops it, `a` opens the board of agents |
 | `/subtask <task>` | a subagent works on the task and knows the conversation |
 | `/btw <question>` | a subagent that only reads answers a question on the side |
 | `/diff` | go through the changes: accept or revert files |

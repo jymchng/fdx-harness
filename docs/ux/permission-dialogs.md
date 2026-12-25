@@ -16,9 +16,9 @@ Marks: `[DOCS]` Claude Code's documentation, `[FDX]` how fdx does it.
   submits; Tab again closes; Shift+Tab closes the field or selects
   session-allow; **Esc = No (decline)**; Left/Right cycle dialog tabs.
 - Permission modes: `default (Manual)` / `acceptEdits` / `plan` /
-  `auto` / `dontAsk` / `bypassPermissions`; Shift+Tab cycles the common
-  four in the observed order (`manual -> accept edits -> plan -> auto`),
-  and the other two are reachable with `--permission-mode`, the
+  `auto` / `dontAsk` / `bypassPermissions`; Shift+Tab goes
+  through all but `dontAsk` (`manual -> accept edits -> plan -> bypass -> auto`),
+  which is reachable with `--permission-mode`, the
   `permissions.defaultMode` setting or `/permissions mode <name>`.
   `permissions.disableBypassPermissionsMode: "disable"` refuses bypass,
   `disableAutoMode: "disable"` auto (the cycle skips it, and the dialog has no

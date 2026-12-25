@@ -4,7 +4,7 @@
 ● I'll start a background command, read it and stop it.
 
 ● Bash(echo hello from background; sleep 30)
-  ⎿  Running in the background (/tasks to manage)
+  ⎿  Running in the background (↓ to manage)
 
 ● Started proc-1.
 

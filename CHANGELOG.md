@@ -9,6 +9,12 @@ Every merge is a release of its own; the number in brackets is the pull request.
 ## Unreleased
 
 ### Changed
+- **Subagents have rows below the prompt**, as in Claude Code: kind, task, time and
+  tokens. `↓` goes in, `Enter` opens the conversation, `x` stops one.
+- **`/tasks` is one panel of what runs in the background**: subagents, commands,
+  monitors, MCP calls and scheduled prompts, then what has ended. `Enter` shows the
+  output, `x` stops. The board of agents is behind `a`.
+- The mode line counts commands in the background (`1 shell · ↓ to manage`).
 - `Shift+Tab` also reaches bypass permissions mode, between plan and auto.
   `permissions.disableBypassPermissionsMode: "disable"` takes it out.
 - **Providers are set up as in OnlyBash**: the same built-in ones with the same names,

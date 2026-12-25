@@ -94,7 +94,7 @@ events `src/engine/hooks.c`. What is still open stands in
 | `/statusline` | same | the model writes `~/.config/fdx/statusline.sh`; text with `{model}` `{mode}` `{cwd}` `{session}` `{project}` stays a template; `test_status_line` |
 | `/stop` | same | `app_do_command()` in `src/app.c` |
 | `/subtask` | partly | a subagent with the conversation as text, not a real copy of the context (`cmd_side_agent()` in `src/app.c`) |
-| `/tasks` | partly | the board of agents (`app_do_command()` in `src/app.c`); run: `/bashes` is unknown |
+| `/tasks`, `/bashes` | same | one panel of subagents, commands, monitors, MCP calls and scheduled prompts; `a` opens the board of agents, which Claude Code does not have; `tests/pty_keys.py` background_command, agent_rows |
 | `/terminal-setup` | partly | explains, changes nothing (`app_do_command()` in `src/app.c`) |
 | `/theme` | same | `Auto (match terminal)` and the six styles by the same names, asked for at the very first start; Ctrl+T turns syntax colours off; `pty_start.py` theme_question, auto_theme |
 | `/tui` | missing | fdx has one renderer |
@@ -309,7 +309,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | Handshake with revision 2025-11-25 | partly | older answers are accepted; a stream that ends early is fetched on (`test_goes_on`); no tasks, no icons |
 | Changed lists of tools, prompts and resources (`list_changed`) | same | fetched before the next request to the model, with `-p` only the tools; `test_changed_lists` |
 | Elicitation (questions of a server) | partly | a form with the fields of the server, or a link that opens after a yes; only `http://` and `https://` links are opened and others declined, because any other kind lets a server start another program on your machine; cancelled with `-p` unless a hook answers; `pty_mcp_json.py` form, form_no, link, `test_form` |
-| A call of more than two minutes goes on in the background (`CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS`) | same | listed by `/tasks`, then `b`, like a command; not with `-p`, not in subagents; `pty_mcp_json.py` long_call |
+| A call of more than two minutes goes on in the background (`CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS`) | same | listed by `/tasks` like a command; not with `-p`, not in subagents; `pty_mcp_json.py` long_call |
 | `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT`, `timeout` in the entry of a server | same | `test_tool_search.py` idle |
 | The row of a call: server and tool, calls in a row as `Called <server> N times`, each with its input under `Ctrl+O` | partly | the calls of one reply are counted together, those of the next reply get a new row; `test_tool_search.py rows` |
 | Pictures in a result (PNG, JPEG, GIF, WebP) | same | the model sees them, and gets the path of a private file with the bytes; not kept with `--no-session-persistence`; 20 pictures and 15 MB a result, 3.75 MB a picture; `test_tool_search.py pictures`, `test_media` |
@@ -327,6 +327,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | Fields `name`, `description`, `tools`, `disallowedTools`, `model`, `permissionMode`, `maxTurns`, `autoCompactWindow`, `skills`, `mcpServers`, `hooks`, `memory`, `background`, `omitClaudeMd`, `effort`, `isolation`, `color`, `initialPrompt`, `experimental` | partly | without effect, and said so: `autoCompactWindow`, `memory`, `experimental`, servers defined in `mcpServers`; every subagent runs in the background; [captures](../evidence/card-368/README.md) |
 | Built-in agents Explore, Plan, general-purpose | same | and planner, researcher, architect, coder, tester, debugger, reviewer |
 | Running in the background, result later | same | `test_subagents` |
+| Rows of the subagents below the prompt | same | `main` and one for each, as a tree; time and tokens; a failed or stopped one stays for 30 seconds; at most six rows, then `+N more`; `tests/pty_keys.py` agent_rows |
 | Nested subagents | same | three levels, `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`; golden 46, `tests/test_agent_messages.py` |
 | Limit of 64 (32) subagents at once, `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` | same | `tests/test_agent_messages.py` limits |
 | Order of the model: call, file, `CLAUDE_CODE_SUBAGENT_MODEL`, agent above; `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` | same | `tests/test_agent_messages.py` model_and_effort |
@@ -381,7 +382,7 @@ A `#` at the start of a message is fdx's own: a note for the session.
 | Ctrl+L, Ctrl+O, Ctrl+R, Ctrl+S, Ctrl+Z | same | `dispatch_conversation()` in `src/app.c`, `tests/pty_suspend.py` |
 | Ctrl+G | same | the prompt in the editor, in the hub too; `tests/pty_keys.py` editor |
 | Ctrl+B | same | the running command, or the wait for an agent, goes to the background and the turn goes on; `tests/pty_keys.py` background_command, background_wait. The model hears of the end of a command as well, `test_background` |
-| Ctrl+T | same | the task list, up to five of them, `/todos` shows all; the board of agents is `/tasks`; `tests/pty_tasks.py` |
+| Ctrl+T | same | the task list, up to five of them, `/todos` shows all; the board of agents is `/tasks`, then `a`; `tests/pty_tasks.py` |
 | Ctrl+V for an image | partly | with `wl-paste`, `xclip` or `osascript`, else it names the package; in a session, not yet in the agents view; `docs/evidence/card-375` (macOS and Wayland not run) |
 | Ctrl+X Ctrl+E | same | `src/keymap.c`, `test_keymap` |
 | Ctrl+X Ctrl+K, Ctrl+X Ctrl+S, Ctrl+Enter, Ctrl+X Enter | same | `tests/pty_keys.py` kill_agents, send_now; Ctrl+Enter needs a terminal that reports it, fdx asks for that (`src/term.c`) |
