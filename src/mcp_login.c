@@ -214,7 +214,10 @@ int sign_in_wait(int lfd, const SignInWait *w, int typed, char *said, size_t n) 
                 if (ch == '\n' || ch == '\r') {
                     if (tty) fprintf(w->out, "\n");
                     if (line.len) rc = w->answer(w->ctx, line.s, said, n);
-                    if (line.len && rc > 0) fprintf(w->out, "%s. %s", said, w->again);
+                    if (line.len && rc > 0) {
+                        size_t end = strlen(said);
+                        fprintf(w->out, "%s%s\n%s", said, end && said[end - 1] == '.' ? "" : ".", w->again);
+                    }
                     if (line.s) memset(line.s, 0, line.len);
                     sb_clear(&line);
                 } else if (ch == 0x7f || ch == 8) {

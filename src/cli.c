@@ -769,9 +769,6 @@ static const struct {
     { "mcp", NULL, "--json", 0 },
     { "plugin", NULL, "--json --strict --keep-data -y --yes -s= --scope=", 0 },
     { "plugins", NULL, "--json --strict --keep-data -y --yes -s= --scope=", 0 },
-    { "login", NULL, "--no-browser", 0 },
-    { "logout", NULL, "", 0 },
-    { "setup-token", NULL, "--no-browser", 0 },
     { "execution", "start", "", 3 },
     { "agent", "create", "--role= --task= --caps=", 0 },
     { "agent", "message", "", 4 },
@@ -820,7 +817,8 @@ int cli_command_args(int *argc, char ***argv, int *help) {
     int n = *argc, out = 0;
     char **in = *argv;
     *help = 0;
-    if (!strcmp(in[0], "update") || !strcmp(in[0], "auth")) return 0;      /* they check their own */
+    static const char *const OWN[] = { "update", "auth", "login", "logout", "setup-token" };   /* they check their own */
+    for (size_t i = 0; i < sizeof OWN / sizeof *OWN; i++) if (!strcmp(in[0], OWN[i])) return 0;
     const char *options = "";
     int text = 0;
     for (size_t i = 0; i < sizeof COMMANDS / sizeof *COMMANDS; i++) {

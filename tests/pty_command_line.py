@@ -900,8 +900,13 @@ def test_account(w):
         assert w.run("auth", "set", "other", "--key", "k-other")[0] == 0
         rc, out, err = w.run("logout")
         assert rc == 0 and "You were not signed in on this computer." in out and not s.log, (out, err, s.log)
-        assert w.run("login", "codex")[0] == 2 and "fdx auth login codex" in w.run("login", "codex")[2]
-        assert w.run("login", "--help")[0] == 0 and not s.log
+        for how in ("login", "logout", "setup-token"):
+            rc, out, err = w.run(how, "sk-typed-in-the-wrong-place")
+            assert rc == 2 and not out and "takes no name or key" in err and "sk-typed" not in err, (out, err)
+            assert w.run(how, "--nonsense")[:2] == (2, "")
+            rc, out, err = w.run(how, "--help")
+            assert rc == 0 and "fdx setup-token" in out and "fdx session" not in out and not err, (out, err)
+        assert "fdx auth login PROVIDER" in w.run("login", "codex")[2] and not s.log
 
         w.env["BROWSER"] = s.browser
         rc, out, err = w.run("login")
@@ -924,7 +929,7 @@ def test_account(w):
         p = Login(w, "login")
         good = s.code(p.url)
         rc, out = p.end("nonsense\nhttp://127.0.0.1:1/callback?code=x&state=y\n" + good + "\n")
-        assert rc == 0 and "refused: The code has expired" in out and "\x1b" not in out, out
+        assert rc == 0 and "refused: The code has expired, was used or belongs to another sign-in.\nPaste code" in out and "\x1b" not in out, out
         assert "This address is not of this sign-in" in out and account_of(w), out
         before = account_of(w)
         # what the browser could not open can be pasted, and a no ends it without a change
@@ -949,7 +954,7 @@ def test_account(w):
         w.env["FDX_SESSION_ID"] = "x"
         for how in ("login", "logout", "setup-token"):
             rc, out, err = w.run(how)
-            assert rc == 1 and "for the person" in err, (out, err)
+            assert rc == 1 and "only you can do this" in err and "\n  fdx " + how in err, (out, err)
         del w.env["FDX_SESSION_ID"]
     finally:
         s.srv.shutdown()

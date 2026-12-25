@@ -363,14 +363,14 @@ int account_cli(int argc, char **argv) {
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) { fputs(USAGE, stdout); return 0; }
         if (!out && !strcmp(argv[i], "--no-browser")) { no_browser = 1; continue; }
-        fprintf(stderr, "fdx: %s takes no \"%s\"", how, argv[i]);
-        if (!strcmp(how, "login") && argv[i][0] != '-')
-            fprintf(stderr, " (for the key of a model provider: fdx auth login %s)", argv[i]);
-        fprintf(stderr, "\n\n%s", USAGE);
+        /* the word could be a key: it is not repeated */
+        fprintf(stderr, "fdx: %s takes no %s.%s\n\n%s", how, argv[i][0] == '-' ? "such option" : "name or key",
+                !strcmp(how, "login") ? " For the key of a model provider: fdx auth login PROVIDER" : "", USAGE);
         return 2;
     }
     if (getenv("FDX_SESSION_ID")) {             /* a command of the agent has it */
-        fprintf(stderr, "fdx: `fdx %s` is for the person, not for a command that fdx runs\n", how);
+        fprintf(stderr, "fdx: nothing is changed: only you can do this, not a command that fdx runs. "
+                "Run it yourself, in a terminal of your own:\n  fdx %s\n", how);
         return 1;
     }
     char said[900] = "";
