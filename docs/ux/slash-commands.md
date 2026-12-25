@@ -62,6 +62,9 @@ Visible commands (menu order):
 /rename <name>           Rename this session
 /resume      Open the session picker
 /rewind      Restore conversation/code to a checkpoint
+/plan [open|task]        Turn plan mode on, or open the plan in the editor
+/branch [name]           Go on in a copy of this conversation
+/fork [prompt]           Start a copy of this conversation in the background
 /export [file]           Export the conversation to a file
 /doctor      Check runtime and configuration health
 /hooks       View configured hooks
@@ -104,6 +107,9 @@ fdx's `/new` creates a session.
 | `/cd <path>` | supported by the session runtime (project root switching) | Equivalent |
 | `/vim [on\|off]` | editor vim layer: counts, `r/c/o/O/gg/G`, char/line visual with `o` swap, registers (`"a`-`"z`, `"+`/`"*`), `.` repeat, text objects (`iw`, `aw`, `i"`, `a(`, …), motions, `x`, `dd`/`dw`, `yy`/`yw`, `p`, `u`, `i`/`a` | Equivalent (subset) |
 | `/rewind` | checkpoint picker over user messages: restores the conversation and (toggle) the file changes made since; also opened by fast double Esc on empty input. Code restore covers checkpoints of the running session process | Equivalent |
+| `/plan [open\|task]` | turns plan mode on; a task starts at once, also when the mode was on already. `/plan open` opens the plan presented last in `$VISUAL`/`$EDITOR`; a changed plan comes back as a draft in the prompt | Equivalent (no plan file) |
+| `/branch [name]` | goes on in a copy of the conversation; the original stays in `/resume` ([details](claude-code-session-lifecycle.md#copies-of-a-conversation)) | Equivalent |
+| `/fork [prompt]` | a copy as a session in the background: with a prompt it begins, without one it waits | Equivalent (no worktree of its own) |
 | `:emoji:` shortcodes | curated set expanded in agent input (`ux_emoji_expand`); typing `:smi` opens a filtered glyph popup (Tab/Enter complete, Esc cancels), searchable by name/glyph/category with recent-first grouping; unknown codes stay literal | Equivalent |
 | `/usage` `/cost` `/login` `/logout` `/upgrade` `/teleport` `/remote-control` `/mobile` `/fast` | Anthropic-account / provider-specific — no fdx equivalent (provider-independent runtime) | N/A |
 | `/effort [level\|auto\|status]` | how much the model thinks: a choice of its levels, saved for the model or (`s`, and always `max`) for the session ([details](cli-reference.md#thinking-and-effort)) | Equivalent, no `ultracode` |

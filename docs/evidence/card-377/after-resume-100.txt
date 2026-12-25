@@ -1,0 +1,40 @@
+✻ fdx / Resume a conversation                                                                4 saved
+  ❯ session-98691c22
+      with a cookie (fork)                                                         just now · 6 msgs
+    session-2fdec0d9
+      with a cookie (fork 2)                                                       just now · 4 msgs
+    session-cafcac5b
+      with a cookie                                                                just now · 4 msgs
+    session-1bb3d6bc
+      fix the login                                                                just now · 2 msgs
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ⎿ Hello from the stand-in. You said: write the tests
+Filter:
+enter resume · ctrl+r rename · ctrl+d archive · ctrl+a archived view · tab agents hub · esc cancel
+
+  type to filter · ↑↓ select · enter resume · ctrl+r rename · ctrl+d archive · tab agents hub · e...

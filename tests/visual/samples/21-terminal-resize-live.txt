@@ -1,7 +1,9 @@
+· Press Ctrl+C again to end this session (Ctrl+D detaches instead).
+· Press Ctrl+C again to end this session (Ctrl+D detaches instead).
+> create report.md
+
 ● I'll create report.md with a starter template. This will ask for your approval
   first.
-⏺ Working  ·
-  ⎿ Creating file
 ⏺ Created report.md  ✓
   ⎿ 1 # report.md
     2
@@ -13,10 +15,8 @@
   Type /diff to review the change, or ask me to edit it further.
 > hi
 
-● Hi — I'm an fdx agent working in this project.
-
-  On the simulated
-✻ Thinking… (Ns) · ↓ 17 tokens
+● Hi — I'm an fdx agent working in t
+✻ Thinking… (Ns) · ↓ 9 tokens
 ────────────────────────────────────────────────────────────────────────────────
 > Try "how does this project work?"
 ────────────────────────────────────────────────────────────────────────────────

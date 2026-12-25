@@ -49,6 +49,7 @@ void model_plain_name(const char *model, char *out, size_t n);
 /* ---- the pick of this session (one process) ---- */
 #define EFFORT_AUTO (-1)                    /* and what the person saved for a model does not count */
 void effort_pick(int level);                /* EFFORT_NOT: none */
+void session_picks(int *level, int *think);  /* both, as they were given */
 void thinking_pick(int on);                 /* 1, 0; -1: as the settings say */
 
 typedef enum { FROM_NOWHERE, FROM_DEFAULT, FROM_SETTINGS, FROM_FLAG, FROM_SESSION, FROM_FIELD, FROM_ENV } EffortFrom;

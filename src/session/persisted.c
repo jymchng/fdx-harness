@@ -269,6 +269,60 @@ int smgr_bring(const char *from_project, const char *ref, const char *project) {
     return SMGR_OK;
 }
 
+#define COPY_NAME_MAX 200
+
+void smgr_copy_name(const char *project, const char *from, const char *wanted,
+                    const char *prompt, const char *kind, char *out, size_t n) {
+    StoredSession *v = NULL;
+    size_t nv = 0;
+    Sidecar sc = { 0 };
+    char *first = NULL;
+    if (!wanted && storage_list_sessions(project, &v, &nv) >= 0)
+        for (size_t i = 0; i < nv; i++)
+            if (!strcmp(v[i].id, from)) first = xstrdup(v[i].title);
+    free(v);
+    v = NULL;
+    nv = 0;
+    if (!wanted) {
+        sidecar_read(project, from, &sc);
+        wanted = sc.title[0] ? sc.title : prompt;
+    } else {
+        kind = "";
+    }
+    if (!wanted || !*wanted) wanted = first && *first ? first : from;
+    /* one line of it */
+    char base[COPY_NAME_MAX + 1];
+    size_t len = 0;
+    while (*wanted == '\n' || *wanted == ' ' || *wanted == '\t') wanted++;
+    size_t line = strcspn(wanted, "\r\n");
+    while (len < line && len < sizeof base - 1) len++;
+    while (len && len < line && ((unsigned char)wanted[len] & 0xC0) == 0x80) len--;     /* no half character */
+    memcpy(base, wanted, len);
+    while (len && base[len - 1] == ' ') len--;
+    base[len] = 0;
+    /* the copy of a copy: "(branch 2)", not "(branch) (branch)" */
+    char *mark = strrchr(base, '(');
+    if (*kind && mark && mark > base && mark[-1] == ' ') {
+        size_t k = strlen(kind);
+        int number = 0, end = 0;
+        if (!strncmp(mark + 1, kind, k) &&
+            (!strcmp(mark + 1 + k, ")") || (sscanf(mark + 1 + k, " %d)%n", &number, &end) == 1 && end && !mark[1 + k + (size_t)end])))
+            mark[-1] = 0;
+    }
+    smgr_list_persisted_ex(NULL, project, 1, &v, &nv);
+    for (int k = 1; ; k++) {
+        if (*kind && k == 1) snprintf(out, n, "%s (%s)", base, kind);
+        else if (*kind) snprintf(out, n, "%s (%s %d)", base, kind, k);
+        else if (k == 1) snprintf(out, n, "%s", base);
+        else snprintf(out, n, "%s (%d)", base, k);
+        size_t i = 0;
+        while (i < nv && strcmp(v[i].title, out)) i++;
+        if (i == nv) break;
+    }
+    free(v);
+    free(first);
+}
+
 int smgr_fork(const char *from_project, const char *from, const char *project,
               const char *new_id, char *id_out) {
     char id[FDX_SESSION_ID_LEN + 1] = "";
