@@ -114,7 +114,7 @@ const char *ux_keybinding_help(void) {
              "Keybindings:\n"
              "  Enter send · Alt+Enter/Ctrl+J newline · Esc interrupt · Esc Esc clear draft\n"
              "  Ctrl+C interrupt/clear/exit · Ctrl+D exit · Ctrl+R history search\n"
-             "  Ctrl+O transcript · Ctrl+G Agents Hub · Ctrl+S stash · Ctrl+_ undo\n"
+             "  Ctrl+O transcript · Ctrl+G Agents Hub · Ctrl+S stash · Ctrl+_ undo · Ctrl+V image\n"
              "  Shift+Tab permission mode · Ctrl+X Ctrl+E external editor · ? help\n"
              "  ↑/↓ history · Tab complete · @ mention · / commands · ! shell · # note\n"
              "  PgUp/PgDn scroll · Home/End jump · Ctrl+L redraw\n"
@@ -2303,16 +2303,6 @@ int ux_image_path(const char *s, char *out, size_t n) {
     memcpy(out, s, len);
     out[len] = 0;
     return 1;
-}
-
-const char *ux_image_media_type(const char *path) {
-    const char *dot = path ? strrchr(path, '.') : NULL;
-    if (!dot) return "image/png";
-    if (!strcasecmp(dot, ".jpg") || !strcasecmp(dot, ".jpeg")) return "image/jpeg";
-    if (!strcasecmp(dot, ".gif")) return "image/gif";
-    if (!strcasecmp(dot, ".webp")) return "image/webp";
-    if (!strcasecmp(dot, ".bmp")) return "image/bmp";
-    return "image/png";
 }
 
 int ux_hyperlinks_supported(void) {

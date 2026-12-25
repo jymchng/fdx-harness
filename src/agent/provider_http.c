@@ -28,6 +28,7 @@
 #include "prompt_cache.h"
 #include "usage.h"
 #include "compact.h"
+#include "media.h"
 #include "sysprompt.h"
 #include "tool_schema.h"
 #include "json_schema.h"
@@ -120,6 +121,8 @@ typedef struct {
     int other_model;         /* that prompt named a model of its own */
     int asked_effort, ultra; /* of that prompt, see EffortAsk */
     char *structured;        /* the answer to --json-schema, checked, or NULL */
+    char blind[128];         /* a model that said it takes no pictures, ... */
+    char no_documents[128];  /* ... or no PDF files */
 } HttpCtx;
 
 /* ---- small helpers ---- */
@@ -810,7 +813,7 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
     int rc = 0;
     if (!strcasecmp(name, "Read")) {
         rc = ops->tool(ops->ud, "read", path, NULL, NULL, out, &outlen, fail);
-        if (rc == 0 && !*fail)
+        if (rc == 0 && !*fail && !(ops->media && ops->media->whole))
             *out = slice_lines(*out ? *out : xstrdup(""),
                                j_as_long(j_obj_get(in, "offset"), 1),
                                j_as_long(j_obj_get(in, "limit"), 0));
@@ -980,6 +983,11 @@ static int call_tool(AgentOps *ops, const char *name, const char *id, JVal **in,
     char err[256];
     int rc = 0;
     *out = NULL;
+    if (ops->media) {
+        j_free(ops->media->blocks);
+        ops->media->blocks = NULL;
+        ops->media->whole = 0;
+    }
     /* arguments that cannot be used are the model's mistake, not a call */
     if (ops->before_tool && *in && tool_schema_check(name, *in, err, sizeof err) == 0) {
         rc = ops->before_tool(ops->ud, name, id, in, out);
@@ -999,7 +1007,13 @@ static int call_tool(AgentOps *ops, const char *name, const char *id, JVal **in,
         rc = run_with_input(ops, name, *in, out, fail);
     }
     if (rc == -2) return -2;
+    char *was = ops->media && ops->media->blocks ? xstrdup(*out) : NULL;
     if (ops->after_tool) ops->after_tool(ops->ud, name, id, *in, out, *fail);
+    if (was && strncmp(*out, was, strlen(was))) {       /* a hook gave another result */
+        j_free(ops->media->blocks);
+        ops->media->blocks = NULL;
+    }
+    free(was);
     return 0;
 }
 
@@ -1109,16 +1123,42 @@ static JVal *assistant_message(HttpCtx *h, Stream *s, JVal **inputs) {
     return m;
 }
 
+static void add_text_block(JVal *blocks, const char *text) {
+    if (!has_text(text)) return;
+    JVal *b = j_obj();
+    j_obj_set(b, "type", j_str("text"));
+    j_obj_set(b, "text", j_str(text));
+    j_arr_add(blocks, b);
+}
+
+/* A picture of the Messages API as a part of a chat completions message */
+static JVal *image_part(JVal *block) {
+    JVal *src = j_obj_get(block, "source"), *p = j_obj(), *u = j_obj();
+    char *url = xstrdupf("data:%s;base64,%s", jstr(src, "media_type", "image/png"), jstr(src, "data", ""));
+    j_obj_set(u, "url", j_str(url));
+    free(url);
+    j_obj_set(p, "type", j_str("image_url"));
+    j_obj_set(p, "image_url", u);
+    return p;
+}
+
 /* Record one result: a block of the shared user message (Anthropic wants all
- * results of a turn together) or a separate role:"tool" message (OpenAI). */
+ * results of a turn together) or a separate role:"tool" message (OpenAI), which
+ * holds text only: there its pictures go into the message behind all results.
+ * Takes `media`, the content blocks of the result, or NULL. */
 static void add_result(HttpCtx *h, JVal *blocks, const char *id,
-                       const char *out, int fail) {
+                       const char *out, int fail, JVal *media) {
     char *text = result_text(out);
     if (h->dialect == PROV_DIALECT_ANTHROPIC) {
         JVal *b = j_obj();
         j_obj_set(b, "type", j_str("tool_result"));
         j_obj_set(b, "tool_use_id", j_str(id));
-        j_obj_set(b, "content", j_str(text));
+        if (j_arr_len(media)) {
+            JVal *content = j_arr();
+            add_text_block(content, text);
+            for (size_t i = 0; i < media->n; i++) j_arr_add(content, prompt_cache_clone(media->items[i]));
+            j_obj_set(b, "content", content);
+        } else j_obj_set(b, "content", j_str(text));
         if (fail) j_obj_set(b, "is_error", j_bool(1));
         j_arr_add(blocks, b);
     } else {
@@ -1134,16 +1174,16 @@ static void add_result(HttpCtx *h, JVal *blocks, const char *id,
         h->hist_gen++;
         pthread_mutex_unlock(&h->hx);
         sb_free(&t);
+        if (j_arr_len(media)) {
+            char *head = xstrdupf("From the tool result \"%.300s\":", text), *clean = utf8_sanitize(head, strlen(head));
+            add_text_block(blocks, clean);
+            free(clean);
+            free(head);
+            for (size_t i = 0; i < media->n; i++) j_arr_add(blocks, image_part(media->items[i]));
+        }
     }
+    j_free(media);
     free(text);
-}
-
-static void add_text_block(JVal *blocks, const char *text) {
-    if (!has_text(text)) return;
-    JVal *b = j_obj();
-    j_obj_set(b, "type", j_str("text"));
-    j_obj_set(b, "text", j_str(text));
-    j_arr_add(blocks, b);
 }
 
 /* Turn a user prompt into a Messages API message. Image markers left by the
@@ -1369,9 +1409,6 @@ static void to_openai(JVal *out, JVal *m) {
         if (!strcmp(type, "text")) {
             sb_add(&text, jstr(b, "text", ""));
         } else if (!strcmp(type, "image")) {
-            JVal *src = j_obj_get(b, "source");
-            const char *mt = jstr(src, "media_type", "image/png");
-            const char *data = jstr(src, "data", "");
             if (text.len) {
                 JVal *tp = j_obj();
                 j_obj_set(tp, "type", j_str("text"));
@@ -1379,13 +1416,7 @@ static void to_openai(JVal *out, JVal *m) {
                 j_arr_add(parts, tp);
                 sb_clear(&text);
             }
-            char *url = xstrdupf("data:%s;base64,%s", mt, data);
-            JVal *iu = j_obj(), *iuo = j_obj();
-            j_obj_set(iuo, "url", j_str(url));
-            j_obj_set(iu, "type", j_str("image_url"));
-            j_obj_set(iu, "image_url", iuo);
-            j_arr_add(parts, iu);
-            free(url);
+            j_arr_add(parts, image_part(b));
             has_image = 1;
         } else if (!strcmp(type, "tool_use")) {
             char *args = j_dump(j_obj_get(b, "input"));
@@ -1398,10 +1429,21 @@ static void to_openai(JVal *out, JVal *m) {
             j_obj_set(c, "function", fn);
             j_arr_add(calls, c);
         } else if (!strcmp(type, "tool_result")) {
-            char *t = xstrdupf("%s%s", j_as_bool(j_obj_get(b, "is_error"), 0)
-                                       ? "Error: " : "", jstr(b, "content", ""));
-            JVal *r = message("tool", j_str(t));
-            free(t);
+            JVal *c = j_obj_get(b, "content");
+            Sb t;
+            sb_init(&t);
+            sb_add(&t, j_as_bool(j_obj_get(b, "is_error"), 0) ? "Error: " : "");
+            if (c && c->t == J_STR) sb_add(&t, c->str);
+            for (size_t k = 0; c && c->t == J_ARR && k < c->n; k++) {
+                const char *kind = jstr(c->items[k], "type", "");
+                if (!strcmp(kind, "text")) sb_add(&t, jstr(c->items[k], "text", ""));
+                else if (!strcmp(kind, "image")) {
+                    j_arr_add(parts, image_part(c->items[k]));
+                    has_image = 1;
+                } else sb_add(&t, "\n[a document that this provider was not given]");
+            }
+            JVal *r = message("tool", j_str(t.s ? t.s : ""));
+            sb_free(&t);
             j_obj_set(r, "tool_call_id", j_str(jstr(b, "tool_use_id", "")));
             j_arr_add(out, r);
         }
@@ -1447,6 +1489,26 @@ static void to_anthropic(JVal *out, JVal *m, JVal **results) {
         j_obj_set(b, "tool_use_id", j_str(jstr(m, "tool_call_id", "")));
         j_obj_set(b, "content", j_str(jstr(m, "content", "")));
         j_arr_add(*results, b);
+        return;
+    }
+    JVal *parts = j_obj_get(m, "content");
+    if (parts && parts->t == J_ARR) {       /* text and pictures */
+        JVal *content = j_arr();
+        for (size_t i = 0; i < parts->n; i++) {
+            const char *url = jstr(j_obj_get(parts->items[i], "image_url"), "url", ""), *data = strstr(url, ";base64,");
+            if (strncmp(url, "data:", 5) || !data) {
+                add_text_block(content, jstr(parts->items[i], "text", ""));
+                continue;
+            }
+            char *type = xstrndup(url + 5, (size_t)(data - url - 5));
+            j_arr_add(content, media_block("image", type, data + 8));
+            free(type);
+        }
+        if (*results) {                     /* those of the results before it */
+            for (size_t i = 0; i < content->n; i++) j_arr_add(*results, prompt_cache_clone(content->items[i]));
+            j_free(content);
+        } else j_arr_add(out, message(role, content));
+        *results = NULL;
         return;
     }
     *results = NULL;
@@ -2178,6 +2240,54 @@ static int next_model(HttpCtx *h, AgentOps *ops, int *at, const CurlResult *cr) 
     return 0;
 }
 
+#define NO_PICTURES "[A picture or PDF file was here. The model in use cannot take it. Say so if it matters, and go on without it.]"
+
+/* What the model may be given, for the tools; what it cannot take leaves the
+ * history. */
+static void fit_media(HttpCtx *h, AgentOps *ops) {
+    const char *model = model_now(h);
+    int images = strcmp(h->blind, model) != 0;
+    int documents = images && h->dialect == PROV_DIALECT_ANTHROPIC && strcmp(h->no_documents, model) != 0;
+    if (ops->media) {
+        ops->media->images = images;
+        ops->media->documents = documents;
+    }
+    if (images && documents) return;
+    pthread_mutex_lock(&h->hx);
+    if (media_strip(h->msgs, MEDIA_ALL, images, NO_PICTURES)) h->hist_gen++;
+    pthread_mutex_unlock(&h->hx);
+}
+
+/* The provider refused a picture or a document: take it out of the history, or
+ * every later request would fail as well. 1 = ask again. */
+static int drop_refused(HttpCtx *h, AgentOps *ops, const Stream *s, const CurlResult *cr) {
+    const char *error = s->errmsg.s ? s->errmsg.s : "";
+    MediaAnswer why = cr->status == 413 ? MEDIA_REFUSED : media_refusal(cr->status, error);
+    if (why == MEDIA_FINE) return 0;
+    char *said = xstrncut(error, 200);
+    char *note = why != MEDIA_REFUSED ? xstrdup(NO_PICTURES)
+        : cr->status == 413 ? xstrdup("[An older picture or PDF file was here; it was left out because the "
+                                      "conversation had become too large.]")
+        : xstrdupf("[A picture or PDF file was here. The provider refused it: %s]", said);
+    char *clean = utf8_sanitize(note, strlen(note));
+    pthread_mutex_lock(&h->hx);
+    int n = media_strip(h->msgs, why != MEDIA_REFUSED ? MEDIA_ALL : cr->status == 413 ? MEDIA_OLDEST : MEDIA_NEWEST,
+                        why == MEDIA_NO_DOCUMENTS, clean);
+    if (n) h->hist_gen++;
+    pthread_mutex_unlock(&h->hx);
+    free(clean);
+    free(note);
+    if (n) {
+        log_msg(LOG_WARN, "provider %s: HTTP %d, left %d picture(s) or document(s) out: %s",
+                h->cfg.provider, cr->status, n, said);
+        if (why == MEDIA_NO_IMAGES) snprintf(h->blind, sizeof h->blind, "%s", model_now(h));
+        if (why == MEDIA_NO_DOCUMENTS) snprintf(h->no_documents, sizeof h->no_documents, "%s", model_now(h));
+        fit_media(h, ops);
+    }
+    free(said);
+    return n > 0;
+}
+
 static int http_run(AgentOps *ops, const char *prompt) {
     HttpCtx *h = ops->prov_ctx;
     if (!h) return -1;
@@ -2235,6 +2345,7 @@ static int http_run(AgentOps *ops, const char *prompt) {
             h->asked_effort = ops->effort;
             set_terms(h);
         }
+        fit_media(h, ops);
         JVal *req = build_request(h);
         char *payload = j_dump(req);
         j_free(req);
@@ -2262,16 +2373,20 @@ static int http_run(AgentOps *ops, const char *prompt) {
                 ok = 1;
                 break;
             }
-            if (rc == 0 && !(ops->cancel && *ops->cancel) &&
-                (adapt_thinking(h, model_now(h), h->msgs, &s, &cr) || adapt_limit_field(h, &s, &cr))) {
-                log_msg(LOG_INFO, "provider %s: the endpoint rejects a field, "
-                        "adapting", h->cfg.provider);
+            int again = 0;
+            if (rc == 0 && !(ops->cancel && *ops->cancel)) {
+                again = adapt_thinking(h, model_now(h), h->msgs, &s, &cr) || adapt_limit_field(h, &s, &cr);
+                if (again) log_msg(LOG_INFO, "provider %s: the endpoint rejects a field, "
+                                   "adapting", h->cfg.provider);
+                else again = drop_refused(h, ops, &s, &cr);     /* each time there is less to refuse */
+            }
+            if (again) {
                 stream_clear_turn(&s);
                 free(payload);
                 req = build_request(h);
                 payload = j_dump(req);
                 j_free(req);
-                attempt--;      /* not a failure; each field can go only once */
+                attempt--;      /* not a failure; each field and each picture can go only once */
                 continue;
             }
             int transient = status_retryable(cr.status) ||
@@ -2370,7 +2485,9 @@ static int http_run(AgentOps *ops, const char *prompt) {
             }
             if (leaves && !fail) exited = 1;
             add_result(h, blocks, s.tools[i].id,
-                       out ? out : "Cancelled by the user; not executed.", fail);
+                       out ? out : "Cancelled by the user; not executed.", fail,
+                       ops->media && !interrupted ? ops->media->blocks : NULL);
+            if (ops->media && !interrupted) ops->media->blocks = NULL;
             free(out);
             j_free(inputs[i]);
         }
