@@ -21,7 +21,6 @@ typedef struct AgentHook {
     HookOutcome o;
     HookServices services;
     char *own[4];           /* strings the call points to */
-    int hushed;             /* a failure is only in the log */
 } AgentHook;
 
 /* 0 when nobody configured a hook for this event: nothing to do, nothing to

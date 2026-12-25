@@ -1601,7 +1601,14 @@ static void digest(HookOutcome *o, const HookCall *call, const HookHandler *h, R
         const char *seq = j_as_str(j_obj_get(v, "terminalSequence"), "");
         if (hooks_terminal_sequence_ok(seq)) append_line(&o->terminal_sequence, seq);
     }
-    if (EVENTS[ev].exit2 == IGNORED && ev != HOOK_PERMISSION_REQUEST) { j_free(v); goto done; }
+    if (EVENTS[ev].exit2 == IGNORED && ev != HOOK_PERMISSION_REQUEST) {
+        /* of these one field counts: displayContent, retry */
+        JVal *s = v && !code && (ev == HOOK_MESSAGE_DISPLAY || ev == HOOK_PERMISSION_DENIED)
+                ? j_obj_get(v, "hookSpecificOutput") : NULL;
+        if (s) take_specific(o, call, s);
+        j_free(v);
+        goto done;
+    }
 
     int json_blocks = 0;
     if (v) {

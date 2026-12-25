@@ -129,14 +129,14 @@ over, or at once on Esc.
 | Event | When | Matcher | Exit code 2 |
 | :- | :- | :- | :- |
 | `SessionStart` | before the first prompt | `startup`, `resume`, `clear`, `compact` | shown to you |
-| `Setup` | before `SessionStart`, only with `fdx -p --init`, `fdx -p --maintenance` or `fdx --init-only` | `init`, `maintenance` | shown to you; the start goes on |
+| `Setup` | before `SessionStart`, only with `fdx -p --init`, `fdx -p --maintenance` or `fdx --init-only` | `init`, `maintenance` | ignored |
 | `InstructionsLoaded` | with `SessionStart` for each instruction file, and when one is loaded later | `session_start`, `include`, `nested_traversal`, `path_glob_match`, `compact` | ignored |
 | `UserPromptSubmit` | a prompt is about to go to the model, also one from another session | - | refuses the prompt |
 | `UserPromptExpansion` | a skill command became a prompt | the command | refuses the prompt |
 | `PreSkillShellCommand` | a command in a skill (`` !`cmd` ``) is about to run while the skill loads | `Bash` | the skill loads without the output of the command |
 | `PreToolUse` | before a tool call | the tool | refuses the call |
 | `PermissionRequest` | the user would be asked, or the call refused because nobody can be | the tool | shown to you; use JSON |
-| `PermissionDenied` | auto mode refused a call in `fdx -p`, because it leaves that call to a person | the tool | shown to you |
+| `PermissionDenied` | auto mode refused a call in `fdx -p`, because it leaves that call to a person | the tool | ignored |
 | `PostToolUse` | a tool call succeeded | the tool | the model reads stderr |
 | `PostToolUseFailure` | a tool call failed | the tool | the model reads stderr |
 | `PostToolBatch` | every call of one reply has a result | - | ends the turn |

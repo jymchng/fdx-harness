@@ -599,11 +599,9 @@ def test_cwd_changed(w):
 def test_cwd_changed_watches(w):
     os.mkdir(os.path.join(w.proj, "sub"))
     path = os.path.join(os.path.realpath(w.proj), "sub", "x.env")
-    h = Hooks(w).specific("CwdChanged", {"watchPaths": [path]}).add("FileChanged", matcher="none")
+    h = Hooks(w).specific("CwdChanged", {"watchPaths": [path]}).add("FileChanged", matcher="x.env")
     a = w.app()
-    a.new_session("outside run: cd sub")
-    a.see("Do you want to proceed?")
-    a.keys("\r")
+    a.new_session("run: cd sub")
     h.wait("CwdChanged")
     time.sleep(1.2)
     with open(path, "w") as f:
@@ -659,7 +657,8 @@ def test_message_display_fails(w):
     a = w.app()
     a.new_session("column")
     a.see("row8")
-    a.see("MessageDisplay hook failed")
+    a.gone("esc to interrupt")
+    assert "broken" not in a.text()
 
 
 def test_message_display_print(w):

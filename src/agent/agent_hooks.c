@@ -291,7 +291,7 @@ static void pass_on(AgentHook *h) {
                         : "Hooks of this project do not run: it was trusted before that covered hooks (/trust)",
                         NULL, 1);
     }
-    if (o->errors && !h->hushed) {
+    if (o->errors) {
         char *s = xstrdupf("%s hook failed", label);
         agent_hook_note(h->a, s, o->errors, 1);
         free(s);
