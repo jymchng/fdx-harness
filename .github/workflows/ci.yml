@@ -34,7 +34,7 @@ jobs:
       - name: mock API
         run: make mock-check
       - name: pty smoke
-        run: make smoke
+        run: make -j3 -k -Otarget smoke
       - name: visual regression
         run: make visual-check
 
@@ -45,7 +45,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: build
@@ -67,7 +67,7 @@ jobs:
         run: make mock-check
       - name: pty smoke
         if: ${{ !cancelled() }}
-        run: make smoke
+        run: make -j3 -k -Otarget smoke
 
   sanitizers:
     runs-on: ubuntu-latest
