@@ -904,7 +904,7 @@ int main(void) {
     CHECK(strcmp(c.provider, "gw") == 0);
     CHECK(strcmp(c.provider_base_url, "https://gw.example/v1") == 0);
     CHECK(strcmp(c.dialect, "anthropic") == 0);
-    CHECK(strcmp(c.api_key_env, "GW_ENV") == 0);
+    CHECK(!c.api_key_env[0] && provider_key_env(&c, "GW_ENV"));      /* the variable stays with its provider */
     const ProviderDef *cp = provider_def(&c, " GW ");
     CHECK(cp && strcmp(cp->id, "gw") == 0);
     CHECK(cp && cp->models && !strcmp(cp->models->items[0]->str, "gpt-6-luna"));

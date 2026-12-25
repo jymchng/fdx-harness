@@ -160,10 +160,10 @@ tests/test_provider_retry: tests/test_provider_retry.c src/agent/provider_http.c
 		src/agent/media.c src/agent/tools.c src/agent/grep.c src/agent/weburl.c src/diffutil.c src/auth.c src/sha256.c src/ipc/json.c src/util.c src/runopts.c src/log.c $(MEMORY_NEEDS) $(LDLIBS)
 tests/test_memory: tests/test_memory.c src/agent/memory.c src/util.c src/runopts.c src/ipc/json.c $(MEMORY_NEEDS)
 	$(CC) $(CFLAGS) -o $@ tests/test_memory.c src/agent/memory.c src/util.c src/runopts.c src/ipc/json.c $(MEMORY_NEEDS) $(LDLIBS)
-tests/test_auth: tests/test_auth.c src/auth.c src/sha256.c src/providers.c src/agent/provider_registry.c \
-		src/ipc/json.c src/util.c
-	$(CC) $(CFLAGS) -o $@ tests/test_auth.c src/auth.c src/sha256.c src/providers.c \
-		src/agent/provider_registry.c src/ipc/json.c src/util.c $(LDLIBS)
+tests/test_auth: tests/test_auth.c src/auth.c src/sha256.c src/config.c src/providers.c src/managed.c src/engine/hooks.c src/trust.c src/ux.c src/text.c src/agent/provider_registry.c \
+		src/ipc/json.c src/util.c src/runopts.c src/log.c
+	$(CC) $(CFLAGS) -o $@ tests/test_auth.c src/auth.c src/sha256.c src/config.c src/providers.c src/managed.c src/engine/hooks.c src/trust.c src/ux.c src/text.c \
+		src/agent/provider_registry.c src/ipc/json.c src/util.c src/runopts.c src/log.c $(LDLIBS)
 tests/test_model_discovery: tests/test_model_discovery.c src/agent/model_discovery.c src/agent/effort.c \
 		src/agent/provider_registry.c src/config.c src/providers.c src/managed.c src/engine/hooks.c src/trust.c src/ux.c src/text.c \
 		src/auth.c src/sha256.c src/ipc/json.c src/util.c src/runopts.c src/log.c
