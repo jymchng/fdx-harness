@@ -840,7 +840,7 @@ def render_tasks():
         send(app, "hello\r", 0.5)
         assert wait_for(app, "Anything else becomes a plan", 30.0), "greet for tasks"
         assert wait_idle(app), "idle before tasks"
-        send(app, "\x14", 0.5)                          # Ctrl+T agents panel
+        send(app, "/tasks\r", 0.6)                      # agents panel
         send(app, "b", 0.6)                             # background tasks
         shot(app, goldens, "38-task-manager-empty", "No background tasks.")
     finally:
@@ -853,7 +853,7 @@ def render_tasks():
         approve_all(app)
         assert wait_idle(app), "idle after long terminal start"
         gone(app, "needs input")        # notices pause in the views opened next
-        send(app, "\x14", 0.5)
+        send(app, "/tasks\r", 0.6)
         send(app, "b", 0.6)
         assert wait_for(app, "proc-", 30.0), "task rows"
         shot(app, goldens, "39-task-manager-running", "proc-1", "proc-2")
@@ -988,7 +988,7 @@ def render_subagent():
         gone(app, "agents · 2")
         send(app, "\x1b", 0.1)                          # back to conversation
         gone(app, "Agents Hub")
-        send(app, "\x14", 0.6)                          # Ctrl+T team panel
+        send(app, "/tasks\r", 0.6)                      # team panel
         assert wait_for(app, "coder-2", 30.0), "team panel lists the subagent"
         send(app, "/", 0.3)                             # team search
         send(app, "coder", 0.4)

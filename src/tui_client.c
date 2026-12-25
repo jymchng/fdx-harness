@@ -49,6 +49,7 @@ void tui_free(TuiSession *t) {
     free(t->goal);
     free(t->dirs);
     free(t->tree);
+    j_free(t->todos);
     ux_plan_history_free(&t->plan_hist);
     for (size_t i = 0; i < t->nch; i++) {
         free(t->changes[i].path);
@@ -290,6 +291,8 @@ int tui_attach(TuiSession *t, const char *socket_path, char *err, size_t errn) {
     const char *hello_model = j_as_str(j_obj_get(hello, "model"), NULL);
     mirror_dirs(t, j_obj_get(hello, "added_dirs"));
     mirror_tree(t, j_as_str(j_obj_get(hello, "tree"), ""));
+    j_free(t->todos);
+    t->todos = j_obj_take(hello, "todos");
     if (hello_model && hello_model[0]) snprintf(t->model, sizeof t->model, "%s", hello_model);
     long hello_window = j_as_long(j_obj_get(hello, "context_window"), 0);
     if (hello_window > 0) {
@@ -535,9 +538,14 @@ int tui_pump(TuiSession *t, int timeout_ms) {
         } else if (!strcmp(ev, "session.tree_changed")) {
             mirror_tree(t, j_as_str(j_obj_get(pl, "tree"), ""));
             changed = 1;
+        } else if (!strcmp(ev, "todo.updated")) {
+            j_free(t->todos);
+            t->todos = j_obj_take(pl, "todos");
+            changed = 1;
         } else if (!strcmp(ev, "session.mode_changed")) {
-            snprintf(t->mode, sizeof t->mode, "%s",
-                     j_as_str(j_obj_get(pl, "mode"), "default"));
+            const char *mode = j_as_str(j_obj_get(pl, "mode"), "default");
+            if (strcmp(t->mode, mode)) t->mode_moved = 1;
+            snprintf(t->mode, sizeof t->mode, "%s", mode);
             changed = 1;
         } else if (t->run_calls && !strcmp(ev, "agent.spawned")) {
             const char *said = j_as_str(j_obj_get(pl, "passed_over"), "");

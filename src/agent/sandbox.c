@@ -993,10 +993,13 @@ int sandbox_covers(const char *name) {
 
 int sandbox_start(const Config *c, ProcMgr *pm, const char *root, const char *cwd, const char *cmd, const char *agent,
                   const char *watch, long ms, void *who, char *err, size_t errn) {
-    const char *const av[] = { "/bin/sh", "-c", cmd, NULL };
+    char *full = xstrdupf("%s%s", shell_path_line(), cmd);         /* the bin/ folders of plugins */
+    const char *const av[] = { "/bin/sh", "-c", full, NULL };
     BoxedCommand *b = xcalloc(1, sizeof *b);
     char why[400];
-    if (sandbox_wrap(c, root, cwd, av, NULL, who, b, why, sizeof why) != 0) {
+    int bad = sandbox_wrap(c, root, cwd, av, NULL, who, b, why, sizeof why) != 0;
+    free(full);
+    if (bad) {
         free(b);
         snprintf(err, errn, "not started: the sandbox cannot be made for it: %s", why);
         return -1;

@@ -81,7 +81,7 @@ static int role_allows(ClientRole role, const char *method) {
         "agent.stop",
         "task.create", "task.assign", "task.cancel", "task.priority",
         "tool.execute",
-        "mcp.reconnect", "mcp.disable", "mcp.enable",
+        "mcp.reconnect", "mcp.disable", "mcp.enable", "plugins.reload",
         "approval.respond",
         "execution.start", "execution.interrupt", "execution.resume",
         "context.publish",
@@ -228,6 +228,17 @@ static JVal *runtime_rules(const PermRuleSet *set) {
     for (int i = 0; i < set->n; i++)
         if (set->v[i].source == PERM_SRC_RUNTIME) j_arr_add(arr, j_str(set->v[i].text));
     return arr;
+}
+
+/* The task list, as an array. */
+static JVal *todos_payload(FdxSession *s) {
+    JVal *arr = NULL;
+    if (s->eng) {
+        pthread_mutex_lock(&s->eng->todos_mx);
+        if (s->eng->todos_json) arr = j_parse(s->eng->todos_json, strlen(s->eng->todos_json));
+        pthread_mutex_unlock(&s->eng->todos_mx);
+    }
+    return arr ? arr : j_arr();
 }
 
 static void terms_fill(FdxSession *s, JVal *o) {
@@ -457,6 +468,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
     JVal *resp = j_obj();
 
     if (!strcmp(method, "system.hello")) {
+        j_obj_set(resp, "todos", todos_payload(s));
         const char *want = j_as_str(j_obj_get(pl, "role"), "observer");
         pthread_mutex_lock(&s->mx);
         if (!strcmp(want, "controller") && s->controller_cid < 0) {
@@ -1368,6 +1380,10 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         j_free(resp);
         resp = mcp_status_json(s->mcp);
 
+    } else if (!strcmp(method, "plugins.reload")) {
+        j_free(resp);
+        resp = sess_reload_plugins(s, j_as_bool(j_obj_get(pl, "force"), 0));
+
     } else if (!strcmp(method, "mcp.reconnect") || !strcmp(method, "mcp.disable") ||
                !strcmp(method, "mcp.enable")) {
         const char *server = j_as_str(j_obj_get(pl, "server"), "");
@@ -1474,15 +1490,8 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
 
     } else if (!strcmp(method, "todo.list")) {
         j_free(resp);
-        pthread_mutex_lock(&s->eng->todos_mx);
-        JVal *arr = NULL;
-        if (s->eng->todos_json)
-            arr = j_parse(s->eng->todos_json, strlen(s->eng->todos_json));
-        pthread_mutex_unlock(&s->eng->todos_mx);
-        if (!arr) arr = j_arr();
-        JVal *o = j_obj();
-        j_obj_set(o, "todos", arr);
-        resp = o;
+        resp = j_obj();
+        j_obj_set(resp, "todos", todos_payload(s));
 
     } else if (!strcmp(method, "schedule.list")) {
         j_obj_set(resp, "tasks", sched_list(s->eng->sched));

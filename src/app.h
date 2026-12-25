@@ -31,6 +31,8 @@ typedef enum {
     ST_TRUST,              /* workspace trust prompt (first run in a directory) */
     ST_IMPORT_ASK,         /* may its instruction files import from outside? */
     ST_MCP_ASK,            /* approve a server of the project's .mcp.json */
+    ST_PLUGIN_ASK,         /* plugins that Claude Code installed: use them here, too? */
+    ST_PLUGINS,            /* the /plugin panel */
     ST_TREE_ASK,           /* at the end: keep or remove the worktree */
     ST_TRUST_MANAGER,      /* trusted directories: revoke/reset (settings view) */
     ST_AGENTS_HUB,
@@ -219,6 +221,9 @@ typedef struct {
     int trust_ask;                   /* what it asks about */
     ProjectHooks trust_ph;           /* what the question says about them */
     int trust_declined;              /* the user declined the trust prompt */
+    struct PluginPanel *plugins;    /* while it is open */
+    char *plugin_ask;                /* what the question lists, a plugin on each line */
+    int plugin_ask_sel;              /* 0 = no, 1 = yes */
     char *import_ask;                /* those files, one path a line */
     int import_sel;                  /* 0 = no, 1 = yes */
     const McpServerCfg *mcp_ask;     /* the project's server in question */
@@ -303,6 +308,7 @@ typedef struct {
     int diff_sel, diff_open, diff_off;
     int diff_ask;                    /* reverting the selected file waits for ctrl+x */
     /* in-session agents panel (PRD 15.1) */
+    int tasks_open;                /* Ctrl+T: the task list under the conversation */
     int team_sel;
     int team_expanded;             /* Enter / Ctrl+O: show the selected agent's details */
     int *team_view; size_t team_view_n;  /* filtered indices into team */

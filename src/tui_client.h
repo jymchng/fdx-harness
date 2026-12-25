@@ -58,8 +58,10 @@ typedef struct TuiSession {
     int plan_diff;            /* showing the diff against the previous revision */
     char *appr_plan_diff;     /* rendered diff, owned */
     char mode[24];            /* session-owned permission mode */
+    int mode_moved;           /* it changed, and not by this terminal */
     char *dirs;               /* folders added to the session, one a line; NULL = none */
     char *tree;            /* the worktree it went into, or NULL */
+    JVal *todos;           /* its task list, an array; NULL = not known */
     int tree_moved;        /* it changed: the app has to follow */
     char theme[32];           /* session theme from IPC, "" = inherit */
     int theme_override;       /* this session pinned its own theme */

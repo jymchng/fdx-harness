@@ -6,6 +6,7 @@
 #define _GNU_SOURCE
 #endif
 #include "tool_schema.h"
+#include "tasks.h"
 #include "tool_search.h"
 #include "../engine/engine.h"
 #include "../runopts.h"
@@ -160,6 +161,38 @@ static const ToolDecl TOOLS[] = {
       "\"activeForm\":{\"type\":\"string\",\"description\":\"Present continuous form shown while in progress\"}},"
       "\"required\":[\"content\",\"status\"]}}},"
       "\"required\":[\"todos\"]}" },
+    { "TaskCreate",
+      "Add a task to the session's task list, which the person sees. Use it to track work of several steps: one "
+      "task for each step. It starts as pending; TaskUpdate changes it.",
+      "{\"type\":\"object\",\"properties\":{"
+      "\"subject\":{\"type\":\"string\",\"description\":\"What to do, short and imperative\"},"
+      "\"description\":{\"type\":\"string\",\"description\":\"What belongs to it, and when it is done\"},"
+      "\"activeForm\":{\"type\":\"string\",\"description\":\"Present continuous form shown while in progress\"},"
+      "\"metadata\":{\"type\":\"object\",\"description\":\"Anything to keep with it\"}},"
+      "\"required\":[\"subject\",\"description\"]}" },
+    { "TaskGet",
+      "Read one task with its description, what it waits for and what waits for it.",
+      "{\"type\":\"object\",\"properties\":{\"taskId\":{\"type\":\"string\"}},\"required\":[\"taskId\"]}" },
+    { "TaskList",
+      "List all tasks with status, owner and what they still wait for.",
+      "{\"type\":\"object\",\"properties\":{}}" },
+    { "TaskUpdate",
+      "Change a task: set it to in_progress before you begin with it and to completed when it is really done, "
+      "or change its text or dependencies. The status deleted takes it off the list.",
+      "{\"type\":\"object\",\"properties\":{"
+      "\"taskId\":{\"type\":\"string\"},"
+      "\"status\":{\"type\":\"string\",\"enum\":[\"pending\",\"in_progress\",\"completed\",\"deleted\"]},"
+      "\"subject\":{\"type\":\"string\"},\"description\":{\"type\":\"string\"},\"activeForm\":{\"type\":\"string\"},"
+      "\"owner\":{\"type\":\"string\",\"description\":\"Name of the agent that does it\"},"
+      "\"addBlockedBy\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Tasks that must be done before it\"},"
+      "\"addBlocks\":{\"type\":\"array\",\"items\":{\"type\":\"string\"},\"description\":\"Tasks that wait for it\"},"
+      "\"metadata\":{\"type\":\"object\",\"description\":\"Merged with what is there; null takes a key away\"}},"
+      "\"required\":[\"taskId\"]}" },
+    { "EnterPlanMode",
+      "Propose plan mode to the person before work that is not simple: several ways to do it, many files, or "
+      "unclear requirements. When they agree you only read until your plan is approved, see ExitPlanMode. Not for "
+      "small changes or for questions.",
+      "{\"type\":\"object\",\"properties\":{}}" },
     { "Monitor",
       "Run a command in the background and get each line it writes as it comes, "
       "also after your turn has ended: errors in a log, a changed CI status, new "
@@ -314,11 +347,12 @@ JVal *tool_schema_build_only(int anthropic, int print_mode, const char *const *n
         size_t k = 0;
         while (names && names[k] && strcmp(names[k], d->name)) k++;
         if (names && !names[k]) continue;
-        if (print_mode && (!strcmp(d->name, "AskUserQuestion") || !strcmp(d->name, "ExitPlanMode")))
+        if (print_mode && (!strcmp(d->name, "AskUserQuestion") || !strcmp(d->name, "ExitPlanMode") ||
+                           !strcmp(d->name, "EnterPlanMode")))
             continue;
         /* a run of `fdx -p` ends with its turn: nothing would come later */
         if ((!strncmp(d->name, "Cron", 4) || !strcmp(d->name, "ScheduleWakeup")) && (print_mode || !sched_enabled())) continue;
-        if (!run_tool_offered(d->name)) continue;
+        if (!run_tool_offered(d->name) || !tasks_offered(d->name)) continue;
         add_decl(arr, d->name, d->description,
                  j_parse(d->schema, strlen(d->schema)), anthropic);
     }

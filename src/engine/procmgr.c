@@ -259,14 +259,20 @@ static int start(ProcMgr *m, const char *cwd, const char *const *argv, const cha
 
 int pm_start(ProcMgr *m, const char *cwd, const char *cmd, const char *agent,
              char *err, size_t errn) {
-    const char *const av[] = { "/bin/sh", "-c", cmd, NULL };
-    return pm_start_argv(m, cwd, av, cmd, agent, NULL, 0, -1, NULL, NULL, err, errn);
+    char *full = xstrdupf("%s%s", shell_path_line(), cmd);         /* the bin/ folders of plugins */
+    const char *const av[] = { "/bin/sh", "-c", full, NULL };
+    int id = pm_start_argv(m, cwd, av, cmd, agent, NULL, 0, -1, NULL, NULL, err, errn);
+    free(full);
+    return id;
 }
 
 int pm_watch(ProcMgr *m, const char *cwd, const char *cmd, const char *agent, const char *desc,
              long ms, char *err, size_t errn) {
-    const char *const av[] = { "/bin/sh", "-c", cmd, NULL };
-    return pm_start_argv(m, cwd, av, cmd, agent, desc ? desc : "", ms, -1, NULL, NULL, err, errn);
+    char *full = xstrdupf("%s%s", shell_path_line(), cmd);         /* the bin/ folders of plugins */
+    const char *const av[] = { "/bin/sh", "-c", full, NULL };
+    int id = pm_start_argv(m, cwd, av, cmd, agent, desc ? desc : "", ms, -1, NULL, NULL, err, errn);
+    free(full);
+    return id;
 }
 
 int pm_start_argv(ProcMgr *m, const char *cwd, const char *const *argv, const char *cmd, const char *agent,

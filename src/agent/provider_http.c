@@ -30,6 +30,7 @@
 #include "compact.h"
 #include "media.h"
 #include "sysprompt.h"
+#include "tasks.h"
 #include "tool_schema.h"
 #include "tool_search.h"
 #include "json_schema.h"
@@ -874,9 +875,11 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
     } else if (!strcasecmp(name, "Skill") || !strcasecmp(name, "AskUserQuestion") ||
                !strcasecmp(name, "ExitPlanMode") || !strcasecmp(name, "EnterWorktree") ||
                !strcasecmp(name, "ExitWorktree") || !strncasecmp(name, "Cron", 4) ||
-               !strcasecmp(name, "ScheduleWakeup")) {
+               !strcasecmp(name, "EnterPlanMode") || !strcasecmp(name, "ScheduleWakeup") ||
+               tasks_tool(name)) {
         static const char *const OWN[] = { "Skill", "AskUserQuestion", "ExitPlanMode", "EnterWorktree", "ExitWorktree",
-                                           "CronCreate", "CronList", "CronDelete", "ScheduleWakeup" };
+                                           "CronCreate", "CronList", "CronDelete", "ScheduleWakeup",
+                                           "EnterPlanMode", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate" };
         size_t i = 0;
         while (i < sizeof OWN / sizeof *OWN - 1 && strcasecmp(name, OWN[i])) i++;
         char *args = j_dump(in);

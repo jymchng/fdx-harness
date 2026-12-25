@@ -44,10 +44,6 @@ int update_pick_release(const char *json, const char *os, const char *arch,
 /* Finds the hex digest for an asset in a SHA256SUMS body. */
 int update_checksum_for(const char *sums, const char *asset, char *hex, size_t n);
 
-/* Lower-case SHA-256 of a buffer or file, as 64 hex characters + NUL. */
-void update_sha256_hex(const void *data, size_t len, char *out);
-int update_sha256_file(const char *path, char *out);
-
 /* `fdx update [...]`. Returns a process exit code. */
 int update_cli(int argc, char **argv, const char *current_version, const char *auto_mode);
 
