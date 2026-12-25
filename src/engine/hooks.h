@@ -37,7 +37,8 @@ typedef enum {
     HOOK_SRC_USER = 0,  /* the user's own files         */
     HOOK_SRC_PROJECT,   /* settings.json of the project */
     HOOK_SRC_LOCAL,     /* settings.local.json there    */
-    HOOK_SRC_EXPLICIT   /* $FDX_SETTINGS                */
+    HOOK_SRC_EXPLICIT,  /* $FDX_SETTINGS                */
+    HOOK_SRC_MANAGED    /* the organization's (managed.h) */
 } HookSource;
 const char *hook_source_str(HookSource s);
 
@@ -101,12 +102,15 @@ typedef struct HookSet {
     size_t n;
     int trust_project;              /* project/local hooks may run */
     HookConsent consent;            /* and if not, why */
-    int disabled;                   /* "disableAllHooks" */
+    int disabled;                   /* "disableAllHooks": none but the organization's */
+    int managed_off;                /* the same in the managed settings: none at all */
+    int managed_only;               /* "allowManagedHooksOnly", or that surface is locked */
     const char *warning[FDX_HOOK_MAX_WARNINGS];
     /* "allowedHttpHookUrls" and "httpHookAllowedEnvVars" */
     const char *http_urls[FDX_HOOK_MAX_ALLOWED], *http_env[FDX_HOOK_MAX_ALLOWED];
     int n_http_urls, n_http_env;
-    int http_urls_limited, http_env_limited;    /* the setting is there */
+    int http_urls_limited, http_env_limited;    /* the setting is there; 2: in the managed settings, and only
+                                                 * then it holds for the organization's own hooks */
     size_t nwarnings;
 } HookSet;
 
@@ -122,6 +126,10 @@ void hooks_parse(HookSet *hs, const JVal *hooks, HookSource src);
 /* The settings that limit HTTP hooks; the lists of several files add up. */
 void hooks_parse_http_limits(HookSet *hs, const JVal *urls, const JVal *env);
 int hooks_trusted(const HookSet *hs, HookSource src);
+/* Do the settings switch off the hooks of this source? */
+int hooks_off(const HookSet *hs, HookSource src);
+/* Drop the handlers of everybody but the organization (--bare). */
+void hooks_keep_managed(HookSet *hs);
 /* Can this handler ever run in fdx? */
 int hooks_can_run(const HookHandler *h);
 /* Is there a handler for this event that may run? Cheap: ask it before the
