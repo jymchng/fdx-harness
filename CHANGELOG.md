@@ -9,6 +9,8 @@ Every merge is a release of its own; the number in brackets is the pull request.
 ## Unreleased
 
 ### Changed
+- `Shift+Tab` also reaches bypass permissions mode, between plan and auto.
+  `permissions.disableBypassPermissionsMode: "disable"` takes it out.
 - **Providers are set up as in OnlyBash**: the same built-in ones with the same names,
   addresses and variables (Mistral, DeepSeek, Groq, OpenRouter, Ollama, LM Studio
   and others are new), and every field under `"providers"`

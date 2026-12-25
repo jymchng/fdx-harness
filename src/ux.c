@@ -2260,18 +2260,19 @@ void ux_settings_key_help(char *buf, size_t n) {
              "↑/↓ select · ←/→ or Space adjust · / search · r reset row · R reset all · p profiles · ? help · Esc close");
 }
 
-/* Shift+Tab cycle, matching the observed Claude Code cycle
- * (auto -> manual -> accept edits -> plan -> auto). Bypass and dontAsk are
- * reachable with --permission-mode, settings and /permissions. */
+/* Shift+Tab cycle in Claude Code's order, where bypass comes before auto: the
+ * way from auto back to manual does not lead through it. There one has to
+ * start with an option for it; here it is always in the cycle, unless a setting
+ * turns it off. dontAsk: --permission-mode, settings and /permissions. */
 static const UxMode MODE_CYCLE[] = {
-    UX_MODE_MANUAL, UX_MODE_ACCEPT_EDITS, UX_MODE_PLAN, UX_MODE_AUTO
+    UX_MODE_MANUAL, UX_MODE_ACCEPT_EDITS, UX_MODE_PLAN, UX_MODE_BYPASS, UX_MODE_AUTO
 };
 #define MODE_CYCLE_N ((int)(sizeof MODE_CYCLE / sizeof MODE_CYCLE[0]))
 
 UxMode ux_mode_next(UxMode m) {
     for (int i = 0; i < MODE_CYCLE_N; i++)
         if (MODE_CYCLE[i] == m) return MODE_CYCLE[(i + 1) % MODE_CYCLE_N];
-    return UX_MODE_MANUAL;   /* bypass/dontAsk jump back to the cycle */
+    return UX_MODE_MANUAL;   /* dontAsk jumps back to the cycle */
 }
 
 const char *ux_mode_ipc_name(UxMode m) {

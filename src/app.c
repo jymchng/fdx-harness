@@ -10156,8 +10156,9 @@ static void dispatch_key(App *ap, Key *k) {
      * approval dialog (Tab amends) and the hub rename prompt (text input) */
     if (k->code == K_BTAB && ap->state != ST_APPROVAL &&
         !ap->rename_active && !ap->hub_spawn_active && !ap->hub_reply_active && !ap->hub_filter_active) {
-        UxMode next = ux_mode_next(ap->mode);
-        if (app_mode_off(ap, next, ap->cur ? ap->cur->project : ap->root)) next = ux_mode_next(next);
+        UxMode next = ap->mode;
+        do next = ux_mode_next(next);   /* manual is never off */
+        while (app_mode_off(ap, next, ap->cur ? ap->cur->project : ap->root));
         app_set_mode(ap, next);
         return;
     }

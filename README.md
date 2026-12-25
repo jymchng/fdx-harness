@@ -106,7 +106,7 @@ fdx doctor                              # what fdx found here, and what is wrong
 | --- | --- |
 | `Enter`, `Alt+Enter` or `Ctrl+J` | send, new line |
 | `Esc` | stop the agent; what it did stays |
-| `Shift+Tab` | next mode: manual, accept edits, plan, auto |
+| `Shift+Tab` | next mode: manual, accept edits, plan, bypass permissions, auto |
 | `/`, `@`, `!`, `#` | commands, files and pictures, a shell command, a note |
 | `←` on an empty prompt | all sessions; this one goes on |
 | `Ctrl+B` | send a running command to the background |

@@ -394,9 +394,9 @@ static void test_permissions_and_modes(void) {
 
     /* Shift+Tab cycle follows the observed Claude Code order and wraps */
     UxMode m = UX_MODE_MANUAL;
-    const UxMode cycle[] = { UX_MODE_ACCEPT_EDITS, UX_MODE_PLAN,
+    const UxMode cycle[] = { UX_MODE_ACCEPT_EDITS, UX_MODE_PLAN, UX_MODE_BYPASS,
                              UX_MODE_AUTO, UX_MODE_MANUAL };
-    for (int i = 0; i < 4; i++) { m = ux_mode_next(m); CHECK(m == cycle[i]); }
+    for (int i = 0; i < 5; i++) { m = ux_mode_next(m); CHECK(m == cycle[i]); }
     CHECK(strcmp(ux_mode_label(UX_MODE_MANUAL), "manual") == 0);
     CHECK(strcmp(ux_vim_mode_label(0), "-- INSERT --") == 0);
     CHECK(strcmp(ux_vim_mode_label(1), "-- NORMAL --") == 0);

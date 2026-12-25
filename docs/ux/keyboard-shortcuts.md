@@ -35,7 +35,7 @@ minor difference · **Adapted** = fdx-architecture variant ·
 | Ctrl+Enter / Ctrl+X Ctrl+S | send queued messages now | what runs goes to the background and the model reads them in this turn; an answer that is being written ends. Ctrl+Enter needs a terminal that reports it | Exact |
 | Ctrl+X Enter | queue the draft, also while a suggestion is marked | same | Exact |
 | Ctrl+X Ctrl+K | stop the background subagents, twice within 3 s | same | Exact |
-| Shift+Tab | cycle permission modes | manual → accept edits → plan → auto; bypass and don't ask only with `/permissions mode`, the option or a setting ([modes](mode-mapping.md)) | Adapted |
+| Shift+Tab | cycle permission modes | manual → accept edits → plan → bypass → auto; don't ask only with `/permissions mode`, the option or a setting ([modes](mode-mapping.md)) | Adapted |
 | Alt+T / Option+T | thinking on / off | the same for the session; says so where a model always thinks | Equivalent |
 | Shift+Up / Shift+Down, Ctrl+X then `=` / `-` | effort level | next level up or down, this session only | Equivalent |
 | Alt+P / Option+P | switch model without clearing prompt | model dialog | Equivalent |

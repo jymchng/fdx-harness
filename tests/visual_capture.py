@@ -536,7 +536,8 @@ def render_main():
         goldens["32-plan-approval"] = frame(app)
         send(app, "\x1b", 0.5)                          # Esc = keep planning
         assert wait_idle(app), "idle after plan rejection"
-        send(app, "\x1b[Z", 0.3)                        # plan -> auto
+        send(app, "\x1b[Z", 0.3)                        # plan -> bypass
+        send(app, "\x1b[Z", 0.3)                        # -> auto
         send(app, "\x1b[Z", 0.1)                        # -> manual
         see(app, "manual mode on")
 
@@ -914,6 +915,7 @@ def render_tiny():
             samples=2, gap=0.2)
         send(app, "\x1b", 0.5)
         assert wait_idle(app), "idle tiny after plan"
+        send(app, "\x1b[Z", 0.3)
         send(app, "\x1b[Z", 0.3)
         send(app, "\x1b[Z", 0.3)
         send(app, "\x1b[D", 0.8)

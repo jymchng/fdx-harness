@@ -3,9 +3,11 @@
 What each mode asks about, the permission card and added folders:
 [ux/permission-dialogs.md](ux/permission-dialogs.md).
 
-`Shift+Tab` goes from manual to accept edits, plan and auto. `dontAsk` and
-`bypassPermissions` are chosen with `--permission-mode`, `permissions.defaultMode`
-or `/permissions mode <name>`. Destructive commands (`rm -rf`, `git reset --hard`,
+`Shift+Tab` goes from manual to accept edits, plan, bypass permissions and auto.
+On the way from plan to auto, bypass mode holds until you press the key again.
+`permissions.disableBypassPermissionsMode: "disable"` and `disableAutoMode:
+"disable"` take one out. `dontAsk` is chosen with `--permission-mode`,
+`permissions.defaultMode` or `/permissions mode <name>`. Destructive commands (`rm -rf`, `git reset --hard`,
 `sudo`, ...) ask in every mode, also in bypass mode.
 
 ## Rules
