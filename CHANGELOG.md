@@ -9,6 +9,14 @@ Every merge is a release of its own; the number in brackets is the pull request.
 ## Unreleased
 
 ### Added
+- `fdx -p --permission-prompt-tool mcp__<server>__<tool>`: an MCP tool answers what
+  a person would be asked. It allows, denies with a message or changes the input,
+  and answers `AskUserQuestion` and plans. `--permission-prompts none` denies
+  instead and tells the model not to try again. `stream-json` has a
+  `permission_denied` line for each call that was not allowed.
+- An MCP tool that its server marks with `anthropic/requiresUserInteraction` asks a
+  person on every call, whatever rules, hooks and modes allow; in `fdx -p` it is
+  denied.
 - `/loop` without an interval: the model says after each iteration when the next
   one runs, 1 minute to 1 hour later, or ends the loop; Esc on an empty prompt
   stops one that waits. Without a prompt it takes `loop.md` or a built-in
@@ -143,6 +151,9 @@ Every merge is a release of its own; the number in brackets is the pull request.
   the last change at once. (#357)
 
 ### Fixed
+- `fdx -p --input-format stream-json` answers a subagent that asks for a permission
+  between two messages; it waited for the next message. `permission_denials` has the
+  id and the whole input of every call.
 - The model learns that it can start a session on another machine over SSH
   (`spawn_ssh`), which its tool could do without saying so. (#368)
 - `/rewind` could go back to a later prompt than the chosen one, or fail, when

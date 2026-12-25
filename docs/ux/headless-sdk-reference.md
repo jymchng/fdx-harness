@@ -294,7 +294,8 @@ Without the option `permissions.defaultMode` counts. A name that is no mode ends
 the run with exit code 2 before anything starts. The session knows the mode
 before the first message, also with `--continue` and `--resume`; the `init` line
 and the `result` object name it as `permissionMode`. The model is not offered
-`AskUserQuestion` and `ExitPlanMode`, which need somebody to answer.
+`AskUserQuestion` and `ExitPlanMode`, which need somebody to answer (see
+`--permission-prompt-tool` below).
 
 Rules are comma or space separated and use the Claude Code syntax:
 
@@ -318,9 +319,54 @@ Rules accept both the Claude Code tool name and the internal fdx name, so
 `Write` matches fdx's `create` and `Bash` matches `run`, `test.run`, `git.*`,
 etc. MCP tools are named `mcp__<server>__<tool>`.
 
-Every declined approval is listed in the `permission_denials` array of
-stream-json results (`{"tool_name":"Write","tool_input":{"target":"..."}}`). A call
-that a `PreToolUse` hook refused is there too, with its `tool_use_id` and its whole input.
+### Who answers what is left
+
+What no rule, no `PermissionRequest` hook and no permission mode decides would
+be a question to a person.
+
+| Option | Answer |
+| --- | --- |
+| neither | no; the run goes on |
+| `--permission-prompt-tool mcp__<server>__<tool>` | that MCP tool of the run is asked and waited for |
+| `--permission-prompts none` | no, also with a prompt tool; the model is told that nobody can approve and not to try again. The setting `permissions.denyInsteadOfPrompting` does the same for every run |
+
+The tool gets `{"tool_name": "Bash", "input": {...}, "tool_use_id": "..."}` and
+returns one text block, and no `structuredContent`:
+
+```json
+{"behavior": "allow"}
+{"behavior": "allow", "updatedInput": {"command": "make test"}}
+{"behavior": "deny", "message": "Not on a Friday"}
+```
+
+`updatedInput` is the whole new input. It meets the deny rules like any other. The
+model reads the `message`. Any other answer, and none, is a no. When the tool is
+not there at the first question, the run ends with exit code 1 and
+`Error: MCP tool ... not found. Available MCP tools: ...`.
+
+An MCP tool that its server marks with `"anthropic/requiresUserInteraction": true`
+(`_meta` in `tools/list`) wants a person for every call: no allow rule, hook or
+mode answers for them, and an `allow` of the prompt tool counts as a no.
+
+With a prompt tool the model also has `AskUserQuestion`, `EnterPlanMode` and
+`ExitPlanMode`. The answers to `AskUserQuestion` come back in `updatedInput`, as
+`"answers": {"<question>": "<label or text>"}` with a list for several, or as
+`"response": "<text>"`. An approved plan is carried out in manual mode, so the
+tool is asked about each step. A command in the sandbox that wants to reach
+another host is asked about as `SandboxNetworkAccess` with `host` and `port`.
+
+Every call that was not allowed is in the `permission_denials` of the result
+(`tool_name`, `tool_use_id`, `tool_input`), also one that a `PreToolUse` hook
+refused. In `stream-json` each is also a line as it happens, except with a prompt
+tool or when a `PreToolUse` hook had decided:
+
+```json
+{"type":"system","subtype":"permission_denied","tool_name":"Bash","tool_use_id":"...",
+ "decision_reason_type":"mode","message":"Operation denied: ...","session_id":"...","uuid":"..."}
+```
+
+`decision_reason_type` is `rule`, `mode`, `hook` or `other`; `agent_id` names the
+subagent, if it was one.
 
 ## 6. Sessions: `--session-id`, `--resume`, `--continue`, `--fork-session`
 
@@ -457,6 +503,7 @@ whole table; `tests/test_unknown_project.py` tries each item.
 | `--permission-mode`, `--dangerously-skip-permissions` | all six modes and `manual` | Same |
 | `--session-id`, `--resume`, `--continue`, `--fork-session`, `--name`, `--model` | same; UUIDs map to 8-hex ids | Adapted (output shows the 8-hex id) |
 | `--include-partial-messages` | text only | Adapted |
+| `--permission-prompt-tool`, `--permission-prompts` | same | Match |
 | `--include-hook-events`, `--replay-user-messages` | - | Missing |
 | `--json-schema`, `--max-budget-usd`, `--fallback-model`, `--no-session-persistence` | same | Adapted (no `pattern` in a schema; a budget needs a known price) |
 | IDE extension / `--ide` | protocol only | Missing |

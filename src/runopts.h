@@ -34,6 +34,8 @@ typedef struct RunOptions {
     long compact_window;      /* --autocompact, tokens or 0 */
     int no_save;              /* --no-session-persistence */
     const JVal *agents;       /* --agents: name -> definition, checked, or NULL */
+    const char *prompt_tool;  /* --permission-prompt-tool: mcp__server__tool, or NULL */
+    int no_prompts;           /* --permission-prompts none */
     const char *agent;        /* --agent: what the session runs as, or NULL */
     const JVal *plugin_dirs;  /* --plugin-dir: absolute paths, or NULL */
 } RunOptions;
