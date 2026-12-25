@@ -232,8 +232,8 @@ tests/test_prompt_cache: tests/test_prompt_cache.c src/agent/prompt_cache.c src/
 	$(CC) $(CFLAGS) -o $@ tests/test_prompt_cache.c src/agent/prompt_cache.c src/agent/usage.c src/agent/json_schema.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
 tests/test_notebook: tests/test_notebook.c src/notebook.c src/ipc/json.c src/util.c src/log.c
 	$(CC) $(CFLAGS) -o $@ tests/test_notebook.c src/notebook.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
-tests/test_schedule: tests/test_schedule.c src/engine/schedule.c src/util.c src/runtime/runtime_dir.c src/log.c src/ipc/json.c
-	$(CC) $(CFLAGS) -o $@ tests/test_schedule.c src/engine/schedule.c src/util.c src/runtime/runtime_dir.c src/log.c src/ipc/json.c $(LDLIBS)
+tests/test_schedule: tests/test_schedule.c src/engine/schedule.c src/util.c src/log.c src/ipc/json.c
+	$(CC) $(CFLAGS) -o $@ tests/test_schedule.c src/engine/schedule.c src/util.c src/log.c src/ipc/json.c $(LDLIBS)
 tests/test_effort: tests/test_effort.c src/agent/effort.c src/util.c src/runopts.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_effort.c src/agent/effort.c src/util.c src/runopts.c src/ipc/json.c $(LDLIBS)
 

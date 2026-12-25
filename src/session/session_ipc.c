@@ -1263,7 +1263,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
     } else if (!strcmp(method, "schedule.loop")) {
         char cron[64], id[9], err[256] = "";
         time_t now = time(NULL);
-        long s_ = sched_interval_cron(j_as_long(j_obj_get(pl, "seconds"), 0), now, cron, sizeof cron);
+        long every = sched_interval_cron(j_as_long(j_obj_get(pl, "seconds"), 0), now, cron, sizeof cron);
         if (!sched_enabled()) snprintf(err, sizeof err, "CLAUDE_CODE_DISABLE_CRON is set");
         if (err[0] || sched_add(s->eng->sched, cron, j_as_str(j_obj_get(pl, "prompt"), ""), 1, 1, now, id,
                                 err, sizeof err) != 0) {
@@ -1275,7 +1275,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             engine_terms_save(s->eng);
             j_obj_set(resp, "id", j_str(id));
             j_obj_set(resp, "schedule", j_str(cron));
-            j_obj_set(resp, "seconds", j_num((double)s_));
+            j_obj_set(resp, "seconds", j_num((double)every));
         }
 
     } else if (!strcmp(method, "schedule.stop_loops")) {
