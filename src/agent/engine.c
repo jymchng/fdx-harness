@@ -939,6 +939,8 @@ static int request_approval(EngCtx *c, const char *tool, const char *title,
     }
     Approval *ap = approval_new(tool, title, target, reason, preview, destructive);
     ap->by_rule = by_rule;
+    const char *about = strcmp(tool, "run") ? "" : j_as_str(j_obj_get(c->call_in, "description"), "");
+    if (*about) ap->about = xstrncut(about, 300);
     agent_ask_open(a, ap, &a->cancel);
     /* approval center (PRD 6.4): persists beyond any UI, carries risk
      * classification + expiry */

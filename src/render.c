@@ -2596,9 +2596,33 @@ static DlgRow *dlg_row(Dlg *d, int x, const char *text, int fg, int attr, int gi
 static void dlg_fill(Dlg *d, uint32_t cp, int fg, int give) { dlg_row(d, 0, "", fg, 0, give)->fill = cp; }
 static void dlg_air(Dlg *d) { dlg_row(d, 0, "", FG_DEFAULT, 0, DLG_AIR); }
 
+/* What a dialog shows is what will be used: a character that would not be seen,
+ * or that acts on the terminal or the writing direction, stands as <XXXX>.
+ * With all, for commands and paths, also a tab, a mark on another letter and
+ * a blank that is not a space. */
+static char *plain_sight(const char *text, int all) {
+    char *clean = utf8_sanitize(text, strlen(text));
+    size_t len = strlen(clean), i = 0;
+    Sb b; sb_init(&b);
+    while (i < len) {
+        size_t from = i;
+        int w;
+        uint32_t cp = utf8_next(clean, len, &i, &w);
+        int blank = cp == 0xA0 || cp == 0x1680 || (cp >= 0x2000 && cp <= 0x200A) || cp == 0x202F || cp == 0x205F ||
+                    cp == 0x2800 || cp == 0x3000;
+        if (cp == '\n') sb_addch(&b, '\n');
+        else if (cp == '\t' && !all) sb_add(&b, "    ");
+        else if (utf8_invisible(cp) || (all && (w == 0 || blank))) sb_addf(&b, "<%04X>", cp);
+        else sb_addn(&b, clean + from, i - from);
+    }
+    free(clean);
+    return b.s ? b.s : xstrdup("");
+}
+
 /* One line of text on as many rows as it needs. Nothing is left out: every
  * blank of a command is seen, as that is what will run. Breaks after a blank. */
-static void dlg_wrap(Dlg *d, int x, const char *lead, const char *rest, const char *line, int fg, int attr, int give) {
+static void dlg_wrap(Dlg *d, int x, const char *lead, const char *rest, const char *text, int fg, int attr, int give) {
+    char *line = plain_sight(text, 0);
     size_t len = strlen(line), at = 0;
     int first = 1;
     do {
@@ -2607,30 +2631,26 @@ static void dlg_wrap(Dlg *d, int x, const char *lead, const char *rest, const ch
         if (room < 4) room = 4;
         size_t i = at, blank = at;
         while (i < len) {
-            size_t next = line[i] == '\t' ? i + 1 : utf8_next_grapheme(line, len, i);
+            size_t next = utf8_next_grapheme(line, len, i);
             if (next <= i) next = i + 1;
-            int w = 4;
-            if (line[i] != '\t') {
-                char *one = xstrndup(line + i, next - i);
-                w = str_disp_width(one);
-                free(one);
-            }
+            char *one = xstrndup(line + i, next - i);
+            int w = str_disp_width(one);
+            free(one);
             if (cx + w > room && i > at) break;
             cx += w;
             i = next;
-            if (line[i - 1] == ' ' || line[i - 1] == '\t') blank = i;
+            if (line[i - 1] == ' ') blank = i;
         }
         if (i < len && blank > at) i = blank;
         Sb b; sb_init(&b);
         sb_add(&b, head);
-        for (; at < i; at++) {
-            if (line[at] == '\t') sb_add(&b, "    ");
-            else sb_addch(&b, line[at]);
-        }
+        sb_addn(&b, line + at, i - at);
+        at = i;
         dlg_row(d, x, b.s ? b.s : "", fg, attr, give);
         sb_free(&b);
         first = 0;
     } while (at < len);
+    free(line);
 }
 
 /* All of a text; the rows of a line that is broken keep its indentation. */
@@ -2700,20 +2720,19 @@ static int dlg_draw(App *ap, Dlg *d, int *off) {
     for (int i = 0; i < d->n; i++) {
         DlgRow *r = &d->v[i];
         int at = i - d->body;
-        if (cut && at == d->body_n - 1) {
-            char more[96];
-            snprintf(more, sizeof more, d->more ? d->more : "… %d more", d->body_n - shown);
-            if (y >= 0) put_text(r->x > 0 ? r->x : 1, y, more, d->more_fg, 0, W - 2);
-            y++;
-            continue;
-        }
-        if (cut && at >= 0 && at < d->body_n && (at < first || at >= first + shown)) continue;
-        if (y >= 0) {
+        int hidden = cut && at >= 0 && at < d->body_n && (at < first || at >= first + shown);
+        if (!hidden && y >= 0) {
             if (r->fill) for (int x = 0; x < W; x++) put_cell(x, y, r->fill, r->fg, 0);
             else put_text(r->x, y, r->text, r->fg, r->attr, W - r->x);
             if (r->option >= 0 && r->option < 8 && ap->appr_opt_y[r->option] < 0) ap->appr_opt_y[r->option] = y;
         }
-        y++;
+        if (!hidden) y++;
+        if (cut && at == d->body_n - 1) {        /* after the last row, which can be scrolled to as well */
+            char more[96];
+            snprintf(more, sizeof more, d->more ? d->more : "… %d more", d->body_n - shown);
+            if (y >= 0) put_text(r->x > 0 ? r->x : 1, y, more, d->more_fg, 0, W - 2);
+            y++;
+        }
     }
     for (int i = 0; i < d->n; i++) free(d->v[i].text);
     free(d->v);
@@ -2874,24 +2893,33 @@ static int draw_approval(App *ap, TuiSession *t) {
     if (!strcmp(title, "Execute command")) title = "Bash command";
     else if (!strcmp(title, "Execute command unsandboxed")) title = "Bash command (unsandboxed)";
     int is_exec = ux_perm_is_exec(t->appr_tool, t->appr_title), is_host = !strcmp(t->appr_kind, "network");
-    const char *preview = t->appr_preview ? t->appr_preview : "";
+    const char *preview = t->appr_preview && strcmp(t->appr_preview, t->appr_target) ? t->appr_preview : "";
+
+    char *target = plain_sight(t->appr_target, 1), *reason = plain_sight(t->appr_reason, 0);
 
     Dlg d;
     dlg_open(&d);
     dlg_title(ap, &d, t, title);
+    if (t->appr_about && t->appr_about[0]) {     /* the model's own words: one row, in grey */
+        char *said = xstrdup(t->appr_about);
+        for (char *c = said; *c; c++) if (*c == '\n') *c = ' ';
+        char *seen = plain_sight(said, 1), *row = ellipsis1(seen, term_w() - 2);
+        dlg_row(&d, 1, row, FG_GRAY, 0, DLG_NOTE);
+        free(row); free(seen); free(said);
+    }
     /* All of it: nobody can approve the part of a command that is not shown.
      * What does not fit on the screen is counted and can be scrolled to. */
     if (preview[0]) {
         dlg_body_from(&d);
-        if (t->appr_target[0]) dlg_text(&d, 1, t->appr_target, FG_DEFAULT, 0, DLG_KEEP);
+        if (target[0]) dlg_text(&d, 1, target, FG_DEFAULT, 0, DLG_KEEP);
         dlg_fill(&d, 0x254C, FG_GRAY, DLG_KEEP);
         diff_rows(&d, preview, 1, FG_DEFAULT);
         dlg_body_to(&d);
         dlg_fill(&d, 0x254C, FG_GRAY, DLG_NOTE);
-    } else if (t->appr_target[0]) {
+    } else if (target[0]) {
         dlg_fill(&d, 0x254C, FG_GRAY, DLG_NOTE);
         dlg_body_from(&d);
-        dlg_text(&d, 1, t->appr_target, FG_DEFAULT, 0, DLG_KEEP);
+        dlg_text(&d, 1, target, FG_DEFAULT, 0, DLG_KEEP);
         dlg_body_to(&d);
         dlg_fill(&d, 0x254C, FG_GRAY, DLG_NOTE);
     }
@@ -2899,7 +2927,7 @@ static int draw_approval(App *ap, TuiSession *t) {
 
     if (t->appr_reason[0] && !reason_adds_nothing(t)) {
         SegLines sl;
-        wrap_text(t->appr_reason, term_w() - 4, "", FG_GRAY, 0, "", FG_GRAY, 0, FG_GRAY, 0, &sl);
+        wrap_text(reason, term_w() - 4, "", FG_GRAY, 0, "", FG_GRAY, 0, FG_GRAY, 0, &sl);
         for (size_t i = 0; i < sl.n; i++) {
             Sb b; sb_init(&b);
             sb_add(&b, "│ ");
@@ -2929,6 +2957,8 @@ static int draw_approval(App *ap, TuiSession *t) {
     dlg_air(&d);
     dlg_text(&d, 1, ap->appr_comment_open ? "Enter to confirm · Esc to cancel" : "Esc to cancel · Tab to amend",
              FG_GRAY, AT_DIM, DLG_KEYS);
+    free(target);
+    free(reason);
     return dlg_draw(ap, &d, &ap->appr_plan_off);
 }
 
@@ -3006,9 +3036,10 @@ static int draw_picker(App *ap) {
     if (col > W / 2) col = W / 2;
     dlg_body_from(&d);
     for (size_t i = 0; i < p->n; i++) {
-        int sel = (int)i == p->sel, fg = sel ? ux_color(UXC_MENTION) : FG_DEFAULT;
-        if (sel) d.follow = d.n - d.body;
         const char *item = p->items[i] ? p->items[i] : "", *desc = p->descs && p->descs[i] ? p->descs[i] : "";
+        int sel = (int)i == p->sel, unusable = model && strstr(desc, "no API key") != NULL;
+        int fg = sel ? ux_color(UXC_MENTION) : unusable ? FG_GRAY : FG_DEFAULT;
+        if (sel) d.follow = d.n - d.body;
         if (output) { dlg_text(&d, 2, item, FG_DEFAULT, 0, DLG_KEEP); continue; }
         if (gallery) {
             char *row = xstrdupf("%s %s %s", sel ? "❯" : " ", strstr(desc, " · active") ? "✔" : " ", theme_label(item));

@@ -45,7 +45,7 @@ typedef struct TuiSession {
     int text_open;
 
     /* pending approval payload (agent.approval_required) */
-    char *appr_tool, *appr_title, *appr_target, *appr_reason, *appr_preview;
+    char *appr_tool, *appr_title, *appr_target, *appr_reason, *appr_preview, *appr_about;
     int appr_destructive;
     char *terminal_sequence;  /* a hook's, to be written to the terminal */
     JVal *run_calls;          /* for `fdx -p`: agent.tool_call and agent.hook_stopped */

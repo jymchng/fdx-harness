@@ -64,7 +64,8 @@ class Model(http.server.BaseHTTPRequestHandler):
     asks for no sandbox, `again: CMD` in
     the output of a command does it once more), `read: FILE` and
     `write: FILE` do that, `call: TOOL JSON` calls any tool, `hang` says
-    nothing at all, `column` puts a number on each line, `busy` gets a 429, `slowly` streams for a while, the rest is echoed."""
+    nothing at all, `column` puts a number on each line, `busy` gets a 429, `slowly` streams for a while, `held` waits for Model.release
+    first, the rest is echoed."""
     requests = []
     release = threading.Event()
 
@@ -96,6 +97,8 @@ class Model(http.server.BaseHTTPRequestHandler):
         if re.search(r"\bhang\b", text):     # not "change"
             Model.release.wait(60)
             return
+        if "held" in text:
+            Model.release.wait(60)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
@@ -315,12 +318,14 @@ def test_keys_before_the_question(w):
     a.see("ANSWER to hello")
     a.gone("esc to interrupt")
     n = len(Model.requests)
-    a.keys("run: touch made")
+    a.keys("run: touch made  # held")
     os.write(a.master, b"\r")
     a.until("the request", lambda: len(Model.requests) > n)
     os.kill(a.p.pid, signal.SIGSTOP)        # a terminal that is slow just now
+    Model.release.set()                     # only now is there something to ask
     time.sleep(2)
     os.write(a.master, b"\rab\r\r\r")
+    time.sleep(0.5)                         # until the terminal has them
     os.kill(a.p.pid, signal.SIGCONT)
     a.see(CARD)
     a.pump(1)
@@ -357,6 +362,15 @@ def test_blanks_in_a_command(w):
     a.say('run: touch "a   b" "c     d"')
     a.see(CARD)
     a.see(' touch "a   b" "c     d"')
+    a.keys("\x1b")
+    a.gone(CARD)
+    # nothing acts on the terminal or the writing direction, or is left out
+    a.say("call: bash " + json.dumps({"command": "touch a\tb\u202ec\rd\x1b[2Je\x07f\u200bg\u00a0h\u0301\ntouch  second",
+                                      "description": "Make two\nfiles\u202e"}))
+    a.see(CARD)
+    a.see(" Bash command\n Make two files<202E>\n")
+    a.see(" touch a<0009>b<202E>c<000D>d<001B>[2Je<0007>f<200B>g<00A0>h<0301>")
+    a.see("\n touch  second")
     a.keys("\x1b")
     a.gone(CARD)
 
