@@ -1,0 +1,40 @@
+ ▟██████▙  fdx 4.0.153
+ █  ✻   █  session-f2db94d2 ✓ · standin-1
+ ▜██████▛  /home/me/shop
+
+> hello
+
+● Hello from the stand-in. You said: hello
+· Memory files, in the order they were loaded:
+  ~/.claude/CLAUDE.md
+  ~/.claude/rules/work.md
+  CLAUDE.md
+  docs.md (imported by CLAUDE.md)
+
+  Rules that wait for a file that matches:
+  .claude/rules/api.md: api/**/*.c
+  .claude/rules/sql.md: **/*.sql
+
+  Not loaded:
+  /home/me/shared/style.md
+  (imported by CLAUDE.md): it is outside this folder, and
+  you said no to that (fdx trust revoke, then grant, asks
+  again)
+
+  Session notes: none yet. Start a line with # to save one.
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

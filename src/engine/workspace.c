@@ -255,6 +255,17 @@ int wsm_create(WorkspaceMgr *m, WsKind kind, const char *agent,
     return 0;
 }
 
+void wsm_add_tree(WorkspaceMgr *m, const char *agent, const char *root, const char *branch,
+                  char *ws_id_out, size_t n) {
+    pthread_mutex_lock(&m->mx);
+    Workspace *w = wsm_alloc(m, agent);
+    w->kind = WS_WORKTREE;
+    snprintf(w->root, sizeof w->root, "%s", root);
+    snprintf(w->branch, sizeof w->branch, "%s", branch);
+    snprintf(ws_id_out, n, "%s", w->id);
+    pthread_mutex_unlock(&m->mx);
+}
+
 Workspace *wsm_by_id(WorkspaceMgr *m, const char *ws_id) {
     for (size_t i = 0; i < m->n; i++)
         if (strcmp(m->w[i].id, ws_id) == 0) return &m->w[i];

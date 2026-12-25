@@ -369,6 +369,73 @@ def test_doctor(w):
             assert line.strip()[2:40] in a.text(), (line, a.text())
 
 
+def write(folder, name, text):
+    path = os.path.join(folder, name)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(text)
+
+
+def test_instruction_files(w):
+    """CLAUDE.md, its imports, rules and those of a folder below; /memory."""
+    write(w.base, "far.md", "FAR-TEXT\n")
+    write(os.path.join(w.base, "home"), ".claude/CLAUDE.md", "MINE-TEXT\n")
+    write(w.proj, "CLAUDE.md", "MAIN-TEXT, see @../far.md\n")
+    write(w.proj, ".claude/rules/c.md", "---\npaths: '*.c'\n---\nRULE-TEXT\n")
+    write(w.proj, "sub/CLAUDE.md", "SUB-TEXT\n")
+    write(w.proj, "sub/x.c", "int x;\n")
+    w.answer("hello")                    # nobody to ask: without it
+    first = day.Model.requests[-1][0]["content"]
+    assert "MINE-TEXT" in first and "MAIN-TEXT" in first and "FAR-TEXT" not in first, first
+    assert "RULE-TEXT" not in first and "SUB-TEXT" not in first, first
+
+    a = w.app("one")
+    a.see("Imports from outside this folder")
+    a.see("far.md")
+    a.keys("\x1b[B")
+    a.keys("\r")
+    a.see("ANSWER to one")
+    first = day.Model.requests[-1][0]["content"]
+    assert first.index("MINE-TEXT") < first.index("MAIN-TEXT") < first.index("FAR-TEXT"), first
+    a.say("run: cat sub/x.c")
+    a.see("Loaded ")
+    a.gone("esc to interrupt")
+    told = [m["content"] for m in day.Model.requests[-1] if m["role"] == "tool"][-1]
+    assert "int x;" in told and "SUB-TEXT" in told and "RULE-TEXT" in told, told
+    assert day.Model.requests[-1][0]["content"] == first, "the system prompt has changed"
+    a.say("/memory")
+    a.see("Loaded later, with a file that was used:")
+    a.see("rules/c.md")
+    a.close()
+    b = w.app("two")                     # the answer is kept
+    b.see("ANSWER to two")
+    b.close()
+
+    w.cli("trust", "revoke", w.proj)
+    w.cli("trust", "grant", w.proj)
+    c = w.app("three")
+    c.see("Imports from outside this folder")
+    c.keys("\r")                         # no, which is what is selected
+    c.see("ANSWER to three")
+    assert "FAR-TEXT" not in day.Model.requests[-1][0]["content"]
+    c.say("/memory")
+    c.see("asks again)")
+
+
+def test_instruction_files_after_cd(w):
+    """Bash keeps the folder of a cd: a relative name after it is one from there."""
+    write(w.proj, "sub/CLAUDE.md", "SUB-TEXT\n")
+    write(w.proj, "sub/x.c", "int x;\n")
+    a = w.app("run: cd sub")
+    a.until("the first turn", lambda: len(day.Model.requests) == 2)
+    a.gone("esc to interrupt")
+    assert "SUB-TEXT" not in json.dumps(day.Model.requests), "told before a file was used"
+    a.say("run: cat x.c")
+    a.until("the second turn", lambda: len(day.Model.requests) == 4)
+    told = [m["content"] for m in day.Model.requests[-1] if m["role"] == "tool"][-1]
+    assert "int x;" in told and "SUB-TEXT" in told, told
+
+
 def test_project_mcp_server(w):
     """A remote MCP server of the project is not contacted before the person says so."""
     port, log = os.path.join(w.base, "port"), os.path.join(w.base, "http.log")
@@ -523,6 +590,51 @@ def test_mcp_in_the_prompt(w):
     a.say("/trust")
     a.see("Workspace trust")
     assert not any("WRONG-SKILL" in str(r) for r in day.Model.requests)
+
+
+def test_worktree(w):
+    def git(*args):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com"] + list(args), cwd=w.proj,
+                       env=w.env, check=True, capture_output=True)
+    git("init", "-q", "-b", "main", ".")
+    git("commit", "-q", "--allow-empty", "-m", "one")
+    trees = os.path.join(w.proj, ".claude", "worktrees")
+    # nothing in it: it goes without a question
+    a = w.app("-w", "one", "hello there")
+    a.see("ANSWER to hello there")
+    assert os.path.isdir(trees + "/one"), "no worktree"
+    a.say("/exit")
+    out = a.output_after_exit()
+    assert "Worktree one removed (no changes)." in out and not os.path.exists(trees + "/one"), out
+    assert not w.pids(), "the session still runs in a folder that is gone"
+    # with work in it the answer is the user's, and Enter keeps it
+    a = w.app("--worktree", "two", "hello again")
+    a.see("ANSWER to hello again")
+    sid = list(w.pids())[0]
+    with open(trees + "/two/new.txt", "w") as f:
+        f.write("x")
+    a.say("/exit")
+    a.see("This worktree has 1 changed file")
+    a.pump(0.6)
+    a.keys("\r")
+    out = a.output_after_exit()
+    assert "Return to it with: fdx --worktree two --resume " + sid in out, out
+    assert os.path.exists(trees + "/two/new.txt"), "removed without a yes"
+    # resumed from the main checkout it is there again; now it may go
+    a = w.app("--resume", sid)
+    a.see("ANSWER to hello again")
+    a.say("/exit")
+    a.see("This worktree has 1 changed file")
+    a.pump(0.6)
+    a.keys("\x1b[B")
+    a.keys("\r")
+    out = a.output_after_exit()
+    assert "Worktree two removed (1 changed file)." in out and not os.path.exists(trees + "/two"), out
+    # the question about trust is not skipped: it belongs to the main checkout
+    with open(w.env["FDX_TRUST_FILE"], "w") as f:
+        json.dump({"trusted": []}, f)
+    rc, _, err = w.run("-w", "three")
+    assert rc == 1 and "not trusted yet" in err and not os.path.exists(trees + "/three"), err
 
 
 def test_status_line(w):
