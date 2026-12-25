@@ -220,6 +220,50 @@ static void test_events(time_t now) {
     CHECK(epersist_last_seq(p) == 4);
     epersist_close(p);
 }
+
+static long count_of(const char *what) {
+    char path[300], text[300];
+    sqlite3 *db = NULL;
+    sqlite3_stmt *st = NULL;
+    long n = -1;
+    snprintf(path, sizeof path, "%s/engine.db", dir);
+    snprintf(text, sizeof text, "SELECT count(*) FROM engine_events WHERE session_id %s;", what);
+    if (sqlite3_open(path, &db) == SQLITE_OK && sqlite3_prepare_v2(db, text, -1, &st, NULL) == SQLITE_OK &&
+        sqlite3_step(st) == SQLITE_ROW) n = (long)sqlite3_column_int64(st, 0);
+    sqlite3_finalize(st);
+    sqlite3_close(db);
+    return n;
+}
+
+/* The limit of the stream: a database from before it worked opens with all of
+ * its conversation, and no session grows without end. */
+static void test_bounded(time_t now) {
+    sql("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<30000)"
+        " INSERT INTO engine_events SELECT '00000010', i, 'e', '{\"sequence\":'||i||'}', 1 FROM n;"
+        "INSERT INTO engine_events SELECT '00000011', seq, event, json, ts FROM engine_events WHERE session_id='00000010' AND seq<=5000;"
+        "INSERT INTO engine_events SELECT '00000010/before', seq, event, json, ts FROM engine_events WHERE session_id='00000010' AND seq<=5000;");
+    row("00000010/terms", TERMS("mine"), now);
+    row("00000010", STATE("mine"), now);
+    CHECK(finds("00000010", "mine", "mine"));
+    CHECK(count_of("= '00000010'") == 4096 && count_of("= '00000010/before'") == 4096);
+    CHECK(count_of("= '00000011'") == 5000);                /* another one, until it is opened */
+    EPersist *p = epersist_open(proj, "00000010");
+    CHECK(epersist_last_seq(p) == 30000);
+    for (long i = 30001; i <= 30500; i++) {
+        char json[60];
+        snprintf(json, sizeof json, "{\"sequence\":%ld}", i);
+        epersist_log_event(p, i, "e", json);
+    }
+    long n = count_of("= '00000010'");
+    CHECK(n >= 4096 && n < 4096 + 100);
+    char **v = NULL;
+    size_t nv = epersist_load_events(p, 30498, &v);         /* the newest are those that stay */
+    CHECK(nv == 2 && strstr(v[1], "30500"));
+    while (nv) free(v[--nv]);
+    free(v);
+    epersist_close(p);
+    CHECK(finds("00000010", "mine", "mine") && count_of("= '00000010'") == 4096);
+}
 #endif
 
 int main(void) {
@@ -235,6 +279,7 @@ int main(void) {
     test_long_ago(now);
     test_which_one(now);
     test_events(now);
+    test_bounded(now);
 #endif
     /* a conversation that goes takes its files along, and comes back empty */
     lay("0000000f", "terms.json", TERMS("file"), now);

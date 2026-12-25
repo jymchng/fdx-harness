@@ -77,6 +77,7 @@ python3 tests/pty_start.py [name…]       # start in a conversation, API key qu
 python3 tests/pty_command_line.py [name…]  # fdx "do this", -c/-r with a prompt, names, forks, models; no option is ignored (part of smoke)
 python3 tests/test_documented_settings.py [name…]  # keys and variables under Claude Code's names: address, token, headers, apiKeyHelper, proxy, screen, cleanup (part of mock-check)
 python3 tests/test_sandbox_run.py [name…]  # the sandbox in the real program: what runs where, who is asked, /sandbox (part of mock-check)
+python3 tests/pty_past_conversations.py [name…]  # the list of past conversations, names in worktrees, fdx purge (part of smoke)
 python3 tests/pty_resume_anywhere.py [name…]  # --resume ID from another folder, a worktree, a folder that is gone (part of smoke)
 python3 tests/pty_mcp_json.py [name…]  # the project's .mcp.json: approval, change, refusal, -p, trust (part of smoke)
 python3 tests/pty_schedule.py [name…]   # CronCreate, /loop and /tasks in the terminal; one test waits for the next minute, with its windows closed (part of smoke)

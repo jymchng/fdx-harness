@@ -14,7 +14,7 @@ Claude Code, `[FDX]` how fdx does it.
 | Command | |
 | --- | --- |
 | `/clear [name]` | a new conversation as a new session; the name is for the one you leave. `/resume` goes back ([details](claude-code-session-lifecycle.md#a-new-conversation)) |
-| `/resume [id\|name]` | an earlier conversation, or the picker |
+| `/resume [id\|name]` | an earlier conversation, or the list of them ([keys](claude-code-session-lifecycle.md#the-list-of-past-conversations)) |
 | `/rename [name]` | name this session; without a name the small fast model makes one from the conversation ([titles](../settings.md#titles)) |
 | `/rewind` | go back to one of your prompts: code, conversation or both, or a summary; also Esc twice on an empty input. A file changed outside of fdx is left alone ([details](claude-code-session-lifecycle.md#going-back-to-a-prompt)) |
 | `/branch [name]` | go on in a copy; the original stays in `/resume` ([details](claude-code-session-lifecycle.md#copies-of-a-conversation)) |

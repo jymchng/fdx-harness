@@ -272,6 +272,21 @@ int main(void) {
     free(data);
     unlink(logpath);
 
+    /* a folder below another one goes, what its links lead to stays */
+    char below[] = "/tmp/fdx_test_below_XXXXXX";
+    CHECK(mkdtemp(below) != NULL);
+    char *gone = path_join(below, "gone"), *deep = path_join(gone, "a/b"), *stay = path_join(below, "stay");
+    char *file = path_join(deep, "f"), *link = path_join(deep, "l"), *mine = path_join(stay, "mine");
+    CHECK(fs_mkdir_p(deep) == 0 && fs_mkdir_p(stay) == 0);
+    CHECK(fs_write_file(file, "x", 1) == 0 && fs_write_file(mine, "x", 1) == 0 && symlink(stay, link) == 0);
+    CHECK(fs_remove_below(below, "../x") == -1 && fs_remove_below(below, "..") == -1 && fs_remove_below(below, "") == -1);
+    CHECK(fs_remove_below(below, "never") == 0);
+    CHECK(fs_remove_below(below, "gone") == 0 && !fs_exists(gone) && fs_exists(mine));
+    unlink(mine);
+    rmdir(stay);
+    rmdir(below);
+    free(gone); free(deep); free(stay); free(file); free(link); free(mine);
+
     test_way_out();
     if (fails == 0) { printf("test_util: OK\n"); return 0; }
     return 1;

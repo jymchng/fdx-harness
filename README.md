@@ -130,7 +130,9 @@ fdx session stop <id>
 ```
 
 A finished session that nobody looks at ends after an hour. The conversation stays,
-and `fdx -r <id>` opens it from any folder.
+and `fdx -r <id>` opens it from any folder. `fdx -r` lists the conversations of this
+folder; Ctrl+A there lists those of all projects. `fdx purge` deletes what fdx keeps
+about a project, after a plan and a question.
 
 ## Documentation
 

@@ -80,7 +80,7 @@ events `src/engine/hooks.c`. What is still open stands in
 | `/reload-skills` | same | `app_do_command()` in `src/app.c` |
 | `/rename` | partly | without a name the small fast model makes one from the conversation, but not with `-p`; at most 200 characters, invisible ones become spaces; `test_rename`, `test_print_run.py` commands |
 | `/restart` | missing | after an update; `fdx session restart` exists |
-| `/resume` | partly | picker, or an id or name (`pty_new_conversation`); the mode is the one of the conversation, not of the session you come from; a folder that is not trusted has to be opened from the shell |
+| `/resume` | partly | the picker with all its keys but links of pull requests as a search; conversations of `fdx -p` and `/loop` are listed, too; or an id or name (`pty_new_conversation`, `pty_past_conversations.py`, `docs/evidence/past-conversations`); the mode is the one of the conversation, not of the session you come from; a folder that is not trusted has to be opened from the shell |
 | `/rewind`, `/undo` | partly | the same menu; files can go back only while the session runs, and one changed outside of fdx is left alone (`pty_rewind`, `test_checkpoint`, `docs/evidence/card-425`) |
 | `/run`, `/verify`, `/run-skill-generator` | partly | no `/run-skill-generator` (`src/bundled_skills.c`) |
 | `/sandbox` | partly | one list with the modes, strict mode and the status, no tabs; writes `.fdx/settings.local.json`; `tests/test_sandbox_run.py` |
@@ -133,7 +133,8 @@ are set with `fdx auth`.
 | `claude install` | not for fdx | the install script does it |
 | `claude agents` | partly | prints the list of sessions, with `--json`; the view is `fdx` itself |
 | `claude attach`, `logs`, `stop`, `respawn` | partly | `fdx session attach`, `logs`, `stop`, `restart` |
-| `claude rm`, `claude purge` | missing | |
+| `claude rm` | missing | |
+| `claude purge` | partly | `fdx purge`, same options; it keeps a no to a folder, answers about MCP servers and `mcp add -s local`, and what a running session uses; `test_purge` in `pty_past_conversations.py` |
 | `claude auth login`, `logout`, `status` | partly | `fdx auth login`, `logout`, `status`, for any provider, as in OnlyBash (`test_auth`, `test_chatgpt_login.py`) |
 | `claude mcp list`, `get`, `reset-project-choices` | partly | `list` and `get` read the configuration and do not connect; `src/mcp_cli.c`, `tests/pty_mcp_json.py` |
 | `claude mcp add`, `add-json`, `remove` | same | `--scope`, `--transport`, `--env`, `--header`, `--client-id`, `--client-secret`, `--callback-port`; `mcp_from_the_shell`, `mcp_client_id` |
@@ -159,7 +160,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `--allowedTools`, `--disallowedTools`, `--allowed-tools`, `--disallowed-tools` | same | the rule forms are [below](#permission-modes-and-rules); a rule fdx does not understand is named on stderr; `test_headless` |
 | `--permission-mode` | same | all six modes and `manual`, also with `fdx -p` (`tests/test_print_mode.py`) |
 | `--dangerously-skip-permissions` | partly | destructive commands still ask; meant so |
-| `--continue`, `--resume` | partly | an id is found from any folder; a name only in the current one, not in the other worktrees; no path of a transcript; `tests/pty_resume_anywhere.py`, `test_print_run.py`, `tests/pty_command_line.py` |
+| `--continue`, `--resume` | partly | an id is found from any folder, a name in the worktrees of the repository; the path of a transcript only in a build without SQLite, where a conversation has its own file; `tests/pty_resume_anywhere.py`, `pty_past_conversations.py`, `test_print_run.py`, `tests/pty_command_line.py` |
 | `--session-id` | partly | a UUID is accepted, but goes by its first 8 hex digits, which is the id fdx prints; the id of a saved conversation continues it |
 | `--version`, `-v` | same | `test_headless` |
 | `--model`, `--name` | same | short names as with `/model`; `tests/pty_command_line.py`, `test_model_discovery` |

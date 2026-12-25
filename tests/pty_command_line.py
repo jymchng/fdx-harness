@@ -170,7 +170,7 @@ def test_names(w):
     rc, _, err = w.run("-p", "-r", "second plan", "x")
     assert rc == 1 and "more than one" in err, (rc, err)
     c = w.app("-r", "second plan", "which one?")
-    c.see("Filter: second plan")
+    c.see("Search: second plan")
     if "remember beta" not in c.text():  # both were used in the same second
         c.keys("\x1b[B")
     c.see("remember beta")

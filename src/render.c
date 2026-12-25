@@ -245,7 +245,8 @@ static void draw_header(App *ap) {
         title = "Keyboard shortcuts";
     } else if (ap->state == ST_RESUME) {
         title = "Resume a conversation";
-        snprintf(right, sizeof right, "%zu saved", ap->resume_m);
+        snprintf(right, sizeof right, "%zu saved%s", ap->resume_m,
+                 ap->resume_scope == RESUME_ALL ? " in all projects" : ap->resume_scope == RESUME_TREES ? " in all worktrees" : "");
     } else if (ap->state == ST_REWIND) {
         title = "Rewind";
         snprintf(right, sizeof right, "%zu checkpoint%s", ap->rewind_n, ap->rewind_n == 1 ? "" : "s");
@@ -1232,7 +1233,7 @@ static void draw_footer(App *ap, int y0) {
             if (ap->hub_stop.armed)
                 hints = "ctrl+x to confirm · esc cancel";
             else if (ap->hub_filter_active)
-                hints = "type to filter · enter apply · esc clear";
+                hints = "enter resume · space show · type to search · esc close";
             else if (ap->hub_reply_active)
                 hints = "enter send · space close · esc cancel";
             else if (ap->hub_spawn_active)
@@ -1247,7 +1248,7 @@ static void draw_footer(App *ap, int y0) {
                 hints = hubhints;
             }
         } else if (ap->state == ST_RESUME)
-            hints = "type to filter · ↑↓ select · enter resume · ctrl+r rename · ctrl+d archive · tab agents view · esc cancel";
+            hints = ap->resume_text ? "" : "type to search · tab agents view · esc cancel";
         else if (ap->state == ST_REWIND)
             hints = ap->rewind_open ? "↑↓ or number select · enter confirm · esc back"
                                     : "↑↓ select · enter choose · esc cancel";
@@ -2298,22 +2299,83 @@ static void resume_age(long ts, char *out, size_t n) {
     else snprintf(out, n, "%ldd ago", d / 86400);
 }
 
+/* What Space shows, and the command for a conversation of another project. */
+static void draw_resume_text(App *ap, int y0, int rows) {
+    int W = term_w(), show = rows - 3;
+    char *title = ellipsize(ap->resume_text_title[0] ? ap->resume_text_title : "(untitled)", W - 2);
+    put_text(1, y0, title, FG_DEFAULT, AT_BOLD, W - 1);
+    free(title);
+    if (show < 1) return;
+    SegLines sl;
+    wrap_text(ap->resume_text, W - 2, " ", FG_DEFAULT, 0, " ", FG_DEFAULT, 0, FG_DEFAULT, 0, &sl);
+    int last = (int)sl.n > show ? (int)sl.n - show : 0;
+    if (ap->resume_text_top > last) ap->resume_text_top = last;
+    for (int i = 0; i < show && ap->resume_text_top + i < (int)sl.n; i++) {
+        const SegLine *l = &sl.lines[ap->resume_text_top + i];
+        int x = 0;
+        for (size_t k = 0; k < l->n; k++) {
+            put_text(x, y0 + 1 + i, l->segs[k].text, l->segs[k].fg, l->segs[k].attr, W - x);
+            x += str_disp_width(l->segs[k].text);
+        }
+    }
+    if (last > ap->resume_text_top) {
+        char more[48];
+        snprintf(more, sizeof more, "↓ %d more line%s", last - ap->resume_text_top, last - ap->resume_text_top == 1 ? "" : "s");
+        put_right(y0 + rows - 2, more, FG_GRAY, AT_DIM);
+    }
+    seglines_free(&sl);
+    put_text(0, y0 + rows - 1, ap->resume_text_talk ? "↑↓ scroll · enter resume · esc back to the list" : "esc back to the list", FG_GRAY, AT_DIM, W);
+}
+
+/* The keys, on as many lines as they need: at most resume_key_lines() */
+static int resume_key_lines(void) { return term_w() < 90 ? 3 : 2; }
+
+static void draw_resume_keys(App *ap, int y) {
+    int W = term_w(), x = 0;
+    const char *tip[9];
+    int n = 0;
+    tip[n++] = "enter resume";
+    if (!ap->resume_searching) tip[n++] = "space show";
+    tip[n++] = "ctrl+r rename";
+    tip[n++] = "ctrl+e archive";
+    tip[n++] = ap->resume_show_archived ? "ctrl+s hide archived" : "ctrl+s archived";
+    tip[n++] = ap->resume_scope == RESUME_ALL ? "ctrl+a this folder" : "ctrl+a all projects";
+    if (ap->resume_trees) tip[n++] = ap->resume_scope == RESUME_TREES ? "ctrl+w this worktree" : "ctrl+w worktrees";
+    tip[n++] = ap->resume_branch[0] ? "ctrl+b all branches" : "ctrl+b this branch";
+    if (ap->resume_searching) tip[n++] = "esc end search";
+    for (int i = 0, line = 0; i < n; i++) {
+        int w = str_disp_width(tip[i]) + (x ? 3 : 0);
+        if (x + w > W) {
+            if (++line >= resume_key_lines()) return;
+            x = 0;
+            w -= 3;
+            y++;
+        }
+        if (x) put_text(x, y, " · ", FG_GRAY, AT_DIM, W - x);
+        put_text(x ? x + 3 : 0, y, tip[i], FG_GRAY, AT_DIM, W - x);
+        x += w;
+    }
+}
+
 static void draw_resume(App *ap, int y0, int rows) {
     int W = term_w();
     if (rows < 1) return;
-    int has_prev = rows >= 8 && ap->resume_m > 0;
-    int reserve = has_prev ? 3 : 2;
+    if (ap->resume_text) { draw_resume_text(ap, y0, rows); return; }
+    int has_prev = rows >= 10 && ap->resume_m > 0;
+    int reserve = resume_key_lines() + (has_prev ? 2 : 1);
     int listrows = rows > reserve ? rows - reserve : rows;
     int ymax = y0 + listrows;
 
     if (ap->resume_n == 0) {
-        put_text(2, y0, "No saved conversations for this project.", FG_GRAY, AT_DIM, W - 2);
+        put_text(2, y0, ap->resume_scope == RESUME_ALL ? "No saved conversations." :
+                        "No saved conversations for this project.", FG_GRAY, AT_DIM, W - 2);
         if (y0 + 1 < ymax)
             put_text(2, y0 + 1, "Open the agents view (tab) and type a task to start one.",
                      FG_GRAY, AT_DIM, W - 2);
     } else if (ap->resume_m == 0) {
         char line[256];
-        snprintf(line, sizeof line, "No match for '%s'.", ap->resume_ed.buf.s);
+        if (ap->resume_ed.buf.len) snprintf(line, sizeof line, "No match for '%s'.", ap->resume_ed.buf.s);
+        else snprintf(line, sizeof line, "No conversation of the branch %s.", ap->resume_branch);
         put_text(2, y0, line, FG_GRAY, AT_DIM, W - 2);
     } else {
         int per = listrows >= 4 ? 2 : 1;
@@ -2331,6 +2393,18 @@ static void draw_resume(App *ap, int y0, int rows) {
             char idlabel[96];
             snprintf(idlabel, sizeof idlabel, "session-%s", s->id);
             put_text(4, y, idlabel, FG_DEFAULT, sel ? AT_BOLD : 0, W - 4);
+            if (ap->resume_scope != RESUME_HERE || s->branch[0]) {
+                char *path = path_tilde(s->project), *all = utf8_visible(path);
+                char *where = ap->resume_scope == RESUME_HERE ? xstrdup(s->branch)
+                              : xstrdupf("%s%s%s", all, s->branch[0] ? " · " : "", s->branch);
+                int at = 4 + str_disp_width(idlabel) + 2, room = W - at - (per == 1 ? 30 : 1);
+                char *cut = room > 6 ? ellipsize(where, room) : xstrdup("");
+                put_text(at, y, cut, FG_GRAY, AT_DIM, room > 0 ? room : 1);
+                free(cut);
+                free(where);
+                free(all);
+                free(path);
+            }
             char age[32];
             resume_age(s->last_active, age, sizeof age);
             char right[64];
@@ -2368,7 +2442,7 @@ static void draw_resume(App *ap, int y0, int rows) {
         free(cut);
     }
 
-    int fy = y0 + rows - 2;
+    int fy = y0 + rows - 1 - resume_key_lines();
     if (ap->resume_rename_active) {
         const char *label = "Rename: ";
         int lw = str_disp_width(label);
@@ -2381,22 +2455,24 @@ static void draw_resume(App *ap, int y0, int rows) {
         put_text(0, fy + 1, "enter save · esc cancel", FG_GRAY, AT_DIM, W);
         return;
     }
-    const char *label = "Filter: ";
-    int lw = str_disp_width(label);
-    put_text(0, fy, label, FG_GRAY, AT_DIM, W);
-    put_text(lw, fy, ap->resume_ed.buf.s, FG_DEFAULT, 0, W - lw);
-    int cx = lw + prefix_width(ap->resume_ed.buf.s, ap->resume_ed.cur);
-    if (cx < W) put_cell(cx, fy, ' ', FG_DEFAULT, AT_REV);
+    if (ap->resume_searching) {
+        const char *label = "Search: ";
+        int lw = str_disp_width(label);
+        put_text(0, fy, label, FG_GRAY, AT_DIM, W);
+        put_text(lw, fy, ap->resume_ed.buf.s, FG_DEFAULT, 0, W - lw);
+        int cx = lw + prefix_width(ap->resume_ed.buf.s, ap->resume_ed.cur);
+        if (cx < W) put_cell(cx, fy, ' ', FG_DEFAULT, AT_REV);
+    } else if (ap->resume_branch[0]) {
+        char line[200];
+        snprintf(line, sizeof line, "Only the branch %s", ap->resume_branch);
+        put_text(0, fy, line, FG_GRAY, AT_DIM, W);
+    }
     if (ap->resume_note[0]) {
         char *cut = ellipsize(ap->resume_note, W);
-        put_text(0, fy + 1, cut, ux_color(UXC_ERROR), 0, W);
+        put_text(0, fy, cut, ux_color(UXC_ERROR), 0, W);
         free(cut);
-    } else {
-        put_text(0, fy + 1,
-                 "enter resume · ctrl+r rename · ctrl+d archive · "
-                 "ctrl+a archived view · tab agents view · esc cancel",
-                 FG_GRAY, AT_DIM, W);
     }
+    draw_resume_keys(ap, fy + 1);
 }
 
 /* The chosen prompt, what going back does to files, and the actions. */

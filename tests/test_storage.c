@@ -3,6 +3,7 @@
 #include "../src/events.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <unistd.h>
 #include <string.h>
 
 static int fails = 0;
@@ -15,6 +16,16 @@ int main(void) {
     /* --- session 1: create agent + messages, flush --- */
     setenv("HOME", "/tmp/fdx_test_home", 1);
     fs_mkdir_p("/tmp/fdx_test_home");
+    /* conversations that a build without SQLite left there */
+    char dir[] = "/tmp/fdx_test_home/.local/share/fdx/sessions";
+    size_t nf = 0;
+    char **files = fs_list_dir(dir, &nf);
+    for (size_t i = 0; files && i < nf; i++) {
+        char *path = path_join(dir, files[i]);
+        if (str_ends_with(files[i], ".fdx")) unlink(path);
+        free(path);
+    }
+    fs_free_list(files, nf);
 
     AgentMgr m1;
     mgr_init(&m1, "/tmp/fdx_test_project", &cfg);
@@ -119,6 +130,37 @@ int main(void) {
     mgr_free(&m5);
     free(prompt);
 
+    /* the list of all projects, and a conversation as text */
+    storage_set_namespace("0a1b2c3d");
+    storage_open("/tmp/fdx_test_project");
+    AgentMgr m6;
+    mgr_init(&m6, "/tmp/fdx_test_project", &cfg);
+    CHECK(storage_load(&m6) == 0);
+    Agent *said = mgr_create_idle(&m6, "list me");
+    Msg *q = conv_add_user(&said->conv, "one\n\ttwo \x1b[31m", NULL, 0), *an = conv_add_agent(&said->conv);
+    msg_append(an, "an answer", 9);
+    storage_save_agent(said);
+    storage_save_message(said, q);
+    storage_save_message(said, an);
+    storage_flush();
+    storage_close();
+    storage_set_namespace("");
+    StoredSession *all = NULL;
+    size_t nall = 0, there = 0;
+    CHECK(storage_list_sessions(NULL, &all, &nall) >= 1);
+    for (size_t i = 0; i < nall; i++) there += !strcmp(all[i].project, "/tmp/fdx_test_project") && !strcmp(all[i].id, "0a1b2c3d");
+    CHECK(there == 1);
+    free(all);
+    char *text = storage_read_text("/tmp/fdx_test_project", "0a1b2c3d", 1000);
+    CHECK(text && !strncmp(text, "> one\n   two <", 13) && strstr(text, "\n\nan answer\n") && !strchr(text, '\x1b'));
+    free(text);
+    text = storage_read_text("/tmp/fdx_test_project", "0a1b2c3d", 11);
+    CHECK(text && !strcmp(text, "(the beginning is not shown)\nan answer\n"));
+    free(text);
+    CHECK(storage_read_text("/tmp/fdx_test_project", "ffffffff", 100) == NULL);
+    CHECK(storage_delete_session("/tmp/fdx_test_project", "0a1b2c3d") == 0);
+    mgr_free(&m6);
+
     /* a folder's name is only a name: with an apostrophe, and a long one */
     static char odd[2000] = "/tmp/fdx_test_it's", evil[] = "/tmp/x'; DELETE FROM messages; --";
     for (int i = 0; i < 9; i++) strcat(odd, "/a-long-name-of-a-folder-a-long-name-of-a-folder-a-long-name-of-a-folder-a-long-name-of-a-folder's");
@@ -133,9 +175,9 @@ int main(void) {
         mgr_init(&two, names[i], &cfg);
         CHECK(storage_open(names[i]) == 0 && storage_load(&one) == 0);
         Agent *w = mgr_create_idle(&one, "it's here");
-        Msg *said = conv_add_user(&w->conv, "it's said", NULL, 0);
+        Msg *line = conv_add_user(&w->conv, "it's said", NULL, 0);
         storage_save_agent(w);
-        storage_save_message(w, said);
+        storage_save_message(w, line);
         storage_flush();
         storage_close();
         CHECK(storage_open(names[i]) == 0);
@@ -156,9 +198,7 @@ int main(void) {
 
     /* --- a damaged file: a length that no file holds, impossible numbers.
      * Only the flat backend has such a file (*.fdx). --- */
-    char dir[] = "/tmp/fdx_test_home/.local/share/fdx/sessions";
-    size_t nf = 0;
-    char **files = fs_list_dir(dir, &nf);
+    files = fs_list_dir(dir, &nf);
     static const char bad[] =
         "FDXSESSION1\nA 2147483647 0 1 1 1 1\nx\ny\n"
         "A 3 77 1 1 4 4\nname\ntask\n"

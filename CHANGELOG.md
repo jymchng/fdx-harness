@@ -9,6 +9,10 @@ Every merge is a release of its own; the number in brackets is the pull request.
 ## Unreleased
 
 ### Changed
+- Other keys in the list of past conversations, as in Claude Code: Ctrl+E archives
+  (was Ctrl+D), Ctrl+S shows the archived ones (was Ctrl+A). `j` and `k` move;
+  any other letter, or `/`, begins a search, and Esc ends it first.
+- A prompt to an archived conversation brings it back into the list.
 - `/export <file>` refuses a file that exists already instead of replacing it.
 - `WebFetch` answers the question it was called with: the small fast model reads
   the page and only its answer goes into the conversation. A long page is read in
@@ -106,6 +110,17 @@ Every merge is a release of its own; the number in brackets is the pull request.
   the last change at once. (#357)
 
 ### Added
+- The list of past conversations (`/resume`, `fdx --resume`): Space shows a
+  conversation, Ctrl+A widens the list to all projects, Ctrl+W to the other
+  worktrees of the repository, Ctrl+B narrows it to the current git branch. A
+  conversation of another project puts the command that opens it into the
+  clipboard.
+- `--resume` and `/resume` find a name in the other worktrees of the repository,
+  too. `--resume` takes the path of a conversation's file (without SQLite).
+- `fdx purge [path]` deletes what fdx keeps about a project on this computer:
+  conversations with their notes, tool results and logs, typed prompts, auto
+  memory, trust. It shows a plan and asks. `--dry-run`, `--yes`,
+  `--interactive`, `--all`. A session that runs keeps its files.
 - A conversation gets a title from its first prompt, by the small fast model, so
   that `/resume` and the Agents Hub show what it is about. A name you gave stays;
   `/rename` without a name makes one from the conversation.
@@ -281,6 +296,9 @@ Every merge is a release of its own; the number in brackets is the pull request.
 - `fdx -p` waits for subagents in the background, up to 10 minutes after the last
   answer (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`), and the main agent answers with
   their results. What they said after its turn was lost.
+- The database of the engine keeps at most about 4096 events for each conversation, as
+  it was meant to; it grew without end. A long conversation from before loses only the
+  oldest ones when it is opened, not its messages.
 - The question for an edit shows the change as the file will have it: with line
   numbers and the lines around it. A line that stays is no longer shown as removed
   and added.

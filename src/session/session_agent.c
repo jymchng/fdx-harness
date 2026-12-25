@@ -12,6 +12,7 @@
 #include "../agent/classifier.h"
 #include "session.h"
 #include "sidecar.h"
+#include "../runopts.h"
 #include "titles.h"
 #include "../engine/goal.h"
 #include "../agent/sysprompt.h"
@@ -578,7 +579,7 @@ int sagent_run_skill(FdxSession *s, const char *name, const char *args,
     j_obj_set(item, "skill", j_str(name));
     j_obj_set(item, "args", j_str(args ? args : ""));
     accept_prompt(s, text, NULL, item, text, NULL, NULL, queued);
-    titles_prompt(s, text);
+    sagent_prompted(s, text);
     j_free(item);
     free(text);
     return 0;
@@ -628,7 +629,7 @@ int sagent_send_message(FdxSession *s, const char *text, JVal *attachments,
     }
 
     accept_prompt(s, display.s ? display.s : "", prompt.s, NULL, text, from, reply_to, queued);
-    if (!from || !*from) titles_prompt(s, text);
+    if (!from || !*from) sagent_prompted(s, text);
     sb_free(&prompt);
     sb_free(&display);
     return 0;
@@ -781,6 +782,12 @@ void sagent_scheduled(FdxSession *s) {
     } else sagent_send_message(s, prompt, NULL, NULL, NULL, &queued);
     free(text);
     free(prompt);
+}
+
+void sagent_prompted(FdxSession *s, const char *text) {
+    if (!run_options()->no_save && smgr_note_prompt(s->project, s->id) != 0)
+        log_msg(LOG_WARN, "the branch of this prompt could not be noted");
+    titles_prompt(s, text);
 }
 
 int sagent_rename(FdxSession *s, const char *name) {
