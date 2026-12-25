@@ -37,7 +37,7 @@ override CFLAGS += $(SAN)
 CORE = src/util.c src/runopts.c src/text.c src/conversation.c src/diffutil.c src/permissions.c src/shellwords.c \
        src/input.c src/ux.c src/skills.c src/frontmatter.c src/agents.c src/plugins.c src/pluginset.c src/config.c src/shellstate.c src/events.c src/log.c \
        src/auth.c src/mention.c src/notebook.c \
-       src/agent/manager.c src/agent/engine.c src/agent/agent_hooks.c src/agent/tools.c src/agent/grep.c src/agent/bash.c src/agent/media.c src/agent/weburl.c src/agent/mcp.c src/agent/mcp_http.c src/agent/provider_mock.c \
+       src/agent/manager.c src/agent/engine.c src/agent/agent_hooks.c src/agent/tools.c src/agent/grep.c src/agent/bash.c src/agent/media.c src/agent/weburl.c src/agent/mcp.c src/agent/mcp_http.c src/agent/mcp_oauth.c src/sha256.c src/agent/provider_mock.c \
        src/agent/provider_registry.c \
        src/agent/provider_http.c \
        src/agent/model_discovery.c \
@@ -59,7 +59,7 @@ SESSION_SRC = src/session/session.c src/session/session_ipc.c \
 	      src/session/session_agent.c src/session/session_main.c src/session/sidecar.c
 
 # ---- TUI + manager + CLI (PRD 6, 13, 14, 20) ----
-UI_SRC = src/main.c src/cli.c src/mcp_cli.c src/plugin_cli.c src/app.c src/fileindex.c src/headless.c src/render.c src/statusbar.c src/statusline.c src/term.c src/tui_client.c src/update.c \
+UI_SRC = src/main.c src/cli.c src/mcp_cli.c src/plugin_cli.c src/mcp_login.c src/keymap.c src/app.c src/fileindex.c src/headless.c src/render.c src/statusbar.c src/statusline.c src/term.c src/tui_client.c src/update.c \
 	 src/session/manager.c src/session/persisted.c src/session/sidecar.c src/session/sweep.c src/session/respawn.c src/session/actions.c src/session/fdxsession.c
 
 SRC = $(UI_SRC) $(CORE) $(RUNTIME) $(IPC)
@@ -97,7 +97,7 @@ TESTS = tests/test_util tests/test_text tests/test_diff tests/test_config \
 	tests/test_prompt_cache tests/test_mcp tests/test_hooks tests/test_provider_retry \
 	tests/test_tools_exec tests/test_media tests/test_fileindex tests/test_sweep tests/test_headless tests/test_agent_loop \
 	tests/test_resume tests/test_rewind tests/test_auth tests/test_model_discovery \
-	tests/test_notebook tests/test_trust tests/test_update tests/test_cli tests/test_agents tests/test_plugins tests/test_effort tests/test_statusline tests/test_memory tests/test_worktree
+	tests/test_notebook tests/test_trust tests/test_update tests/test_cli tests/test_agents tests/test_plugins tests/test_effort tests/test_statusline tests/test_keymap tests/test_memory tests/test_worktree
 
 tests: $(TESTS)
 
@@ -109,8 +109,8 @@ test: $(TESTS)
 	pkill -9 -f -- '^[^ ]*fdx-session .*--runtime-dir /tmp/fdx[-_][a-z]' >/dev/null 2>&1 || true; \
 	if [ $$fail = 0 ]; then echo "ALL TESTS PASSED"; else echo "TESTS FAILED"; exit 1; fi
 
-tests/test_update: tests/test_update.c src/update.c src/util.c src/ipc/json.c
-	$(CC) $(CFLAGS) -o $@ tests/test_update.c src/update.c src/util.c src/ipc/json.c $(LDLIBS)
+tests/test_update: tests/test_update.c src/update.c src/sha256.c src/util.c src/ipc/json.c
+	$(CC) $(CFLAGS) -o $@ tests/test_update.c src/update.c src/sha256.c src/util.c src/ipc/json.c $(LDLIBS)
 
 tests/test_util: tests/test_util.c src/util.c src/log.c
 	$(CC) $(CFLAGS) -o $@ tests/test_util.c src/util.c src/log.c $(LDLIBS)
@@ -126,6 +126,8 @@ tests/test_conversation: tests/test_conversation.c src/conversation.c src/text.c
 	$(CC) $(CFLAGS) -o $@ tests/test_conversation.c src/conversation.c src/text.c src/util.c src/ux.c src/ipc/json.c $(LDLIBS)
 tests/test_ux: tests/test_ux.c src/ux.c src/input.c src/conversation.c src/text.c src/util.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_ux.c src/ux.c src/input.c src/conversation.c src/text.c src/util.c src/ipc/json.c $(LDLIBS)
+tests/test_keymap: tests/test_keymap.c src/keymap.c src/term.c src/text.c src/util.c src/log.c src/ipc/json.c
+	$(CC) $(CFLAGS) -o $@ tests/test_keymap.c src/keymap.c src/text.c src/util.c src/log.c src/ipc/json.c $(LDLIBS)
 tests/test_input: tests/test_input.c src/input.c src/term.c src/text.c src/util.c
 	$(CC) $(CFLAGS) -o $@ tests/test_input.c src/input.c src/term.c src/text.c src/util.c $(LDLIBS)
 AGENTS_SRC = src/agents.c src/plugins.c src/pluginset.c src/frontmatter.c src/permissions.c src/shellwords.c src/config.c src/engine/hooks.c \
@@ -133,7 +135,7 @@ AGENTS_SRC = src/agents.c src/plugins.c src/pluginset.c src/frontmatter.c src/pe
 tests/test_skills: tests/test_skills.c src/skills.c $(AGENTS_SRC)
 	$(CC) $(CFLAGS) -o $@ tests/test_skills.c src/skills.c $(AGENTS_SRC) $(LDLIBS)
 # what mcp.c needs, here and for its fuzz program
-MCP_NEEDS = src/agent/mcp_http.c src/agent/weburl.c $(AGENTS_SRC) src/log.c
+MCP_NEEDS = src/agent/mcp_http.c src/agent/mcp_oauth.c src/sha256.c src/auth.c src/agent/provider_registry.c src/agent/weburl.c $(AGENTS_SRC) src/log.c
 tests/test_mcp: tests/test_mcp.c src/agent/mcp.c $(MCP_NEEDS)
 	$(CC) $(CFLAGS) -o $@ tests/test_mcp.c src/agent/mcp.c $(MCP_NEEDS) $(LDLIBS)
 tests/test_statusline: tests/test_statusline.c src/statusline.c src/engine/hooks.c src/text.c src/util.c src/ipc/json.c
@@ -210,7 +212,7 @@ ENGINE_CORE = src/engine/task_board.c src/engine/workspace.c src/engine/toolreg.
 	src/engine/hooks.c src/trust.c src/worktree.c \
 	src/engine/comm.c src/engine/review.c src/engine/integration.c \
 	src/engine/persist.c src/engine/core.c src/engine/orchestrator.c \
-	src/agent/manager.c src/agent/engine.c src/agent/agent_hooks.c src/agent/tools.c src/agent/grep.c src/agent/bash.c src/agent/media.c src/agent/weburl.c src/agent/mcp.c src/agent/mcp_http.c src/agent/provider_mock.c src/agent/provider_http.c src/agent/provider_registry.c \
+	src/agent/manager.c src/agent/engine.c src/agent/agent_hooks.c src/agent/tools.c src/agent/grep.c src/agent/bash.c src/agent/media.c src/agent/weburl.c src/agent/mcp.c src/agent/mcp_http.c src/agent/mcp_oauth.c src/sha256.c src/agent/provider_mock.c src/agent/provider_http.c src/agent/provider_registry.c \
 	src/agent/prompt_cache.c src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/effort.c src/agent/sysprompt.c src/agent/memory.c src/agent/tool_schema.c \
 	src/util.c src/runopts.c src/text.c src/conversation.c src/diffutil.c src/permissions.c src/shellwords.c src/ux.c \
 	src/input.c src/config.c src/events.c src/log.c src/auth.c src/notebook.c src/ipc/json.c src/skills.c src/frontmatter.c src/agents.c src/plugins.c src/pluginset.c $(STORAGE_SRC)
@@ -278,9 +280,11 @@ smoke: $(BIN) $(BIN_SESSION)
 	python3 tests/pty_daily_use.py
 	python3 tests/hooks_events.py
 	python3 tests/pty_hub_typing.py
+	python3 tests/pty_keys.py
 	python3 tests/pty_command_line.py
 	python3 tests/pty_resume_anywhere.py
 	python3 tests/pty_branch_fork.py
+	python3 tests/pty_new_conversation.py
 	python3 tests/pty_mcp_json.py
 	python3 tests/pty_thinking.py
 	python3 tests/test_print_run.py
@@ -296,6 +300,7 @@ mock-check: $(BIN) $(BIN_SESSION)
 	python3 tests/test_mock_api.py
 	python3 tests/test_print_mode.py
 	python3 tests/test_thinking.py
+	python3 tests/test_documented_settings.py
 	python3 tests/test_resume_compacted.py
 	python3 tests/test_codex_oauth_e2e.py
 

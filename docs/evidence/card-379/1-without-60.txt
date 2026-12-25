@@ -1,0 +1,44 @@
+ ▟██████▙  fdx 4.0.160
+ █  ✻   █  session-175275fc ✓ · stand-in
+ ▜██████▛  /home/user/proj
+
+> run: seq 1 9; sleep 2
+⏺ Ran `seq 1 9; sleep 2`  ✓ 2s
+
+● The command said: 1
+  2
+  3
+  4
+  5
+  6
+  7
+  8
+  9
+· Worked for 2s · done 02:01
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

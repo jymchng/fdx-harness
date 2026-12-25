@@ -1,0 +1,30 @@
+[1m[36m █  ✻   █  [0m[90msession-7a91e62d ✓ · stand-in[39m
+[1m[36m ▜██████▛  [0;2m[90m~/work[0m
+
+[1m> [0mhello
+
+[1m[36m● [0mANSWER to hello
+[1m> [0mrun: echo begun; sleep 90
+[1m[36m⏺ [39mRan `echo begun; sleep 90`[0;2m[32m  ✓ 2s[0m
+
+[1m[36m● [0mANSWER to ot start it again.
+  Output so far:
+  begun
+[2m[90m· Worked for 2s · done 04:57[0m
+[1m> [0mrun: sleep 80
+[1m[36m⏺ [39mRan `sleep 80`[0;2m[32m  ✓ 3s[0m
+[1m> [0mlook at the README
+[2m[90m· Message queued — the agent reads it after its current[0m
+[2m[90m  step.[0m
+[1m> [0mthen stop
+[2m[90m· Message queued — the agent reads it after its current[0m
+[2m[90m  step.[0m
+[1m[36m● [0mANSWER to  this message as well before you finish.
+[2m[90m· Worked for 3s · done 04:58[0m
+[2m[90m· Draft updated in the editor (Ctrl+_ undoes).[0m
+[2m[90m· Started coder-2. Its report will show here; /agents has[0m
+[2m[90m  its prog[0;7m[32m ✓ Press the same keys again to stop 1 subagent. [0m
+[90m────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

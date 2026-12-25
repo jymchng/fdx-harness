@@ -402,7 +402,9 @@ typedef struct {
     int last_click_row;
     int mouse_click_count;     /* 1/2/3 for click, double, triple */
     int mouse_press_x, mouse_press_y;
-    int ctrl_x_armed;          /* Ctrl+X prefix: next key is Ctrl+E (editor) */
+    int64_t kill_agents_ms;    /* pressed once to stop the subagents */
+    int64_t prompt_emptied_ms; /* a deletion or the history left the prompt empty */
+    int64_t left_arm_ms;       /* ← waits for a second press */
     int64_t last_ctrlc_ms;     /* Ctrl+C 3-stage: interrupt -> clear -> exit */
     int ctrlc_stage;
     int64_t last_ctrld_ms;     /* Ctrl+D double-press exit (800 ms) */
@@ -435,9 +437,9 @@ typedef struct {
     pthread_t create_thread;
     char *create_task;               /* the whole first prompt, or NULL */
     char create_resume_id[64];       /* non-empty: reopen this id instead */
-    char create_project[1024];       /* where create_resume_id lives */
-    struct {                         /* /branch, /fork: the copy that is started */
-        int kind;                    /* COPY_NONE, COPY_BRANCH, COPY_FORK */
+    char create_project[1024];       /* where create_resume_id lives, or /clear begins */
+    struct {                         /* /branch, /fork, /clear: what is started from this session */
+        int kind;                    /* COPY_*; COPY_CLEAR takes no messages along */
         char from[FDX_SESSION_ID_LEN + 1];
         char name[256];
         JVal *terms;                 /* what it goes on with */
@@ -495,6 +497,8 @@ typedef struct {
     int start_fork;                  /* the picker opens a copy */
     int start_resumed;               /* the options are for a resumed session */
     int start_prompt_kept;           /* the resumed conversation keeps its own system prompt */
+    int verbose_asked;               /* --verbose */
+    int progress_on;                 /* the terminal shows that something runs */
     int start_model;                 /* --model was given; cfg already has it */
 } App;
 
@@ -515,7 +519,7 @@ void app_doctor_text(Sb *b, const Config *c, const Config *rules, const char *pr
 void app_doctor_agents(Sb *b, const char *project, int level);
 /* the resume picker with a filter already typed */
 void app_open_resume_picker_for(App *ap, const char *name);
-enum { COPY_NONE, COPY_BRANCH, COPY_FORK };
+enum { COPY_NONE, COPY_BRANCH, COPY_FORK, COPY_CLEAR };
 
 int app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment **atts, size_t natt);
 void app_do_command(App *ap, const char *line);

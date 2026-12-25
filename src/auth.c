@@ -19,6 +19,9 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
+#include <pthread.h>
+#include <sys/file.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -202,8 +205,67 @@ static int store_save(JVal *root) {
     return rc;
 }
 
+/* A lock file beside the store. -1: not in time, or not possible. */
+static int lock_file(const char *ending, int timeout_ms) {
+    char path[1024], file[1100];
+    if (auth_store_path(path, sizeof path) != 0 || ensure_parent_dir(path) != 0) return -1;
+    snprintf(file, sizeof file, "%s.%s", path, ending);
+    int fd = open(file, O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+    int64_t end = now_ms() + timeout_ms;
+    while (fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        if ((errno != EWOULDBLOCK && errno != EINTR) || now_ms() >= end) { close(fd); return -1; }
+        msleep(20);
+    }
+    return fd;
+}
+
+static void unlock(int fd) { if (fd >= 0) close(fd); }
+
+int auth_section_lock(const char *key, int timeout_ms) {
+    unsigned h = 5381;
+    for (const char *p = key; *p; p++) h = h * 33 + (unsigned char)*p;
+    char ending[32];
+    snprintf(ending, sizeof ending, "lock%u", h % 16);     /* few files, whatever the names */
+    return lock_file(ending, timeout_ms);
+}
+
+JVal *auth_section_get(const char *section, const char *key) {
+    JVal *root = store_load(NULL), *all = j_obj_get(root, section);
+    JVal *v = all && all->t == J_OBJ ? j_obj_take(all, key) : NULL;
+    j_free(root);
+    return v;
+}
+
+int auth_section_set(const char *section, const char *key, const JVal *value) {
+    int fd = lock_file("lock", 5000), malformed = 0, rc = 0;
+    if (fd < 0) return -1;
+    JVal *root = store_load(&malformed);
+    if (malformed) { unlock(fd); return -1; }
+    if (!root) {
+        root = j_obj();
+        j_obj_set(root, "version", j_num(1));
+    }
+    JVal *all = j_obj_get(root, section);
+    if (!all || all->t != J_OBJ) {
+        all = j_obj();
+        j_obj_set(root, section, all);
+    }
+    JVal *old = j_obj_take(all, key);
+    if (value) {
+        char *text = j_dump(value);
+        j_obj_set(all, key, j_parse(text, strlen(text)));
+        free(text);
+    }
+    if (old || value) rc = store_save(root);
+    j_free(old);
+    j_free(root);
+    unlock(fd);
+    return rc;
+}
+
 int auth_store(const AuthCredential *cred) {
     if (!cred || !cred->provider[0]) return -1;
+    int lock = lock_file("lock", 5000);
     JVal *root = store_load(NULL);
     if (!root) {
         root = j_obj();
@@ -224,13 +286,15 @@ int auth_store(const AuthCredential *cred) {
     j_obj_set(provs, cred->provider, o);
     int rc = store_save(root);
     j_free(root);
+    unlock(lock);
     return rc;
 }
 
 int auth_remove(const char *provider) {
     if (!provider || !*provider) return -1;
+    int lock = lock_file("lock", 5000);
     JVal *root = store_load(NULL);
-    if (!root) return -1;
+    if (!root) { unlock(lock); return -1; }
     JVal *provs = root_providers(root, 0);
     JVal *taken = provs ? j_obj_take(provs, provider) : NULL;
     int rc = -1;
@@ -239,6 +303,7 @@ int auth_remove(const char *provider) {
         rc = store_save(root);
     }
     j_free(root);
+    unlock(lock);
     return rc;
 }
 
@@ -320,8 +385,7 @@ void auth_key_env(const char *provider, char *out, size_t n) {
     snprintf(out + k, n - k, "_API_KEY");
 }
 
-char *auth_resolve_key_chain(const char *provider, const char *explicit_env,
-                             const char *catalog_env) {
+static char *key_of_env(const char *provider, const char *explicit_env, const char *catalog_env) {
     char *key = env_nonempty(explicit_env);
     if (!key) key = env_nonempty(catalog_env);
     if (!key && provider && *provider) {
@@ -332,6 +396,12 @@ char *auth_resolve_key_chain(const char *provider, const char *explicit_env,
             (!catalog_env || strcmp(name, catalog_env)))
             key = env_nonempty(name);
     }
+    return key;
+}
+
+char *auth_resolve_key_chain(const char *provider, const char *explicit_env,
+                             const char *catalog_env) {
+    char *key = key_of_env(provider, explicit_env, catalog_env);
     if (!key && provider) {
         AuthCredential c;
         if (auth_load(provider, &c) == 0) {
@@ -358,6 +428,161 @@ char *auth_resolve_key_chain(const char *provider, const char *explicit_env,
         }
     }
     return key;
+}
+
+/* ---- the headers of a request ---- */
+
+#define HELPER_SECONDS 60
+#define HELPER_TTL_MS (5 * 60 * 1000)
+
+/* What the command prints, without the white space around it, or NULL. */
+static char *run_helper(const char *command, char *problem, size_t n) {
+    int fd[2];
+    /* close-on-exec: a program that another thread starts now must not keep the
+     * pipe open */
+#ifdef __linux__
+    int failed = pipe2(fd, O_CLOEXEC);
+#else
+    int failed = pipe(fd);
+    if (!failed) { fcntl(fd[0], F_SETFD, FD_CLOEXEC); fcntl(fd[1], F_SETFD, FD_CLOEXEC); }
+#endif
+    if (failed) { snprintf(problem, n, "apiKeyHelper: %s", strerror(errno)); return NULL; }
+    pid_t pid = fork();
+    if (pid == 0) {
+        setpgid(0, 0);
+        signal(SIGTERM, SIG_DFL);
+        signal(SIGINT, SIG_DFL);
+        signal(SIGHUP, SIG_DFL);
+        signal(SIGPIPE, SIG_DFL);
+        int null = open("/dev/null", O_RDWR);
+        if (null >= 0) { dup2(null, 0); dup2(null, 2); }
+        dup2(fd[1], 1);
+        close(fd[0]);
+        close(fd[1]);
+        execl("/bin/sh", "sh", "-c", command, (char *)NULL);
+        _exit(127);
+    }
+    close(fd[1]);
+    if (pid < 0) { close(fd[0]); snprintf(problem, n, "apiKeyHelper: %s", strerror(errno)); return NULL; }
+    setpgid(pid, pid);
+    char buf[AUTH_SECRET_MAX * 2];
+    size_t len = 0;
+    long limit = env_number("FDX_KEY_HELPER_TIMEOUT_MS", HELPER_SECONDS * 1000);     /* shorter in tests */
+    int64_t end = now_ms() + limit;
+    int late = 0;
+    for (;;) {
+        int64_t left = end - now_ms();
+        struct pollfd p = { fd[0], POLLIN, 0 };
+        int got = left > 0 ? poll(&p, 1, (int)left) : 0;
+        if (got < 0 && errno == EINTR) continue;
+        if (got <= 0) { late = 1; break; }
+        ssize_t r = read(fd[0], buf + len, sizeof buf - 1 - len);
+        if (r < 0 && errno == EINTR) continue;
+        if (r <= 0) break;
+        len += (size_t)r;
+    }
+    close(fd[0]);
+    /* It may close its output and go on: the same limit holds for its end. The
+     * group is killed while the helper is not yet reaped: its number is its own. */
+    int st = 0, over = 0;
+    if (len == sizeof buf - 1) kill(-pid, SIGKILL);
+    while (!late && !over) {
+        pid_t got = waitpid(pid, &st, WNOHANG);
+        if (got == pid || (got < 0 && errno != EINTR)) over = 1;
+        else if (now_ms() >= end) late = 1;
+        else poll(NULL, 0, 10);
+    }
+    if (!over) {
+        kill(-pid, SIGKILL);
+        while (waitpid(pid, &st, 0) < 0 && errno == EINTR) { }
+    }
+    buf[len] = 0;
+    while (len && isspace((unsigned char)buf[len - 1])) buf[--len] = 0;
+    char *key = buf + strspn(buf, " \t\r\n");
+    if (late) snprintf(problem, n, "apiKeyHelper took longer than %ld seconds", (limit + 999) / 1000);
+    else if (!WIFEXITED(st) || WEXITSTATUS(st))
+        snprintf(problem, n, "apiKeyHelper failed (exit code %d)", WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st));
+    else if (!*key) snprintf(problem, n, "apiKeyHelper printed nothing");
+    else if (strpbrk(key, "\r\n")) snprintf(problem, n, "apiKeyHelper printed more than one line");
+    else if (len >= AUTH_SECRET_MAX) snprintf(problem, n, "apiKeyHelper printed more than %d characters", AUTH_SECRET_MAX);
+    char *out = *problem ? NULL : xstrdup(key);
+    memset(buf, 0, sizeof buf);
+    return out;
+}
+
+/* All agents of a process share one answer. */
+static char *helper_key(const char *command, int renew, char *problem, size_t n) {
+    static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER;
+    static char *of, *key;
+    static int64_t at;
+    pthread_mutex_lock(&mx);
+    int fresh = key && !strcmp(of, command) && now_ms() - at < env_number("CLAUDE_CODE_API_KEY_HELPER_TTL_MS", HELPER_TTL_MS);
+    if (!fresh || renew) {
+        free(of);
+        free(key);
+        of = xstrdup(command);
+        key = run_helper(command, problem, n);
+        at = now_ms();
+    }
+    char *out = key ? xstrdup(key) : NULL;
+    pthread_mutex_unlock(&mx);
+    return out;
+}
+
+/* ANTHROPIC_CUSTOM_HEADERS: "Name: value", one a line. */
+static void add_custom_headers(AuthHeaders *h, Sb *out) {
+    const char *p = getenv("ANTHROPIC_CUSTOM_HEADERS");
+    for (int i = 1; p && *p && !h->bad; ) {
+        size_t len = strcspn(p, "\n"), name = strcspn(p, ":\n");
+        const char *next = p + len + (p[len] == '\n');
+        while (len && isspace((unsigned char)p[len - 1])) len--;
+        while (len && isspace((unsigned char)*p)) { p++; len--; name--; }
+        if (len) {
+            int ok = name && name < len && len < 8000;
+            for (size_t k = 0; ok && k < len; k++) {
+                unsigned char c = (unsigned char)p[k];
+                ok = k < name ? isalnum(c) || strchr("!#$%&'*+-.^_`|~", c) != NULL : c == '\t' || (c >= 32 && c < 127);
+            }
+            if (ok && out->len + len < 32000) sb_addf(out, "%.*s\n", (int)len, p);
+            else {
+                h->bad = 1;
+                snprintf(h->problem, sizeof h->problem, "ANTHROPIC_CUSTOM_HEADERS: number %d is not a header "
+                         "(Name: value, in plain characters)", i);
+            }
+            i++;
+        }
+        p = next;
+    }
+}
+
+void auth_headers(AuthHeaders *out, const char *provider, const char *explicit_env, const char *catalog_env,
+                  const char *helper, int anthropic, int renew) {
+    memset(out, 0, sizeof *out);
+    int own = provider && !strcmp(provider, "anthropic"), bearer = !anthropic, both = 0;
+    /* the catalog's own variable is not a choice */
+    char *key = explicit_env && (!catalog_env || strcmp(explicit_env, catalog_env)) ? env_nonempty(explicit_env) : NULL;
+    if (!key && own && (key = env_nonempty("ANTHROPIC_AUTH_TOKEN"))) bearer = 1;
+    if (!key) key = key_of_env(provider, explicit_env, catalog_env);
+    if (!key && own && helper && *helper) {
+        key = helper_key(helper, renew, out->problem, sizeof out->problem);
+        both = out->from_helper = key != NULL;
+    }
+    if (!key) key = auth_resolve_key_chain(provider, explicit_env, catalog_env);
+    Sb b;
+    sb_init(&b);
+    if (key && strpbrk(key, "\r\n")) key[strcspn(key, "\r\n")] = 0;
+    if (!bearer || both) sb_addf(&b, "x-api-key: %s\n", key ? key : "");
+    if (bearer || both) sb_addf(&b, "authorization: Bearer %s\n", key ? key : "");
+    if (own) add_custom_headers(out, &b);
+    out->has_key = key && *key;
+    out->lines = b.s;
+    free(key);
+}
+
+void auth_headers_free(AuthHeaders *h) {
+    if (h->lines) memset(h->lines, 0, strlen(h->lines));
+    free(h->lines);
+    h->lines = NULL;
 }
 
 /* ---- secret input ---- */

@@ -22,22 +22,24 @@ minor difference · **Adapted** = fdx-architecture variant ·
 | Ctrl+O | toggle transcript viewer (tool detail; expands collapsed; timestamps + model per message) | same overlay (scroll, `?`, `{`/`}`, q/Esc/Ctrl+C exit) | Exact |
 | Ctrl+R | reverse search history (browser: Up/Ctrl+R older, Down newer, Ctrl+S scope everywhere/session/project) | inline search: re-filter from newest, Up/Ctrl+R older, Down newer, Enter/Tab use, Esc restore, Ctrl+S cycles the same scope labels | Equivalent |
 | Ctrl+V / Alt+V | paste clipboard image → `[Image #N]` chip | the same with `wl-paste`, `xclip` or `osascript`; without them it names the package. Alt+V starts a selection | Equivalent |
-| Ctrl+B | background running tasks (tmux users press twice) | back to the Agents Hub, the session keeps running; does not send a running command to the background | Adapted |
+| Ctrl+B, Ctrl+X Ctrl+B | background running tasks (tmux users press twice) | the running command or the wait for a subagent goes to the background, the turn goes on; `/tasks`, then `b`, shows the command | Exact |
 | Ctrl+T | toggle task checklist in status area | opens the board of agents; the checklist is `/todos` | Adapted |
 | Ctrl+S | stash/restore prompt (incl. mode + pastes) | stash text | Equivalent |
 | Ctrl+Z | suspend process (Unix) | same | Exact |
-| Ctrl+G / Ctrl+X Ctrl+E | open prompt in `$EDITOR` | Ctrl+G = Agents Hub (fdx multi-session core, kept); Ctrl+X Ctrl+E opens the draft in `$VISUAL`/`$EDITOR` (fallback `vi`) | Adapted |
+| Ctrl+G / Ctrl+X Ctrl+E | open prompt in `$EDITOR` | the draft in `$VISUAL`/`$EDITOR` (fallback `vi`); in the hub the task for a new session | Exact |
+| Left on an empty prompt | agent view | Agents Hub; asks for a second press within 2 s of a deletion or of a walk through the history. Right does the same | Equivalent |
 | Left/Right in dialogs | cycle dialog tabs | permission dialog tabs | Equivalent |
 | Tab | accept autocomplete; on permission prompt opens comment field | same | Exact |
 | Up/Down (Ctrl+P/N) | cursor in wrapped/multiline first, then history; Up takes back queued messages | same (multi-row aware, column kept; history persists per project directory) | Exact |
 | Esc | interrupt mid-turn (work kept); close dialogs; on permission prompt = No; deselect footer items | same | Exact |
 | Esc Esc | clear draft (saved to history, Up recalls); empty input → rewind menu | same (rewind menu P2) | Equivalent |
-| Ctrl+Enter / Ctrl+X Ctrl+S | send queued messages now | Ctrl+X prefix binds only Ctrl+E (external editor); queued messages reach the model after its current step (tool calls), without interrupting it | Adapted |
+| Ctrl+Enter / Ctrl+X Ctrl+S | send queued messages now | what runs goes to the background and the model reads them in this turn; an answer that is being written ends. Ctrl+Enter needs a terminal that reports it | Exact |
+| Ctrl+X Enter | queue the draft, also while a suggestion is marked | same | Exact |
+| Ctrl+X Ctrl+K | stop the background subagents, twice within 3 s | same | Exact |
 | Shift+Tab | cycle permission modes default→acceptEdits→plan→bypass(→auto); on file prompts closes comment / session-allow; approves plan | cycles manual→accept-edits→plan→auto (destructive ops always prompt) | Adapted |
 | Alt+T / Option+T | thinking on / off | the same for the session; says so where a model always thinks | Equivalent |
 | Shift+Up / Shift+Down, Ctrl+X then `=` / `-` | effort level | next level up or down, this session only | Equivalent |
 | Alt+P / Option+P | switch model without clearing prompt | model picker overlay | Equivalent |
-| Alt+T / Option+T | toggle extended thinking | no key in the conversation; in the hub: trusted directories | Unsupported |
 | Alt+O / Option+O | toggle fast mode | unsupported (provider-specific) | Unsupported |
 | `?` on empty input | toggle shortcut help panel | same | Exact |
 | `!` / `/` / `@` / `#` / `:` | mode prefixes | same (see input spec; `:` emoji shortcodes P3) | Exact/Pending |
@@ -62,25 +64,41 @@ show-all Equivalent (fdx expands all detail in overlay) · `[` dump to
 native scrollback Equivalent (dumps the expanded transcript on the normal screen, Enter returns) ·
 `v` open in $EDITOR Equivalent (read-only view) · `q`/Ctrl+C/Esc exit Exact.
 
-## User keybindings `[FDX]`
+## keybindings.json `[DOCS]` → `[FDX]`
 
-`settings.json` may remap the global actions, and a user binding wins over
-the built-in key:
+`~/.claude/keybindings.json` (or in `$CLAUDE_CONFIG_DIR`) changes keys, in the
+form Claude Code documents. `/keybindings` makes and opens it; a change counts at
+once. A project has no such file.
 
 ```json
-{ "keybindings": { "hub": "ctrl+g", "transcript": "ctrl+o", "paste_yank": "alt+l" } }
+{
+  "bindings": [
+    { "context": "Chat",
+      "bindings": { "ctrl+e": "chat:externalEditor", "ctrl+s": null,
+                    "ctrl+k ctrl+s": "chat:stash", "meta+g": "command:compact" } }
+  ]
+}
 ```
 
-Actions: `hub`, `transcript`, `search`, `model`, `tasks`, `paste_yank`.
-Specs: `ctrl+<letter>`, `alt+<char>`, a single character, or a named key
-(`esc`, `enter`, `tab`, `up`, `down`, `left`, `right`, `home`, `end`,
-`pageup`, `pagedown`, `backspace`, `delete`, `space`). Unknown actions and
-unparseable specs are ignored.
+- `null` unbinds a key. A chord keeps its first key until every chord with that
+  prefix is unbound, and waits 3 seconds for the next key.
+- A binding wins over the default keys. Between two bindings of the same key the
+  one of the narrower context counts, `Global` last. An action counts only where it
+  can do something.
+- Ctrl+C, D, M, I, H and `[` cannot be bound. Mistakes are named in the log.
+- Actions for things fdx does not have leave the key as it is.
+- A full-page scroll moves as far as a page key does.
 
-## fdx-specific keys (kept intentionally; nothing CC-defined is shadowed
-except Ctrl+G, documented above) `[DEVIATION]`
+The older table in `settings.json` still works, for the actions `hub`,
+`transcript`, `search`, `model`, `tasks` and `paste_yank`:
 
-`Ctrl+G` Agents Hub (multi-session core) · `Ctrl+N`, `Alt+P/T/D/A/S/J/K` in the hub ·
+```json
+{ "keybindings": { "hub": "ctrl+g", "paste_yank": "alt+l" } }
+```
+
+## fdx-specific keys `[DEVIATION]`
+
+`Ctrl+N`, `Alt+P/T/D/A/S/J/K` in the hub ·
 `P`/`R`/`S`/`F` in the team panel · `A`/`R` in change review · digits
 `1-3` in permission prompts (reference also numbers options `[DOCS]`).
 
@@ -96,9 +114,6 @@ vs select permission option).
 
 ## Known deviations `[DEVIATION]`
 
-1. `Ctrl+G` — fdx repurposes for the Agents Hub (CC: external editor).
-   The external-editor flow is on `Ctrl+X Ctrl+E` (`$VISUAL`/`$EDITOR`,
-   terminal handed over and restored; the draft survives editor failure).
-2. Fast mode (`Alt+O`) — provider-specific, N/A to fdx's
+1. Fast mode (`Alt+O`) — provider-specific, N/A to fdx's
    provider-independent runtime.
-3. Vim editing mode exists (`/vim`), with a part of the documented keys.
+2. Vim editing mode exists (`/vim`), with a part of the documented keys.

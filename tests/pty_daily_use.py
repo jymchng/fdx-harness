@@ -397,7 +397,7 @@ def test_notices_stay(w):
     wanted = ["ANSWER to hello", "Session theme override", "ANSWER to and more",
               "Session theme override"]
     for _ in range(2):
-        a.keys("\x07")
+        a.keys("\x1b[D")
         a.see("Agents Hub")
         a.keys("\r")
         a.gone("Agents Hub")
@@ -590,7 +590,7 @@ def claude_project(w):
     put(".claude/skills/tidy/SKILL.md", "---\ndescription: Tidies up\n---\nTidy.")
     put(".claude/settings.json", {"permissions": {"allow": ["Bash(touch *)"], "deny": ["Bash(mkdir *)", "Bash(ls) x"]},
                                   "env": {"FDX_BASE_URL": w.env["FDX_BASE_URL"] + "/theirs"},
-                                  "spinnerTipsEnabled": True,
+                                  "feedbackSurveyRate": 1,
                                   "statusLine": {"type": "command", "command": "echo"}})
 
 
@@ -612,8 +612,8 @@ def test_claude_project(w):
     a.gone("esc to interrupt")
     assert not os.path.exists(os.path.join(w.proj, "folder"))
     a.say("/doctor")
-    a.see("settings.json: spinnerTipsEnabled")   # without effect in fdx, and said so
-    line = [l for l in a.text().split("\n") if "spinnerTipsEnabled" in l]
+    a.see("settings.json: feedbackSurveyRate")   # without effect in fdx, and said so
+    line = [l for l in a.text().split("\n") if "feedbackSurveyRate" in l]
     assert not any("statusLine" in l for l in line), line
 
 
@@ -644,7 +644,7 @@ def test_stop_stays_stopped(w):
     sid = a.new_session("hello")
     a.see("ANSWER to hello")
     a.gone("esc to interrupt")
-    a.keys("\x02")                 # Ctrl+B: the hub
+    a.keys("\x1b[D")               # the hub
     hub = w.app()
     hub.see(sid)
     assert "stopped" in w.cli("session", "stop", sid)

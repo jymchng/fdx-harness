@@ -505,3 +505,29 @@ int storage_copy_session(const char *project_root, const char *from,
     free(b);
     return ok ? 0 : -1;
 }
+
+int storage_delete_session(const char *project_root, const char *id) {
+    static const char *const TABLES[] = { "messages", "attachments", "summaries", "agents" };
+    char *home = fs_home_dir(), *path = path_join(home, ".local/share/fdx/fdx.db");
+    free(home);
+    sqlite3 *db = NULL;
+    int ok = fs_exists(path) && sqlite3_open(path, &db) == SQLITE_OK;
+    free(path);
+    char *key = xstrdupf("%s::%s", project_root, id);
+    if (ok) {
+        sqlite3_busy_timeout(db, 3000);
+        ok = sqlite3_exec(db, "BEGIN IMMEDIATE;", NULL, NULL, NULL) == SQLITE_OK;
+        for (size_t i = 0; ok && i < sizeof TABLES / sizeof *TABLES; i++) {
+            char sql[100];
+            sqlite3_stmt *st = NULL;
+            snprintf(sql, sizeof sql, "DELETE FROM %s WHERE project_path = ?1;", TABLES[i]);
+            if (sqlite3_prepare_v2(db, sql, -1, &st, NULL) != SQLITE_OK) continue;    /* an older fdx had fewer */
+            ok = sqlite3_bind_text(st, 1, key, -1, SQLITE_STATIC) == SQLITE_OK && sqlite3_step(st) == SQLITE_DONE;
+            sqlite3_finalize(st);
+        }
+        if (sqlite3_exec(db, ok ? "COMMIT;" : "ROLLBACK;", NULL, NULL, NULL) != SQLITE_OK) ok = 0;
+    }
+    if (db) sqlite3_close(db);
+    free(key);
+    return ok ? 0 : -1;
+}

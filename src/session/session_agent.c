@@ -600,6 +600,36 @@ void sagent_interrupt(FdxSession *s) {
     sess_sync_state(s);
 }
 
+/* Ctrl+B: what the agent waits for goes on in the background. 0: nothing that can. */
+int sagent_background(FdxSession *s) {
+    Agent *a = s->agent;
+    if (!a) return 0;
+    pthread_mutex_lock(&a->mx);
+    int can = a->movable;
+    if (can && !a->move) a->move = MOVE_ONCE;
+    pthread_mutex_unlock(&a->mx);
+    return can;
+}
+
+/* The queued messages now: what runs goes to the background and the model reads
+ * them in this turn, else the turn ends and they begin the next. Returns how
+ * many there were. */
+int sagent_send_now(FdxSession *s, int *moved) {
+    Agent *a = s->agent;
+    *moved = 0;
+    if (!a) return 0;
+    pthread_mutex_lock(&a->mx);
+    int n = (int)a->nq, works = a->status == AG_WORKING || a->status == AG_WAITING;
+    /* a skill is a prompt of its own: no turn takes it in */
+    if (n && works && a->movable && !a->paused && a->queue[0][0] != AGENT_ITEM) {
+        a->move = MOVE_QUEUED;
+        *moved = 1;
+    }
+    pthread_mutex_unlock(&a->mx);
+    if (n && works && !*moved) sagent_interrupt(s);
+    return n;
+}
+
 /* ---- event bridge ---- */
 
 static void publish_text(FdxSession *s, const char *event, int msg_id, char *delta) {

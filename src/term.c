@@ -64,6 +64,20 @@ static void term_write(const char *s, size_t n) {
 }
 static void term_write_str(const char *s) { term_write(s, strlen(s)); }
 
+/* Ask for keys that have no byte of their own, such as Ctrl+Enter: the kitty
+ * protocol (5: tell keys apart, and where the key is on a US keyboard) and
+ * xterm's modifyOtherKeys. A terminal that knows neither ignores both. */
+static const char KEYS_ON[] = "\033[>5u\033[>4;1m", KEYS_OFF[] = "\033[>4m\033[<u";
+static volatile sig_atomic_t reports;
+
+static void keys_report(int on) {
+    const char *term = getenv("TERM"), *prog = getenv("TERM_PROGRAM");
+    if (on && ((prog && !strcmp(prog, "Apple_Terminal")) ||
+               (term && (!strcmp(term, "linux") || !strcmp(term, "dumb"))))) return;
+    if (on || reports) term_write_str(on ? KEYS_ON : KEYS_OFF);
+    reports = on;
+}
+
 int term_init(void) {
     if (!isatty(0) || !isatty(1)) return -1;
     tcgetattr(0, &ORIG);
@@ -90,7 +104,9 @@ int term_init(void) {
     sb_init(&PEND);
     sb_init(&PASTE);
 
-    term_write_str("\033[?1049h\033[?25l\033[?2004h\033[?1000h\033[?1006h\033[?1003h\033[2J\033[H");
+    term_write_str("\033[?1049h\033[?25l\033[?2004h\033[?1000h\033[?1006h\033[?1003h");
+    keys_report(1);
+    term_write_str("\033[2J\033[H");
     inited = 1;
     return 0;
 }
@@ -101,7 +117,8 @@ int term_init(void) {
 static void term_on_fatal_signal(int sig) {
     static const char seq[] =
         "\033[0m\033[?25h\033[?2004l\033[?1006l\033[?1003l\033[?1000l\033[?1049l";
-    ssize_t ignored = write(STDOUT_FILENO, seq, sizeof seq - 1);
+    ssize_t ignored = reports ? write(STDOUT_FILENO, KEYS_OFF, sizeof KEYS_OFF - 1) : 0;
+    ignored = write(STDOUT_FILENO, seq, sizeof seq - 1);
     (void)ignored;
     if (raw_on) tcsetattr(STDIN_FILENO, TCSANOW, &ORIG);
     signal(sig, SIG_DFL);
@@ -139,6 +156,7 @@ void term_set_title(const char *title) {
 
 void term_restore(void) {
     if (!inited) return;
+    keys_report(0);
     term_write_str("\033[0m\033[?25h\033[?2004l\033[?1006l\033[?1003l\033[?1000l\033[?1049l\033]0;\007");
     if (raw_on) { tcsetattr(0, TCSANOW, &ORIG); raw_on = 0; }
     inited = 0;
@@ -149,6 +167,7 @@ void term_restore(void) {
  * initialized: term_resume() re-enters raw mode and repaints in place. */
 void term_suspend(void) {
     if (!inited) return;
+    keys_report(0);
     term_write_str("\033[0m\033[?25h\033[?2004l\033[?1006l\033[?1003l\033[?1000l\033[?1049l");
     if (raw_on) { tcsetattr(0, TCSANOW, &ORIG); raw_on = 0; }
 }
@@ -159,7 +178,9 @@ void term_resume(void) {
     cfmakeraw(&t);
     tcsetattr(0, TCSANOW, &t);
     raw_on = 1;
-    term_write_str("\033[?1049h\033[?25l\033[?2004h\033[?1000h\033[?1006h\033[?1003h\033[2J\033[H");
+    term_write_str("\033[?1049h\033[?25l\033[?2004h\033[?1000h\033[?1006h\033[?1003h");
+    keys_report(1);
+    term_write_str("\033[2J\033[H");
     /* the editor may have changed the size: term_check_resize() in the main
      * loop reallocates if needed; repaint with the current grid either way */
     memset(front, 0xff, (size_t)W * H * sizeof(Cell));
@@ -406,6 +427,60 @@ static size_t paste_end_part(const char *s, size_t n) {
     return 0;
 }
 
+static unsigned key_mods(int m) {
+    unsigned b = m > 1 ? (unsigned)(m - 1) : 0;
+    return (b & 15) | (b & 32 ? KEY_ALT : 0);       /* not Caps Lock and Num Lock */
+}
+
+/* A key told by its number: `base` is its place on a US keyboard, or 0. */
+static int numbered_key(Key *k, int key, int shifted, int base, int m) {
+    static const int PAD[] = {                      /* 57399: the keypad */
+        '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '/', '*', '-', '+' };
+    static const int PAD_KEYS[] = { K_LEFT, K_RIGHT, K_UP, K_DOWN, K_PGUP, K_PGDN, K_HOME, K_END, K_NONE, K_DEL };
+    unsigned mods = key_mods(m);
+    k->cp = 0;
+    k->mods = 0;
+    if (key >= 57399 && key < 57414) key = PAD[key - 57399];
+    else if (key == 57414) key = 13;
+    else if (key == 57415) key = '=';
+    else if (key >= 57417 && key < 57427) { k->code = PAD_KEYS[key - 57417]; k->mods = mods; return k->code != K_NONE; }
+    if (mods & KEY_CTRL && key > 127 && base > 0) key = base;       /* a Cyrillic layout */
+    if (mods == KEY_CTRL) {                         /* these three are other keys for a terminal */
+        if (key == 'i') { key = 9; mods = 0; }
+        else if (key == 'm') { key = 13; mods = 0; }
+        else if (key == '[') key = 27;
+        else if (key == 'h') { key = 127; mods = 0; }
+    }
+    if (key == 27) { k->code = K_ESC; return 1; }
+    if (key == 127 || key == 8) { k->code = K_BSP; k->mods = mods; return 1; }
+    if (key == 13 && !mods) { k->code = K_ENTER; return 1; }
+    if (key == 13 && !(mods & ~(unsigned)(KEY_SHIFT | KEY_ALT))) { k->code = K_ALTENTER; k->mods = mods; return 1; }
+    if (key == 9 && !(mods & ~(unsigned)KEY_SHIFT)) { k->code = mods ? K_BTAB : K_TAB; return 1; }
+    if ((key < 32 && key != 9 && key != 13) || (key >= 57344 && key < 63744) || key > 0x10ffff) return 0;
+    if (key >= 'A' && key <= 'Z') { key += 32; if (mods) mods |= KEY_SHIFT; else shifted = key - 32; }
+    int upper = key >= 'a' && key <= 'z' && mods & KEY_SHIFT ? key - 32 : shifted > 0 ? shifted : key;
+    if (!(mods & ~(unsigned)KEY_SHIFT) && key >= 32) { k->code = K_CHAR; k->cp = (uint32_t)upper; return 1; }
+    if (!(mods & ~(unsigned)(KEY_SHIFT | KEY_ALT)) && key >= 32) { k->code = K_ALT; k->cp = (uint32_t)upper; return 1; }
+    if (mods == KEY_CTRL && key == 'j') { k->code = K_CTRLJ; return 1; }
+    if (mods == KEY_CTRL && key >= 'a' && key <= 'z') { k->code = CTRL_KEY(key); return 1; }
+    if (mods == KEY_CTRL && (key == '\\' || key == ']' || key == '^')) { k->code = K_CTRL + key - '@'; return 1; }
+    if (mods == KEY_CTRL && key == ' ') { k->code = K_CTRL; return 1; }
+    if (!(mods & ~(unsigned)(KEY_CTRL | KEY_SHIFT)) && (key == '-' || key == '_' || key == '/')) { k->code = K_CTRL + 31; return 1; }
+    k->code = K_MODKEY;
+    k->cp = (uint32_t)key;
+    k->mods = mods;
+    return 1;
+}
+
+int term_plain_key(Key *k) {
+    if (k->code != K_MODKEY) return 1;
+    if (k->cp == 13) k->code = K_ENTER;
+    else if (k->mods & KEY_CTRL && k->cp >= 'a' && k->cp <= 'z' && !(k->mods & KEY_SUPER)) k->code = CTRL_KEY((int)k->cp);
+    else return 0;
+    k->cp = k->mods = 0;
+    return 1;
+}
+
 /* returns 1 when a full key was parsed into k */
 static int parse_one(Key *k, int allow_lone_esc) {
     size_t n = PEND.len;
@@ -449,7 +524,7 @@ static int parse_one(Key *k, int allow_lone_esc) {
                 j++;
             }
             if (j >= n) {
-                if (n > 16) { pend_take(n); k->code = K_ESC; k->cp = 0; return 1; }
+                if (n > 32) { pend_take(n); k->code = K_ESC; k->cp = 0; return 1; }
                 if (allow_lone_esc) pend_take(n);   /* the rest never came: Alt+[ */
                 return 0; /* incomplete sequence, wait */
             }
@@ -490,7 +565,7 @@ static int parse_one(Key *k, int allow_lone_esc) {
             int modifier = 0;
             if (j > 2) {
                 int first = 0, mod = 0;
-                if (sscanf(PEND.s + 2, "%d;%d", &first, &mod) == 2) modifier = mod;
+                if (sscanf(PEND.s + 2, "%d;%d", &first, &mod) == 2) modifier = (int)key_mods(mod) + 1;
             }
             if (fin == 'A') code = modifier == 3 ? K_ALTUP : modifier == 2 ? K_SHIFTUP : K_UP;
             else if (fin == 'B') code = modifier == 3 ? K_ALTDOWN : modifier == 2 ? K_SHIFTDOWN : K_DOWN;
@@ -509,18 +584,28 @@ static int parse_one(Key *k, int allow_lone_esc) {
                 else if (num == 27) {
                     /* xterm modifyOtherKeys: CSI 27;2;13 ~ is Shift+Enter */
                     int n0 = 0, mod = 0, key = 0;
-                    if (sscanf(PEND.s + 2, "%d;%d;%d", &n0, &mod, &key) == 3 &&
-                        mod == 2 && key == 13) code = K_ALTENTER;
+                    int ok = sscanf(PEND.s + 2, "%d;%d;%d", &n0, &mod, &key) == 3;
+                    pend_take(j + 1);
+                    return ok && numbered_key(k, key, 0, 0, mod);
                 }
             } else if (fin == 'u') {
-                /* kitty keyboard protocol: CSI 13;2 u is Shift+Enter */
-                int key = 0, mod = 0;
-                if (sscanf(PEND.s + 2, "%d;%d", &key, &mod) == 2 &&
-                    key == 13 && mod == 2) code = K_ALTENTER;
+                /* kitty keyboard protocol: CSI 13;2 u is Shift+Enter; key can be
+                 * key:shifted:base */
+                int key = 0, shifted = 0, base = 0, mod = 1;
+                sscanf(PEND.s + 2, "%d", &key);
+                for (size_t c0 = 2, part = 0; c0 < j && PEND.s[c0] != ';'; c0++)
+                    if (PEND.s[c0] == ':' && PEND.s[c0 + 1] >= '0' && PEND.s[c0 + 1] <= '9')
+                        *(part++ ? &base : &shifted) = atoi(PEND.s + c0 + 1);
+                    else if (PEND.s[c0] == ':') part++;
+                const char *semi = memchr(PEND.s + 2, ';', j - 2);
+                if (semi) mod = atoi(semi + 1);
+                pend_take(j + 1);
+                return key > 0 && numbered_key(k, key, shifted, base, mod);
             }
             pend_take(j + 1);
             if (code == K_NONE) return 0;
             k->code = code; k->cp = 0;
+            k->mods = (unsigned)(modifier > 1 ? modifier - 1 : 0);
             return 1;
         }
         /* ESC + letter: Alt/Option chord (Alt+B/F/D word ops) */
@@ -562,7 +647,7 @@ void term_discard_input(void) {
 }
 
 int term_read_key(Key *k, int timeout_ms) {
-    k->code = K_NONE; k->cp = 0;
+    k->code = K_NONE; k->cp = 0; k->mods = 0;
     int allow_lone = 0, waited = 0;
     for (;;) {
         size_t had = PEND.len;

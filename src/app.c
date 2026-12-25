@@ -28,9 +28,13 @@
 #include "diffutil.h"
 #include "shellstate.h"
 #include "agent/provider_registry.h"
+#include "mcp_login.h"
+#include "keymap.h"
 #include "auth.h"
+#include "log.h"
 #include "trust.h"
 #include "agent/model_discovery.h"
+#include "agent/bash.h"
 #include "agent/effort.h"
 #include "agent/sysprompt.h"
 #include "agent/media.h"
@@ -59,6 +63,7 @@ static int shell_cwd_valid(const char *path, char *out, size_t n);
 static JVal *team_agent_by_name(App *ap, const char *name);
 static void team_mark_acked(App *ap, const char *name);
 static void start_session_resume(App *ap, const char *project, const char *id);
+static void start_session_create(App *ap, const char *task);
 static void sys_msg(App *ap, const char *text) {
     if (!ap->cur) return;
     conv_add_system(&ap->cur->conv, text);
@@ -79,6 +84,78 @@ static void toast(App *ap, UxToastKind kind, const char *text) {
 
 /* Session lifecycle -> notices. Called after every status source; the
  * seen_status field makes it idempotent across re-renders. */
+static int app_project_level(const App *ap);
+
+/* How the settings of the project want the screen: the start read only those of
+ * the person, before the question whether the project is trusted. */
+static void app_screen_settings(App *ap) {
+    Config *c = xcalloc(1, sizeof *c), *to = &ap->cfg;
+    c->ui_only = 1;
+    config_load_settings(c, ap->root, app_project_level(ap));
+    to->vim = c->vim;
+    to->hide_turn_time = c->hide_turn_time;
+    to->hide_progress = c->hide_progress;
+    to->verbose = c->verbose;
+    to->nverbs = c->nverbs;
+    to->verbs_only = c->verbs_only;
+    memcpy(to->verbs, c->verbs, sizeof to->verbs);
+    if (c->reduced_motion) to->animation = 0;
+    free(c);
+    if (ap->verbose_asked) to->verbose = 1;
+    ux_verbs_set(to->verbs, to->nverbs, to->verbs_only);
+    ap->new_ed.vim = to->vim;
+    for (size_t i = 0; i < ap->nsess; i++) ap->sess[i]->ed.vim = to->vim;
+}
+
+typedef struct { FdxRuntimeDir rt; char *project, *keep; int days; } Cleanup;
+
+static void *cleanup_main(void *arg) {
+    Cleanup *c = arg;
+    int n = smgr_cleanup(&c->rt, c->project, c->days, c->keep, epersist_forget);
+    if (n) log_msg(LOG_INFO, "cleanupPeriodDays %d: %d saved session%s of %s deleted", c->days, n,
+                   n == 1 ? "" : "s", c->project);
+    free(c->project);
+    free(c->keep);
+    free(c);
+    return NULL;
+}
+
+/* In the background; it does nothing unless the person set the key. */
+static void app_cleanup(App *ap) {
+    pthread_t th;
+    if (ap->cfg.cleanup_days < 1 || run_options()->no_save) return;
+    Cleanup *c = xcalloc(1, sizeof *c);
+    c->rt = ap->smgr.rt;
+    c->project = xstrdup(ap->root);
+    c->keep = ap->attach_id ? xstrdup(ap->attach_id) : NULL;
+    c->days = ap->cfg.cleanup_days;
+    if (pthread_create(&th, NULL, cleanup_main, c) == 0) pthread_detach(th);
+    else { free(c->project); free(c->keep); free(c); }
+}
+
+/* The mark on the tab or in the taskbar, for terminals that have one. */
+static void app_progress(App *ap, int working) {
+    int on = working && !ap->cfg.hide_progress && ux_progress_supported();
+    if (on == ap->progress_on) return;
+    ap->progress_on = on;
+    term_pass(on ? "\033]9;4;3\007" : "\033]9;4;0\007");
+}
+
+static void note_turn_time(App *ap, TuiSession *t) {
+    int64_t took = t->turn_took;
+    t->turn_took = 0;
+    if (took < 1000 || ap->cfg.hide_turn_time) return;      /* the row of a quick one says nothing */
+    char how_long[32], at[16];
+    time_t now = time(NULL);
+    struct tm tm;
+    ux_duration((long)(took / 1000), how_long, sizeof how_long);
+    strftime(at, sizeof at, "%H:%M", localtime_r(&now, &tm));
+    char *text = xstrdupf("Worked for %s · done %s", how_long, at);
+    conv_add_system(&t->conv, text);
+    free(text);
+    ap->dirty = 1;
+}
+
 static void note_session_toast(App *ap, TuiSession *t) {
     if (!t || t->status == t->seen_status) return;
     AgentStatus before = t->seen_status;
@@ -136,6 +213,7 @@ void app_sync_sessions(App *ap) {
         TuiSession *t = tui_new(r->id, r->project, r->task, r->pid);
         respawn_init(&t->respawn, ap->cfg.auto_respawn);
         if (ap->hist_path) ed_history_load(&t->ed, ap->hist_path);
+        t->ed.vim = ap->cfg.vim;
         t->ed.hist_base = t->ed.nh;   /* entries after this are session prompts */
         snprintf(t->state, sizeof t->state, "%.23s", r->state);
         if (ap->nsess == ap->sesscap) {
@@ -2046,7 +2124,8 @@ static void resolve_model_config(Config *c, const char *prov, const char *model)
         const CustomProvider *cp = config_provider_find(c, p);
         const ProviderModel *pm = provider_catalog_match(p, m);
         if (pm && strcmp(pm->provider, p) != 0) pm = NULL;
-        const char *base = cp && cp->base_url[0] ? cp->base_url
+        const char *own = provider_env_base(p);
+        const char *base = cp && cp->base_url[0] ? cp->base_url : own ? own
                          : pm ? pm->base_url : "";
         if (base[0])
             snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", base);
@@ -2080,7 +2159,10 @@ static void model_spec_split(const Config *c, const char *spec, char *prov, size
     const char *slash = strchr(spec, '/');
     *model = spec;
     snprintf(prov, pn, "%s", c->provider);
-    if (pm) {
+    const char *meant = !pm && provider_model_alias(spec) ? provider_claude_model(c->provider, spec) : NULL;
+    if (meant) {
+        *model = meant;
+    } else if (pm) {
         snprintf(prov, pn, "%s", pm->provider);
         *model = pm->model;
     } else if (slash && slash != spec) {
@@ -2988,7 +3070,7 @@ void app_start_shell(App *ap, TuiSession *t, const char *cmd) {
         }
     }
     if (ap->shell_busy) { sys_msg_error(ap, "A shell command is already running."); return; }
-    if (!t) { sys_msg_error(ap, "No session attached — open one first (Ctrl+G)."); return; }
+    if (!t) { sys_msg_error(ap, "No session attached — open one first (/agents)."); return; }
     if (strlen(cmd) >= sizeof ap->shell_cmd) {   /* never run a cut-off command */
         sys_msg_error(ap, "Shell command too long.");
         return;
@@ -3072,14 +3154,25 @@ static void sh_quote(char *out, size_t n, const char *s) {
     out[o < n ? o : n - 1] = 0;
 }
 
+/* The person's editor on this file, with the terminal. 0: it ended well. */
+static int run_editor(App *ap, const char *path) {
+    const char *ed = getenv("VISUAL");
+    if (!ed || !*ed) ed = getenv("EDITOR");
+    if (!ed || !*ed) ed = "vi";
+    char *q = bash_quote(path), *cmd = xstrdupf("%s %s", ed, q);
+    term_suspend();
+    int rc = system(cmd);
+    term_resume();
+    ap->dirty = 1;
+    free(q);
+    free(cmd);
+    return rc;
+}
+
 /* Open the draft in $VISUAL/$EDITOR (fallback vi). The terminal is handed over
  * while the editor runs and always restored afterwards; on failure or an empty
  * result the draft is kept and the temp file is removed in every path. */
 static void open_external_editor(App *ap, Editor *e) {
-    const char *ed = getenv("VISUAL");
-    if (!ed || !*ed) ed = getenv("EDITOR");
-    if (!ed || !*ed) ed = "vi";
-
     char tmpl[1024];
     pthread_mutex_lock(&ap->smgr_mx);
     const char *base = ap->smgr.rt.base;
@@ -3097,16 +3190,7 @@ static void open_external_editor(App *ap, Editor *e) {
         return;
     }
 
-    char qpath[1200];
-    sh_quote(qpath, sizeof qpath, tmpl);
-    char cmd[1600];
-    snprintf(cmd, sizeof cmd, "%s %s", ed, qpath);
-
-    term_suspend();
-    int rc = system(cmd);
-    term_resume();
-    ap->dirty = 1;
-
+    int rc = run_editor(ap, tmpl);
     int loaded = -1;
     if (rc == 0) loaded = ed_draft_load(e, tmpl);
     unlink(tmpl);
@@ -3217,7 +3301,7 @@ static void cmd_help(App *ap) {
     sb_add(&b, "\nInput:  ! shell mode   @ file mention   # note   [paste chip]\n");
     sb_add(&b, "Keys:   Ctrl+C interrupt/clear/exit · Esc interrupt · Esc Esc clear draft\n");
     sb_add(&b, "        Ctrl+R history search · Ctrl+O transcript · ? shortcuts\n");
-    sb_add(&b, "        Shift+Tab mode · Ctrl+G hub · PgUp/PgDn scroll\n");
+    sb_add(&b, "        Shift+Tab mode · ← hub · PgUp/PgDn scroll\n");
     sb_add(&b, "Sessions are independent processes: they keep running when you exit.");
     sys_msg(ap, b.s);
     sb_free(&b);
@@ -3273,9 +3357,9 @@ void app_doctor_text(Sb *b, const Config *c, const Config *rules, const char *pr
     free(home);
     sb_add(b, "\n· settings files: ");
     config_sources_report(rules, project, b);
-    if (rules->claude_unused[0])
-        sb_addf(b, "\n· no effect in fdx, from Claude Code's settings:\n%.*s",
-                (int)strlen(rules->claude_unused) - 1, rules->claude_unused);
+    if (rules->unused_keys[0])
+        sb_addf(b, "\n· no effect in fdx, from the settings files:\n%.*s",
+                (int)strlen(rules->unused_keys) - 1, rules->unused_keys);
     Sb unread; sb_init(&unread);
     if (config_unread_report(rules, &unread))
         sb_addf(b, "\n✗ settings that restrict something and have no effect in fdx:\n%.*s",
@@ -3607,22 +3691,36 @@ static void cmd_mcp(App *ap, const char *arg) {
             free(copy);
             return;
         }
+        int signs = !strcmp(action, "login") ? 1 : !strcmp(action, "logout") ? 2 : 0;
+        if (signs && server[0]) {
+            char said[900] = "";
+            int bad;
+            if (signs == 1) {
+                term_suspend();             /* as an editor: the address must be easy to copy */
+                bad = mcp_login(t->project, server, 0, said, sizeof said);
+                term_resume();
+            } else bad = mcp_logout(t->project, server, said, sizeof said);
+            if (bad) { sys_msg_error(ap, said); return; }
+            sys_msg(ap, said);
+            snprintf(action, sizeof action, "reconnect");      /* with the new token, or without */
+        }
         const char *method = !strcmp(action, "reconnect") ? "mcp.reconnect"
                            : !strcmp(action, "disable") ? "mcp.disable"
                            : !strcmp(action, "enable") ? "mcp.enable" : NULL;
         if (!method || !server[0]) {
-            sys_msg(ap, "usage: /mcp reconnect|disable|enable <server>");
+            sys_msg(ap, "usage: /mcp login|logout|reconnect|disable|enable <server>");
         } else {
             JVal *pl = j_obj();
             j_obj_set(pl, "server", j_str(server));
             int aok = 0;
             JVal *resp = NULL;
-            if (ipc_client_request(t->cl, method, pl, 5000, &aok, &resp) != 0 || !aok) {
+            if (ipc_client_request(t->cl, method, pl, signs ? 15000 : 5000, &aok, &resp) != 0 || !aok) {
                 sys_msg_error(ap, xstrdupf("MCP %s failed.", action));
             } else {
                 const char *err = j_as_str(j_obj_get(resp, "error"), "");
                 const char *msg = j_as_str(j_obj_get(resp, "message"), "ok");
-                if (err[0]) sys_msg_error(ap, xstrdupf("MCP %s: %s", action, err));
+                if (err[0] && signs == 2) {}         /* it is without a token now */
+                else if (err[0]) sys_msg_error(ap, xstrdupf("MCP %s: %s", action, err));
                 else sys_msg(ap, xstrdupf("MCP %s: %s", action, msg));
             }
             j_free(resp);
@@ -3667,6 +3765,7 @@ static void cmd_mcp(App *ap, const char *arg) {
                               : j_as_bool(j_obj_get(s, "rejected"), 0) ? "rejected"
                               : disabled ? "disabled"
                               : j_as_bool(j_obj_get(s, "connecting"), 0) ? "connecting"
+                              : j_as_bool(j_obj_get(s, "needs_auth"), 0) ? "needs authentication"
                               : alive ? (init ? "connected" : "starting")
                               : "disconnected";
             sb_addf(&b, "\n%s [%s] %s · %ld tools · %ld resources · %ld prompts\n", name, scope,
@@ -4203,6 +4302,119 @@ static void cmd_copy(App *ap, const char *arg, int kind) {
 
 /* The process of the copy t runs. A branch is open already (opened), a fork
  * stays in the background. */
+/* /clear [name]: go on in a new session that has nothing but the terms of this
+ * one. Until it is open the prompt of the new conversation takes what is typed. */
+static void cmd_clear(App *ap, const char *arg) {
+    TuiSession *t = ap->cur;
+    char sock[700], err[256] = "";
+    if (!t) return;
+    if (ap->pending_create || ap->pending_respawn) {
+        sys_msg_error(ap, "Another session is being started; try again in a moment.");
+        return;
+    }
+    session_socket(ap, t, sock, sizeof sock);
+    JVal *terms = tui_copy_terms(t, sock, err, sizeof err);
+    if (!terms) { sys_msg_error(ap, xstrdupf("Could not start a new conversation: %s.", err)); return; }
+    if (j_as_long(j_obj_get(terms, "messages"), 0) == 0) {
+        j_free(terms);
+        conv_free_msgs(&t->conv);           /* notices of this terminal */
+        sys_msg(ap, "This conversation is empty already.");
+        return;
+    }
+    if (arg[0] && rename_session(ap, t, arg) != 0) {
+        j_free(terms);
+        sys_msg_error(ap, "Could not name this conversation, so it was not left.");
+        return;
+    }
+    copy_forget(ap);
+    /* as documented, a name given with --name or /rename goes along */
+    if (!arg[0]) snprintf(ap->copy.name, sizeof ap->copy.name, "%s", j_as_str(j_obj_get(terms, "name"), ""));
+    j_obj_set(terms, "source", j_str("clear"));
+    ap->copy.terms = terms;
+    ap->copy.kind = COPY_CLEAR;
+    ap->copy.was_working = t->status == AG_WORKING || t->status == AG_WAITING;
+    snprintf(ap->copy.from, sizeof ap->copy.from, "%s", t->id);
+    snprintf(ap->create_project, sizeof ap->create_project, "%s", t->project);
+    ap->loop_active = 0;
+    ed_clear(&ap->new_ed);
+    ap->unopened[0] = 0;
+    ap->send_on_open = 0;
+    ap->state = ST_NEW_AGENT;
+    term_clear_screen();
+    ap->dirty = 1;
+    start_session_create(ap, NULL);
+}
+
+static void clear_started(App *ap, TuiSession *t, int opened) {
+    char sock[700], err[256] = "";
+    int mode = ux_mode_from_name(j_as_str(j_obj_get(ap->copy.terms, "mode"), ""));
+    session_socket(ap, t, sock, sizeof sock);
+    int rc = tui_copy_begin(t, sock, ap->copy.terms, NULL, NULL, err, sizeof err);
+    ap->copy.terms = NULL;                  /* consumed */
+    if (ap->copy.name[0]) rename_session(ap, t, ap->copy.name);
+    TuiSession *old = app_session_by_id(ap, ap->copy.from);
+    if (old) {
+        session_socket(ap, old, sock, sizeof sock);
+        tui_leave(old, sock);
+    }
+    if (opened && rc != 0) {
+        sys_msg_error(ap, xstrdupf("The new conversation has not taken over the model, mode and permissions of the "
+                                   "earlier one: %s.", err));
+    } else if (opened) {
+        if (mode >= 0 && !app_mode_off(ap, (UxMode)mode, t->project)) ap->mode = (UxMode)mode;
+        sys_msg_owned(ap, xstrdupf("New conversation · /resume %s goes back to the earlier one%s", ap->copy.from,
+                                   ap->copy.was_working ? ", which finishes its turn" : ""));
+    }
+    copy_forget(ap);
+}
+
+/* Nothing was started: back to the conversation, with what was typed. */
+static void clear_failed(App *ap) {
+    if (!ap->cur || ap->state != ST_NEW_AGENT) return;
+    if (ap->new_ed.buf.len && !ap->cur->ed.buf.len) {
+        ed_set_text(&ap->cur->ed, ap->new_ed.buf.s);
+        ed_clear(&ap->new_ed);
+    }
+    ap->state = ST_CONVERSATION;
+}
+
+/* /resume <id or name>: what `fdx --resume` finds, opened here. */
+static void cmd_resume(App *ap, const char *ref) {
+    char home[PATH_MAX], id[FDX_SESSION_ID_LEN + 1] = "";
+    const char *project = ap->cur ? ap->cur->project : ap->root;
+    if (ap->pending_create || ap->pending_respawn) {
+        sys_msg_error(ap, "Another session is being started; try again in a moment.");
+        return;
+    }
+    pthread_mutex_lock(&ap->smgr_mx);
+    int rc = smgr_locate(&ap->smgr, project, ref, home, sizeof home);
+    if (rc == SMGR_OK && !fs_is_dir(home) && (rc = smgr_bring(home, ref, project)) == SMGR_OK)
+        snprintf(home, sizeof home, "%s", project);
+    if (rc == SMGR_OK) rc = smgr_find_ref(&ap->smgr, home, ref, id);
+    pthread_mutex_unlock(&ap->smgr_mx);
+    if (rc == SMGR_ERR_AMBIGUOUS) {
+        sys_msg_error(ap, xstrdupf("Several conversations are named \"%s\". /resume lists them.", ref));
+    } else if (rc == SMGR_ERR_NOTFOUND) {
+        sys_msg_error(ap, xstrdupf("No conversation found with the id or name \"%s\".", ref));
+    } else if (rc != SMGR_OK) {
+        sys_msg_error(ap, xstrdupf("Could not resume \"%s\": %s.", ref, smgr_strerror(rc)));
+    } else if (ap->cur && !strcmp(ap->cur->id, id)) {
+        sys_msg(ap, "You are in this conversation.");
+    } else if (!trust_is_trusted(home)) {       /* fdx asks at its start, about that folder only */
+        char *shown = path_tilde(home);
+        sys_msg_error(ap, xstrdupf("That conversation belongs to %s, which you have not trusted. "
+                                   "Run fdx --resume %s in a shell to decide.", shown, id));
+        free(shown);
+    } else {
+        TuiSession *t = app_session_by_id(ap, id);
+        char sock[700];
+        if (t) session_socket(ap, t, sock, sizeof sock);
+        /* one that has just stopped is started again */
+        if (t && t->responds && fs_exists(sock) && attach_and_open(ap, t) == 0) return;
+        start_session_resume(ap, home, id);
+    }
+}
+
 static void copy_started(App *ap, TuiSession *t, int opened) {
     char sock[700], err[256] = "";
     int branch = ap->copy.kind == COPY_BRANCH;
@@ -4231,6 +4443,34 @@ static void copy_started(App *ap, TuiSession *t, int opened) {
     copy_forget(ap);
 }
 
+/* Open ~/.claude/keybindings.json in the editor; it is made when it is not there. */
+static void cmd_keybindings(App *ap) {
+    static const char FIRST[] =
+        "{\n"
+        "  \"$schema\": \"https://www.schemastore.org/claude-code-keybindings.json\",\n"
+        "  \"$docs\": \"https://code.claude.com/docs/en/keybindings\",\n"
+        "  \"bindings\": [\n"
+        "    {\n"
+        "      \"context\": \"Chat\",\n"
+        "      \"bindings\": {}\n"
+        "    }\n"
+        "  ]\n"
+        "}\n";
+    char *path = keymap_path(), *dir = xstrdup(path), *cut = strrchr(dir, '/');
+    if (cut) *cut = 0;
+    int made = !fs_exists(path);
+    if (made && (fs_mkdir_p(dir) != 0 || fs_write_file(path, FIRST, sizeof FIRST - 1) != 0)) {
+        sys_msg_error(ap, "Could not write keybindings.json.");
+    } else {
+        int rc = run_editor(ap, path);
+        keymap_refresh();
+        sys_msg_owned(ap, xstrdupf("%s %s%s\n%s", made ? "Made" : "Opened", path,
+                                   rc ? "; the editor ended with an error" : "", ux_keybinding_help()));
+    }
+    free(dir);
+    free(path);
+}
+
 void app_do_command(App *ap, const char *line) {
     char cmd[64] = "";
     const char *sp = strchr(line, ' ');
@@ -4251,9 +4491,9 @@ void app_do_command(App *ap, const char *line) {
     if (run_options()->no_commands)
         sys_msg_error(ap, "Commands and skills are off for this run (--disable-slash-commands).");
     else if (!strcmp(cmd, "/help")) cmd_help(ap);
-    else if (!strcmp(cmd, "/keybindings")) sys_msg(ap, ux_keybinding_help());
+    else if (!strcmp(cmd, "/keybindings")) cmd_keybindings(ap);
     else if (!strcmp(cmd, "/clear")) {
-        if (ap->cur) { tui_clear_history(ap->cur); sys_msg(ap, "Conversation cleared."); }
+        cmd_clear(ap, arg);
     } else if (!strcmp(cmd, "/compact")) {
         if (ap->cur) {
             char err[256] = "";
@@ -4654,8 +4894,10 @@ void app_do_command(App *ap, const char *line) {
         Config *rules = app_rules_of(ap, t->project);
         Sb files; sb_init(&files);
         config_sources_report(rules, t->project, &files);
+        if (rules->unused_keys[0])
+            sb_addf(&files, "\nNo effect in fdx:\n%.*s", (int)strlen(rules->unused_keys) - 1, rules->unused_keys);
         free(rules);
-        char msg[2400];
+        char msg[4000];
         snprintf(msg, sizeof msg,
                  "session-%.8s · %s %s\nTask: %.300s\nCurrent: %.200s\nSession state: %.23s\nProject: %.300s\nMode: %s\nSettings files: %s",
                  t->id, agent_status_sym(t->status), agent_status_str(t->status),
@@ -4675,10 +4917,6 @@ void app_do_command(App *ap, const char *line) {
         team_refresh_view(ap);
         ap->team_sel = 0;
         ap->state = ST_TEAM;
-    } else if (!strcmp(cmd, "/new")) {
-        ap->state = ST_NEW_AGENT;
-        ap->unopened[0] = 0;
-        ed_clear(&ap->new_ed);
     } else if (!strcmp(cmd, "/files")) {
         size_t n = 0;
         char **files = fs_walk_files(ap->root, &n, 4000);
@@ -5039,7 +5277,8 @@ void app_do_command(App *ap, const char *line) {
             sys_msg_error(ap, "Could not rename the session.");
         }
     } else if (!strcmp(cmd, "/resume")) {
-        app_open_resume_picker(ap);   /* Tab in the picker opens the live hub */
+        if (arg[0]) cmd_resume(ap, arg);
+        else app_open_resume_picker(ap);   /* Tab in the picker opens the live hub */
     } else if (!strcmp(cmd, "/rewind")) {
         app_open_rewind(ap);
     } else if (!strcmp(cmd, "/copy")) {
@@ -5481,10 +5720,21 @@ static void dispatch_conversation(App *ap, Key *k) {
      * agents; fdx also accepts →) */
     if (!ap->search_active && ap->popup.kind == POPUP_NONE && e->buf.len == 0 &&
         (k->code == K_LEFT || k->code == K_RIGHT)) {
-        ap->state = ST_AGENTS_HUB;
-        ap->dirty = 1;
+        /* Not by one press too many: after a deletion that emptied the prompt
+         * or a walk through the history it takes a second one, a second later. */
+        int64_t now = now_ms();
+        if (!ap->left_arm_ms && now - ap->prompt_emptied_ms < 2000) {
+            ap->left_arm_ms = now;
+            toast(ap, UX_TOAST_TURN_DONE, k->code == K_LEFT ? "Press ← again to open agents" : "Press → again to open agents");
+            return;
+        }
+        if (ap->left_arm_ms && now - ap->left_arm_ms < 1000) return;
+        ap->left_arm_ms = 0;
+        hub_enter(ap);
+        if (ap->hub_details) hub_fetch_agents(ap);
         return;
     }
+    ap->left_arm_ms = 0;
 
     /* Ctrl+R search mode swallows keys until accept/cancel */
     if (ap->search_active) {
@@ -5927,15 +6177,6 @@ static void dispatch_conversation(App *ap, Key *k) {
         }
     }
 
-    /* Ctrl+X is a prefix: Ctrl+X Ctrl+E opens the draft in the external
-     * editor; any other key just consumes the prefix. */
-    if (ap->ctrl_x_armed) {
-        ap->ctrl_x_armed = 0;
-        if (k->code == CTRL_KEY('e')) open_external_editor(ap, e);
-        else if (k->code == K_CHAR && (k->cp == '=' || k->cp == '-')) app_step_effort(ap, k->cp == '=' ? 1 : -1);
-        return;
-    }
-
     if (e->vim && ed_vim_key(e, k->code, k->cp)) {
         ap->dirty = 1;
         return;
@@ -5946,10 +6187,6 @@ static void dispatch_conversation(App *ap, Key *k) {
         case K_PGDN: ap->cur->conv.scroll_off -= rows + 20; if (ap->cur->conv.scroll_off < 0) ap->cur->conv.scroll_off = 0; return;
         case K_HOME: ap->cur->conv.scroll_off = 1000000; return;
         case K_END: ap->cur->conv.scroll_off = 0; return;
-        case CTRL_KEY('g'):
-            hub_enter(ap);
-            if (ap->hub_details) hub_fetch_agents(ap);
-            return;
         case CTRL_KEY('o'):
             ap->state = ST_TRANSCRIPT;
             ap->transcript_off = 0;
@@ -6012,11 +6249,6 @@ static void dispatch_conversation(App *ap, Key *k) {
         case CTRL_KEY('y'): ed_yank(e); return;
         case CTRL_KEY('_'): ed_undo(e); return;
         case CTRL_KEY('v'): paste_clipboard_image(ap, e); return;
-        case CTRL_KEY('x'): ap->ctrl_x_armed = 1; return;
-        case CTRL_KEY('b'):
-            /* background: return to the hub; the session keeps running */
-            hub_enter(ap);
-            return;
         case K_ALT:
             if (k->cp == 'b') ed_word_left(e);
             else if (k->cp == 'f') ed_word_right(e);
@@ -6162,7 +6394,7 @@ static void *create_thread_main(void *arg) {
     else if (ap->start_id)
         rc = smgr_start_id(&ap->smgr, ap->root, ap->create_task, ap->start_id, id);
     else
-        rc = smgr_create(&ap->smgr, ap->root,
+        rc = smgr_create(&ap->smgr, ap->copy.kind == COPY_CLEAR ? ap->create_project : ap->root,
                          ap->create_task, id);
     pthread_mutex_unlock(&ap->smgr_mx);
     snprintf(ap->create_id, sizeof ap->create_id, "%s", id);
@@ -6364,6 +6596,7 @@ static void finish_session_create(App *ap) {
         } else if (t) {
             int opened = open_started(ap, t);
             if (ap->copy.kind == COPY_BRANCH) copy_started(ap, t, opened);
+            else if (ap->copy.kind == COPY_CLEAR) clear_started(ap, t, opened);
             if (opened && !was_resume && app_simulated(ap)) sys_msg(ap, SIMULATED_HELP);
             if (opened) app_report_rules(ap, t->project);
             if (opened) send_waiting(ap);
@@ -6383,6 +6616,7 @@ static void finish_session_create(App *ap) {
     } else {
         const char *err = ap->create_err[0] ? ap->create_err : "Session creation failed.";
         ap->send_on_open = 0;
+        if (ap->copy.kind == COPY_CLEAR) clear_failed(ap);
         copy_forget(ap);                          /* it is saved, and /resume opens it */
         if (ap->cur) sys_msg_error(ap, err);
         if (!was_resume && ap->create_task) {     /* never lose what was typed */
@@ -6664,7 +6898,8 @@ static void selection_begin(App *ap) {
     if (ap->state == ST_CONVERSATION && ap->cur) {
         SegLine **lines = NULL;
         size_t n = conv_build_lines(&ap->cur->conv, term_w(),
-                                   spin_frame(ap->spin, ap->cfg.animation), 0, &lines);
+                                   spin_frame(ap->spin, ap->cfg.animation),
+                                   ap->cfg.verbose ? CONV_VERBOSE : 0, &lines);
         for (size_t i = 0; i < n && ap->sel_text.len < 65536; i++)
             for (size_t q = 0; q < lines[i]->n; q++) {
                 sb_add(&ap->sel_text, lines[i]->segs[q].text);
@@ -7478,10 +7713,149 @@ static int hub_command(App *ap, const char *text) {
     return 1;
 }
 
+/* ---- keybindings.json ---- */
+
+/* The contexts that are active now. *typing: a text field other than the
+ * prompt has the focus, or the view takes any character as text. */
+static unsigned key_contexts(const App *ap, int *typing) {
+    const Popup *p = &ap->popup;
+    *typing = 0;
+    if (ux_selection_active(&ap->sel)) return 0;            /* it has its own keys */
+    switch (ap->state) {
+        case ST_CONVERSATION:
+            if (!ap->cur) return 0;
+            if (ap->search_active) { *typing = 1; return KC_GLOBAL | KC_SEARCH; }
+            switch (p->kind) {
+                case POPUP_NONE: return KC_GLOBAL | KC_CHAT | KC_TASK | KC_SCROLL;
+                case POPUP_COMMANDS: case POPUP_FILES: case POPUP_EMOJI: case POPUP_SHELL:
+                    return KC_GLOBAL | KC_CHAT | KC_TASK | KC_SCROLL | KC_AUTOCOMPLETE;
+                case POPUP_THEME: *typing = p->theme_mode == 2; return KC_GLOBAL | KC_THEME | KC_SELECT;
+                case POPUP_SETTINGS: *typing = p->searching; return KC_GLOBAL | KC_SETTINGS;
+                case POPUP_MODEL: return KC_GLOBAL | KC_MODEL | KC_SELECT;
+                case POPUP_EFFORT: return KC_GLOBAL | KC_EFFORT | KC_SELECT;
+                case POPUP_PROFILES:
+                    *typing = p->profile_searching || p->profile_mode == 1 || p->profile_mode == 2;
+                    return KC_GLOBAL | KC_SELECT;
+                default: return KC_GLOBAL | KC_SELECT;
+            }
+        case ST_APPROVAL:
+            *typing = ap->appr_comment_open;
+            return KC_GLOBAL | KC_CONFIRMATION | KC_PERMISSION | KC_TABS | KC_KILL_AGENTS;
+        case ST_TRANSCRIPT: return KC_GLOBAL | KC_TRANSCRIPT;
+        case ST_HELP: return KC_GLOBAL | KC_HELP;
+        case ST_CHANGE_REVIEW: return KC_GLOBAL | KC_DIFF;
+        case ST_REWIND: return KC_GLOBAL | KC_MESSAGES | KC_SELECT;
+        case ST_RESUME: *typing = 1; return KC_GLOBAL | KC_SELECT;
+        case ST_TASKS: case ST_TEAM: case ST_TRUST_MANAGER: case ST_SUBAGENT:
+            *typing = 1;                                    /* letters are their commands */
+            return KC_GLOBAL | KC_SELECT;
+        case ST_AGENTS_HUB:
+            *typing = 1;
+            if (p->kind != POPUP_NONE) return KC_GLOBAL | KC_SELECT;
+            return KC_GLOBAL | KC_AGENTS | (ap->rename_active || ap->hub_spawn_active || ap->hub_reply_active ||
+                                            ap->hub_filter_active ? 0 : KC_EDITOR);
+        case ST_NEW_AGENT: *typing = 1; return KC_GLOBAL | KC_EDITOR;
+        default: return 0;                                  /* the questions of trust: nothing changes there */
+    }
+}
+
+/* What runs goes to the background, and the turn goes on. */
+static void background_now(App *ap) {
+    if (!ap->cur) return;
+    int moved = tui_background(ap->cur);
+    if (moved < 0) toast(ap, UX_TOAST_ERROR, "The session did not take the request.");
+    else if (!moved) toast(ap, UX_TOAST_TURN_DONE, "Nothing is running that can go to the background.");
+    else toast(ap, UX_TOAST_BACKGROUND, "Moved to the background (/tasks, then b).");
+}
+
+/* The draft waits its turn in any case, also while a suggestion is marked. */
+static void queue_submit(App *ap) {
+    if (!ap->cur) return;
+    app_popup_close(ap);
+    submit_input(ap);
+}
+
+static void send_now(App *ap) {
+    TuiSession *t = ap->cur;
+    if (!t) return;
+    int shell = ed_shell_mode(&t->ed), busy = t->status == AG_WORKING || t->status == AG_WAITING, moved = 0;
+    if (t->ed.buf.len) queue_submit(ap);
+    if (shell || !busy || ap->cur != t) return;
+    int sent = tui_send_now(t, &moved);
+    if (sent < 0) toast(ap, UX_TOAST_ERROR, "The session did not take the request.");
+    else if (!sent) toast(ap, UX_TOAST_TURN_DONE, "No message is queued.");
+    else if (moved) toast(ap, UX_TOAST_BACKGROUND, "Moved to the background; messages are sent.");
+}
+
+/* Every agent but the main one, the first, that still works: pressed twice, they stop. */
+static void kill_agents(App *ap) {
+    TuiSession *t = ap->cur;
+    int sure = ap->kill_agents_ms && now_ms() - ap->kill_agents_ms < 3000, n = 0;
+    ap->kill_agents_ms = 0;
+    JVal *all = t ? tui_team_fetch(t) : NULL;
+    const JVal *list = all && all->t == J_ARR ? all : j_obj_get(all, "agents");
+    for (size_t i = 1; i < j_arr_len(list); i++) {
+        const JVal *a = j_arr_get(list, i);
+        const char *name = j_as_str(j_obj_get(a, "name"), ""), *st = j_as_str(j_obj_get(a, "status"), "");
+        if (!*name || (strcasecmp(st, "working") && strcasecmp(st, "Awaiting approval"))) continue;
+        if (!sure || tui_team_op(t, "agent.stop", name) == 0) n++;
+    }
+    j_free(all);
+    char msg[120];
+    if (!n) snprintf(msg, sizeof msg, "No subagent is running.");
+    else if (sure) snprintf(msg, sizeof msg, "%d subagent%s stopped.", n, n == 1 ? "" : "s");
+    else {
+        snprintf(msg, sizeof msg, "Press the same keys again to stop %d subagent%s.", n, n == 1 ? "" : "s");
+        ap->kill_agents_ms = now_ms();
+    }
+    toast(ap, UX_TOAST_TURN_DONE, msg);
+}
+
+static void edit_prompt(App *ap) {
+    if (ap->state == ST_CONVERSATION && ap->cur) {
+        app_popup_close(ap);
+        open_external_editor(ap, &ap->cur->ed);
+        return;
+    }
+    if (ap->state == ST_AGENTS_HUB) hub_compose(ap);
+    open_external_editor(ap, &ap->new_ed);
+}
+
+static void dispatch_key(App *ap, Key *k);
+
 static void dispatch(App *ap, Key *k) {
-    /* user keybindings win over the built-in keys */
+    int typing;
+    unsigned contexts = key_contexts(ap, &typing);
+    if (k->code != K_MOUSEMOVE) keymap_refresh();
+    /* the names of settings.json, unless the file has something for the key */
     int kb = key_binding_index(ap, k);
-    if (kb >= 0) { run_key_binding(ap, ap->cfg.keybindings[kb].action); return; }
+    if (kb >= 0 && !keymap_pending() && !(contexts && keymap_names(k, contexts, typing))) {
+        run_key_binding(ap, ap->cfg.keybindings[kb].action);
+        return;
+    }
+    KeyResult r = { .act = KA_NONE };
+    if (contexts) r = keymap_feed(k, contexts, typing, now_ms());
+    switch (r.act) {
+        case KA_NONE: if (term_plain_key(k)) dispatch_key(ap, k); break;
+        case KA_DROP: ap->esc_arm = 0; break;
+        case KA_KEY: dispatch_key(ap, &r.key); break;
+        case KA_COMMAND: {
+            char *line = xstrdup(r.command);        /* it may read the file again */
+            app_do_command(ap, line);
+            free(line);
+            break;
+        }
+        case KA_REDRAW: term_clear_screen(); break;
+        case KA_KILL_AGENTS: kill_agents(ap); break;
+        case KA_QUEUE_SUBMIT: queue_submit(ap); break;
+        case KA_SEND_NOW: send_now(ap); break;
+        case KA_EDITOR: edit_prompt(ap); break;
+        case KA_BACKGROUND: background_now(ap); break;
+    }
+    ap->dirty = 1;
+}
+
+static void dispatch_key(App *ap, Key *k) {
     if (k->code == CTRL_KEY('z')) { app_suspend(ap); return; }
     if (k->code == K_MOUSEMOVE) { dispatch_mouse_move(ap, k); return; }
     /* notices: click opens their target, Alt+X clears the stack */
@@ -7519,7 +7893,7 @@ static void dispatch(App *ap, Key *k) {
                 ap->dirty = 1;
                 if (dbl) {                  /* same as the row action key */
                     Key xk = { .code = K_CHAR, .cp = 'x' };
-                    dispatch(ap, &xk);
+                    dispatch_key(ap, &xk);
                 }
                 return;
             }
@@ -7580,7 +7954,7 @@ static void dispatch(App *ap, Key *k) {
                     ap->dirty = 1;
                     if (dbl) {
                         Key enter = { .code = K_ENTER, .cp = 0 };
-                        dispatch(ap, &enter);
+                        dispatch_key(ap, &enter);
                     }
                     return;
                 }
@@ -7982,7 +8356,14 @@ static void dispatch(App *ap, Key *k) {
     }
     if (ap->state != ST_CONVERSATION) arrow_only(k);
     switch (ap->state) {
-        case ST_CONVERSATION: dispatch_conversation(ap, k); break;
+        case ST_CONVERSATION: {
+            size_t had = ap->cur ? ap->cur->ed.buf.len : 0;
+            dispatch_conversation(ap, k);
+            int walk = k->code == K_UP || k->code == K_DOWN || k->code == CTRL_KEY('p') || k->code == CTRL_KEY('n');
+            int sent = k->code == K_ENTER || k->code == K_ALTENTER;
+            if (ap->cur && !ap->cur->ed.buf.len && !sent && (had || walk)) ap->prompt_emptied_ms = now_ms();
+            break;
+        }
         case ST_TRUST_MANAGER: dispatch_trust_manager(ap, k); break;
         case ST_AGENTS_HUB: {
             size_t n = ap->nsess;
@@ -8267,7 +8648,6 @@ static void dispatch(App *ap, Key *k) {
                     ap->hub_note_err = 0;
                     ap->dirty = 1;
                     break;
-                case CTRL_KEY('g'): ap->state = ap->cur ? ST_CONVERSATION : ST_EXIT; break;
                 case K_ESC:
                     if (ap->hub_stop.armed) {   /* cancel a pending stop */
                         stop_confirm_clear(&ap->hub_stop);
@@ -9631,6 +10011,8 @@ TuiSession *sel = NULL;
 }
 
 int app_run(App *ap) {
+    app_screen_settings(ap);
+    app_cleanup(ap);
     skills_load(ap);
     agent_notes_load(ap);
     ap->sweeper = sweeper_new(&ap->smgr.rt);
@@ -9713,6 +10095,7 @@ int app_run(App *ap) {
         for (size_t i = 0; i < ap->nsess; i++) {
             if (tui_pump(ap->sess[i], 0)) ap->dirty = 1;
             note_session_toast(ap, ap->sess[i]);
+            if (ap->sess[i]->turn_took) note_turn_time(ap, ap->sess[i]);
         }
 
         /* The process of the open session went away: say so, once, and leave a
@@ -9761,6 +10144,11 @@ int app_run(App *ap) {
             ap->dirty = 1;
         }
 
+        if (keymap_expired(now_ms())) {
+            toast(ap, UX_TOAST_TURN_DONE, "Key sequence cancelled after 3 seconds.");
+            ap->dirty = 1;
+        }
+
         /* periodic discovery refresh (PRD 13.3: footer shows real count) */
         int64_t now = now_ms();
         ux_toast_pause(&ap->toasts,
@@ -9804,6 +10192,7 @@ int app_run(App *ap) {
         int working = ap->shell_busy;
         for (size_t i = 0; i < ap->nsess; i++)
             if (ap->sess[i]->status == AG_WORKING || ap->sess[i]->status == AG_WAITING) working++;
+        app_progress(ap, working > 0);
         if (working > 0 && ap->cfg.animation) {
             if (now - ap->last_spin >= 240) {
                 ap->last_spin = now;
@@ -9829,6 +10218,7 @@ int app_run(App *ap) {
         }
     }
 
+    app_progress(ap, 0);
     statusbar_end(ap);
     sweeper_free(ap->sweeper);     /* cancels a probe in flight */
     ap->sweeper = NULL;
@@ -9844,6 +10234,7 @@ int app_run(App *ap) {
     j_free(ap->hub_agents);
     ap->hub_agents = NULL;
     ux_command_clear_dynamic();
+    keymap_free();
     skills_free(&ap->skills);
     app_popup_close(ap);
     fileindex_free(ap->files);        /* cancels a running index build */

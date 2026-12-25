@@ -498,6 +498,7 @@ int tui_pump(TuiSession *t, int timeout_ms) {
                 t->turn_started = now_ms();          /* elapsed timer for the status row */
                 t->turn_output_chars = 0;
             }
+            if (t->status == AG_DONE && t->turn_started) t->turn_took = now_ms() - t->turn_started;
             if (t->status != AG_WORKING && t->status != AG_WAITING)
                 t->turn_started = 0;                 /* spinner must stop with the work */
             if (t->task[0] == 0) {
@@ -643,6 +644,30 @@ int tui_interrupt(TuiSession *t) {
     int rc = ipc_client_request(t->cl, "agent.interrupt", j_obj(), 2000, &ok, &resp);
     j_free(resp);
     return (rc == 0 && ok) ? 0 : -1;
+}
+
+int tui_background(TuiSession *t) {
+    if (!t->cl || !t->attached) return -1;
+    int ok = 0;
+    JVal *resp = NULL;
+    int rc = ipc_client_request(t->cl, "agent.background", j_obj(), 2000, &ok, &resp);
+    int moved = j_as_bool(j_obj_get(resp, "moved"), 0);
+    j_free(resp);
+    return rc == 0 && ok ? moved : -1;
+}
+
+int tui_send_now(TuiSession *t, int *moved) {
+    *moved = 0;
+    if (!t->cl || !t->attached) return -1;
+    int ok = 0;
+    JVal *resp = NULL;
+    int rc = ipc_client_request(t->cl, "agent.send_now", j_obj(), 2000, &ok, &resp);
+    int sent = (int)j_as_long(j_obj_get(resp, "sent"), 0);
+    *moved = j_as_bool(j_obj_get(resp, "moved"), 0);
+    j_free(resp);
+    if (rc != 0 || !ok) return -1;
+    if (sent && !*moved) t->asked_stop = 1;
+    return sent;
 }
 
 void tui_approve(TuiSession *t, int always) {
@@ -865,17 +890,6 @@ int tui_rewind(TuiSession *t, int to_msg_id, int code, int *nrev) {
     notices_drop(t);
     mirror_load_history(t);
     return 0;
-}
-
-void tui_clear_history(TuiSession *t) {
-    if (!t->cl || !t->attached) return;
-    int ok = 0;
-    JVal *resp = NULL;
-    if (ipc_client_request(t->cl, "agent.clear_history", j_obj(), 2000, &ok, &resp) == 0)
-        j_free(resp);
-    conv_free_msgs(&t->conv);
-    t->mirror_msg_id = -1;
-    t->text_open = 0;
 }
 
 /* Context accounting from the attached session (/context). NULL when the
@@ -1305,6 +1319,15 @@ JVal *tui_copy_terms(TuiSession *t, const char *socket_path, char *err, size_t e
     JVal *terms = controller_ask(c, "session.copy_terms", j_obj(), err, errn);
     if (own) ipc_client_free(c);
     return terms;
+}
+
+void tui_leave(TuiSession *t, const char *socket_path) {
+    int own = 0;
+    char err[200];
+    FdxIpcClient *c = hub_controller_client(t, socket_path, &own, err, sizeof err);
+    if (!c) return;                  /* it stops by itself after a while */
+    j_free(controller_ask(c, "session.leave", j_obj(), err, sizeof err));
+    if (own) ipc_client_free(c);
 }
 
 int tui_copy_begin(TuiSession *t, const char *socket_path, JVal *terms, const char *prompt,
