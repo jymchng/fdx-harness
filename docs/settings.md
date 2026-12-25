@@ -68,6 +68,14 @@ name the files that were read and the keys in them that do nothing in fdx.
 | `autoMode` | what auto mode is told of your surroundings, and more rules for it: [auto mode](ux/auto-mode.md). Not from project files |
 | `verbose` | tool calls with all their input and output |
 | `showTurnDuration`, `spinnerTipsEnabled`, `terminalProgressBarEnabled` | `false` takes away the row "✻ Worked for 1m 6s · done 8:27 AM", the tip under the spinner, or the mark on the tab in ConEmu, Ghostty and iTerm2 |
+| `askUserQuestionTimeout` | `60s`, `5m` or `10m`: a question of the agent that no key touches for so long goes on without an answer, the last 20 seconds counted down; not while the terminal says that its window is in front. Without it, or with `never`, the question waits. Not from the files of a project |
+| `timeFormat` | `auto`, `12-hour`, `24-hour`, `24-hour-utc`, or a pattern for `strftime` like `%H:%M`; for the times in the conversation |
+| `viewMode` | how a conversation looks at the start: `default`, `verbose` or `focus`; it goes before `verbose`, and `--verbose` before both |
+| `maxProseWidth` | from 40 columns on: paragraphs, headings, lists and quotes of an answer get no wider; tables and code use the whole screen |
+| `respectGitignore` | `false` offers files after `@` that `.gitignore` names |
+| `vimInsertModeRemaps` | `{"jj": "<Esc>"}`: two keys within a second leave INSERT mode. Not from the files of a project |
+| `showClearContextOnPlanAccept` | `true` puts "Yes, clear context and accept edits" first when a plan waits: the plan goes on in a new conversation, the old one stays in `/resume` |
+| `plansDirectory` | the folder in the project where each plan is kept as a file; by default `~/.config/fdx/plans`, also when the folder would be outside the project |
 | `spinnerVerbs`, `prefersReducedMotion` | other words while the model works; no animation |
 
 | Variable | |
@@ -224,7 +232,9 @@ and persist atomically in `~/.config/fdx/settings.json`, preserving unknown keys
 `/config key=value` still works for scripts (`animation`, `timestamps`,
 `auto_scroll`, `activity`, `auto_approve_reads`, `auto_approve_writes`,
 `auto_approve_commands`, `network`, `permission_mode`, `notifications`,
-`persist_shell`, `theme`, `model`); invalid
+`persist_shell`, `question_timeout`, `respect_gitignore`, `time_format`,
+`view_mode`, `prose_width`, `clear_on_plan`, `plans_directory`, `vim_remaps`,
+`theme`, `model`); invalid
 values are rejected with the allowed choices.
 
 `/config export` prints the effective settings as JSON: env-managed values are

@@ -621,8 +621,16 @@ const char *ux_plan_label(UxPlanOption o) {
         case UX_PLAN_MANUAL:       return "Yes, manually approve edits";
         case UX_PLAN_ACCEPT_EDITS: return "Yes, and accept edits";
         case UX_PLAN_KEEP:         return "No, keep planning";
+        case UX_PLAN_CLEAR:        return "Yes, clear context and accept edits";
         default:                   return "?";
     }
+}
+
+int ux_plan_options(int with_clear, UxPlanOption out[UX_PLAN_OPTION_COUNT + 1]) {
+    int n = 0;
+    if (with_clear) out[n++] = UX_PLAN_CLEAR;
+    for (int i = 0; i < UX_PLAN_OPTION_COUNT; i++) out[n++] = (UxPlanOption)i;
+    return n;
 }
 
 char *ux_review_list_text(JVal *resp) {

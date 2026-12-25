@@ -339,6 +339,7 @@ SMOKE = tests/pty_smoke.py \
         tests/pty_rewind.py \
         tests/pty_context.py \
         tests/pty_goal.py \
+        tests/pty_screen_settings.py \
         tests/pty_auto_mode.py \
         tests/pty_output_style.py \
         tests/pty_mcp_json.py \

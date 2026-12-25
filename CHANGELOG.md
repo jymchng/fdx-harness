@@ -79,6 +79,8 @@ Every merge is a release of its own; the number in brackets is the pull request.
 - Up on the first line of the input takes back the messages you queued, one per
   line, ahead of what you had typed, with their pictures and pasted texts. Until the
   model reads a message, it stays at the end of the conversation.
+- `/resume` looks like Claude Code's: a screen of its own with the title, age,
+  branch and number of messages of each conversation, and the keys below.
 - `Agent` without a type starts `general-purpose`, which works in the project itself,
   not `coder` in a copy. 64 subagents may work at once (32 with 4 GB of memory or
   less), three levels deep; `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` and
@@ -190,6 +192,10 @@ Every merge is a release of its own; the number in brackets is the pull request.
   `CwdChanged`, `ConfigChange`, `MessageDisplay`, which can replace what the
   screen shows of an answer, and `PermissionDenied` for what auto mode refuses
   in `fdx -p`.
+- Settings that Claude Code documents, each with a row in `/config`:
+  `askUserQuestionTimeout`, `respectGitignore`, `timeFormat`, `viewMode`,
+  `maxProseWidth`, `vimInsertModeRemaps`, `showClearContextOnPlanAccept` and
+  `plansDirectory`. Plans are kept as files, by default in `~/.config/fdx/plans`.
 - `/loop` without an interval: the model says after each iteration when the next
   one runs, 1 minute to 1 hour later, or ends the loop; Esc on an empty prompt
   stops one that waits. Without a prompt it takes `loop.md` or a built-in

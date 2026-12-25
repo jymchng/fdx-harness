@@ -42,6 +42,7 @@ void config_defaults(Config *c) {
     c->context_window_set = 0;
     c->autocompact_pct = FDX_AUTOCOMPACT_PCT;
     c->animation = 1;
+    c->respect_gitignore = 1;
     c->show_activity = 1;
     c->auto_approve_reads = 1;
     c->auto_approve_writes = 0;
@@ -591,6 +592,8 @@ static void settings_apply_themes(Config *c, JVal *themes) {
     }
 }
 static void setting_note_source(Config *c, const char *json_path, int source);
+static void setting_from_file(Config *c, const char *json_path, const char *value, int source);
+static int remaps_ok(const char *s);
 
 /* May this file use a key that needs `level`? Counts the ones left out. */
 static int settings_may(Config *c, int source, int level, const JVal *key) {
@@ -1118,6 +1121,33 @@ static void settings_apply_verbs(Config *c, const JVal *o) {
             c->verbs[c->nverbs][0]) c->nverbs++;
 }
 
+/* The rows of /config that Claude Code documents, too. A value that is none is
+ * passed over; two of them are not for the files of a project. */
+static void settings_apply_screen(Config *c, const JVal *o, int from_project, int source) {
+    static const char *const TEXTS[] = { "askUserQuestionTimeout", "timeFormat", "viewMode", "maxProseWidth",
+                                         "plansDirectory", "vimInsertModeRemaps" };
+    const JVal *v;
+    if ((v = j_obj_get(o, "respectGitignore")) && v->t == J_BOOL) {
+        c->respect_gitignore = v->boolean;
+        setting_note_source(c, "respectGitignore", source);
+    }
+    if ((v = j_obj_get(o, "showClearContextOnPlanAccept")) && v->t == J_BOOL) {
+        c->clear_on_plan = v->boolean;
+        setting_note_source(c, "showClearContextOnPlanAccept", source);
+    }
+    for (size_t i = 0; i < sizeof TEXTS / sizeof *TEXTS; i++) {
+        const char *key = TEXTS[i];
+        if (!(v = j_obj_get(o, key)) || (from_project && (i == 0 || i == 5))) continue;
+        char text[256] = "";
+        if (v->t == J_NUM && i == 3 && v->num == (long)v->num) snprintf(text, sizeof text, "%ld", (long)v->num);
+        else if (v->t == J_STR && i != 3 && i != 5 && strlen(v->str) < sizeof text) snprintf(text, sizeof text, "%s", v->str);
+        for (size_t k = 0; i == 5 && v->t == J_OBJ && k < v->n; k++)
+            if (!strcmp(j_as_str(v->items[k], ""), "<Esc>") && remaps_ok(v->keys[k]) && strlen(text) + strlen(v->keys[k]) + 2 < sizeof c->vim_remaps)
+                snprintf(text + strlen(text), sizeof text - strlen(text), "%s%s", *text ? "," : "", v->keys[k]);
+        setting_from_file(c, key, text, source);
+    }
+}
+
 /* Keys that Claude Code documents and that mean the same in fdx's own files. */
 static void settings_apply_documented(Config *c, const JVal *o, int source) {
     int from_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
@@ -1156,6 +1186,7 @@ static void settings_apply_documented(Config *c, const JVal *o, int source) {
     }
     if ((v = j_obj_get(o, "terminalProgressBarEnabled"))) c->hide_progress = !j_as_bool(v, 1);
     if ((v = j_obj_get(o, "verbose"))) c->verbose = j_as_bool(v, 0);
+    settings_apply_screen(c, o, from_project, source);
     /* texts for the model or the screen: from a project once it is trusted */
     if (settings_may(c, source, PROJECT_TRUSTED, v = j_obj_get(o, "language")))
         plain_text(c, v, "language", c->language, sizeof c->language, 0);
@@ -1319,6 +1350,8 @@ static const char *const CLAUDE_KEYS[] = {
     "autoCompactEnabled", "autoCompactWindow", "bashOutputMaxChars", "cleanupPeriodDays", "attribution", "includeCoAuthoredBy",
     "language", "editorMode", "apiKeyHelper", "showTurnDuration", "syntaxHighlightingDisabled", "spinnerVerbs", "prefersReducedMotion",
     "terminalProgressBarEnabled", "verbose", "preferredNotifChannel",
+    "askUserQuestionTimeout", "respectGitignore", "timeFormat", "viewMode", "maxProseWidth",
+    "showClearContextOnPlanAccept", "plansDirectory", "vimInsertModeRemaps",
     "spinnerTipsEnabled", "claudeMdExcludes", "pluginConfigs", "sandbox", "statusLine", "outputStyle", "worktree",
     "autoMemoryEnabled", "autoMemoryDirectory",
 };
@@ -2096,6 +2129,10 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     c->language[0] = c->api_key_helper[0] = c->attribution_commit[0] = c->attribution_pr[0] = 0;
     c->vim = c->reduced_motion = c->hide_turn_time = c->hide_tips = c->hide_progress = c->verbose = c->notif = 0;
     c->nverbs = c->verbs_only = 0;
+    c->question_wait[0] = c->time_format[0] = c->view_mode[0] = c->prose_width[0] = 0;
+    c->plans_dir[0] = c->vim_remaps[0] = 0;
+    c->respect_gitignore = 1;
+    c->clear_on_plan = 0;
     c->wt_from_head = c->wt_links[0] = 0;
     c->skill_states[0] = 0;
     /* the list first: an "env" block in one file must not choose the others */
@@ -2192,28 +2229,48 @@ void config_apply_provider(Config *c) {
 
 /* ---- /config settings rows ---- */
 
-enum { SETTING_BOOL, SETTING_MODE, SETTING_NOTIF };
-#define NOTIF_ROW 10
+/* A folder in the project, as plansDirectory needs one. */
+static int path_inside(const char *p) {
+    if (!*p || *p == '/' || *p == '~' || strchr(p, '\\') || strlen(p) >= sizeof ((Config *)0)->plans_dir) return 0;
+    for (const char *at = p; at; at = strchr(at, '/') ? strchr(at, '/') + 1 : NULL)
+        if (!strncmp(at, "..", 2) && (!at[2] || at[2] == '/')) return 0;
+    for (const char *at = p; *at; at++) if ((unsigned char)*at < 0x20) return 0;
+    return 1;
+}
+
+enum { SETTING_BOOL, SETTING_MODE, SETTING_NOTIF, SETTING_CHOICE };
+/* rows of SETTINGS */
+enum { NOTIF_ROW = 10, ROW_QUESTION, ROW_GITIGNORE, ROW_TIME, ROW_VIEW, ROW_PROSE, ROW_CLEAR, ROW_PLANS, ROW_REMAPS };
 typedef struct {
     const char *key;
     const char *label;
     const char *json_path;
     int kind;
+    const char *choices[5];             /* the first: not given */
 } SettingDef;
 
 static const SettingDef SETTINGS[] = {
-    { "animation",            "Animation",              "animation",                       SETTING_BOOL },
-    { "timestamps",           "Timestamps",             "showTimestamps",                  SETTING_BOOL },
-    { "auto_scroll",          "Auto-scroll",            "autoScroll",                      SETTING_BOOL },
-    { "activity",             "Show activity",          "showActivity",                    SETTING_BOOL },
-    { "auto_approve_reads",    "Auto-approve reads",     "permissions.autoApproveReads",    SETTING_BOOL },
-    { "auto_approve_writes",   "Auto-approve writes",    "permissions.autoApproveWrites",   SETTING_BOOL },
-    { "auto_approve_commands", "Auto-approve commands",  "permissions.autoApproveCommands", SETTING_BOOL },
-    { "network",              "Network access",         "permissions.network",             SETTING_BOOL },
-    { "permission_mode",      "Default permission mode", "permissions.defaultMode",         SETTING_MODE },
-    { "persist_shell",        "Persist shell state",    "persistShell",                    SETTING_BOOL },
-    { "notifications",        "Local notifications",    "preferredNotifChannel",           SETTING_NOTIF },
+    { "animation",            "Animation",              "animation",                       SETTING_BOOL, { NULL } },
+    { "timestamps",           "Timestamps",             "showTimestamps",                  SETTING_BOOL, { NULL } },
+    { "auto_scroll",          "Auto-scroll",            "autoScroll",                      SETTING_BOOL, { NULL } },
+    { "activity",             "Show activity",          "showActivity",                    SETTING_BOOL, { NULL } },
+    { "auto_approve_reads",    "Auto-approve reads",     "permissions.autoApproveReads",    SETTING_BOOL, { NULL } },
+    { "auto_approve_writes",   "Auto-approve writes",    "permissions.autoApproveWrites",   SETTING_BOOL, { NULL } },
+    { "auto_approve_commands", "Auto-approve commands",  "permissions.autoApproveCommands", SETTING_BOOL, { NULL } },
+    { "network",              "Network access",         "permissions.network",             SETTING_BOOL, { NULL } },
+    { "permission_mode",      "Default permission mode", "permissions.defaultMode",         SETTING_MODE, { NULL } },
+    { "persist_shell",        "Persist shell state",    "persistShell",                    SETTING_BOOL, { NULL } },
+    { "notifications",        "Local notifications",    "preferredNotifChannel",           SETTING_NOTIF, { NULL } },
+    { "question_timeout", "Question auto-continue timeout", "askUserQuestionTimeout", SETTING_CHOICE, { "never", "60s", "5m", "10m" } },
+    { "respect_gitignore", "Respect .gitignore in file picker", "respectGitignore", SETTING_BOOL, { NULL } },
+    { "time_format", "Time format", "timeFormat", SETTING_CHOICE, { "auto", "12-hour", "24-hour", "24-hour-utc" } },
+    { "view_mode", "View at the start", "viewMode", SETTING_CHOICE, { "unset", "default", "verbose", "focus" } },
+    { "prose_width", "Width of prose", "maxProseWidth", SETTING_CHOICE, { "terminal", "80", "100", "120" } },
+    { "clear_on_plan", "Offer to clear context with a plan", "showClearContextOnPlanAccept", SETTING_BOOL, { NULL } },
+    { "plans_directory", "Plans directory", "plansDirectory", SETTING_CHOICE, { "home", "plans", "docs/plans" } },
+    { "vim_remaps", "Vim: keys that mean Escape", "vimInsertModeRemaps", SETTING_CHOICE, { "none", "jj", "jk", "kj" } },
 };
+_Static_assert(sizeof SETTINGS / sizeof SETTINGS[0] < FDX_SETTING_ROWS, "room for the rows of /config");
 
 static const char *const PERM_MODES[] = {
     "manual", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions",
@@ -2270,6 +2327,18 @@ static void setting_note_source(Config *c, const char *json_path, int source) {
     }
 }
 
+static int choice_ok(int index, const char *v);
+static void choice_put(Config *c, int index, const char *v);
+
+/* A value outside the documented ones counts as not given. */
+static void setting_from_file(Config *c, const char *json_path, const char *value, int source) {
+    for (int i = 0; i < config_setting_count(); i++) {
+        if (strcmp(SETTINGS[i].json_path, json_path)) continue;
+        choice_put(c, i, *value && choice_ok(i, value) ? value : SETTINGS[i].choices[0]);
+        c->setting_source[i] = scope_from_source(source);
+    }
+}
+
 const char *config_setting_scope_label(const Config *c, int index) {
     if (!c || index < 0 || index >= config_setting_count()) return "default";
     switch (c->setting_source[index]) {
@@ -2297,22 +2366,10 @@ int config_setting_filter(const Config *c, const char *query, int *rows, int max
     return count;
 }
 
-int config_setting_state(const Config *c, int index) {
-    if (index == NOTIF_ROW) return c->notif;
-    char value[64];
-    config_setting_value(c, index, value, sizeof value);
-    return !strcmp(value, "on");
-}
-
-int config_setting_diff(const Config *c, int index, int beforeValue, const char *beforeMode,
-                        char *buf, size_t n) {
+int config_setting_diff(const Config *c, int index, const char *before, char *buf, size_t n) {
     if (!c || index < 0 || index >= config_setting_count()) return 0;
     char after[64];
     config_setting_value(c, index, after, sizeof after);
-    char before[64];
-    if (index == 8) snprintf(before, sizeof before, "%s", beforeMode && beforeMode[0] ? beforeMode : "manual");
-    else if (index == NOTIF_ROW) snprintf(before, sizeof before, "%s", ux_notif_name(beforeValue));
-    else snprintf(before, sizeof before, "%s", beforeValue ? "on" : "off");
     if (!strcmp(before, after)) return 0;
     if (buf && n) snprintf(buf, n, "%s %s→%s", SETTINGS[index].label, before, after);
     return 1;
@@ -2342,6 +2399,11 @@ int config_setting_validate(int index, const char *value, char *err, size_t n) {
             used += (size_t)snprintf(err + used, n - used, "%s%s", i ? ", " : "", ux_notif_name(i));
         return -1;
     }
+    if (SETTINGS[index].kind == SETTING_CHOICE) {
+        if (choice_ok(index, value)) return 0;
+        if (err && n) snprintf(err, n, "%s cannot be \"%.60s\"", SETTINGS[index].key, value);
+        return -1;
+    }
     if (strcasecmp(value, "on") && strcasecmp(value, "off") &&
         strcasecmp(value, "true") && strcasecmp(value, "false") &&
         strcmp(value, "1") && strcmp(value, "0")) {
@@ -2362,8 +2424,76 @@ static int *setting_bool_ptr(Config *c, int index) {
         case 6: return &c->auto_approve_commands;
         case 7: return &c->perm_network;
         case 9: return &c->persist_shell;
+        case ROW_GITIGNORE: return &c->respect_gitignore;
+        case ROW_CLEAR: return &c->clear_on_plan;
         default: return NULL;
     }
+}
+
+static char *setting_text_ptr(Config *c, int index, size_t *size) {
+    switch (index) {
+        case ROW_QUESTION: *size = sizeof c->question_wait; return c->question_wait;
+        case ROW_TIME: *size = sizeof c->time_format; return c->time_format;
+        case ROW_VIEW: *size = sizeof c->view_mode; return c->view_mode;
+        case ROW_PROSE: *size = sizeof c->prose_width; return c->prose_width;
+        case ROW_PLANS: *size = sizeof c->plans_dir; return c->plans_dir;
+        case ROW_REMAPS: *size = sizeof c->vim_remaps; return c->vim_remaps;
+        default: *size = 0; return NULL;
+    }
+}
+
+/* "jj,jk": two printable characters each */
+static int remaps_ok(const char *s) {
+    for (;;) {
+        for (int i = 0; i < 2; i++) {
+            unsigned char ch = (unsigned char)*s;
+            size_t len = ch < 0x80 ? 1 : ch < 0xE0 ? 2 : ch < 0xF0 ? 3 : 4;
+            if (ch < 0x20 || ch == 0x7F || (i == 0 && ch == ',')) return 0;
+            while (len--) if (!*s++) return 0;
+        }
+        if (!*s) return 1;
+        if (*s++ != ',') return 0;
+    }
+}
+
+/* Is this a value that the setting can have? Not only those that /config offers. */
+static int choice_ok(int index, const char *v) {
+    const SettingDef *d = &SETTINGS[index];
+    for (int i = 0; i < 5 && d->choices[i]; i++) if (!strcmp(v, d->choices[i])) return 1;
+    switch (index) {
+        case ROW_TIME:                  /* a pattern for strftime(), without what a terminal would act on */
+            for (const char *at = v; *at; at++) if ((unsigned char)*at < 0x20 || *at == 0x7F) return 0;
+            return strchr(v, '%') != NULL && strlen(v) < sizeof ((Config *)0)->time_format;
+        case ROW_PROSE: return strlen(v) < 5 && strspn(v, "0123456789") == strlen(v) && atoi(v) >= 40;
+        case ROW_PLANS: return path_inside(v);
+        case ROW_REMAPS: return strlen(v) < sizeof ((Config *)0)->vim_remaps && remaps_ok(v);
+        default: return 0;
+    }
+}
+
+static void choice_put(Config *c, int index, const char *v) {
+    size_t size;
+    char *to = setting_text_ptr(c, index, &size);
+    snprintf(to, size, "%s", strcmp(v, SETTINGS[index].choices[0]) ? v : "");
+}
+
+/* What stands in the file; NULL: nothing, the key goes. */
+static JVal *setting_json(const Config *c, int index) {
+    size_t size;
+    const char *text = setting_text_ptr((Config *)c, index, &size);
+    if (!text) {
+        char value[64];
+        config_setting_value(c, index, value, sizeof value);
+        return SETTINGS[index].kind != SETTING_BOOL ? j_str(value) : j_bool(!strcmp(value, "on"));
+    }
+    if (!*text) return NULL;
+    if (index == ROW_PROSE) return j_num(atoi(text));
+    if (index != ROW_REMAPS) return j_str(text);
+    JVal *o = j_obj();
+    char all[sizeof c->vim_remaps], *save = NULL;
+    snprintf(all, sizeof all, "%s", text);
+    for (char *one = strtok_r(all, ",", &save); one; one = strtok_r(NULL, ",", &save)) j_obj_set(o, one, j_str("<Esc>"));
+    return o;
 }
 
 void config_setting_value(const Config *c, int index, char *buf, size_t n) {
@@ -2373,6 +2503,12 @@ void config_setting_value(const Config *c, int index, char *buf, size_t n) {
         return;
     }
     if (index == NOTIF_ROW) { snprintf(buf, n, "%s", ux_notif_name(c->notif)); return; }
+    size_t size;
+    const char *text = setting_text_ptr((Config *)c, index, &size);
+    if (text) {
+        snprintf(buf, n, "%s", *text ? text : SETTINGS[index].choices[0]);
+        return;
+    }
     int *value = setting_bool_ptr((Config *)c, index);
     snprintf(buf, n, "%s", value && *value ? "on" : "off");
 }
@@ -2390,6 +2526,16 @@ int config_setting_adjust(Config *c, int index, int delta) {
         c->notif = (c->notif + (delta < 0 ? NOTIF_N - 1 : 1)) % NOTIF_N;
         return 1;
     }
+    if (SETTINGS[index].kind == SETTING_CHOICE) {
+        char now[64];
+        config_setting_value(c, index, now, sizeof now);
+        int count = 0, at = -1;
+        for (; count < 5 && SETTINGS[index].choices[count]; count++)
+            if (!strcmp(now, SETTINGS[index].choices[count])) at = count;
+        if (at < 0) at = delta < 0 ? 1 : -1;    /* one of the file: to the first */
+        choice_put(c, index, SETTINGS[index].choices[(at + (delta < 0 ? -1 : 1) + count) % count]);
+        return 1;
+    }
     int *value = setting_bool_ptr(c, index);
     if (!value) return 0;
     *value = !*value;                 /* Space/Left/Right all toggle a boolean */
@@ -2404,10 +2550,20 @@ int config_setting_set(Config *c, int index, const char *value) {
         return 1;
     }
     if (index == NOTIF_ROW) { c->notif = ux_notif_find(value); return 1; }
+    if (SETTINGS[index].kind == SETTING_CHOICE) { choice_put(c, index, value); return 1; }
     int *target = setting_bool_ptr(c, index);
     if (!target) return 0;
     *target = !strcasecmp(value, "on") || !strcasecmp(value, "true") || !strcmp(value, "1");
     return 1;
+}
+
+void config_screen_copy(Config *to, const Config *from, int index) {
+    if (index <= NOTIF_ROW || index >= config_setting_count()) return;
+    size_t size;
+    const char *text = setting_text_ptr((Config *)from, index, &size);
+    if (text) snprintf(setting_text_ptr(to, index, &size), size, "%s", text);
+    else *setting_bool_ptr(to, index) = *setting_bool_ptr((Config *)from, index);
+    to->setting_source[index] = from->setting_source[index];
 }
 
 int config_setting_reset(Config *c, int index) {
@@ -2418,6 +2574,8 @@ int config_setting_reset(Config *c, int index) {
         snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "%s", defaults.perm_default_mode);
     } else if (index == NOTIF_ROW) {
         c->notif = defaults.notif;
+    } else if (SETTINGS[index].kind == SETTING_CHOICE) {
+        choice_put(c, index, SETTINGS[index].choices[0]);
     } else {
         int *target = setting_bool_ptr(c, index);
         int *initial = setting_bool_ptr(&defaults, index);
@@ -2499,25 +2657,23 @@ static int save_settings_object(JVal *root, const char *path) {
     return rc;
 }
 
+static void setting_write(JVal *root, const Config *c, int index) {
+    JVal *v = setting_json(c, index);
+    if (v) json_set_dotted(root, SETTINGS[index].json_path, v);
+    else j_free(j_obj_take(root, SETTINGS[index].json_path));   /* these stand at the top */
+}
+
 int config_setting_save(const Config *c, int index, const char *path) {
     if (!path || !*path || index < 0 || index >= config_setting_count()) return -1;
     JVal *root = load_json_object(path);
-    char value[64];
-    config_setting_value(c, index, value, sizeof value);
-    JVal *json = SETTINGS[index].kind != SETTING_BOOL ? j_str(value) : j_bool(!strcmp(value, "on"));
-    json_set_dotted(root, SETTINGS[index].json_path, json);
+    setting_write(root, c, index);
     return save_settings_object(root, path);
 }
 
 int config_settings_save_all(const Config *c, const char *path) {
     if (!path || !*path) return -1;
     JVal *root = load_json_object(path);
-    for (int i = 0; i < config_setting_count(); i++) {
-        char value[64];
-        config_setting_value(c, i, value, sizeof value);
-        JVal *json = SETTINGS[i].kind != SETTING_BOOL ? j_str(value) : j_bool(!strcmp(value, "on"));
-        json_set_dotted(root, SETTINGS[i].json_path, json);
-    }
+    for (int i = 0; i < config_setting_count(); i++) setting_write(root, c, i);
     return save_settings_object(root, path);
 }
 
@@ -2649,9 +2805,9 @@ static int build_import_preview(const Config *c, const ImportRow *rows, int coun
 
 int config_settings_preview_json(const Config *c, const char *json, const char *conflict,
                                 char *preview, size_t n, char *err, size_t errn) {
-    ImportRow rows[16];
+    ImportRow rows[FDX_SETTING_ROWS];
     int skipped = 0;
-    int count = parse_settings_import(c, json, conflict, rows, 16, &skipped, err, errn);
+    int count = parse_settings_import(c, json, conflict, rows, FDX_SETTING_ROWS, &skipped, err, errn);
     if (count < 0) return -1;
     return build_import_preview(c, rows, count, skipped, preview, n);
 }
@@ -2659,9 +2815,9 @@ int config_settings_preview_json(const Config *c, const char *json, const char *
 int config_settings_import_save(Config *c, const char *json, const char *conflict,
                                 const char *path, char *preview, size_t n,
                                 char *err, size_t errn) {
-    ImportRow rows[16];
+    ImportRow rows[FDX_SETTING_ROWS];
     int skipped = 0;
-    int count = parse_settings_import(c, json, conflict, rows, 16, &skipped, err, errn);
+    int count = parse_settings_import(c, json, conflict, rows, FDX_SETTING_ROWS, &skipped, err, errn);
     if (count < 0) return -1;
     int changes = build_import_preview(c, rows, count, skipped, preview, n);
     if (changes == 0) return 0;

@@ -116,6 +116,7 @@ typedef struct {                   /* one entry of the effort settings (agent/ef
     long window;                   /* autoCompactWindow, 0 = not given */
 } EffortSetting;
 
+#define FDX_SETTING_ROWS 24          /* room for the rows of /config */
 #define FDX_MAX_VERBS 40
 /* What the person wants under commits and pull requests ("attribution"). */
 enum { ATTRIBUTION_COMMIT = 1, ATTRIBUTION_PR = 2 };
@@ -226,6 +227,15 @@ typedef struct Config {
     int  verbose;                     /* tool calls with all their input and output */
     int  nverbs, verbs_only;          /* spinnerVerbs; only: without fdx's own */
     char verbs[FDX_MAX_VERBS][24];
+    /* rows of /config that are a text; "" = not given */
+    char question_wait[8];            /* askUserQuestionTimeout */
+    char time_format[64];             /* timeFormat */
+    char view_mode[12];               /* viewMode */
+    char prose_width[8];              /* maxProseWidth, columns */
+    char plans_dir[256];              /* plansDirectory, inside the project */
+    char vim_remaps[64];              /* vimInsertModeRemaps: "jj,jk", each means Escape */
+    int  respect_gitignore;           /* in the "@" picker */
+    int  clear_on_plan;               /* showClearContextOnPlanAccept */
 
     int  animation;
     int  show_activity;
@@ -339,7 +349,7 @@ typedef struct Config {
     int project_held;
 
     /* where each /config row's effective value came from (CONFIG_SCOPE_*) */
-    unsigned char setting_source[16];
+    unsigned char setting_source[FDX_SETTING_ROWS];
 } Config;
 
 /* /config row provenance, low to high precedence like the settings files. */
@@ -485,8 +495,10 @@ int config_setting_find(const char *key);
 int config_setting_adjust(Config *c, int index, int delta);
 /* Validates a textual value; 0 = valid, -1 = invalid with a message. */
 int config_setting_validate(int index, const char *value, char *err, size_t n);
-/* Sets a row from a textual value ("on"/"off" or a mode name). */
+/* Sets a row from a textual value ("on"/"off", a mode name or one of its choices). */
 int config_setting_set(Config *c, int index, const char *value);
+/* Takes over one of the rows that Claude Code documents, too; others stay. */
+void config_screen_copy(Config *to, const Config *from, int index);
 /* Resets one row / every row to its built-in default. */
 int config_setting_reset(Config *c, int index);
 int config_setting_reset_all(Config *c);
@@ -495,12 +507,9 @@ const char *config_setting_scope_label(const Config *c, int index);
 /* Fills rows[] with the settings matching query (key/label/value/scope) and
  * returns the count. An empty query matches every row. */
 int config_setting_filter(const Config *c, const char *query, int *rows, int max);
-/* Formats "Label before→after" for one row against a saved baseline.
+/* Formats "Label before→after" for one row against the value it had.
  * Returns 1 when it changed, 0 when unchanged. */
-/* What config_setting_diff() takes as beforeValue. */
-int config_setting_state(const Config *c, int index);
-int config_setting_diff(const Config *c, int index, int beforeValue, const char *beforeMode,
-                        char *buf, size_t n);
+int config_setting_diff(const Config *c, int index, const char *before, char *buf, size_t n);
 /* Writes one row / every row to a JSON settings file, atomically and while
  * preserving unknown keys. */
 int config_setting_save(const Config *c, int index, const char *path);

@@ -150,6 +150,10 @@ int net_ca_problem(char *buf, size_t n);
 
 /* ---- misc ---- */
 int64_t now_ms(void);
+/* A time for the screen, as timeFormat wants it: `own` (for strftime) when it is
+ * "" or "auto", else a preset or a pattern of the person, which is the whole. */
+void clock_format_set(const char *format);
+void clock_text(char *out, size_t n, time_t t, const char *own);
 /* A variable that holds a number above 0, else dflt. */
 /* The setting "bashOutputMaxChars" of this process, 0: none. set >= 0 changes it. */
 long bash_output_setting(long set);

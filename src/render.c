@@ -251,10 +251,6 @@ static void draw_header(App *ap) {
         snprintf(right, sizeof right, "%zu files", ap->cur ? ap->cur->nch : 0);
     } else if (ap->state == ST_HELP) {
         title = "Keyboard shortcuts";
-    } else if (ap->state == ST_RESUME) {
-        title = "Resume a conversation";
-        snprintf(right, sizeof right, "%zu saved%s", ap->resume_m,
-                 ap->resume_scope == RESUME_ALL ? " in all projects" : ap->resume_scope == RESUME_TREES ? " in all worktrees" : "");
     } else if (ap->state == ST_REWIND) {
         title = "Rewind";
         snprintf(right, sizeof right, "%zu checkpoint%s", ap->rewind_n, ap->rewind_n == 1 ? "" : "s");
@@ -1259,9 +1255,7 @@ static void draw_footer(App *ap, int y0) {
                 ux_hub_hints(W, ap->hub_details, ap->hub_rows_n > 0, hubhints, sizeof hubhints);
                 hints = hubhints;
             }
-        } else if (ap->state == ST_RESUME)
-            hints = ap->resume_text ? "" : "type to search · tab agents view · esc cancel";
-        else if (ap->state == ST_REWIND)
+        } else if (ap->state == ST_REWIND)
             hints = ap->rewind_open ? "↑↓ or number select · enter confirm · esc back"
                                     : "↑↓ select · enter choose · esc cancel";
         else if (ap->state == ST_TEAM)
@@ -2301,191 +2295,170 @@ static void draw_hub_details(App *ap, int y0, int rows, int W) {
     }
 }
 
-/* ---- persisted-conversation picker (--resume, /resume) ---- */
+/* ---- persisted-conversation picker (--resume, /resume): the whole screen ---- */
 static void resume_age(long ts, char *out, size_t n) {
+    static const struct { long secs; const char *name; } UNIT[] = {
+        { 86400, "day" }, { 3600, "hour" }, { 60, "minute" }, { 1, "second" }
+    };
     if (ts <= 0) { snprintf(out, n, "unknown"); return; }
     long d = (long)time(NULL) - ts;
-    if (d < 0) d = 0;
-    if (d < 60) snprintf(out, n, "just now");
-    else if (d < 3600) snprintf(out, n, "%ldm ago", d / 60);
-    else if (d < 86400) snprintf(out, n, "%ldh ago", d / 3600);
-    else snprintf(out, n, "%ldd ago", d / 86400);
+    snprintf(out, n, "just now");
+    for (size_t i = 0; i < sizeof UNIT / sizeof *UNIT; i++)
+        if (d >= UNIT[i].secs) {
+            long k = d / UNIT[i].secs;
+            snprintf(out, n, "%ld %s%s ago", k, UNIT[i].name, k == 1 ? "" : "s");
+            return;
+        }
+}
+
+/* The rule and the title; returns the row below. */
+static int resume_head(const char *title) {
+    int W = term_w();
+    for (int x = 0; x < W; x++) put_cell(x, 0, 0x2500, ux_color(UXC_PERMISSION), 0);
+    char *cut = ellipsize(title, W - 4);
+    put_text(2, 1, cut, ux_color(UXC_PERMISSION), AT_BOLD, W - 2);
+    free(cut);
+    return 2;
+}
+
+/* The keys, on as many of the last rows as they need; returns the first one. */
+static int resume_keys(const char *text) {
+    int W = term_w(), H = term_h();
+    SegLines sl;
+    wrap_text(text, W - 4, "", FG_GRAY, 0, "", FG_GRAY, 0, FG_GRAY, AT_DIM, &sl);
+    int n = (int)sl.n, y = H - n;
+    for (int i = 0; i < n; i++) {
+        int x = 2;
+        for (size_t k = 0; k < sl.lines[i].n; k++) {
+            put_text(x, y + i, sl.lines[i].segs[k].text, FG_GRAY, AT_DIM, W - x);
+            x += str_disp_width(sl.lines[i].segs[k].text);
+        }
+    }
+    seglines_free(&sl);
+    return y;
 }
 
 /* What Space shows, and the command for a conversation of another project. */
-static void draw_resume_text(App *ap, int y0, int rows) {
-    int W = term_w(), show = rows - 3;
-    char *title = ellipsize(ap->resume_text_title[0] ? ap->resume_text_title : "(untitled)", W - 2);
-    put_text(1, y0, title, FG_DEFAULT, AT_BOLD, W - 1);
-    free(title);
+static void draw_resume_text(App *ap) {
+    int W = term_w(), y0 = resume_head(ap->resume_text_title[0] ? ap->resume_text_title : "(untitled)") + 1;
+    int end = resume_keys(ap->resume_text_talk ? "↑/↓ to scroll · Enter to resume · Esc to go back" : "Esc to go back");
+    int show = end - 2 - y0;
     if (show < 1) return;
     SegLines sl;
-    wrap_text(ap->resume_text, W - 2, " ", FG_DEFAULT, 0, " ", FG_DEFAULT, 0, FG_DEFAULT, 0, &sl);
+    wrap_text(ap->resume_text, W - 4, "", FG_DEFAULT, 0, "", FG_DEFAULT, 0, FG_DEFAULT, 0, &sl);
     int last = (int)sl.n > show ? (int)sl.n - show : 0;
     if (ap->resume_text_top > last) ap->resume_text_top = last;
     for (int i = 0; i < show && ap->resume_text_top + i < (int)sl.n; i++) {
         const SegLine *l = &sl.lines[ap->resume_text_top + i];
-        int x = 0;
+        int x = 2;
         for (size_t k = 0; k < l->n; k++) {
-            put_text(x, y0 + 1 + i, l->segs[k].text, l->segs[k].fg, l->segs[k].attr, W - x);
+            put_text(x, y0 + i, l->segs[k].text, l->segs[k].fg, l->segs[k].attr, W - x);
             x += str_disp_width(l->segs[k].text);
         }
     }
     if (last > ap->resume_text_top) {
         char more[48];
-        snprintf(more, sizeof more, "↓ %d more line%s", last - ap->resume_text_top, last - ap->resume_text_top == 1 ? "" : "s");
-        put_right(y0 + rows - 2, more, FG_GRAY, AT_DIM);
+        snprintf(more, sizeof more, "↓ %d more", last - ap->resume_text_top);
+        put_text(2, y0 + show, more, FG_GRAY, 0, W - 2);
     }
     seglines_free(&sl);
-    put_text(0, y0 + rows - 1, ap->resume_text_talk ? "↑↓ scroll · enter resume · esc back to the list" : "esc back to the list", FG_GRAY, AT_DIM, W);
 }
 
-/* The keys, on as many lines as they need: at most resume_key_lines() */
-static int resume_key_lines(void) { return term_w() < 90 ? 3 : 2; }
-
-static void draw_resume_keys(App *ap, int y) {
-    int W = term_w(), x = 0;
-    const char *tip[9];
-    int n = 0;
-    tip[n++] = "enter resume";
-    if (!ap->resume_searching) tip[n++] = "space show";
-    tip[n++] = "ctrl+r rename";
-    tip[n++] = "ctrl+e archive";
-    tip[n++] = ap->resume_show_archived ? "ctrl+s hide archived" : "ctrl+s archived";
-    tip[n++] = ap->resume_scope == RESUME_ALL ? "ctrl+a this folder" : "ctrl+a all projects";
-    if (ap->resume_trees) tip[n++] = ap->resume_scope == RESUME_TREES ? "ctrl+w this worktree" : "ctrl+w worktrees";
-    tip[n++] = ap->resume_branch[0] ? "ctrl+b all branches" : "ctrl+b this branch";
-    if (ap->resume_searching) tip[n++] = "esc end search";
-    for (int i = 0, line = 0; i < n; i++) {
-        int w = str_disp_width(tip[i]) + (x ? 3 : 0);
-        if (x + w > W) {
-            if (++line >= resume_key_lines()) return;
-            x = 0;
-            w -= 3;
-            y++;
-        }
-        if (x) put_text(x, y, " · ", FG_GRAY, AT_DIM, W - x);
-        put_text(x ? x + 3 : 0, y, tip[i], FG_GRAY, AT_DIM, W - x);
-        x += w;
-    }
+/* A line that is typed: what comes before it, the text, the cursor. */
+static void resume_field(int y, const char *label, const Editor *ed) {
+    int W = term_w(), x = 2 + str_disp_width(label);
+    put_text(2, y, label, FG_GRAY, 0, W - 2);
+    char *shown = ux_bidi_clip(ed->buf.s ? ed->buf.s : "", W - x - 1);
+    put_text(x, y, shown, FG_DEFAULT, 0, W - x);
+    free(shown);
+    int cx = x + utf8_bidi_col(ed->buf.s ? ed->buf.s : "", ed->cur);
+    if (cx < W) put_cell(cx, y, ' ', FG_DEFAULT, AT_REV);
 }
 
-static void draw_resume(App *ap, int y0, int rows) {
-    int W = term_w();
-    if (rows < 1) return;
-    if (ap->resume_text) { draw_resume_text(ap, y0, rows); return; }
-    int has_prev = rows >= 10 && ap->resume_m > 0;
-    int reserve = resume_key_lines() + (has_prev ? 2 : 1);
-    int listrows = rows > reserve ? rows - reserve : rows;
-    int ymax = y0 + listrows;
+static void draw_resume_keys(App *ap, int *first) {
+    if (ap->resume_rename_active) { *first = resume_keys("Enter to save · Esc to cancel"); return; }
+    char *text = xstrdupf("%s · %s%s · %sCtrl+R to rename · Ctrl+E to archive · Ctrl+S to %s archived · "
+                          "Tab for the agents view · Enter to resume · Esc to %s",
+                          ap->resume_scope == RESUME_ALL ? "Ctrl+A to show this folder" : "Ctrl+A to show all projects",
+                          !ap->resume_trees ? "" : ap->resume_scope == RESUME_TREES ? "Ctrl+W to show this worktree · " : "Ctrl+W to show all worktrees · ",
+                          ap->resume_branch[0] ? "Ctrl+B to show all branches" : "Ctrl+B to only show current branch",
+                          ap->resume_searching ? "" : "Space to preview · ",
+                          ap->resume_show_archived ? "hide" : "show", ap->resume_searching ? "end the search" : "close");
+    *first = resume_keys(text);
+    free(text);
+}
 
-    if (ap->resume_n == 0) {
-        put_text(2, y0, ap->resume_scope == RESUME_ALL ? "No saved conversations." :
-                        "No saved conversations for this project.", FG_GRAY, AT_DIM, W - 2);
-        if (y0 + 1 < ymax)
-            put_text(2, y0 + 1, "Open the agents view (tab) and type a task to start one.",
-                     FG_GRAY, AT_DIM, W - 2);
-    } else if (ap->resume_m == 0) {
-        char line[256];
-        if (ap->resume_ed.buf.len) snprintf(line, sizeof line, "No match for '%s'.", ap->resume_ed.buf.s);
-        else snprintf(line, sizeof line, "No conversation of the branch %s.", ap->resume_branch);
-        put_text(2, y0, line, FG_GRAY, AT_DIM, W - 2);
-    } else {
-        int per = listrows >= 4 ? 2 : 1;
-        int cap = listrows / per;
-        if (cap < 1) cap = 1;
-        int first = ap->resume_sel >= cap ? ap->resume_sel - cap + 1 : 0;
-        int y = y0;
-        for (int r = 0; r < cap && y < ymax; r++) {
-            int idx = first + r;
-            if (idx >= (int)ap->resume_m) break;
-            StoredSession *s = &ap->resume_v[ap->resume_idx[idx]];
-            int sel = idx == ap->resume_sel;
-            put_text(0, y, sel ? "  ❯ " : "    ",
-                     sel ? ux_color(UXC_ACCENT) : FG_GRAY, 0, W);
-            char idlabel[96];
-            snprintf(idlabel, sizeof idlabel, "session-%s", s->id);
-            put_text(4, y, idlabel, FG_DEFAULT, sel ? AT_BOLD : 0, W - 4);
-            if (ap->resume_scope != RESUME_HERE || s->branch[0]) {
-                char *path = path_tilde(s->project), *all = utf8_visible(path);
-                char *where = ap->resume_scope == RESUME_HERE ? xstrdup(s->branch)
-                              : xstrdupf("%s%s%s", all, s->branch[0] ? " · " : "", s->branch);
-                int at = 4 + str_disp_width(idlabel) + 2, room = W - at - (per == 1 ? 30 : 1);
-                char *cut = room > 6 ? ellipsize(where, room) : xstrdup("");
-                put_text(at, y, cut, FG_GRAY, AT_DIM, room > 0 ? room : 1);
-                free(cut);
-                free(where);
-                free(all);
-                free(path);
-            }
-            char age[32];
-            resume_age(s->last_active, age, sizeof age);
-            char right[64];
-            snprintf(right, sizeof right, "%s%s · %ld msg%s",
-                     s->archived ? "archived · " : "", age, s->msg_count,
-                     s->msg_count == 1 ? "" : "s");
-            if (per == 1) put_right(y, right, FG_GRAY, 0);
-            y++;
-            if (per == 2 && y < ymax) {
-                const char *title = s->title[0] ? s->title : "(untitled)";
-                char *cut = ellipsize(title, W - 8);
-                put_text(6, y, cut, FG_GRAY, 0, W - 6);
-                put_right(y, right, FG_GRAY, AT_DIM);
-                free(cut);
-                y++;
-            }
-        }
-        if (first + cap < (int)ap->resume_m && ymax > y0) {
-            char badge[48];
-            snprintf(badge, sizeof badge, "↓ %d more", (int)ap->resume_m - first - cap);
-            put_right(ymax - 1, badge, FG_GRAY, AT_DIM);
-        }
-    }
+static void draw_resume(App *ap) {
+    int W = term_w(), roomy = term_h() >= 16, end;
+    ap->toast_y = term_h() - 1;
+    if (ap->resume_text) { draw_resume_text(ap); return; }
+    char line[512];
+    if (ap->resume_m) snprintf(line, sizeof line, "Resume session (%d of %zu)", ap->resume_sel + 1, ap->resume_m);
+    else snprintf(line, sizeof line, "Resume session");
+    int y = resume_head(line);
+    draw_resume_keys(ap, &end);
+    ap->toast_y = end;
+    if (ap->resume_rename_active) resume_field(y++, "Rename: ", &ap->resume_rename_ed);
+    else if (ap->resume_searching) resume_field(y++, "⌕ ", &ap->resume_ed);
+    else put_text(2, y++, "⌕ type to search", FG_GRAY, 0, W - 2);
+    y += roomy;
 
-    if (rows <= 4) return;
+    /* whose conversations these are */
+    char *root = utf8_visible(ap->root);
+    const char *slash = strrchr(root, '/'), *name = slash && slash[1] ? slash + 1 : root;
+    snprintf(line, sizeof line, "%.200s%s%s%.128s", ap->resume_scope == RESUME_ALL ? "All projects" : name,
+             ap->resume_scope == RESUME_TREES ? " · all worktrees" : "",
+             ap->resume_branch[0] ? " · only the branch " : "", ap->resume_branch);
+    free(root);
+    put_text(4, y++, line, FG_GRAY, 0, W - 4);
+    y += roomy;
 
-    /* preview pane: the selected conversation's last message */
-    if (has_prev) {
-        StoredSession *s = &ap->resume_v[ap->resume_idx[ap->resume_sel]];
-        char line[300];
-        snprintf(line, sizeof line, "  ⎿ %s",
-                 s->preview[0] ? s->preview : "(no messages yet)");
-        char *cut = ellipsize(line, W);
-        put_text(0, y0 + listrows, cut, FG_GRAY, AT_DIM, W);
+    if (ap->resume_note[0]) {
+        end -= 2;
+        char *cut = ellipsize(ap->resume_note, W - 4);
+        put_text(2, end, cut, ux_color(UXC_ERROR), 0, W - 2);
         free(cut);
     }
-
-    int fy = y0 + rows - 1 - resume_key_lines();
-    if (ap->resume_rename_active) {
-        const char *label = "Rename: ";
-        int lw = str_disp_width(label);
-        put_text(0, fy, label, FG_GRAY, AT_DIM, W);
-        char *zdisp = ux_bidi_clip(ap->resume_rename_ed.buf.s, W - lw);
-        put_text(lw, fy, zdisp, FG_DEFAULT, 0, W - lw);
-        free(zdisp);
-        int cx = lw + utf8_bidi_col(ap->resume_rename_ed.buf.s, ap->resume_rename_ed.cur);
-        if (cx < W) put_cell(cx, fy, ' ', FG_DEFAULT, AT_REV);
-        put_text(0, fy + 1, "enter save · esc cancel", FG_GRAY, AT_DIM, W);
+    end--;                                   /* an empty row above the keys */
+    if (!ap->resume_m) {
+        const char *none = line;
+        if (!ap->resume_n) none = ap->resume_scope == RESUME_ALL ? "No saved conversations." : "No saved conversations for this project.";
+        else if (ap->resume_ed.buf.len) snprintf(line, sizeof line, "No match for '%.300s'.", ap->resume_ed.buf.s);
+        else snprintf(line, sizeof line, "No conversation of the branch %s.", ap->resume_branch);
+        if (y < end) put_text(4, y, none, FG_GRAY, 0, W - 4);
         return;
     }
-    if (ap->resume_searching) {
-        const char *label = "Search: ";
-        int lw = str_disp_width(label);
-        put_text(0, fy, label, FG_GRAY, AT_DIM, W);
-        put_text(lw, fy, ap->resume_ed.buf.s, FG_DEFAULT, 0, W - lw);
-        int cx = lw + prefix_width(ap->resume_ed.buf.s, ap->resume_ed.cur);
-        if (cx < W) put_cell(cx, fy, ' ', FG_DEFAULT, AT_REV);
-    } else if (ap->resume_branch[0]) {
-        char line[200];
-        snprintf(line, sizeof line, "Only the branch %s", ap->resume_branch);
-        put_text(0, fy, line, FG_GRAY, AT_DIM, W);
-    }
-    if (ap->resume_note[0]) {
-        char *cut = ellipsize(ap->resume_note, W);
-        put_text(0, fy, cut, ux_color(UXC_ERROR), 0, W);
+
+    /* the name, a line about it, an empty row; the last row is for "↓ n more" */
+    int each = roomy ? 3 : 2, m = (int)ap->resume_m, cap = (end - y + roomy) / each;
+    if (m > cap) cap = (end - y - 1 + roomy) / each;
+    if (cap < 1) cap = 1;
+    int first = ap->resume_sel >= cap ? ap->resume_sel - cap + 1 : 0;
+    for (int idx = first; idx < first + cap && idx < m && y < end; idx++, y += each) {
+        StoredSession *s = &ap->resume_v[ap->resume_idx[idx]];
+        int sel = idx == ap->resume_sel;
+        if (sel) put_text(2, y, "❯", ux_color(UXC_MENTION), 0, 2);
+        char *title = utf8_visible(s->title[0] ? s->title : "(untitled)"), *cut = ellipsize(title, W - 5);
+        put_text(4, y, cut, sel ? ux_color(UXC_MENTION) : FG_DEFAULT, 0, W - 4);
         free(cut);
+        free(title);
+        if (y + 1 >= end) break;
+        char age[48], *path = path_tilde(s->project), *where = utf8_visible(path);
+        resume_age(s->last_active, age, sizeof age);
+        int far = ap->resume_scope != RESUME_HERE;
+        char *about = xstrdupf("%s%s%s%s · %ld message%s%s%s", s->archived ? "archived · " : "", age, s->branch[0] ? " · " : "",
+                               s->branch, s->msg_count, s->msg_count == 1 ? "" : "s", far ? " · " : "", far ? where : "");
+        cut = ellipsize(about, W - 5);
+        put_text(4, y + 1, cut, FG_GRAY, 0, W - 4);
+        free(cut);
+        free(about);
+        free(where);
+        free(path);
     }
-    draw_resume_keys(ap, fy + 1);
+    if (first + cap < m && end > 0) {
+        snprintf(line, sizeof line, "↓ %d more", m - first - cap);
+        put_text(4, y - roomy < end ? y - roomy : end - 1, line, FG_GRAY, 0, W - 4);
+    }
 }
 
 /* The chosen prompt, what going back does to files, and the actions. */
@@ -2950,9 +2923,13 @@ static int plan_dialog(App *ap, TuiSession *t) {
     dlg_fill(&d, 0x254C, FG_GRAY, DLG_NOTE);
     dlg_air(&d);
     dlg_text(&d, 1, "Would you like to proceed?", FG_DEFAULT, 0, DLG_KEEP);
-    for (int i = 0; i < UX_PLAN_OPTION_COUNT; i++) {
-        int no = i == UX_PLAN_KEEP;
-        const char *label = ux_plan_label((UxPlanOption)i);
+    UxPlanOption opts[UX_PLAN_OPTION_COUNT + 1];
+    int nopts = ux_plan_options(ap->cfg.clear_on_plan, opts);
+    for (int i = 0; i < nopts; i++) {
+        int no = opts[i] == UX_PLAN_KEEP;
+        char label[96], used[32] = "";
+        if (opts[i] == UX_PLAN_CLEAR && t->context_known) snprintf(used, sizeof used, " (%d%% used)", t->context_pct);
+        snprintf(label, sizeof label, "%s%s", ux_plan_label(opts[i]), used);
         char *row = option_with_note(ap, ap->appr_sel == i, label, no ? "No" : label,
                                      no ? "and tell fdx what to change" : "and tell fdx what to do next");
         dlg_option(&d, 1, i, i + 1, ap->appr_sel == i, row);
@@ -2980,6 +2957,12 @@ static int question_dialog(App *ap, TuiSession *t) {
                 said[0] ? xstrdupf("%s█", said) : xstrdup("█Type something");
     dlg_option(&d, 1, 0, 0, 1, row);
     free(row); free(said);
+    if (ap->ask_left > 0) {
+        dlg_air(&d);
+        char *left = xstrdupf("No answer: goes on in %d s · any key starts the time again", ap->ask_left);
+        dlg_text(&d, 1, left, ux_color(UXC_WARNING), 0, DLG_KEEP);
+        free(left);
+    }
     dlg_air(&d);
     dlg_text(&d, 1, ap->appr_comment_open ? "Enter to send · Esc to cancel" : "Enter to type an answer · Esc to cancel",
              FG_GRAY, AT_DIM, DLG_KEYS);
@@ -3851,8 +3834,9 @@ void ui_render(App *ap) {
                        : ap->state == ST_TREE_ASK ? draw_tree_ask
                        : ap->state == ST_THEME_ASK ? draw_theme_ask
                        : ap->state == ST_KEY_ASK || ap->state == ST_SIGN_IN ? draw_sign_in : NULL;
-    if (ask || ap->state == ST_TRANSCRIPT) {
+    if (ask || ap->state == ST_TRANSCRIPT || ap->state == ST_RESUME) {
         if (ask) ask(ap);
+        else if (ap->state == ST_RESUME) { draw_resume(ap); draw_toasts(ap, ap->toast_y); }
         else draw_transcript(ap, 0, H - 2);
         term_flip();
         return;
@@ -3890,8 +3874,6 @@ void ui_render(App *ap) {
     } else if (is_hub(ap)) {
         draw_hub(ap, header, conv_rows);
         draw_input(ap, header + conv_rows + 1, input_rows);
-    } else if (ap->state == ST_RESUME) {
-        draw_resume(ap, header, conv_rows);
     } else if (ap->state == ST_REWIND) {
         draw_rewind(ap, header, conv_rows);
     } else if (ap->state == ST_TEAM) {

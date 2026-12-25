@@ -198,6 +198,28 @@ static void test_image_attachment(void) {
     att_free(a);
 }
 
+/* maxProseWidth: text is narrower, tables and code are not; what is drawn is drawn again */
+static void test_prose_width(void) {
+    const char *md = "aaaa bbbb cccc dddd eeee ffff gggg\n\n- aaaa bbbb cccc dddd eeee ffff gggg\n\n"
+                     "```\naaaa bbbb cccc dddd eeee ffff gggg\n```\n\n"
+                     "| aaaa bbbb cccc | dddd eeee ffff |\n|---|---|\n| x | y |\n";
+    char *wide = render_md(md, 80);
+    conv_look(20);
+    char *o = render_md(md, 80);
+    CHECK(has(o, "aaaa bbbb cccc dddd eeee ffff gggg"));         /* the code */
+    CHECK(has(o, "aaaa bbbb cccc │ dddd eeee ffff"));
+    int whole = 0;
+    for (const char *p = o; (p = strstr(p, "aaaa bbbb cccc dddd eeee ffff gggg")); p++) whole++;
+    CHECK(whole == 1);
+    free(o);
+    conv_look(200);
+    o = render_md(md, 80);
+    CHECK(!strcmp(o, wide));
+    free(o);
+    conv_look(0);
+    free(wide);
+}
+
 /* the flattened view carries a line -> message/link map, and a message can
    override its own expansion without touching the global view mode */
 /* table columns honour alignment rows and wrap long cells */
@@ -1102,6 +1124,7 @@ int main(void) {
     test_tool_grouping();
     test_agent_bullet_after_tool();
     test_table_layout();
+    test_prose_width();
     test_copy_block();
     if (fails == 0) { printf("test_conversation: OK\n"); return 0; }
     return 1;

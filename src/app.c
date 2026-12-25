@@ -123,6 +123,18 @@ static int app_project_level(const App *ap);
 
 /* How the settings of the project want the screen: the start read only those of
  * the person, before the question whether the project is trusted. */
+static void app_look(App *ap) {
+    const Config *c = &ap->cfg;
+    clock_format_set(c->time_format);
+    conv_look(atoi(c->prose_width));
+    ed_vim_remaps(c->vim_remaps);
+    if (ap->files && ap->files_ignored == c->respect_gitignore && ap->popup.kind != POPUP_FILES) {
+        fileindex_free(ap->files);      /* made again with the next "@" */
+        ap->files = NULL;
+    }
+    ap->dirty = 1;
+}
+
 static void app_screen_settings(App *ap) {
     Config *c = xcalloc(1, sizeof *c), *to = &ap->cfg;
     c->ui_only = 1;
@@ -135,12 +147,18 @@ static void app_screen_settings(App *ap) {
     to->notif = c->notif;
     to->setting_source[row] = c->setting_source[row];
     to->verbose = c->verbose;
+    for (int i = 0; i < config_setting_count(); i++) config_screen_copy(to, c, i);
+    if (c->view_mode[0]) {              /* before "verbose" */
+        to->verbose = !strcmp(c->view_mode, "verbose");
+        ap->focus = !strcmp(c->view_mode, "focus");
+    }
     to->nverbs = c->nverbs;
     to->verbs_only = c->verbs_only;
     memcpy(to->verbs, c->verbs, sizeof to->verbs);
     if (c->reduced_motion) to->animation = 0;
     free(c);
-    if (ap->verbose_asked) to->verbose = 1;
+    if (ap->verbose_asked) { to->verbose = 1; ap->focus = 0; }
+    app_look(ap);
     ux_verbs_set(to->verbs, to->nverbs, to->verbs_only);
     ap->new_ed.vim = to->vim;
     for (size_t i = 0; i < ap->nsess; i++) ap->sess[i]->ed.vim = to->vim;
@@ -225,11 +243,9 @@ static void note_turn_time(App *ap, TuiSession *t) {
     t->turn_took = 0;
     if (took < 1000 || ap->cfg.hide_turn_time) return;      /* the row of a quick one says nothing */
     static const char *const DID[] = { "Worked", "Brewed", "Crunched", "Baked", "Cogitated" };
-    char how_long[32], at[16];
-    time_t now = time(NULL);
-    struct tm tm;
+    char how_long[32], at[64];
     ux_duration((long)(took / 1000), how_long, sizeof how_long);
-    strftime(at, sizeof at, "%I:%M %p", localtime_r(&now, &tm));
+    clock_text(at, sizeof at, time(NULL), "%I:%M %p");
     char *text = xstrdupf("✻ %s for %s · done %s", DID[took % 5], how_long, at + (at[0] == '0'));
     conv_add_system(&t->conv, text);
     free(text);
@@ -1586,6 +1602,8 @@ static void app_index_files(App *ap) {
     if (ap->files) return;
     snprintf(ap->files_place, sizeof ap->files_place, "%s", app_place(ap));
     ap->files = fileindex_new(ap->files_place, FILEINDEX_MAX_FILES, files_indexed, NULL);
+    ap->files_ignored = !ap->cfg.respect_gitignore;
+    if (ap->files_ignored) fileindex_with_ignored(ap->files);
 }
 
 static void skills_load(App *ap);   /* defined with the main loop */
@@ -2138,8 +2156,7 @@ static int app_settings_changed_count(App *ap) {
     int changed = 0;
     for (int i = 0; i < config_setting_count(); i++) {
         char one[160];
-        if (config_setting_diff(&ap->cfg, i, p->settings_before[i],
-                                i == 8 ? p->settings_mode_before : NULL, one, sizeof one))
+        if (config_setting_diff(&ap->cfg, i, p->settings_before[i], one, sizeof one))
             changed++;
     }
     return changed;
@@ -2153,8 +2170,7 @@ static void app_settings_update_notice(App *ap) {
     int changed = 0;
     for (int i = 0; i < config_setting_count(); i++) {
         char one[160];
-        if (!config_setting_diff(&ap->cfg, i, p->settings_before[i],
-                                 i == 8 ? p->settings_mode_before : NULL, one, sizeof one))
+        if (!config_setting_diff(&ap->cfg, i, p->settings_before[i], one, sizeof one))
             continue;
         changed++;
         if (strlen(diff) + strlen(one) + 4 < sizeof diff) {
@@ -2184,15 +2200,13 @@ void app_build_settings_popup(App *ap) {
     int sel = p->sel;
     char query[64];
     snprintf(query, sizeof query, "%s", p->query);
-    int before[16];
+    char before[FDX_SETTING_ROWS][64];
     memcpy(before, p->settings_before, sizeof before);
-    char mode_before[24];
-    snprintf(mode_before, sizeof mode_before, "%s", p->settings_mode_before);
     int searching = p->searching;
     int confirm_leave = p->confirm_leave;
 
-    int matches[16];
-    int n = config_setting_filter(&ap->cfg, query, matches, 15);
+    int matches[FDX_SETTING_ROWS];
+    int n = config_setting_filter(&ap->cfg, query, matches, FDX_SETTING_ROWS - 1);
     char style[FDX_STYLE_NAME_MAX], hay[FDX_STYLE_NAME_MAX + 40];
     app_style_now(ap, style, sizeof style);
     snprintf(hay, sizeof hay, "output_style Output style %s", style);
@@ -2217,7 +2231,6 @@ void app_build_settings_popup(App *ap) {
     p = &ap->popup;
     snprintf(p->query, sizeof p->query, "%s", query);
     memcpy(p->settings_before, before, sizeof before);
-    snprintf(p->settings_mode_before, sizeof p->settings_mode_before, "%s", mode_before);
     p->settings_count = n;
     for (int i = 0; i < n; i++) p->settings_rows[i] = matches[i];
     p->searching = searching;
@@ -2229,16 +2242,8 @@ void app_build_settings_popup(App *ap) {
 static void app_open_settings_popup(App *ap) {
     app_popup_close(ap);
     Popup *p = &ap->popup;
-    for (int i = 0; i < config_setting_count(); i++) {
-        char value[64];
-        config_setting_value(&ap->cfg, i, value, sizeof value);
-        if (i == 8) {
-            strncpy(p->settings_mode_before, value, sizeof p->settings_mode_before - 1);
-            p->settings_mode_before[sizeof p->settings_mode_before - 1] = 0;
-        } else {
-            p->settings_before[i] = config_setting_state(&ap->cfg, i);
-        }
-    }
+    for (int i = 0; i < config_setting_count(); i++)
+        config_setting_value(&ap->cfg, i, p->settings_before[i], sizeof p->settings_before[i]);
     app_build_settings_popup(ap);
 }
 
@@ -2251,6 +2256,7 @@ static void app_settings_adjust(App *ap, int delta) {
     char path[1024], ppath[1024];
     perm_scope_path(ap, "user", path, sizeof path);
     (void)config_setting_save(&ap->cfg, row, path);
+    app_look(ap);
     profiles_path(ppath, sizeof ppath);
     (void)config_profile_clear_active(ppath);
     app_build_settings_popup(ap);
@@ -2270,6 +2276,7 @@ static void app_settings_reset(App *ap, int all) {
         config_setting_reset(&ap->cfg, row);
         (void)config_setting_save(&ap->cfg, row, path);
     }
+    app_look(ap);
     profiles_path(ppath, sizeof ppath);
     (void)config_profile_clear_active(ppath);
     app_build_settings_popup(ap);
@@ -5670,6 +5677,44 @@ static void cmd_clear(App *ap, const char *arg) {
     start_session_create(ap, NULL);
 }
 
+/* The plan alone goes on, in a conversation of its own. */
+static void plan_in_new_conversation(App *ap, TuiSession *t) {
+    if (ap->pending_create || ap->pending_respawn || ap->cur != t) {
+        sys_msg_error(ap, "The context cannot be cleared just now; choose again in a moment.");
+        return;
+    }
+    const char *note = ap->appr_comment.len ? ap->appr_comment.s : "";
+    char *prompt = xstrdupf("Carry out this plan, which the user has approved:\n\n%s%s%s", t->appr_plan ? t->appr_plan : "",
+                            *note ? "\n\nUser note: " : "", note);
+    tui_reject_ex(t, "The user has approved the plan and carries it out in a new conversation. Do nothing more.");
+    tui_interrupt(t);
+    cmd_clear(ap, "");
+    if (ap->copy.kind == COPY_CLEAR && ap->copy.terms) {
+        j_obj_set(ap->copy.terms, "mode", j_str("acceptEdits"));
+        ed_set_text(&ap->new_ed, prompt);
+        ap->send_on_open = 1;
+    }
+    free(prompt);
+    sb_clear(&ap->appr_comment);
+    ap->appr_comment_open = 0;
+}
+
+/* The choice on the plan. 1: the screen is not to go back to the conversation. */
+static int plan_decide(App *ap, TuiSession *t) {
+    UxPlanOption opts[UX_PLAN_OPTION_COUNT + 1];
+    int n = ux_plan_options(ap->cfg.clear_on_plan, opts);
+    UxPlanOption o = ap->appr_sel >= 0 && ap->appr_sel < n ? opts[ap->appr_sel] : UX_PLAN_KEEP;
+    if (o == UX_PLAN_CLEAR) { plan_in_new_conversation(ap, t); return 1; }
+    char *note = plan_decision_note(ap, t);
+    if (o == UX_PLAN_KEEP) tui_reject_ex(t, note);
+    else {
+        tui_approve_ex(t, o == UX_PLAN_ACCEPT_EDITS, note);
+        plan_approval_mode(ap, t, o == UX_PLAN_ACCEPT_EDITS);
+    }
+    free(note);
+    return 0;
+}
+
 static void clear_started(App *ap, TuiSession *t, int opened) {
     char sock[700], err[256] = "";
     int mode = ux_mode_from_name(j_as_str(j_obj_get(ap->copy.terms, "mode"), ""));
@@ -6028,6 +6073,7 @@ static void run_command(App *ap, const char *line) {
                     char path[1024];
                     perm_scope_path(ap, "user", path, sizeof path);
                     (void)config_setting_save(&ap->cfg, setting, path);
+                    app_look(ap);
                     char ppath[1024];
                     profiles_path(ppath, sizeof ppath);
                     (void)config_profile_clear_active(ppath);
@@ -11312,7 +11358,8 @@ static void dispatch_key(App *ap, Key *k) {
             int is_question = t && !strcmp(t->appr_kind, "question");
             int is_exec = t && ux_perm_is_exec(t->appr_tool, t->appr_title), is_host = t && !strcmp(t->appr_kind, "network");
             UxPermOption opts[UX_PERM_OPTION_COUNT];
-            int nopts = is_plan ? 3 : ux_perm_options(ap->cfg.managed_rules_only || (t && t->appr_once) || (t && t->appr_tool && !strcmp(t->appr_tool, "EnterPlanMode"))
+            UxPlanOption plans[UX_PLAN_OPTION_COUNT + 1];
+            int nopts = is_plan ? ux_plan_options(ap->cfg.clear_on_plan, plans) : ux_perm_options(ap->cfg.managed_rules_only || (t && t->appr_once) || (t && t->appr_tool && !strcmp(t->appr_tool, "EnterPlanMode"))
                                                           ? UX_PERM_ONLY_ONCE : is_host ? UX_PERM_FOR_HOST
                                                           : is_exec && t->appr_no_auto ? 2 : is_exec, opts);
             /* Tab opens/closes the comment field (Claude Code approval UX) */
@@ -11326,14 +11373,7 @@ static void dispatch_key(App *ap, Key *k) {
                                 if (ap->appr_comment.len) tui_approve_ex(t, 0, ap->appr_comment.s);
                                 else tui_reject_ex(t, "no answer");
                             } else if (is_plan) {
-                                char *note = plan_decision_note(ap, t);
-                                if (ap->appr_sel == UX_PLAN_KEEP) tui_reject_ex(t, note);
-                                else {
-                                    int accept = ap->appr_sel == UX_PLAN_ACCEPT_EDITS;
-                                    tui_approve_ex(t, accept, note);
-                                    plan_approval_mode(ap, t, accept);
-                                }
-                                free(note);
+                                if (plan_decide(ap, t)) return;
                             } else {
                                 apply_perm_option(ap, t, opts[ap->appr_sel], ap->appr_comment.s);
                             }
@@ -11436,14 +11476,7 @@ static void dispatch_key(App *ap, Key *k) {
                     }
                     if (t) {
                         if (is_plan) {
-                            char *note = plan_decision_note(ap, t);
-                            if (ap->appr_sel == UX_PLAN_KEEP) tui_reject_ex(t, note);
-                            else {
-                                int accept = ap->appr_sel == UX_PLAN_ACCEPT_EDITS;
-                                tui_approve_ex(t, accept, note);
-                                plan_approval_mode(ap, t, accept);
-                            }
-                            free(note);
+                            if (plan_decide(ap, t)) return;
                         } else {
                             apply_perm_option(ap, t, opts[ap->appr_sel], NULL);
                         }
@@ -11667,6 +11700,35 @@ TuiSession *sel = NULL;
     sweeper_request(ap->sweeper, sel ? sel->id : NULL, focus_agent);
 }
 
+/* askUserQuestionTimeout: a question that nobody touches goes on by itself, with
+ * the last 20 seconds counted down. Not while the window is known to be in front. */
+static void question_clock(App *ap) {
+    static const struct { const char *name; int seconds; } WAITS[] = { { "60s", 60 }, { "5m", 300 }, { "10m", 600 } };
+    TuiSession *t = ap->state == ST_APPROVAL ? app_pending_approval_session(ap) : NULL;
+    int wait = 0, left = 0;
+    for (size_t i = 0; i < sizeof WAITS / sizeof *WAITS; i++)
+        if (!strcmp(ap->cfg.question_wait, WAITS[i].name)) wait = WAITS[i].seconds;
+    if (!wait || !t || strcmp(t->appr_kind, "question")) {
+        ap->ask_of = NULL;
+    } else {
+        int64_t now = now_ms();
+        if (ap->ask_of != t || term_focus() == 1) ap->ask_since = now;
+        if (ap->last_input > ap->ask_since) ap->ask_since = ap->last_input;
+        ap->ask_of = t;
+        left = wait - (int)((now - ap->ask_since) / 1000);
+        if (left <= 0) {
+            tui_reject_ex(t, UX_AWAY_NOTE);
+            sb_clear(&ap->appr_comment);
+            ap->appr_comment_open = 0;
+            ap->ask_of = NULL;
+            ap->state = ap->cur ? ST_CONVERSATION : ST_AGENTS_HUB;
+            sys_msg(ap, "No answer: the agent goes on without one.");
+            left = 0;
+        } else if (left > 20) left = 0;
+    }
+    if (left != ap->ask_left) { ap->ask_left = left; ap->dirty = 1; }
+}
+
 int app_run(App *ap) {
     tasks_view(ap, -1);
     app_screen_settings(ap);
@@ -11807,6 +11869,7 @@ int app_run(App *ap) {
             ap->dirty = 1;
         }
 
+        question_clock(ap);
         if (keymap_expired(now_ms())) {
             toast(ap, UX_TOAST_TURN_DONE, "Key sequence cancelled after 3 seconds.");
             ap->dirty = 1;

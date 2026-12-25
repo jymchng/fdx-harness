@@ -262,8 +262,14 @@ typedef enum {
     UX_PLAN_MANUAL = 0,   /* approve, ask before each edit (the reference default) */
     UX_PLAN_ACCEPT_EDITS, /* approve and switch to accept edits */
     UX_PLAN_KEEP,         /* reject, keep planning (comment goes to the model) */
-    UX_PLAN_OPTION_COUNT
+    UX_PLAN_OPTION_COUNT,
+    UX_PLAN_CLEAR = UX_PLAN_OPTION_COUNT    /* first, with showClearContextOnPlanAccept */
 } UxPlanOption;
+
+/* The options as they stand on the screen; returns how many. */
+int ux_plan_options(int with_clear, UxPlanOption out[UX_PLAN_OPTION_COUNT + 1]);
+/* What the model hears when nobody answered in time (askUserQuestionTimeout). */
+#define UX_AWAY_NOTE "Nobody answered in time: the user may be away. Go on by your own judgment; you can ask again later."
 
 const char *ux_plan_label(UxPlanOption o);
 
