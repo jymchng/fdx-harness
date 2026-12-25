@@ -516,6 +516,7 @@ typedef struct Engine {
 
     Sched *sched;                 /* the lead agent's prompts for later */
     struct Goal *goal;            /* /goal (goal.h) */
+    struct AutoLog *autolog;      /* for auto mode (agent/classifier.h) */
 
     /* persistence handle (PRD 13) */
     struct EPersist *ep;
@@ -569,6 +570,8 @@ char *engine_subagent_model(const Config *cfg, const struct AgentDef *def, const
 /* The small fast model (malloc'd): Haiku at Anthropic's own address or as set in
  * ANTHROPIC_DEFAULT_HAIKU_MODEL, else the model of the session. */
 char *engine_small_model(const Config *cfg);
+/* the model that judges the calls of auto mode */
+char *engine_classifier_model(const Config *cfg, char *why, size_t n);
 int  engine_agent_spawn(Engine *e, Agent *parent, const char *prompt,
                         const char *role, const char *label,
                         char *name_out, size_t n, char *err, size_t errn);

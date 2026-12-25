@@ -77,7 +77,7 @@ one, never lift yours:
 
 | Setting | Effect in fdx |
 |---|---|
-| `disableAutoMode: "disable"` (also under `permissions`) | no auto mode: not at the start, not with `Shift+Tab`, `/permissions mode` or a permission card |
+| `disableAutoMode: "disable"` (also under `permissions`) | no [auto mode](ux/auto-mode.md): not at the start, not with `Shift+Tab`, `/permissions mode` or a permission card |
 | `permissions.denyInsteadOfPrompting` (not from a project) | what would ask is refused and the turn goes on; the model has no `AskUserQuestion` and `ExitPlanMode` |
 | `permissions.blockReadsOutsideWorkingDirectories` | a command that may read outside the project, or that fdx cannot follow, asks in every mode, whatever the rules allow; the file tools never leave the project |
 | `permissions.blockWritesOutsideWorkingDirectories` | the file tools never leave the project; with this they do not change a `settings.json` or `settings.local.json` in `.fdx` or `.claude` either. It does not limit commands |

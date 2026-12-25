@@ -95,6 +95,11 @@ int perm_accept_edits(const char *tool, const char *target, const char *root);
  * redirects, substitutions or write flags). Plan mode uses it to stay
  * read-only without blocking `ls`, `git status`, `grep`, ... */
 int perm_command_read_only(const char *command);
+/* 1 when auto mode does not go by this allow rule: one with a wildcard for
+ * anything but a plain program that starts no other, "Bash", "Bash(python *)",
+ * "Bash(make *)", or "Agent(x)", ... `all_shell`: no
+ * rule for a shell command counts (autoMode.classifyAllShell). */
+int perm_rule_broad(const char *rule, int all_shell);
 /* May this line read files outside root? Also 1 when it cannot be followed. */
 int perm_may_read_outside(const char *root, const char *command);
 /* A settings file of fdx or Claude Code, by its name or through a link. */
@@ -132,6 +137,7 @@ typedef struct Approval {
     int by_rule;    /* an ask rule wants the person's answer, in every mode; or: */
 #define APPROVAL_PERSON 3       /* an MCP tool that wants a person each time: nothing is remembered */
 #define APPROVAL_LEAVES_BOX 2   /* the command leaves the sandbox: an allow rule may answer, a mode not */
+#define APPROVAL_JUDGED 4       /* the classifier let it through, or need not see it: only then auto mode answers */
     /* resolution (guarded by the owning agent's mutex) */
     int resolved;
     int allow;

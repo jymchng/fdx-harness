@@ -117,6 +117,9 @@ void sagent_pump(FdxSession *s);
 /* Longest accepted `from` / `reply_to` of agent.send_message, in bytes. */
 #define FDX_SENDER_MAX 256
 /* 1 when s may name a sender: at most FDX_SENDER_MAX bytes on one line. */
+/* This process was started from inside another session, so by an agent: what it
+ * gets to do is not the word of a person (auto mode). */
+extern int sess_by_agent;
 int  sagent_sender_valid(const char *s);
 /* from: NULL or "" for the session's own user. Otherwise the message comes from
  * another session or program: the model is told so, and that it carries no
@@ -156,7 +159,7 @@ void sagent_scheduled(FdxSession *s);
 /* /goal: tells the terminals when it changed, and goes on toward it when a retry or a check-in is due. For the main loop. */
 void sagent_goal(FdxSession *s);
 /* Sets one, and the work begins. -1 and err. */
-int  sagent_goal_set(FdxSession *s, const char *text, int *queued, char *err, size_t errn);
+int  sagent_goal_set(FdxSession *s, const char *text, int by_agent, int *queued, char *err, size_t errn);
 JVal *sagent_goal_json(FdxSession *s);
 /* Between turns: what monitored commands wrote starts one. For the main loop. */
 void sagent_monitors(FdxSession *s);

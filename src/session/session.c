@@ -5,6 +5,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "../agent/classifier.h"
 #include "../agent/sandbox.h"
 #include "session.h"
 #include "../runopts.h"
@@ -357,6 +358,7 @@ static int sess_choose_agent(FdxSession *s, int restored) {
         if (why[0]) agent_hook_note(s->agent, why, NULL, 1);
         if (model && strcmp(model, s->cfg.default_model) != 0) {
             snprintf(s->cfg.default_model, sizeof s->cfg.default_model, "%s", model);
+            s->cfg.project_model = own->source == AGENT_SRC_PROJECT;
             Provider *old = s->agent->prov;
             s->agent->prov = provider_new(&s->cfg);
             if (old && old->free) old->free(old);
@@ -435,6 +437,8 @@ static AgentMode start_mode(const Config *c) {
     return mode;
 }
 
+int sess_by_agent;
+
 static void sess_spawn_initial_task(FdxSession *s) {
     const char *text = s->first_prompt;
     if (!text || !s->agent) return;
@@ -443,6 +447,7 @@ static void sess_spawn_initial_task(FdxSession *s) {
     pthread_mutex_unlock(&s->agent->mx);
     storage_save_message(s->agent, m);
     sagent_flush(s);
+    if (s->eng) autolog_said(s->eng->autolog, sess_by_agent ? SAID_ELSEWHERE : SAID_PERSON, text, NULL);
     agent_push_queue(s->agent, text);
     engine_start(&s->mgr, s->agent);
     JVal *pl = j_obj();

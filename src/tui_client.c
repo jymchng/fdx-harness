@@ -120,7 +120,7 @@ static void approval_show(TuiSession *t, JVal *pl) {
     t->appr_plan_diff = NULL;
     t->plan_diff = 0;
     t->appr_destructive = j_as_bool(j_obj_get(pl, "destructive"), 0);
-    t->appr_by_rule = j_as_bool(j_obj_get(pl, "by_rule"), 0);
+    t->appr_by_rule = j_as_bool(j_obj_get(pl, "judged"), 0) ? APPROVAL_JUDGED : j_as_bool(j_obj_get(pl, "by_rule"), 0);
     t->appr_once = j_as_bool(j_obj_get(pl, "once"), 0);
     t->appr_unsandboxed = j_as_bool(j_obj_get(pl, "unsandboxed"), 0);
     t->appr_no_bypass = j_as_bool(j_obj_get(pl, "no_bypass"), 0);
@@ -649,6 +649,14 @@ int tui_pump(TuiSession *t, int timeout_ms) {
 
 /* ---- control operations ---- */
 
+/* An fdx that was started inside a session is used by its agent: what it sends
+ * is not the person's word there (auto mode). */
+static JVal *from_here(JVal *pl) {
+    const char *within = getenv("FDX_SESSION_ID");
+    if (within && *within) j_obj_set(pl, "by_agent", j_bool(1));
+    return pl;
+}
+
 int tui_send(TuiSession *t, const char *text, JVal *attachments, int *queued) {
     if (!t->cl || !t->attached || !t->is_controller) return -1;
     JVal *pl = j_obj();
@@ -658,7 +666,7 @@ int tui_send(TuiSession *t, const char *text, JVal *attachments, int *queued) {
         j_obj_set(pl, "attachments", attachments);   /* consumed */
     int ok = 0;
     JVal *resp = NULL;
-    int rc = ipc_client_request(t->cl, "agent.send_message", pl, 3000, &ok, &resp);
+    int rc = ipc_client_request(t->cl, "agent.send_message", from_here(pl), 3000, &ok, &resp);
     if (rc == 0 && ok) *queued = j_as_bool(j_obj_get(resp, "queued"), 0);
     j_free(resp);
     if (rc != 0 || !ok) return -1;
@@ -677,7 +685,7 @@ int tui_run_skill(TuiSession *t, const char *name, const char *args, char *err, 
     j_obj_set(pl, "name", j_str(name));
     j_obj_set(pl, "args", j_str(args ? args : ""));
     int ok = 0;
-    int rc = ipc_client_request(t->cl, "agent.run_skill", pl, 3000, &ok, &resp);
+    int rc = ipc_client_request(t->cl, "agent.run_skill", from_here(pl), 3000, &ok, &resp);
     if (rc != 0 || !ok) {
         /* a session started by an earlier fdx does not have the method */
         int old = !strcmp(j_as_str(j_obj_get(resp, "error"), ""), "unknown_method");
@@ -1056,7 +1064,7 @@ JVal *tui_goal(TuiSession *t, const char *method, const char *text, char *err, s
     JVal *pl = j_obj(), *resp = NULL;
     int ok = 0;
     if (text) j_obj_set(pl, "text", j_str(text));
-    int rc = ipc_client_request(t->cl, text ? "goal.set" : method, pl, 3000, &ok, &resp);
+    int rc = ipc_client_request(t->cl, text ? "goal.set" : method, from_here(pl), 3000, &ok, &resp);
     if (rc == 0 && ok) {
         if (text) {
             char *shown = xstrdupf("/goal %s", text);
@@ -1502,7 +1510,7 @@ int tui_hub_reply(TuiSession *t, const char *socket_path, const char *text,
     j_obj_set(pl, "text", j_str(text));
     int ok = 0;
     JVal *resp = NULL;
-    int rc = ipc_client_request(c, "agent.send_message", pl, 4000, &ok, &resp);
+    int rc = ipc_client_request(c, "agent.send_message", from_here(pl), 4000, &ok, &resp);
     if (rc == 0 && ok) {
         if (queued) *queued = j_as_bool(j_obj_get(resp, "queued"), 0);
     } else if (err && errn) {
@@ -1566,7 +1574,7 @@ int tui_copy_begin(TuiSession *t, const char *socket_path, JVal *terms, const ch
             j_obj_set(pl, "attachments", attachments);
             attachments = NULL;
         }
-        resp = controller_ask(c, "agent.send_message", pl, err, errn);
+        resp = controller_ask(c, "agent.send_message", from_here(pl), err, errn);
     }
     j_free(attachments);
     if (own) ipc_client_free(c);

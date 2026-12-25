@@ -147,6 +147,13 @@ Every merge is a release of its own; the number in brackets is the pull request.
   tool search is off.
 
 ### Changed
+- Auto mode asks another model before a call runs that no rule covers and that
+  does more than read or change a file of the project. It sees your messages and
+  the calls, not what they returned; without an answer the call does not run.
+  `autoMode` in your settings adds rules, `CLAUDE_CODE_AUTO_MODE_MODEL` names the
+  model, and no file of the project chooses it. An `allow` rule with a wildcard
+  counts in this mode only for a plain program such as `ls` or `grep`. Before,
+  everything ran that was not destructive.
 - Approvals, plan approval and questions stand below the conversation, in place
   of the prompt, instead of on a page of their own. A command that is longer than
   the screen scrolls with PgUp and PgDn, a note is written into the answer, and

@@ -64,6 +64,7 @@ name the files that were read and the keys in them that do nothing in fdx.
 | `apiKeyHelper` | a command that prints the API key, for the provider `anthropic`. It runs again after five minutes (`CLAUDE_CODE_API_KEY_HELPER_TTL_MS`) and when the key is refused. From project files only once you agreed to run their hooks |
 | `autoMemoryEnabled`, `autoMemoryDirectory` | [auto memory](auto-memory.md) |
 | `preferredNotifChannel` | how fdx [calls you](#notifications) |
+| `autoMode` | what auto mode is told of your surroundings, and more rules for it: [auto mode](ux/auto-mode.md). Not from project files |
 | `verbose` | tool calls with all their input and output |
 | `showTurnDuration`, `spinnerTipsEnabled`, `terminalProgressBarEnabled` | `false` takes away the row "✻ Worked for 1m 6s · done 8:27 AM", the tip under the spinner, or the mark on the tab in ConEmu, Ghostty and iTerm2 |
 | `spinnerVerbs`, `prefersReducedMotion` | other words while the model works; no animation |
@@ -74,6 +75,7 @@ name the files that were read and the keys in them that do nothing in fdx.
 | `CLAUDE_CODE_SUBAGENT_MODEL` | the model of subagents whose definition names none; with `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` of all of them |
 | `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS`, `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` | how many [subagents](ux/subagents.md) work at once, and how deep they may start others |
 | `CLAUDE_CODE_DISABLE_AUTO_MEMORY` | `1`: no [auto memory](auto-memory.md) |
+| `CLAUDE_CODE_AUTO_MODE_MODEL` | the model that checks the calls of auto mode ([auto mode](ux/auto-mode.md)). Not from project files |
 | `CLAUDE_CODE_GOAL_CHECKIN_MINUTES` | how long work in the background may keep a [`/goal`](ux/slash-commands.md#goal) waiting, 30 without it; `0`: no check-ins and no tries after an error |
 | `MCP_PROTOCOL_NEGOTIATION`, `MCP_SDK_GENERATION` | `legacy`, or `v1`: no MCP server is asked for protocol revision 2026-07-28; `auto`: every one is ([MCP](mcp.md)) |
 | `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS` | after how long an MCP call goes on in the background ([MCP](mcp.md)) |
