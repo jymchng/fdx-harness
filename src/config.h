@@ -207,6 +207,7 @@ typedef struct Config {
     int  vim;                         /* editorMode: "vim" */
     int  reduced_motion;              /* prefersReducedMotion: no animation, whatever else says */
     int  hide_turn_time;              /* showTurnDuration: false */
+    int  notif;                       /* preferredNotifChannel: NOTIF_* */
     int  hide_progress;               /* terminalProgressBarEnabled: false */
     int  verbose;                     /* tool calls with all their input and output */
     int  nverbs, verbs_only;          /* spinnerVerbs; only: without fdx's own */
@@ -286,6 +287,9 @@ typedef struct Config {
      * of their keys were left out because of it */
     char agent[257];                 /* "agent": what a session runs as, or "" */
     char output_style[FDX_STYLE_NAME_MAX];   /* "outputStyle", or "" (styles.h) */
+    int auto_memory_off;             /* autoMemoryEnabled: false (agent/automem.h) */
+    char auto_memory_dir[1024];      /* autoMemoryDirectory of fdx's own files */
+    char auto_memory_claude[1024];   /* and of those of Claude Code: read, never written */
     int project_level;
     char project_sends[900];       /* PROJECT_PRINT: its variables that say where requests go, with the address */
     int claude_covered;            /* the trust covers what .claude/ allows, too (trust_hooks()) */
@@ -445,6 +449,8 @@ const char *config_setting_scope_label(const Config *c, int index);
 int config_setting_filter(const Config *c, const char *query, int *rows, int max);
 /* Formats "Label before→after" for one row against a saved baseline.
  * Returns 1 when it changed, 0 when unchanged. */
+/* What config_setting_diff() takes as beforeValue. */
+int config_setting_state(const Config *c, int index);
 int config_setting_diff(const Config *c, int index, int beforeValue, const char *beforeMode,
                         char *buf, size_t n);
 /* Writes one row / every row to a JSON settings file, atomically and while
@@ -461,6 +467,7 @@ long config_window_parse(const char *text, int thousands);
 int config_theme_save(const char *path, const char *theme);
 /* Persists (or clears, when tmpl is empty) the footer status-line template,
  * atomically and preserving unknown keys. */
+int config_automem_save(const char *path, int on);      /* autoMemoryEnabled */
 int config_style_save(const char *path, const char *name);      /* "outputStyle" */
 int config_statusline_save(const char *path, const char *tmpl);
 /* Read "statusLine" from the settings files; the last one that has it and may

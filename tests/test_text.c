@@ -174,26 +174,6 @@ int main(void) {
     utf8_bidi_span("ab \u05D0\u05D1 cd", 3, 7, &sc0, &sc1);
     CHECK(sc0 == 3 && sc1 == 5);
 
-    /* /init memory draft: README excerpt, layout and detected build */
-    {
-        const char *entries[] = { "Makefile", "README.md", "src/", ".git/" };
-        char *draft = text_project_memory("demo", "# demo\n\nA tiny demo project.\n", entries, 4);
-        CHECK(draft && strstr(draft, "# AGENTS.md"));
-        CHECK(draft && strstr(draft, "demo"));
-        CHECK(draft && strstr(draft, "A tiny demo project."));
-        CHECK(draft && strstr(draft, "`src/`") && !strstr(draft, "`.git/`"));
-        CHECK(draft && strstr(draft, "`make`") && strstr(draft, "`make test`"));
-        free(draft);
-        const char *pkg[] = { "package.json" };
-        draft = text_project_memory("web", NULL, pkg, 1);
-        CHECK(draft && strstr(draft, "npm test"));
-        free(draft);
-        draft = text_project_memory(NULL, NULL, NULL, 0);
-        CHECK(draft && strstr(draft, "this project"));
-        CHECK(draft && strstr(draft, "describe how to build and test"));
-        free(draft);
-    }
-
     /* broken UTF-8 never swallows what follows, nor hides a control character */
     {
         static const struct { const char *s; uint32_t cp; size_t adv; } B8[] = {

@@ -122,8 +122,11 @@ static void server_script(const char *argv0, char *out, size_t outn) {
 
 static int server_start(MockServer *s, const char *argv0) {
     memset(s, 0, sizeof *s);
-    const char *base = getenv("TMPDIR");
-    if (!base || !*base) base = "/tmp";
+    /* the tests set TMPDIR to such a folder: one beside the other, not inside,
+     * where the paths would grow with every server */
+    static char base[256];
+    const char *tmp = getenv("TMPDIR");
+    if (!base[0]) snprintf(base, sizeof base, "%s", tmp && *tmp ? tmp : "/tmp");
     snprintf(s->tmpdir, sizeof s->tmpdir, "%s/fdxretryXXXXXX", base);
     if (!mkdtemp(s->tmpdir)) return -1;
     snprintf(s->request_log, sizeof s->request_log, "%s/requests.log",
@@ -517,6 +520,13 @@ static void test_how_long(void) {
 
 /* ---- configuration of real endpoints ---- */
 
+/* with what was said instead, for a machine nobody can look at */
+static int says(const Capture *cap, const char *text) {
+    if (strstr(cap->text, text)) return 1;
+    fprintf(stderr, "   said: %s\n", cap->text);
+    return 0;
+}
+
 /* One or two turns against `base` with a gateway fdx has no catalog entry
  * for. Returns the last turn's code; the shown text is left in `cap`. */
 static int gateway_turns(const char *base, const char *prompt, int turns,
@@ -596,14 +606,14 @@ static void test_config_errors(const char *argv0) {
     Capture cap;
     unsetenv("GW_API_KEY");
     CHECK(gateway_turns(base, "MOCK_FAULT=401x99:ra=0 hello", 1, &cap) != 0);
-    CHECK(strstr(cap.text, "No API key is set for provider 'gw'") != NULL);
-    CHECK(strstr(cap.text, "fdx auth set gw` or set GW_API_KEY") != NULL);
+    CHECK(says(&cap, "No API key is set for provider 'gw'"));
+    CHECK(says(&cap, "fdx auth set gw` or set GW_API_KEY"));
     setenv("GW_API_KEY", "test-key", 1);
     CHECK(gateway_turns(base, "MOCK_FAULT=401x99:ra=0 hello", 1, &cap) != 0);
-    CHECK(strstr(cap.text, "refused the API key") != NULL);
+    CHECK(says(&cap, "refused the API key"));
     CHECK(strstr(cap.text, "test-key") == NULL);
     CHECK(gateway_turns("", "hello", 1, &cap) != 0);
-    CHECK(strstr(cap.text, "No base URL is configured for provider 'gw'") != NULL);
+    CHECK(says(&cap, "No base URL is configured for provider 'gw'"));
     server_stop(&srv);
 }
 
@@ -626,7 +636,7 @@ static void test_endless_answer(void) {
         CHECK(fs_write_file(curl, SH[i], strlen(SH[i])) == 0 && chmod(curl, 0700) == 0);
         Capture cap;
         CHECK(gateway_turns("http://127.0.0.1:1", "hello", 1, &cap) != 0);
-        CHECK(strstr(cap.text, "larger than fdx accepts") != NULL);
+        CHECK(says(&cap, "larger than fdx accepts"));
         struct stat st;
         CHECK(stat(log, &st) == 0 && st.st_size == 1);
     }
@@ -642,8 +652,8 @@ static void test_network_error_text(void) {
     Capture cap;
     /* port 1 is reserved and nothing listens there */
     CHECK(gateway_turns("http://127.0.0.1:1", "hello", 1, &cap) != 0);
-    CHECK(strstr(cap.text, "connection refused") != NULL);
-    CHECK(strstr(cap.text, "curl 7") != NULL);
+    CHECK(says(&cap, "connection refused"));
+    CHECK(says(&cap, "curl 7"));
     CHECK(strstr(cap.text, "test-key") == NULL);
 }
 

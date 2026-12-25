@@ -1,0 +1,36 @@
+ ▟██████▙  fdx 4.0.171
+ █  ✻   █  session-753b8f86 ✓ · stand-in
+ ▜██████▛  /tmp/demo
+
+> hello
+
+● ANSWER to hello
+> /goal the tests pass, shown by run: echo 12 passed, 0 failed
+⏺ Ran `echo 12 passed, 0 failed`  ✓
+
+● ANSWER to 12 passed, 0 failed
+⏺ Goal not met yet  ✓
+  ⎿ the tests have not run yet
+⏺ Ran `echo 12 passed, 0 failed`  ✓
+
+● ANSWER to 12 passed, 0 failed
+⏺ Goal achieved  ✓
+  ⎿ the output shows 12 tests, none failed
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵⏵ bypass permissions on (shift+tab to cycle)

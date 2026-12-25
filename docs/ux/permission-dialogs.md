@@ -1,9 +1,10 @@
-# fdx UX — Permission and Approval Dialogs
+# Permission questions and modes
 
-Sources: official permissions reference `[DOCS]`; `--permission-mode`
-flag values `[OBSERVED --help]`; fdx code `src/permissions.c`,
-`src/engine/approvals.c`, approval UI in `src/app.c`/`src/render.c`
-`[FDX]`; golden screen 10 + visual screen 21-part-A `[FDX]`.
+What fdx asks, how you answer, and what each mode lets through. How to write rules:
+[permissions.md](../permissions.md). In the code: `src/permissions.c`,
+`src/engine/approvals.c`; the card is in `src/app.c` and `src/render.c`.
+
+Marks: `[DOCS]` Claude Code's documentation, `[FDX]` how fdx does it.
 
 ## Reference prompt interaction `[DOCS]`
 
@@ -188,9 +189,7 @@ is not a plain inspection command (and MCP tools that are not known read-only)
 without prompting; reads, listings, searches and read-only shell commands
 (`ls`, `grep`, `git status`, … - one simple command, no redirects, pipes or
 write flags) keep working, as do the read-only network tools (`WebFetch`,
-`WebSearch`). Network tools still follow the network policy: with
-`[permissions] network = false` they prompt (or are denied by a rule) exactly
-like a network shell command. The reference behaves the same way: `ls` runs in
+`WebSearch`). Those two ask first. The reference behaves the same way: `ls` runs in
 plan mode while `touch` is blocked (`research/fdx/parity-plan-policy/`). The model ends its turn with `ExitPlanMode(plan)`, shown as
 `Ready to code?` with the plan text (PgUp/PgDn scroll) and three choices:
 
@@ -224,21 +223,14 @@ not the newest, the note sent to the model carries the selected plan so the
 next planning turn works from exactly what the user approved or rejected.
 
 Subagents inherit the mode, so a delegated worker cannot write either.
-| auto | everything non-destructive | fdx has no classifier; same guard as bypass |
-| don't ask | nothing — auto-declines whatever would prompt | allow rules still run |
-| bypass | everything non-destructive | destructive ops **always** prompt |
 
-An explicit `deny` rule wins over every mode; an `ask` rule always
-prompts, even in auto/bypass; an `allow` rule skips the prompt. Network
-commands (`curl`, `wget`, `ssh`, `git push`, ...) prompt even when
-commands are auto-approved, unless `[permissions] network = true` or an
-allow rule covers them.
+### Stricter than Claude Code
 
-`[DEVIATION]` (security rule, mission §11): fdx's security model stays
-authoritative — destructive operations (worktree deletion, `git push`,
-external network in tools) prompt in EVERY mode, including bypass. The
-reference's `bypassPermissions` skips prompts; fdx deliberately keeps
-the stronger rule while preserving the visual/interaction conventions.
+Destructive commands ask in every mode, also in bypass mode; Claude Code's bypass
+mode asks only for critical removals. `[permissions] network = false` in
+`config.toml` (the default) makes network commands (`curl`, `ssh`, `git push`, ...)
+ask in manual and accept edits mode also where commands are approved; an `allow`
+rule or `network = true` lets them run.
 
 ## Mid-run approval arrival `[FDX]`
 

@@ -1,5 +1,7 @@
 # fdx Phase 3 — Coding Agent Execution Engine
 
+> History: the record of a finished phase (December 2026). How fdx is built today: [architecture.md](architecture.md).
+
 **Status: implemented and verified** — this document maps the Execution
 Engine PRD to the shipped code, states what is real, what is simulated, and
 what is not implemented, and records the validation evidence.

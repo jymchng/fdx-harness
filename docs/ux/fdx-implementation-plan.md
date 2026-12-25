@@ -1,5 +1,7 @@
 # fdx implementation plan (Claude Code fidelity)
 
+> History: a note of a finished stage (December 2026). What fdx does today: [parity.md](parity.md).
+
 Basis: the observed reference in this directory and the current fdx code.
 The runtime architecture (independent session processes, UDS IPC, TUI as a
 disposable client) is fixed; all work below is in the rendering/interaction

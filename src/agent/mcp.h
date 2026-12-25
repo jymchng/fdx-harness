@@ -62,6 +62,7 @@ typedef struct McpServerCfg {
     int  rejected;                /* the same, and refused */
     int  ask;                     /* pending, and not hopeless: the question makes sense */
     int  off;                     /* pending, and switched off besides */
+    int  timeout_ms;              /* "timeout": the most a call may take, 0 = not given */
     char *helper;                 /* owned: headersHelper, a command that prints headers */
     char *helper_dir;             /* owned: where it runs */
     int  helper_off;              /* it does not run: the folder has no trust of its own */
@@ -280,6 +281,18 @@ int mcp_call_tool(McpSet *m, const char *full_name, const char *args_json,
  * server so (notifications/cancelled). cancel may be NULL. */
 int mcp_call_tool_cancel(McpSet *m, const char *full_name, const char *args_json,
                          volatile int *cancel, char **out, char *err, size_t errn);
+
+/* Who takes the pictures in the results of this thread's calls: it returns the
+ * text that stands for one (malloc'd), or NULL when it cannot be shown. `n`
+ * counts those of one result from 0. */
+typedef char *(*McpPicture)(void *ud, const char *base64, int n);
+void mcp_take_pictures(McpPicture take, void *ud);
+
+/* Who answers the questions (elicitation/create) of servers to this thread's
+ * calls: it returns the result for the server, {"action": ...}. Without one, and
+ * outside of a call, they are cancelled. */
+typedef JVal *(*McpAsk)(void *ud, const char *server, const JVal *params, volatile int *cancel);
+void mcp_take_questions(McpAsk ask, void *ud);
 
 /* Bounded one-line argument preview for the approval card (malloc'd; UTF-8
  * safe cut with an ellipsis and the original byte count). */

@@ -20,8 +20,8 @@ picker empty.
 | environment | `FDX_DISCOVER_MODELS=1` | `1/true/yes/on` enable, `0/false/no/off` disable; wins over files |
 | TOML | `[agent] discover_models = true` | `~/.config/fdx/config.toml` |
 
-The default is **off**. The same precedence rules as the other provider keys
-apply: environment over files, and `FDX_*` entries in a settings `env` block
+The default is **off**. As with the other provider
+keys the environment wins over files, and `FDX_*` entries in a settings `env` block
 behave like real environment variables.
 
 ## Request
@@ -91,11 +91,11 @@ Example: with
 
 ```json
 {"model": "gpt-6-luna", "provider": "anthropic",
- "baseUrl": "https://openai-agt.wasmer.app"}
+ "baseUrl": "https://gateway.example.com"}
 ```
 
 the picker starts with `anthropic/gpt-6-luna ✔` and
-`current · https://openai-agt.wasmer.app`.
+`current · https://gateway.example.com`.
 
 ## Caching
 
