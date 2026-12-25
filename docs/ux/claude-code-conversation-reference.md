@@ -68,8 +68,7 @@ configuration.
 
 ## fdx comparison
 
-fdx uses `> ` for user messages (product convention), `●` for assistant
-messages (aligned in this delivery), `⏺` for tool/activity blocks, and `⎿`
-for tool detail. fdx keeps a fixed 1-row header. fdx's Markdown renderer
+fdx uses the same marks: `❯ ` for user messages, `●` for answers and tools,
+and `⎿` for results and notices. fdx keeps a fixed 1-row header. fdx's Markdown renderer
 implements headings, lists, code and quotes; table rendering support is
 UNKNOWN.

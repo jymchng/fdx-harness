@@ -212,7 +212,7 @@ Planned (not implemented, listed so they are not claimed):
 ## 8. Agent output marker
 
 Requirement: agent response messages use `●`. The main conversation now
-renders assistant text with `●`, and tool blocks with `⏺` / `⎿`. The hub
+renders assistant text with `●`, and tool blocks with `●` / `⎿`. The hub
 has no response view; its details pane mirrors the session's agent list
 only.
 

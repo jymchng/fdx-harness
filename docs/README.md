@@ -75,7 +75,7 @@ throughout the set.
 | Document | What it covers |
 | --- | --- |
 | [assistant-response-presentation.md](ux/assistant-response-presentation.md) | Message markers, streaming text and response blocks. |
-| [tool-execution-presentation.md](ux/tool-execution-presentation.md) | `⏺`/`⎿`/`✓`/`✗` tool blocks, collapse and grouping. |
+| [tool-execution-presentation.md](ux/tool-execution-presentation.md) | The rows of each tool: `●`/`⎿`, folding, diffs. |
 | [animation-specification.md](ux/animation-specification.md) | Spinner, shimmer, cadence and stop rules. |
 | [agents-hub-reference.md](ux/agents-hub-reference.md) | Agents Hub layout, sections and responsive rules. |
 | [agents-hub-interaction-reference.md](ux/agents-hub-interaction-reference.md) | Claude's agents-view behaviour compared with the fdx hub implementation. |

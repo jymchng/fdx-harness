@@ -277,7 +277,8 @@ static void set_style(int fg, int attr, uint32_t xfg, uint32_t xbg) {
     }
     sb_add(&OUT, "\033[0");
     if (attr & AT_BOLD) sb_add(&OUT, ";1");
-    if (attr & AT_DIM) sb_add(&OUT, ";2");
+    /* grey is dim already: both together can hardly be read */
+    if ((attr & AT_DIM) && (fg != FG_GRAY || xfg)) sb_add(&OUT, ";2");
     if (attr & AT_ITALIC) sb_add(&OUT, ";3");
     if (attr & AT_UNDERLINE) sb_add(&OUT, ";4");
     if (attr & AT_REV) sb_add(&OUT, ";7");
@@ -292,6 +293,12 @@ static void set_style(int fg, int attr, uint32_t xfg, uint32_t xbg) {
         case FG_YELLOW: sb_add(&OUT, ";33"); break;
         case FG_BLUE:   sb_add(&OUT, ";34"); break;
         case FG_MAGENTA:sb_add(&OUT, ";35"); break;
+        case FG_PERIWINKLE: sb_add(&OUT, ";38;5;147"); break;
+        case FG_INDIGO: sb_add(&OUT, ";38;5;63"); break;
+        case FG_ORANGE: sb_add(&OUT, ";38;5;173"); break;
+        case FG_PINK:   sb_add(&OUT, ";38;5;205"); break;
+        case FG_VIOLET: sb_add(&OUT, ";38;5;141"); break;
+        case FG_TEAL:   sb_add(&OUT, ";38;5;73"); break;
         default:        sb_add(&OUT, ";39"); break;
     }
     sb_addch(&OUT, 'm');
