@@ -92,14 +92,15 @@ to port 1455 of this machine. The token is renewed when less than two minutes
 are left; several fdx renew it once, not each for itself.
 
 After that fdx answers over the subscription when no provider is chosen;
-`"provider": "chatgpt"` in your settings chooses it, `codex` is the same name. The
-models are those of your plan; without a chosen one fdx takes the first that
+`"provider": "chatgpt"` in your settings chooses it, `codex` is the same name.
+The models are those of your plan; without a chosen one fdx takes the first that
 ChatGPT lists. `chatgpt/NAME` or `codex/NAME` means a model of it, in `model`,
-`FDX_MODEL`, `--model`, `/model` and the file of an agent. When the plan's limit is reached fdx shows what ChatGPT says and
-when it ends, and does not ask again. What fdx asks beside the
-conversation (titles, the page questions of WebFetch, the check of auto mode)
-counts to the same plan. The sign-in is sent only to ChatGPT, or to an address
-that you set yourself: when a project's settings choose the address, fdx refuses.
+`FDX_MODEL`, `--model`, `/model` and the file of an agent. When the plan's limit
+is reached fdx shows what ChatGPT says and when it ends, and does not ask again.
+What fdx asks beside the conversation (titles, the page questions of WebFetch,
+the check of auto mode) counts to the same plan. The sign-in is sent only to
+ChatGPT, or to an address that you set yourself: when a project's settings
+choose the address, fdx refuses.
 
 ## Endpoints of your own
 
