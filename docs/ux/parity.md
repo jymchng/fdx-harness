@@ -61,7 +61,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/import` | missing | |
 | `/init` | partly | writes a starter `AGENTS.md` from a template, without the model (`src/app.c:3458`) |
 | `/insights` | same | HTML report of the sessions on this machine (`src/app.c:4118`) |
-| `/keybindings` | partly | prints the keys; there is no keybindings file; card 387 |
+| `/keybindings` | same | makes `keybindings.json` when it is not there and opens it; `tests/pty_keys.py` keybindings_command |
 | `/list-agents` | partly | alias of `/agents` |
 | `/loop` | partly | interval and prompt; not self-paced, no built-in prompt, no `loop.md` (`src/app.c:4265`); card 381 |
 | `/mcp` | partly | list, sign in and out, reconnect, enable, disable, as commands: no menu for one server; `mcp_login_in_session`, goldens 41 and 42 |
@@ -71,7 +71,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/output-style` | missing | run: unknown command; card 383 |
 | `/permissions` | partly | shows and adds rules by scope; no dialog (`src/app.c:3355`); also card 373 |
 | `/plan` | partly | a task, or `open`; the plan is a part of the conversation, not a file, so a change made in the editor is sent as a message (`pty_branch_fork`) |
-| `/plugin`, `/reload-plugins`, `/plugin-authoring` | missing | no plugins in fdx |
+| `/plugin`, `/reload-plugins`, `/plugin-authoring` | missing | `fdx plugin list` in the shell |
 | `/powerup`, `/team-onboarding` | missing | |
 | `/recap` | partly | put together from the conversation, not written by the model (`src/app.c:4355`) |
 | `/reload-skills` | same | `src/app.c:4362` |
@@ -135,7 +135,8 @@ are set with `fdx auth`.
 | `claude mcp add`, `add-json`, `remove` | same | `--scope`, `--transport`, `--env`, `--header`, `--client-id`, `--client-secret`, `--callback-port`; `mcp_from_the_shell`, `mcp_client_id` |
 | `claude mcp login`, `logout` | same | also `--no-browser` and pasting the answer; `mcp_login`, `docs/evidence/card-386` |
 | `claude doctor` | partly | `fdx doctor` prints the facts of `/doctor`; no checks of settings, no repairs |
-| `claude import`, `claude plugin` | missing | |
+| `claude import` | missing | |
+| `claude plugin` | partly | `list`, `details`, `validate`; nothing is installed yet |
 | `claude daemon ...` | not for fdx | there is no supervisor process; `fdx runtime info` |
 | `claude auto-mode ...`, `gateway`, `remote-control`, `self-hosted-agent-proxy`, `self-hosted-runner`, `setup-token`, `ultrareview` | not for fdx | Anthropic's services |
 
@@ -179,7 +180,8 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `--ax-screen-reader` | missing | |
 | `--init`, `--init-only`, `--maintenance` | missing | they belong to the Setup hook |
 | `--from-pr`, `--ide`, `--teammate-mode` | missing | |
-| `--plugin-dir`, `--plugin-url` | missing | no plugins |
+| `--plugin-dir` | partly | folders, no `.zip`; [Plugins](plugins.md), `test_plugin_parts.py` |
+| `--plugin-url` | missing | |
 | `--betas` | missing | |
 | `--advisor`, `--allow-account-switch`, `--channels`, `--chrome`, `--no-chrome`, `--cloud`, `--correlation-id`, `--dangerously-load-development-channels`, `--desktop`, `--environment`, `--metadata`, `--ref`, `--remote`, `--remote-control`, `--remote-control-session-name-prefix`, `--teleport`, `--enable-auto-mode` | not for fdx | Anthropic's services, or removed |
 
@@ -317,7 +319,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | `$ARGUMENTS`, `$ARGUMENTS[N]`, `$N`, `$name` | same | `test_skills` |
 | `${CLAUDE_SESSION_ID}`, `${CLAUDE_SKILL_DIR}`, `${CLAUDE_PROJECT_DIR}` | same | `test_skills` |
 | `${CLAUDE_EFFORT}` | same | `test_thinking.py` commands_hooks_and_skills |
-| `${CLAUDE_PLUGIN_ROOT}`, `${CLAUDE_PLUGIN_DATA}` | missing | no plugins |
+| `${CLAUDE_PLUGIN_ROOT}`, `${CLAUDE_PLUGIN_DATA}` | same | the data folder is below `~/.config/fdx/plugins` |
 | `` !`command` `` | same | follows the permission rules; what would ask does not run (`test_agent_loop`) |
 | Skills that come with the program | missing | |
 
@@ -346,16 +348,17 @@ A `#` at the start of a message is fdx's own: a note for the session.
 | --- | --- | --- |
 | Ctrl+C, Ctrl+D | partly | interrupt, clear, leave; the last Ctrl+C ends the session, Ctrl+D twice leaves it running (`src/app.c:5236`) |
 | Ctrl+L, Ctrl+O, Ctrl+R, Ctrl+S, Ctrl+Z | same | `src/app.c:5200`, `tests/pty_suspend.py` |
-| Ctrl+G | partly | opens the Agents Hub; the editor is on Ctrl+X Ctrl+E; card 387 makes it the editor |
-| Ctrl+B | partly | goes to the hub; does not send a running command to the background (`src/app.c:5270`); card 387 |
+| Ctrl+G | same | the prompt in the editor, in the hub too; `tests/pty_keys.py` editor |
+| Ctrl+B | same | the running command, or the wait for an agent, goes to the background and the turn goes on; `tests/pty_keys.py` background_command, background_wait. A command that ends there is not announced to the model |
 | Ctrl+T | same | the task list, up to five of them, `/todos` shows all; the board of agents is `/tasks`; `tests/pty_tasks.py` |
 | Ctrl+V for an image | partly | with `wl-paste`, `xclip` or `osascript`, else it names the package; in a session, not yet in the Agents Hub; `docs/evidence/card-375` (macOS and Wayland not run) |
-| Ctrl+X Ctrl+E | same | `src/app.c`, `ctrl_x_armed` |
-| Ctrl+X Ctrl+K, Ctrl+X Ctrl+S, Ctrl+Enter | missing | card 387 |
+| Ctrl+X Ctrl+E | same | `src/keymap.c`, `test_keymap` |
+| Ctrl+X Ctrl+K, Ctrl+X Ctrl+S, Ctrl+Enter, Ctrl+X Enter | same | `tests/pty_keys.py` kill_agents, send_now; Ctrl+Enter needs a terminal that reports it, fdx asks for that (`src/term.c`) |
+| ← on an empty prompt | partly | opens the Agents Hub, with a second press after a deletion or a walk through the history; → does the same; no count of waiting sessions in the footer |
 | Esc, Esc Esc | same | `test_rewind` |
 | Shift+Tab | same | manual, accept edits, plan, auto (`src/ux.c:2139`) |
 | Alt+P | same | model picker |
-| Alt+T, Shift+Up, Shift+Down, Ctrl+X `=` and `-` (thinking, effort) | same | `tests/pty_thinking.py` keys; they cannot be bound to other keys |
+| Alt+T, Shift+Up, Shift+Down, Ctrl+X `=` and `-` (thinking, effort) | same | `tests/pty_thinking.py` keys |
 | Alt+O (fast mode) | not for fdx | |
 | Tab, arrows, Ctrl+P, Ctrl+N | same | `src/app.c:5318` |
 | Ctrl+A, Ctrl+E, Ctrl+K, Ctrl+U, Ctrl+W, Ctrl+Y, Alt+Y, Alt+B, Alt+F, Alt+D, Ctrl+_ | same | `src/app.c:5262`, `test_input` |
@@ -363,7 +366,7 @@ A `#` at the start of a message is fdx's own: a note for the session.
 | `/`, `!`, `@`, `:`, `?` at the start | same | goldens 11, 12, 14, 30 |
 | Transcript: `?`, `{`, `}`, `[`, `v`, `q` | same | `src/app.c` |
 | Vim mode | partly | motions, counts, `d`, `c`, `y`, text objects, registers, `.`, visual mode; not compared key by key (`src/input.c:818`, `test_input`) |
-| `keybindings.json` | missing | six actions in `settings.json`; card 387 |
+| `keybindings.json` | partly | contexts, chords, `null`, `command:<name>`, read again when it changes, warnings in the log; `test_keymap`, `tests/pty_keys.py` file. Actions for things fdx does not have (fast mode, voice, panes, the footer, plugins, text selection) are named in the log and leave the key as it is |
 | Voice | not for fdx | |
 
 ## Settings
@@ -415,7 +418,8 @@ managed settings, and `/doctor` names the keys without effect.
 | `askUserQuestionTimeout`, `autoContinueAtUsageLimit`, `awaySummaryEnabled`, `axScreenReader`, `bashEditDiffEnabled`, `companyAnnouncements`, `copyFullResponse`, `copyOnSelect`, `crossSessionInbound`, `customHeadersHelper`, `defaultToAgentsView`, `dialogExpiry`, `diffTool`, `disableAgentView`, `disableBundledSkills`, `emojiCompletionEnabled`, `externalEditorContext`, `fileCheckpointingEnabled`, `fileSuggestion`, `footerLinksRegexes`, `idleCompaction`, `includeGitInstructions`, `inputNeededNotifEnabled`, `isolatePeerMachines`, `keybindingFlavor`, `leftArrowOpensAgents`, `maxProseWidth`, `modelOverrides`, `modelPicker`, `permissionExplainerEnabled`, `plansDirectory`, `precomputeCompactionEnabled`, `preferredNotifChannel`, `processWrapper`, `promptCacheTtl`, `promptSuggestionEnabled`, `prStatusFooterEnabled`, `prUrlTemplate`, `respondToBashCommands`, `showClearContextOnPlanAccept`, `showNotificationPreviews`, `skipDangerousModePermissionPrompt`, `spellcheck`, `syntaxHighlightingDisabled`, `teammateDefaultModel`, `teammateMode`, `terminalTitleFromRename`, `timeFormat`, `timeZone`, `tui`, `viewMode`, `vimInsertModeRemaps`, `wheelScrollAccelerationEnabled` | missing | |
 | `autoUpdatesChannel`, `minimumVersion`, `requiredMinimumVersion`, `requiredMaximumVersion` | missing | `[update] auto` in `config.toml` |
 | Workflows: `disableWorkflows`, `enableWorkflows`, `workflowKeywordTriggerEnabled`, `workflowSizeGuideline`, `ultracode` | missing | |
-| Plugins: `enabledPlugins`, `extraKnownMarketplaces`, `pluginConfigs`, `prependPlugins`, `appendPlugins`, `allowedChannelPlugins`, `blockedMarketplaces`, `disableCommandPluginSources`, `pluginSuggestionMarketplaces`, `pluginTrustMessage`, `strictKnownMarketplaces`, `strictPluginOnlyCustomization`, `disableSideloadFlags` | missing | no plugins |
+| `enabledPlugins` | partly | for plugins from folders |
+| Plugins: `extraKnownMarketplaces`, `pluginConfigs`, `prependPlugins`, `appendPlugins`, `allowedChannelPlugins`, `blockedMarketplaces`, `disableCommandPluginSources`, `pluginSuggestionMarketplaces`, `pluginTrustMessage`, `strictKnownMarketplaces`, `strictPluginOnlyCustomization`, `disableSideloadFlags` | missing | no plugins |
 | Managed settings: `allowManagedPermissionRulesOnly`, `allowManagedHooksOnly`, `allowManagedMcpServersOnly`, `managedMcpServers`, `forceRemoteSettingsRefresh`, `managedSourcesBehavior`, `parentSettingsBehavior`, `policyHelper` | missing | |
 
 Not for fdx, because they belong to Anthropic's services, its apps, other
@@ -476,8 +480,9 @@ is likely to set.
 | Worktrees for sessions | partly | only for fdx's own workers (`src/engine/workspace.c:207`); card 380 |
 | Many sessions at once | same | the Agents Hub, goldens 25, 26 and 35 to 40 |
 | Images in a prompt | partly | Ctrl+V, the pasted path of the file, or `@picture.png` for one in the project; a PDF file is not attached by `@`, the model reads it; `test_agent_loop`, `docs/evidence/card-375` |
-| Messages typed while the model works | partly | read after the current step; no key to send them at once; card 387 |
-| Plugins and marketplaces | missing | |
+| Messages typed while the model works | same | read after the current step, or at once with Ctrl+Enter or Ctrl+X Ctrl+S; `tests/pty_keys.py` send_now |
+| Plugins | partly | from folders: skills, commands, agents, hooks, MCP servers, `bin/`; [Plugins](plugins.md) names what is left out |
+| Marketplaces | missing | |
 | Connection to an editor (IDE) | missing | |
 | OpenTelemetry | missing | |
 | Bedrock, Vertex, Foundry | missing | any Anthropic or OpenAI-compatible address instead |
@@ -510,6 +515,6 @@ Each line is one pull request.
 | 386 | MCP login |
 | 387 | Keys as documented, `keybindings.json` |
 
-Without a card so far: plugins, workflows, agent teams, `LSP`, an editor
+Without a card so far: workflows, agent teams, `LSP`, an editor
 connection, managed settings, the skills that come with Claude Code, and the
 rows above that are missing without a number.

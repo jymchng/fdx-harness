@@ -403,7 +403,9 @@ typedef struct {
     int last_click_row;
     int mouse_click_count;     /* 1/2/3 for click, double, triple */
     int mouse_press_x, mouse_press_y;
-    int ctrl_x_armed;          /* Ctrl+X prefix: next key is Ctrl+E (editor) */
+    int64_t kill_agents_ms;    /* pressed once to stop the subagents */
+    int64_t prompt_emptied_ms; /* a deletion or the history left the prompt empty */
+    int64_t left_arm_ms;       /* ← waits for a second press */
     int64_t last_ctrlc_ms;     /* Ctrl+C 3-stage: interrupt -> clear -> exit */
     int ctrlc_stage;
     int64_t last_ctrld_ms;     /* Ctrl+D double-press exit (800 ms) */

@@ -18,6 +18,7 @@
 #define _GNU_SOURCE
 #endif
 #include "agents.h"
+#include "pluginset.h"
 #include "headless.h"
 #include "runopts.h"
 #include "session/manager.h"
@@ -1187,7 +1188,7 @@ int headless_main(const char *project, const char *prompt_arg,
         Sb has; sb_init(&has);
         if (level == PROJECT_PRINT) {   /* nobody has said yes to these */
             ProjectHooks runs = ph;
-            runs.n = runs.allow = runs.dirs = runs.mode = runs.other = runs.status = runs.agents = 0;
+            runs.n = runs.allow = runs.dirs = runs.mode = runs.other = runs.status = runs.agents = runs.plugins = 0;
             runs.skills = skills_project_acting(proj);
             if (!hooks_trusted(&eff.hooks, HOOK_SRC_PROJECT)) runs.helper = 0;
             else runs.n = eff.hooks.disabled ? ph.helper : ph.n;
@@ -1203,6 +1204,18 @@ int headless_main(const char *project, const char *prompt_arg,
                                 "your key go: %s\n", eff.project_sends);
         }
         config_project_has(&ph, &has);
+        if (level == PROJECT_PRINT && ph.plugins)
+            fprintf(stderr, "fdx: warning: %d plugin%s of this project %s not loaded: it is not trusted; see `fdx trust grant`\n",
+                    ph.plugins, ph.plugins == 1 ? "" : "s", ph.plugins == 1 ? "is" : "are");
+        PluginSet plugins;
+        plugins_discover(&plugins, proj);
+        for (size_t i = 0; i < plugins.n; i++) {
+            const PluginEntry *e = &plugins.v[i];
+            if (e->from == PLUGIN_SESSION && e->p.errors.len)
+                fprintf(stderr, "fdx: warning: plugin %s: %.*s%s\n", e->id, (int)strcspn(e->p.errors.s, "\n"), e->p.errors.s,
+                        e->on ? "" : " (not loaded)");
+        }
+        plugins_free(&plugins);
         if (refused)
             fprintf(stderr, "fdx: you said no to this folder, so nothing that its files bring along is used, only what "
                             "they forbid; `fdx trust grant` opens it\n");
@@ -1386,7 +1399,8 @@ ProjectHooks project_brings(const char *project_root) {
     if (trusted && asked) return ph;
     ph.skills = skills_claude_acting(project_root);
     ph.agents = agents_claude_acting(project_root);
-    if (!ph.skills && !ph.agents) return ph;
+    ph.plugins = plugins_of_project(project_root);
+    if (!ph.skills && !ph.agents && !ph.plugins) return ph;
     ph.waiting |= trusted;
     size_t at = strlen(ph.files);
     snprintf(ph.files + at, sizeof ph.files - at, "%s.claude/", at ? ", " : "");

@@ -38,7 +38,7 @@ enum {
     O_INPUT_FORMAT, O_MAX_TURNS, O_ALLOWED, O_DISALLOWED, O_VERBOSE, O_ADD_DIR,
     O_SYSTEM, O_SYSTEM_FILE, O_APPEND, O_APPEND_FILE, O_SNAPSHOT, O_SETTINGS, O_SOURCES,
     O_MCP, O_STRICT_MCP, O_TOOLS, O_NO_COMMANDS, O_BARE,
-    O_BUDGET, O_SCHEMA, O_FALLBACK, O_PARTIAL, O_NO_SAVE, O_AGENT, O_AGENTS, O_WORKTREE, O_EFFORT, O_COUNT
+    O_BUDGET, O_SCHEMA, O_FALLBACK, O_PARTIAL, O_NO_SAVE, O_AGENT, O_AGENTS, O_WORKTREE, O_EFFORT, O_PLUGIN_DIR, O_COUNT
 };
 
 typedef struct {
@@ -87,6 +87,7 @@ static const Option OPTIONS[] = {
     { O_AGENT,             "--agent",             NULL,                ARG_VALUE,    IN_ALL },
     { O_WORKTREE,          "--worktree",          "-w",                ARG_OPTIONAL, IN_ALL },
     { O_AGENTS,            "--agents",            NULL,                ARG_VALUE,    IN_ALL },
+    { O_PLUGIN_DIR,        "--plugin-dir",        NULL,                ARG_VALUE,    IN_ALL },
     { O_FALLBACK,          "--fallback-model",    NULL,                ARG_VALUE,    IN_ALL },
 };
 #define N_OPTIONS (sizeof OPTIONS / sizeof *OPTIONS)
@@ -112,7 +113,7 @@ static const struct { const char *name; int limits; } NOT_YET[] = {
     { "--forward-subagent-text", 0 }, { "--from-pr", 0 },
     { "--ide", 0 }, { "--init", 0 }, { "--init-only", 0 }, { "--include-hook-events", 0 },
     { "--maintenance", 0 },
-    { "--metadata", 0 }, { "--plugin-dir", 0 }, { "--plugin-url", 0 },
+    { "--metadata", 0 }, { "--plugin-url", 0 },
     { "--prompt-suggestions", 0 }, { "--ref", 0 }, { "--remote", 0 },
     { "--remote-control", 0 }, { "--rc", 0 },
     { "--remote-control-session-name-prefix", 0 }, { "--replay-user-messages", 0 },
@@ -254,6 +255,17 @@ static int set_option(CliArgs *a, const Option *o, const char *v) {
             }
             break;
         }
+        case O_PLUGIN_DIR:
+            if (a->nplugin_dir == CLI_MAX_MCP) {
+                fprintf(stderr, "fdx: --plugin-dir can be given at most %d times\n", CLI_MAX_MCP);
+                return 2;
+            }
+            if (str_ends_with(v, ".zip")) {
+                fprintf(stderr, "fdx: --plugin-dir: fdx reads folders only; unpack %s and name its folder\n", v);
+                return 2;
+            }
+            a->plugin_dir[a->nplugin_dir++] = v;
+            break;
         case O_MCP:
             if (a->nmcp_config == CLI_MAX_MCP) {
                 fprintf(stderr, "fdx: --mcp-config takes at most %d values\n", CLI_MAX_MCP);
@@ -563,6 +575,15 @@ int cli_run_options(const CliArgs *a) {
         else rc = 1;
     }
     if (!rc && a->nmcp_config) rc = mcp_values(doc, a);
+    if (!rc && a->nplugin_dir) {
+        JVal *list = j_arr();
+        for (int i = 0; i < a->nplugin_dir; i++) {
+            char real[PATH_MAX];
+            if (realpath(a->plugin_dir[i], real) && fs_is_dir(real)) j_arr_add(list, j_str(real));
+            else fprintf(stderr, "fdx: warning: --plugin-dir: '%s' is not a folder, it is left out\n", a->plugin_dir[i]);
+        }
+        j_obj_set(doc, "pluginDirs", list);
+    }
     if (!rc && a->setting_sources) {
         unsigned bits = 0;
         const char *p = a->setting_sources;
@@ -636,6 +657,8 @@ static const struct {
     { "mcp", "logout", "", 0 },
     { "mcp", "remove", "-s= --scope=", 0 },
     { "mcp", NULL, "--json", 0 },
+    { "plugin", NULL, "--json --strict", 0 },
+    { "plugins", NULL, "--json --strict", 0 },
     { "auth", "set", "--key=", 0 },
     { "execution", "start", "", 3 },
     { "agent", "create", "--role= --task= --caps=", 0 },
@@ -646,13 +669,13 @@ static const struct {
 
 static const char *const COMMAND_WORDS[] = {
     "session", "runtime", "execution", "agent", "task", "approval", "review",
-    "integration", "workspace", "tool", "agents", "mcp", "auth", "trust",
+    "integration", "workspace", "tool", "agents", "mcp", "auth", "trust", "plugin", "plugins",
     "doctor", "update", NULL
 };
 
 static const char *const COMMANDS_NOT_YET[] = {
     "attach", "auto-mode", "daemon", "gateway", "import", "install", "kill", "logs",
-    "plugin", "plugins", "purge", "rc", "remote-control", "respawn", "rm",
+    "purge", "rc", "remote-control", "respawn", "rm",
     "self-hosted-agent-proxy", "self-hosted-runner", "setup-token", "stop",
     "ultrareview", NULL
 };

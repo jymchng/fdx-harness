@@ -126,6 +126,10 @@ int  tui_send(TuiSession *t, const char *text, JVal *attachments, int *queued);
 /* Run a skill as the person: /name args. */
 int  tui_run_skill(TuiSession *t, const char *name, const char *args, char *err, size_t errn);
 int  tui_interrupt(TuiSession *t);
+/* What the agent waits for goes to the background: 1, 0 = nothing can, -1 failed. */
+int  tui_background(TuiSession *t);
+/* The queued messages now: how many there were, -1 failed. */
+int  tui_send_now(TuiSession *t, int *moved);
 void tui_approve(TuiSession *t, int always);
 void tui_approve_ex(TuiSession *t, int always, const char *comment);  /* Tab comment */
 void tui_reject_ex(TuiSession *t, const char *comment);               /* decline w/ comment */

@@ -603,7 +603,7 @@ static int env_key_reserved(const char *k, const char *v) {
         "ENABLE_ENHANCED_TELEMETRY_BETA", "OTEL_LOG_ASSISTANT_RESPONSES", "OTEL_EXPORTER_PROMETHEUS_HOST",
         "OTEL_EXPORTER_PROMETHEUS_PORT", "OTEL_RESOURCE_INCLUDE_HOST", "CLAUDE_CODE_PROCESS_WRAPPER",
         "CLAUDE_CODE_SYNC_SKILLS", "CLAUDE_CODE_SYNC_PLUGINS", "CLAUDE_CODE_PLUGIN_CACHE_DIR",
-        "CLAUDE_CODE_PLUGIN_SEED_DIR", "CLAUDE_CODE_USER_DIALOG_TIMEOUT_MS", "CLAUDE_CODE_DISABLE_ATTACHMENTS",
+        "CLAUDE_CODE_PLUGIN_SEED_DIR", "CLAUDE_CODE_PLUGIN_DIRS", "CLAUDE_CODE_USER_DIALOG_TIMEOUT_MS", "CLAUDE_CODE_DISABLE_ATTACHMENTS",
         "CLAUDE_CODE_DISABLE_FILE_MENTIONS", NULL
     };
     static const char *const BEGIN[] = { "XDG_", "ProgramFiles", "CLAUDE_CODE_OAUTH_", "CLAUDE_AX_", NULL };
@@ -1471,6 +1471,7 @@ void config_project_has(const ProjectHooks *ph, Sb *out) {
         { ph->skills, "skill with commands or rules", "skills with commands or rules" },
         { ph->agents, "agent with a permission mode or a name that is taken",
           "agents with permission modes or names that are taken" },
+        { ph->plugins, "plugin", "plugins" },
         { ph->other, "more setting", "more settings" },
     };
     for (size_t i = 0; i < sizeof PART / sizeof PART[0]; i++) {
@@ -1529,6 +1530,31 @@ int config_settings_files(const char *project_root, SettingsFile out[FDX_SETTING
         snprintf(out[n++].path, sizeof out[0].path, "%s", explicit);
     }
     return n;
+}
+
+JVal *config_enabled_plugins(const char *project_root, int project_counts) {
+    JVal *out = j_obj();
+    Config *c = xcalloc(1, sizeof *c);
+    SettingsFile files[FDX_SETTINGS_FILES];
+    int nfiles = config_settings_files(project_root, files);
+    for (int i = 0; i <= nfiles; i++) {
+        const JVal *root = i == nfiles ? run_options()->settings : NULL;
+        JVal *read = NULL;
+        c->restrict_only = 0;
+        if (i < nfiles) {
+            int of_project = files[i].source == PERM_SRC_PROJECT || files[i].source == PERM_SRC_LOCAL;
+            if ((of_project && !project_counts) || !settings_file_begin(c, &files[i])) continue;
+            root = read = settings_read(files[i].path);
+        }
+        const JVal *list = j_obj_get(root, "enabledPlugins");
+        for (size_t k = 0; list && list->t == J_OBJ && k < list->n; k++) {
+            if (list->items[k]->t != J_BOOL || (c->restrict_only && list->items[k]->boolean)) continue;
+            j_obj_set(out, list->keys[k], j_bool(list->items[k]->boolean));
+        }
+        j_free(read);
+    }
+    free(c);
+    return out;
 }
 
 void config_load_settings(Config *c, const char *project_root, int project_level) {

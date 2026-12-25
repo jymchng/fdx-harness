@@ -1,0 +1,30 @@
+[1m[36m✻ fdx / Keyboard shortcuts[0m
+
+  [1m[36many text[0m     [90ma task for a new session[39m
+  [1m[36mUp/Down[0m      [90mmove the session selection[39m
+  [1m[36mEnter/Right[0m  [90mopen the selected session[39m
+  [1m[36mSpace[0m        [90mreply in place (composer)[39m
+  [1m[36mTab[0m          [90mdetails pane[39m
+  [1m[36mAlt+J/K[0m      [90mselect agent (details)[39m
+  [1m[36mAlt+S[0m        [90mstop agent (details, press twice)[39m
+  [1m[36mAlt+A[0m        [90mspawn subagent (details)[39m
+  [1m[36mCtrl+F[0m       [90mfilter by name, task, project, state or section[39m
+  [1m[36mAlt+P[0m        [90mmodel for new sessions from this window[39m
+  [1m[36mCtrl+S[0m       [90mcompact / section view[39m
+  [1m[36mCtrl+R[0m       [90mrename the selected session[39m
+  [1m[36mCtrl+X[0m       [90mstop the selected session (press twice)[39m
+  [1m[36mCtrl+N[0m       [90mnew session[39m
+  [1m[36mAlt+T[0m        [90mtrusted directories (also /trust)[39m
+  [1m[36mAlt+D[0m        [90mdetach (the session keeps running)[39m
+  [1m[36mCtrl+C[0m       [90mquit the TUI (press twice)[39m
+  [1m[36mCtrl+G[0m       [90mwrite the task in your editor[39m
+  [1m[36mEsc[0m          [90mback to the conversation[39m
+  [1m[36m?[0m            [90mthis help[39m
+
+
+
+
+
+[2m[90m? close · esc back to the hub[0m                                                      [7m[90m notices paused [0m
+
+[2m[90m  ? or esc close[0m

@@ -37,7 +37,8 @@ typedef enum {
     HOOK_SRC_USER = 0,  /* the user's own files         */
     HOOK_SRC_PROJECT,   /* settings.json of the project */
     HOOK_SRC_LOCAL,     /* settings.local.json there    */
-    HOOK_SRC_EXPLICIT   /* $FDX_SETTINGS                */
+    HOOK_SRC_EXPLICIT,  /* $FDX_SETTINGS                */
+    HOOK_SRC_PLUGIN     /* a plugin that loads          */
 } HookSource;
 const char *hook_source_str(HookSource s);
 
@@ -85,6 +86,7 @@ typedef struct HookHandler {
     int timeout_seconds;            /* 0 = default of the event */
     int async, async_rewake;        /* async_rewake implies async */
     int block_on_failure;           /* "onFailure": "block" */
+    const char *plugin, *plugin_root, *plugin_data;   /* of a plugin, or NULL */
     const char *key;                /* the same handler has the same key */
     const struct HookHandler *next; /* (hooks.c) */
 } HookHandler;
@@ -99,6 +101,7 @@ typedef enum {
 typedef struct HookSet {
     const HookHandler *h[FDX_HOOK_MAX];
     size_t n;
+    const char *of_plugin[3];       /* while one is read: name, folder, data folder */
     int trust_project;              /* project/local hooks may run */
     HookConsent consent;            /* and if not, why */
     int disabled;                   /* "disableAllHooks" */
@@ -119,6 +122,8 @@ void hooks_clear(HookSet *hs);
 /* Parse the "hooks" object of one file and add its handlers. Something fdx
  * does not know becomes a warning; the rest of the file still counts. */
 void hooks_parse(HookSet *hs, const JVal *hooks, HookSource src);
+/* The same for a plugin: its hooks know its folder and its data folder. */
+void hooks_parse_plugin(HookSet *hs, const JVal *hooks, const char *name, const char *root, const char *data);
 /* The settings that limit HTTP hooks; the lists of several files add up. */
 void hooks_parse_http_limits(HookSet *hs, const JVal *urls, const JVal *env);
 int hooks_trusted(const HookSet *hs, HookSource src);
@@ -233,6 +238,8 @@ char *hooks_reminder(const char *label, const char *text);
 int hooks_terminal_sequence_ok(const char *s);
 
 /* human-readable configuration listing for /hooks */
+/* what a handler does, in one line (malloc'd) */
+char *hooks_text(const HookHandler *h);
 void hooks_describe(const HookSet *hs, Sb *out);
 
 #endif /* FDX_HOOKS_H */

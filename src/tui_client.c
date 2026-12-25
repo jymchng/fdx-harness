@@ -654,6 +654,30 @@ int tui_interrupt(TuiSession *t) {
     return (rc == 0 && ok) ? 0 : -1;
 }
 
+int tui_background(TuiSession *t) {
+    if (!t->cl || !t->attached) return -1;
+    int ok = 0;
+    JVal *resp = NULL;
+    int rc = ipc_client_request(t->cl, "agent.background", j_obj(), 2000, &ok, &resp);
+    int moved = j_as_bool(j_obj_get(resp, "moved"), 0);
+    j_free(resp);
+    return rc == 0 && ok ? moved : -1;
+}
+
+int tui_send_now(TuiSession *t, int *moved) {
+    *moved = 0;
+    if (!t->cl || !t->attached) return -1;
+    int ok = 0;
+    JVal *resp = NULL;
+    int rc = ipc_client_request(t->cl, "agent.send_now", j_obj(), 2000, &ok, &resp);
+    int sent = (int)j_as_long(j_obj_get(resp, "sent"), 0);
+    *moved = j_as_bool(j_obj_get(resp, "moved"), 0);
+    j_free(resp);
+    if (rc != 0 || !ok) return -1;
+    if (sent && !*moved) t->asked_stop = 1;
+    return sent;
+}
+
 void tui_approve(TuiSession *t, int always) {
     if (!t->cl || !t->attached) return;
     tui_approve_ex(t, always, NULL);

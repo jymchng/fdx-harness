@@ -89,9 +89,9 @@ void pm_free(ProcMgr *m) {
     free(m);
 }
 
-int pm_start(ProcMgr *m, const char *cwd, const char *cmd, const char *agent,
-             char *err, size_t errn) {
-    pthread_mutex_lock(&m->mx);
+/* A place for one more; NULL when all run. The caller holds the lock and
+ * counts it (n++) once its process is there. */
+static BgProc *pm_slot(ProcMgr *m, const char *cmd, const char *agent, char *err, size_t errn) {
     /* reap finished slots first */
     for (int i = 0; i < m->n; i++) {
         BgProc *p = &m->p[i];
@@ -111,8 +111,7 @@ int pm_start(ProcMgr *m, const char *cwd, const char *cmd, const char *agent,
             }
         if (!freed) {
             snprintf(err, errn, "too many background processes (limit %d)", PM_MAX_PROCS);
-            pthread_mutex_unlock(&m->mx);
-            return -1;
+            return NULL;
         }
     }
     BgProc *p = &m->p[m->n];
@@ -123,11 +122,22 @@ int pm_start(ProcMgr *m, const char *cwd, const char *cmd, const char *agent,
     snprintf(p->cmd, sizeof p->cmd, "%s", cmd);
     snprintf(p->agent, sizeof p->agent, "%s", agent ? agent : "?");
     p->started = time(NULL);
+    p->exit_code = -1;
+    return p;
+}
 
+int pm_start(ProcMgr *m, const char *cwd, const char *cmd, const char *agent,
+             char *err, size_t errn) {
+    pthread_mutex_lock(&m->mx);
+    BgProc *p = pm_slot(m, cmd, agent, err, errn);
+    if (!p) { pthread_mutex_unlock(&m->mx); return -1; }
+
+    char *full = xstrdupf("%s%s", shell_path_line(), cmd);
     int outp[2], inp[2];
-    if (pipe(outp) != 0) { snprintf(err, errn, "pipe failed"); pthread_mutex_unlock(&m->mx); return -1; }
-    if (pipe(inp) != 0) { close(outp[0]); close(outp[1]); snprintf(err, errn, "pipe failed"); pthread_mutex_unlock(&m->mx); return -1; }
+    if (pipe(outp) != 0) { free(full); snprintf(err, errn, "pipe failed"); pthread_mutex_unlock(&m->mx); return -1; }
+    if (pipe(inp) != 0) { free(full); close(outp[0]); close(outp[1]); snprintf(err, errn, "pipe failed"); pthread_mutex_unlock(&m->mx); return -1; }
     pid_t pid = fork();
+    if (pid != 0) free(full);
     if (pid < 0) {
         close(outp[0]); close(outp[1]); close(inp[0]); close(inp[1]);
         snprintf(err, errn, "fork failed");
@@ -142,7 +152,7 @@ int pm_start(ProcMgr *m, const char *cwd, const char *cmd, const char *agent,
         close(outp[0]); close(outp[1]); close(inp[0]); close(inp[1]);
         if (chdir(cwd) != 0) _exit(127);
         setvbuf(stdout, NULL, _IONBF, 0);
-        execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+        execl("/bin/sh", "sh", "-c", full, (char *)NULL);
         _exit(127);
     }
     close(outp[1]);
@@ -155,12 +165,30 @@ int pm_start(ProcMgr *m, const char *cwd, const char *cmd, const char *agent,
     p->fd_out = outp[0];
     p->fd_in = inp[1];
     p->running = 1;
-    p->exit_code = -1;
     sb_init(&p->out);
     m->n++;
     /* not the command: it can hold a password */
     log_msg(LOG_INFO, "bg proc %d started (agent %s)", p->id, p->agent);
     int id = p->id;
+    pthread_mutex_unlock(&m->mx);
+    return id;
+}
+
+int pm_adopt(ProcMgr *m, const char *cmd, const char *agent, pid_t pid, int fd,
+             const char *out, size_t n) {
+    char err[80];
+    pthread_mutex_lock(&m->mx);
+    BgProc *p = pm_slot(m, cmd, agent, err, sizeof err);
+    int id = p ? p->id : -1;
+    if (p) {
+        p->pid = pid;
+        p->fd_out = fd;
+        p->running = 1;
+        sb_init(&p->out);
+        if (n) sb_addn(&p->out, out, n);
+        m->n++;
+        log_msg(LOG_INFO, "command moved to bg proc %d (agent %s)", id, p->agent);
+    }
     pthread_mutex_unlock(&m->mx);
     return id;
 }

@@ -24,7 +24,7 @@
  * multi-session). Order = menu order. */
 const UxCmd UX_COMMANDS[] = {
     { "/help",        "",          "Show help and available commands", 0 },
-    { "/keybindings", "",          "Show keyboard shortcuts", 0 },
+    { "/keybindings", "",          "Open keybindings.json in the editor", 0 },
     { "/clear",       "[name]",    "Start a new conversation; /resume opens this one again", 0 },
     { "/compact",     "[focus]",   "Compact the model history and keep a summary", 0 },
     { "/context",     "",          "Show context usage breakdown", 0 },
@@ -116,11 +116,12 @@ const char *ux_keybinding_help(void) {
              "Keybindings:\n"
              "  Enter send · Alt+Enter/Ctrl+J newline · Esc interrupt · Esc Esc clear draft\n"
              "  Ctrl+C interrupt/clear/exit · Ctrl+D exit · Ctrl+R history search\n"
-             "  Ctrl+O transcript · Ctrl+G Agents Hub · Ctrl+S stash · Ctrl+_ undo · Ctrl+V image\n"
-             "  Shift+Tab permission mode · Ctrl+X Ctrl+E external editor · ? help\n"
+             "  Ctrl+O transcript · Ctrl+G editor · ← on an empty prompt Agents Hub · Ctrl+S stash · Ctrl+_ undo · Ctrl+V image\n"
+             "  Shift+Tab permission mode · Ctrl+B run in the background · ? help\n"
+             "  Ctrl+Enter or Ctrl+X Ctrl+S send queued messages now · Ctrl+X Ctrl+K stop subagents\n"
              "  ↑/↓ history · Tab complete · @ mention · / commands · ! shell · # note\n"
              "  PgUp/PgDn scroll · Home/End jump · Ctrl+L redraw\n"
-             "  Override with settings.json \"keybindings\": actions %s",
+             "  Change them in keybindings.json; settings.json \"keybindings\" still moves %s",
              ux_key_action_list());
     return help;
 }

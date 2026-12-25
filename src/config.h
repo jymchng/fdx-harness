@@ -348,6 +348,9 @@ const char *config_local_root(const char *project_root, char *buf, size_t n);
  * its four files are left out. Says nothing about whether a file exists or
  * may be believed: that is settings_may() and hooks_trusted(). */
 int config_settings_files(const char *project_root, SettingsFile out[FDX_SETTINGS_FILES]);
+/* "enabledPlugins" of all files, id -> true or false, a later file over an
+ * earlier one. project_counts: 0 leaves out the files of the project. */
+JVal *config_enabled_plugins(const char *project_root, int project_counts);
 
 /* What the four files of a project bring along that takes the user's trust,
  * read without any other effect. Trust given by an fdx that ran no hooks of a
@@ -362,6 +365,7 @@ typedef struct {
     int status;                 /* status line commands */
     int skills;                 /* in .claude, that run commands or bring rules (skills.h) */
     int agents;                 /* in .claude: agents_claude_acting() */
+    int plugins;                /* in .claude/skills: plugins_of_project() */
     char env_names[120];
     int waiting;                /* the project is trusted, but nobody was asked about these */
     char files[400];            /* ".claude/settings.json, .fdx/settings.json" */

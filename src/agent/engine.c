@@ -953,6 +953,20 @@ static void note_fail(EngCtx *c, const char *tool, const char *target) {
     ev_post(EV_STATUS, a->id);
 }
 
+/* ---- what a person can send to the background (Ctrl+B) ---- */
+
+static int moving_allowed(EngCtx *c) {
+    const char *off = getenv("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS");
+    return !(off && !strcmp(off, "1")) && !run_options()->bare && !c->cfg->print_mode;
+}
+
+static void can_move(EngCtx *c, int on) {
+    eng_lock(c->a);
+    c->a->movable = on;
+    if (!on && c->a->move == MOVE_ONCE) c->a->move = MOVE_NO;
+    eng_unlock(c->a);
+}
+
 /* ---- subagent delegation tools (PRD 3.2D) ----
  * spawn_agent starts a worker and returns its name immediately; wait_agent
  * blocks (bounded) until it finishes and returns its result message. The
@@ -1060,8 +1074,11 @@ static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
         }
     } else {
         int timeout = q && *q ? atoi(q) : 30000;
+        int may = moving_allowed(c);
+        if (may) can_move(c, 1);
         ok = engine_agent_wait(e, a, p && *p ? p : "all", timeout, &result,
                                err, sizeof err) == 0;
+        if (may) can_move(c, 0);
     }
     if (!ok)
         result = xstrdupf("error: %s", err[0] ? err : "subagent operation failed");
@@ -1511,7 +1528,7 @@ static int skill_command_hooks(SkillUse *u, const char *cmd, char **err) {
     agent_hook_set(&h, "tool_input", in);
     agent_hook_str(&h, "tool_use_id", id);
     agent_hook_str(&h, "command_name", u->sk->name);
-    agent_hook_str(&h, "command_source", u->sk->source == SKILL_SRC_USER ? "userSettings" : "projectSettings");
+    agent_hook_str(&h, "command_source", u->sk->plugin_root ? "plugin" : u->sk->source == SKILL_SRC_USER ? "userSettings" : "projectSettings");
     agent_hook_str(&h, "invoked_by", u->by_user ? "user" : "claude");
     int blocked = agent_hook_fire(&h);
     HookOutcome *o = &h.o;
@@ -1614,6 +1631,8 @@ static char *skill_fork(EngCtx *c, const Skill *sk, const JVal *item, int *wait,
     eng_op(c, op);
     Agent *child = mgr_by_name(c->mgr, nm);
     char *out = NULL;
+    int may = moving_allowed(c);
+    if (may) can_move(c, 1);
     for (int going = 1; going && child;) {
         free(out);
         out = NULL;
@@ -1622,7 +1641,17 @@ static char *skill_fork(EngCtx *c, const Skill *sk, const JVal *item, int *wait,
         eng_lock(child);
         going = child->status != AG_DONE && child->status != AG_FAILED && child->status != AG_STOPPED;
         eng_unlock(child);
+        if (going && may && c->a->move) {   /* it is one in the background from now on */
+            eng_lock(child);
+            child->report_due = 2;
+            eng_unlock(child);
+            *wait = 0;
+            free(out);
+            out = NULL;
+            break;
+        }
     }
+    if (may) can_move(c, 0);
     return out;
 }
 
@@ -3334,13 +3363,28 @@ static char *line_there(EngCtx *c, const char *cmd) {
     return line;
 }
 
+typedef struct { EngCtx *c; const char *cmd; } Moving;
+
+static int adopt_command(void *ud, pid_t pid, int fd, const char *out, size_t n) {
+    Moving *v = ud;
+    return pm_adopt(v->c->mgr->eng->pm, v->cmd, v->c->a->name, pid, fd, out, n);
+}
+
 static ToolResult run_bash(EngCtx *c, const char *cmd, const char *ms) {
     const char *root = a_root(c), *off = getenv("CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR");
     const char *cwd = bash_cwd(c);
     char *env = agent_hooks_env_file(c->mgr);       /* what the hooks wrote into $CLAUDE_ENV_FILE */
     BashCall b = { .root = root, .cwd = cwd ? cwd : root, .cmd = cmd, .env_file = env, .results = c->results,
                    .timeout_ms = ms ? atol(ms) : 0, .effort = effort_name(provider_effort_now(c->a->prov)), .cancel = &c->a->cancel };
+    Moving v = { c, c->typed ? c->typed : cmd };
+    if (!c->answer && c->mgr->eng && c->mgr->eng->pm && moving_allowed(c)) {
+        b.move = &c->a->move;
+        b.adopt = adopt_command;
+        b.adopt_ud = &v;
+    }
+    if (b.move) can_move(c, 1);
     ToolResult t = tool_bash(&b);
+    if (b.move) can_move(c, 0);
     free(env);
     if (b.ended_in && is_lead(c) && !c->answer && !(off && !strcmp(off, "1"))) {
         char real[PATH_MAX];
@@ -3583,7 +3627,7 @@ static char *open_prompt(EngCtx *c, char *prompt, int *blocked) {
             skills_init(&set);
             skills_discover(&set, a_root(c));
             const Skill *sk = skills_find(&set, name);
-            if (sk) source = sk->source == SKILL_SRC_USER ? "user" : "project";
+            if (sk) source = sk->plugin_root ? "plugin" : sk->source == SKILL_SRC_USER ? "user" : "project";
             skills_free(&set);
         }
         j_free(in);
@@ -3832,6 +3876,7 @@ static char *eng_next_message(void *ud) {
     /* a skill the person runs is a prompt of its own, with its own terms */
     int stays = c->a->paused || c->a->cancel || (c->a->nq && c->a->queue[0][0] == AGENT_ITEM);
     char *m = stays ? NULL : agent_pop_queue(c->a);
+    if (m && !c->a->nq) c->a->move = MOVE_NO;
     eng_unlock(c->a);
     if (!m) return NULL;
     c->tool_calls = 0;          /* the call budget is per message */
@@ -4097,6 +4142,7 @@ next_prompt:
 
         eng_lock(c.a);
         char *prompt = agent_pop_queue(c.a);
+        c.a->move = MOVE_NO;
         eng_unlock(c.a);
         if (!prompt) {
             /* paused with an empty queue: keep waiting instead of exiting */

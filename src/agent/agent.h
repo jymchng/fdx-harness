@@ -73,6 +73,8 @@ char *tool_transcript_detail(const char *name, const char *p, const char *q,
 
 struct Provider;
 
+enum { MOVE_NO = 0, MOVE_ONCE, MOVE_QUEUED };
+
 typedef struct Agent {
     int id;
     char name[32];
@@ -133,6 +135,9 @@ typedef struct Agent {
     char prompt_id[48];    /* of the prompt being worked on */
     char *hook_context;    /* what hooks have for the next request (guarded by mx) */
     int64_t turn_ended_ms; /* since when it waits for the user, 0 = told already */
+    int movable;           /* it runs a command, or waits for an agent, that can go to the
+                            * background (guarded by mx, like move) */
+    volatile int move;     /* do that: MOVE_ONCE, or MOVE_QUEUED: until it has read what is queued */
     int report_due;        /* its last text goes into the session's conversation: 1 for the
                             * person, 2 as a message to the model */
     struct Memory *memory; /* its instruction files (memory.h); only its own thread uses it */

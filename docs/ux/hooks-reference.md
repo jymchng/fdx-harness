@@ -297,5 +297,5 @@ changes the file it drops the other lists, so the question comes again.
 - `SessionEnd` says `other` when a session is stopped: the session goes on when
   you leave the terminal.
 - `FileChanged` looks once a second.
-- Hooks in the front matter of skills and agents, of plugins and of managed
-  settings are not read.
+- Hooks in the front matter of skills and agents and of managed settings are not
+  read. Those of [plugins](plugins.md) are.

@@ -397,7 +397,7 @@ def test_notices_stay(w):
     wanted = ["ANSWER to hello", "Session theme override", "ANSWER to and more",
               "Session theme override"]
     for _ in range(2):
-        a.keys("\x07")
+        a.keys("\x1b[D")
         a.see("Agents Hub")
         a.keys("\r")
         a.gone("Agents Hub")
@@ -644,7 +644,7 @@ def test_stop_stays_stopped(w):
     sid = a.new_session("hello")
     a.see("ANSWER to hello")
     a.gone("esc to interrupt")
-    a.keys("\x02")                 # Ctrl+B: the hub
+    a.keys("\x1b[D")               # the hub
     hub = w.app()
     hub.see(sid)
     assert "stopped" in w.cli("session", "stop", sid)

@@ -16,6 +16,7 @@
 #define _GNU_SOURCE
 #endif
 #include "agents.h"
+#include "pluginset.h"
 #include "app.h"
 #include "runopts.h"
 #include "engine/engine.h"
@@ -28,10 +29,12 @@
 #include "shellstate.h"
 #include "agent/provider_registry.h"
 #include "mcp_login.h"
+#include "keymap.h"
 #include "auth.h"
 #include "log.h"
 #include "trust.h"
 #include "agent/model_discovery.h"
+#include "agent/bash.h"
 #include "agent/effort.h"
 #include "agent/sysprompt.h"
 #include "agent/media.h"
@@ -3091,7 +3094,7 @@ void app_start_shell(App *ap, TuiSession *t, const char *cmd) {
         }
     }
     if (ap->shell_busy) { sys_msg_error(ap, "A shell command is already running."); return; }
-    if (!t) { sys_msg_error(ap, "No session attached — open one first (Ctrl+G)."); return; }
+    if (!t) { sys_msg_error(ap, "No session attached — open one first (/agents)."); return; }
     if (strlen(cmd) >= sizeof ap->shell_cmd) {   /* never run a cut-off command */
         sys_msg_error(ap, "Shell command too long.");
         return;
@@ -3175,14 +3178,25 @@ static void sh_quote(char *out, size_t n, const char *s) {
     out[o < n ? o : n - 1] = 0;
 }
 
+/* The person's editor on this file, with the terminal. 0: it ended well. */
+static int run_editor(App *ap, const char *path) {
+    const char *ed = getenv("VISUAL");
+    if (!ed || !*ed) ed = getenv("EDITOR");
+    if (!ed || !*ed) ed = "vi";
+    char *q = bash_quote(path), *cmd = xstrdupf("%s %s", ed, q);
+    term_suspend();
+    int rc = system(cmd);
+    term_resume();
+    ap->dirty = 1;
+    free(q);
+    free(cmd);
+    return rc;
+}
+
 /* Open the draft in $VISUAL/$EDITOR (fallback vi). The terminal is handed over
  * while the editor runs and always restored afterwards; on failure or an empty
  * result the draft is kept and the temp file is removed in every path. */
 static void open_external_editor(App *ap, Editor *e) {
-    const char *ed = getenv("VISUAL");
-    if (!ed || !*ed) ed = getenv("EDITOR");
-    if (!ed || !*ed) ed = "vi";
-
     char tmpl[1024];
     pthread_mutex_lock(&ap->smgr_mx);
     const char *base = ap->smgr.rt.base;
@@ -3200,16 +3214,7 @@ static void open_external_editor(App *ap, Editor *e) {
         return;
     }
 
-    char qpath[1200];
-    sh_quote(qpath, sizeof qpath, tmpl);
-    char cmd[1600];
-    snprintf(cmd, sizeof cmd, "%s %s", ed, qpath);
-
-    term_suspend();
-    int rc = system(cmd);
-    term_resume();
-    ap->dirty = 1;
-
+    int rc = run_editor(ap, tmpl);
     int loaded = -1;
     if (rc == 0) loaded = ed_draft_load(e, tmpl);
     unlink(tmpl);
@@ -3320,7 +3325,7 @@ static void cmd_help(App *ap) {
     sb_add(&b, "\nInput:  ! shell mode   @ file mention   # note   [paste chip]\n");
     sb_add(&b, "Keys:   Ctrl+C interrupt/clear/exit · Esc interrupt · Esc Esc clear draft\n");
     sb_add(&b, "        Ctrl+R history search · Ctrl+O transcript · ? shortcuts\n");
-    sb_add(&b, "        Shift+Tab mode · Ctrl+G hub · PgUp/PgDn scroll\n");
+    sb_add(&b, "        Shift+Tab mode · ← hub · PgUp/PgDn scroll\n");
     sb_add(&b, "Sessions are independent processes: they keep running when you exit.");
     sys_msg(ap, b.s);
     sb_free(&b);
@@ -4123,7 +4128,9 @@ static void cmd_permissions(App *ap, const char *arg) {
 
 static void cmd_hooks(App *ap) {
     Sb b; sb_init(&b);
-    hooks_describe(&ap->cfg.hooks, &b);
+    HookSet all = ap->cfg.hooks;
+    plugins_hooks(&all, ap->root);
+    hooks_describe(&all, &b);
     sys_msg(ap, b.s);
     sb_free(&b);
 }
@@ -4460,6 +4467,34 @@ static void copy_started(App *ap, TuiSession *t, int opened) {
     copy_forget(ap);
 }
 
+/* Open ~/.claude/keybindings.json in the editor; it is made when it is not there. */
+static void cmd_keybindings(App *ap) {
+    static const char FIRST[] =
+        "{\n"
+        "  \"$schema\": \"https://www.schemastore.org/claude-code-keybindings.json\",\n"
+        "  \"$docs\": \"https://code.claude.com/docs/en/keybindings\",\n"
+        "  \"bindings\": [\n"
+        "    {\n"
+        "      \"context\": \"Chat\",\n"
+        "      \"bindings\": {}\n"
+        "    }\n"
+        "  ]\n"
+        "}\n";
+    char *path = keymap_path(), *dir = xstrdup(path), *cut = strrchr(dir, '/');
+    if (cut) *cut = 0;
+    int made = !fs_exists(path);
+    if (made && (fs_mkdir_p(dir) != 0 || fs_write_file(path, FIRST, sizeof FIRST - 1) != 0)) {
+        sys_msg_error(ap, "Could not write keybindings.json.");
+    } else {
+        int rc = run_editor(ap, path);
+        keymap_refresh();
+        sys_msg_owned(ap, xstrdupf("%s %s%s\n%s", made ? "Made" : "Opened", path,
+                                   rc ? "; the editor ended with an error" : "", ux_keybinding_help()));
+    }
+    free(dir);
+    free(path);
+}
+
 void app_do_command(App *ap, const char *line) {
     char cmd[64] = "";
     const char *sp = strchr(line, ' ');
@@ -4480,7 +4515,7 @@ void app_do_command(App *ap, const char *line) {
     if (run_options()->no_commands)
         sys_msg_error(ap, "Commands and skills are off for this run (--disable-slash-commands).");
     else if (!strcmp(cmd, "/help")) cmd_help(ap);
-    else if (!strcmp(cmd, "/keybindings")) sys_msg(ap, ux_keybinding_help());
+    else if (!strcmp(cmd, "/keybindings")) cmd_keybindings(ap);
     else if (!strcmp(cmd, "/clear")) {
         cmd_clear(ap, arg);
     } else if (!strcmp(cmd, "/compact")) {
@@ -5709,10 +5744,21 @@ static void dispatch_conversation(App *ap, Key *k) {
      * agents; fdx also accepts →) */
     if (!ap->search_active && ap->popup.kind == POPUP_NONE && e->buf.len == 0 &&
         (k->code == K_LEFT || k->code == K_RIGHT)) {
-        ap->state = ST_AGENTS_HUB;
-        ap->dirty = 1;
+        /* Not by one press too many: after a deletion that emptied the prompt
+         * or a walk through the history it takes a second one, a second later. */
+        int64_t now = now_ms();
+        if (!ap->left_arm_ms && now - ap->prompt_emptied_ms < 2000) {
+            ap->left_arm_ms = now;
+            toast(ap, UX_TOAST_TURN_DONE, k->code == K_LEFT ? "Press ← again to open agents" : "Press → again to open agents");
+            return;
+        }
+        if (ap->left_arm_ms && now - ap->left_arm_ms < 1000) return;
+        ap->left_arm_ms = 0;
+        hub_enter(ap);
+        if (ap->hub_details) hub_fetch_agents(ap);
         return;
     }
+    ap->left_arm_ms = 0;
 
     /* Ctrl+R search mode swallows keys until accept/cancel */
     if (ap->search_active) {
@@ -6155,15 +6201,6 @@ static void dispatch_conversation(App *ap, Key *k) {
         }
     }
 
-    /* Ctrl+X is a prefix: Ctrl+X Ctrl+E opens the draft in the external
-     * editor; any other key just consumes the prefix. */
-    if (ap->ctrl_x_armed) {
-        ap->ctrl_x_armed = 0;
-        if (k->code == CTRL_KEY('e')) open_external_editor(ap, e);
-        else if (k->code == K_CHAR && (k->cp == '=' || k->cp == '-')) app_step_effort(ap, k->cp == '=' ? 1 : -1);
-        return;
-    }
-
     if (e->vim && ed_vim_key(e, k->code, k->cp)) {
         ap->dirty = 1;
         return;
@@ -6174,10 +6211,6 @@ static void dispatch_conversation(App *ap, Key *k) {
         case K_PGDN: ap->cur->conv.scroll_off -= rows + 20; if (ap->cur->conv.scroll_off < 0) ap->cur->conv.scroll_off = 0; return;
         case K_HOME: ap->cur->conv.scroll_off = 1000000; return;
         case K_END: ap->cur->conv.scroll_off = 0; return;
-        case CTRL_KEY('g'):
-            hub_enter(ap);
-            if (ap->hub_details) hub_fetch_agents(ap);
-            return;
         case CTRL_KEY('o'):
             ap->state = ST_TRANSCRIPT;
             ap->transcript_off = 0;
@@ -6236,11 +6269,6 @@ static void dispatch_conversation(App *ap, Key *k) {
         case CTRL_KEY('y'): ed_yank(e); return;
         case CTRL_KEY('_'): ed_undo(e); return;
         case CTRL_KEY('v'): paste_clipboard_image(ap, e); return;
-        case CTRL_KEY('x'): ap->ctrl_x_armed = 1; return;
-        case CTRL_KEY('b'):
-            /* background: return to the hub; the session keeps running */
-            hub_enter(ap);
-            return;
         case K_ALT:
             if (k->cp == 'b') ed_word_left(e);
             else if (k->cp == 'f') ed_word_right(e);
@@ -7705,10 +7733,149 @@ static int hub_command(App *ap, const char *text) {
     return 1;
 }
 
+/* ---- keybindings.json ---- */
+
+/* The contexts that are active now. *typing: a text field other than the
+ * prompt has the focus, or the view takes any character as text. */
+static unsigned key_contexts(const App *ap, int *typing) {
+    const Popup *p = &ap->popup;
+    *typing = 0;
+    if (ux_selection_active(&ap->sel)) return 0;            /* it has its own keys */
+    switch (ap->state) {
+        case ST_CONVERSATION:
+            if (!ap->cur) return 0;
+            if (ap->search_active) { *typing = 1; return KC_GLOBAL | KC_SEARCH; }
+            switch (p->kind) {
+                case POPUP_NONE: return KC_GLOBAL | KC_CHAT | KC_TASK | KC_SCROLL;
+                case POPUP_COMMANDS: case POPUP_FILES: case POPUP_EMOJI: case POPUP_SHELL:
+                    return KC_GLOBAL | KC_CHAT | KC_TASK | KC_SCROLL | KC_AUTOCOMPLETE;
+                case POPUP_THEME: *typing = p->theme_mode == 2; return KC_GLOBAL | KC_THEME | KC_SELECT;
+                case POPUP_SETTINGS: *typing = p->searching; return KC_GLOBAL | KC_SETTINGS;
+                case POPUP_MODEL: return KC_GLOBAL | KC_MODEL | KC_SELECT;
+                case POPUP_EFFORT: return KC_GLOBAL | KC_EFFORT | KC_SELECT;
+                case POPUP_PROFILES:
+                    *typing = p->profile_searching || p->profile_mode == 1 || p->profile_mode == 2;
+                    return KC_GLOBAL | KC_SELECT;
+                default: return KC_GLOBAL | KC_SELECT;
+            }
+        case ST_APPROVAL:
+            *typing = ap->appr_comment_open;
+            return KC_GLOBAL | KC_CONFIRMATION | KC_PERMISSION | KC_TABS | KC_KILL_AGENTS;
+        case ST_TRANSCRIPT: return KC_GLOBAL | KC_TRANSCRIPT;
+        case ST_HELP: return KC_GLOBAL | KC_HELP;
+        case ST_CHANGE_REVIEW: return KC_GLOBAL | KC_DIFF;
+        case ST_REWIND: return KC_GLOBAL | KC_MESSAGES | KC_SELECT;
+        case ST_RESUME: *typing = 1; return KC_GLOBAL | KC_SELECT;
+        case ST_TASKS: case ST_TEAM: case ST_TRUST_MANAGER: case ST_SUBAGENT:
+            *typing = 1;                                    /* letters are their commands */
+            return KC_GLOBAL | KC_SELECT;
+        case ST_AGENTS_HUB:
+            *typing = 1;
+            if (p->kind != POPUP_NONE) return KC_GLOBAL | KC_SELECT;
+            return KC_GLOBAL | KC_AGENTS | (ap->rename_active || ap->hub_spawn_active || ap->hub_reply_active ||
+                                            ap->hub_filter_active ? 0 : KC_EDITOR);
+        case ST_NEW_AGENT: *typing = 1; return KC_GLOBAL | KC_EDITOR;
+        default: return 0;                                  /* the questions of trust: nothing changes there */
+    }
+}
+
+/* What runs goes to the background, and the turn goes on. */
+static void background_now(App *ap) {
+    if (!ap->cur) return;
+    int moved = tui_background(ap->cur);
+    if (moved < 0) toast(ap, UX_TOAST_ERROR, "The session did not take the request.");
+    else if (!moved) toast(ap, UX_TOAST_TURN_DONE, "Nothing is running that can go to the background.");
+    else toast(ap, UX_TOAST_BACKGROUND, "Moved to the background (/tasks, then b).");
+}
+
+/* The draft waits its turn in any case, also while a suggestion is marked. */
+static void queue_submit(App *ap) {
+    if (!ap->cur) return;
+    app_popup_close(ap);
+    submit_input(ap);
+}
+
+static void send_now(App *ap) {
+    TuiSession *t = ap->cur;
+    if (!t) return;
+    int shell = ed_shell_mode(&t->ed), busy = t->status == AG_WORKING || t->status == AG_WAITING, moved = 0;
+    if (t->ed.buf.len) queue_submit(ap);
+    if (shell || !busy || ap->cur != t) return;
+    int sent = tui_send_now(t, &moved);
+    if (sent < 0) toast(ap, UX_TOAST_ERROR, "The session did not take the request.");
+    else if (!sent) toast(ap, UX_TOAST_TURN_DONE, "No message is queued.");
+    else if (moved) toast(ap, UX_TOAST_BACKGROUND, "Moved to the background; messages are sent.");
+}
+
+/* Every agent but the main one, the first, that still works: pressed twice, they stop. */
+static void kill_agents(App *ap) {
+    TuiSession *t = ap->cur;
+    int sure = ap->kill_agents_ms && now_ms() - ap->kill_agents_ms < 3000, n = 0;
+    ap->kill_agents_ms = 0;
+    JVal *all = t ? tui_team_fetch(t) : NULL;
+    const JVal *list = all && all->t == J_ARR ? all : j_obj_get(all, "agents");
+    for (size_t i = 1; i < j_arr_len(list); i++) {
+        const JVal *a = j_arr_get(list, i);
+        const char *name = j_as_str(j_obj_get(a, "name"), ""), *st = j_as_str(j_obj_get(a, "status"), "");
+        if (!*name || (strcasecmp(st, "working") && strcasecmp(st, "Awaiting approval"))) continue;
+        if (!sure || tui_team_op(t, "agent.stop", name) == 0) n++;
+    }
+    j_free(all);
+    char msg[120];
+    if (!n) snprintf(msg, sizeof msg, "No subagent is running.");
+    else if (sure) snprintf(msg, sizeof msg, "%d subagent%s stopped.", n, n == 1 ? "" : "s");
+    else {
+        snprintf(msg, sizeof msg, "Press the same keys again to stop %d subagent%s.", n, n == 1 ? "" : "s");
+        ap->kill_agents_ms = now_ms();
+    }
+    toast(ap, UX_TOAST_TURN_DONE, msg);
+}
+
+static void edit_prompt(App *ap) {
+    if (ap->state == ST_CONVERSATION && ap->cur) {
+        app_popup_close(ap);
+        open_external_editor(ap, &ap->cur->ed);
+        return;
+    }
+    if (ap->state == ST_AGENTS_HUB) hub_compose(ap);
+    open_external_editor(ap, &ap->new_ed);
+}
+
+static void dispatch_key(App *ap, Key *k);
+
 static void dispatch(App *ap, Key *k) {
-    /* user keybindings win over the built-in keys */
+    int typing;
+    unsigned contexts = key_contexts(ap, &typing);
+    if (k->code != K_MOUSEMOVE) keymap_refresh();
+    /* the names of settings.json, unless the file has something for the key */
     int kb = key_binding_index(ap, k);
-    if (kb >= 0) { run_key_binding(ap, ap->cfg.keybindings[kb].action); return; }
+    if (kb >= 0 && !keymap_pending() && !(contexts && keymap_names(k, contexts, typing))) {
+        run_key_binding(ap, ap->cfg.keybindings[kb].action);
+        return;
+    }
+    KeyResult r = { .act = KA_NONE };
+    if (contexts) r = keymap_feed(k, contexts, typing, now_ms());
+    switch (r.act) {
+        case KA_NONE: if (term_plain_key(k)) dispatch_key(ap, k); break;
+        case KA_DROP: ap->esc_arm = 0; break;
+        case KA_KEY: dispatch_key(ap, &r.key); break;
+        case KA_COMMAND: {
+            char *line = xstrdup(r.command);        /* it may read the file again */
+            app_do_command(ap, line);
+            free(line);
+            break;
+        }
+        case KA_REDRAW: term_clear_screen(); break;
+        case KA_KILL_AGENTS: kill_agents(ap); break;
+        case KA_QUEUE_SUBMIT: queue_submit(ap); break;
+        case KA_SEND_NOW: send_now(ap); break;
+        case KA_EDITOR: edit_prompt(ap); break;
+        case KA_BACKGROUND: background_now(ap); break;
+    }
+    ap->dirty = 1;
+}
+
+static void dispatch_key(App *ap, Key *k) {
     if (k->code == CTRL_KEY('z')) { app_suspend(ap); return; }
     if (k->code == K_MOUSEMOVE) { dispatch_mouse_move(ap, k); return; }
     /* notices: click opens their target, Alt+X clears the stack */
@@ -7746,7 +7913,7 @@ static void dispatch(App *ap, Key *k) {
                 ap->dirty = 1;
                 if (dbl) {                  /* same as the row action key */
                     Key xk = { .code = K_CHAR, .cp = 'x' };
-                    dispatch(ap, &xk);
+                    dispatch_key(ap, &xk);
                 }
                 return;
             }
@@ -7807,7 +7974,7 @@ static void dispatch(App *ap, Key *k) {
                     ap->dirty = 1;
                     if (dbl) {
                         Key enter = { .code = K_ENTER, .cp = 0 };
-                        dispatch(ap, &enter);
+                        dispatch_key(ap, &enter);
                     }
                     return;
                 }
@@ -8209,7 +8376,14 @@ static void dispatch(App *ap, Key *k) {
     }
     if (ap->state != ST_CONVERSATION) arrow_only(k);
     switch (ap->state) {
-        case ST_CONVERSATION: dispatch_conversation(ap, k); break;
+        case ST_CONVERSATION: {
+            size_t had = ap->cur ? ap->cur->ed.buf.len : 0;
+            dispatch_conversation(ap, k);
+            int walk = k->code == K_UP || k->code == K_DOWN || k->code == CTRL_KEY('p') || k->code == CTRL_KEY('n');
+            int sent = k->code == K_ENTER || k->code == K_ALTENTER;
+            if (ap->cur && !ap->cur->ed.buf.len && !sent && (had || walk)) ap->prompt_emptied_ms = now_ms();
+            break;
+        }
         case ST_TRUST_MANAGER: dispatch_trust_manager(ap, k); break;
         case ST_AGENTS_HUB: {
             size_t n = ap->nsess;
@@ -8494,7 +8668,6 @@ static void dispatch(App *ap, Key *k) {
                     ap->hub_note_err = 0;
                     ap->dirty = 1;
                     break;
-                case CTRL_KEY('g'): ap->state = ap->cur ? ST_CONVERSATION : ST_EXIT; break;
                 case K_ESC:
                     if (ap->hub_stop.armed) {   /* cancel a pending stop */
                         stop_confirm_clear(&ap->hub_stop);
@@ -9994,6 +10167,11 @@ int app_run(App *ap) {
             ap->dirty = 1;
         }
 
+        if (keymap_expired(now_ms())) {
+            toast(ap, UX_TOAST_TURN_DONE, "Key sequence cancelled after 3 seconds.");
+            ap->dirty = 1;
+        }
+
         /* periodic discovery refresh (PRD 13.3: footer shows real count) */
         int64_t now = now_ms();
         ux_toast_pause(&ap->toasts,
@@ -10079,6 +10257,7 @@ int app_run(App *ap) {
     j_free(ap->hub_agents);
     ap->hub_agents = NULL;
     ux_command_clear_dynamic();
+    keymap_free();
     skills_free(&ap->skills);
     app_popup_close(ap);
     fileindex_free(ap->files);        /* cancels a running index build */
