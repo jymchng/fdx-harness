@@ -1,20 +1,21 @@
- ▟██████▙  fdx 4.0.171
- █  ✻   █  session-1eb5fb24 ✓ · stand-in
+ ▟██████▙  fdx 4.0.181
+ █  ✻   █  session-fe24cce2 ✓ · stand-in
  ▜██████▛  /tmp/demo/proj
 
-> blocks please, the login form is broken
+❯ blocks please, the login form is broken
 
 ● Look:
 
-● print(1)
+  print(1)
   print(2)
 
   ▎ a quote
   ▎ of two lines
 
   Done.
-· Saved 17 characters in
-  /tmp/demo/proj/fdx-reply.txt
+
+  ⎿  Saved 17 characters in
+     /tmp/demo/proj/fdx-reply.txt
 
 
 
@@ -29,12 +30,11 @@
 
 
 
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Export the conversation
 
+  ❯ Copy to clipboard         196 characters
+    Save to a file            fdx-session-fe24cce2.txt in
+                              the project
 
-  ❯ Copy to clipboard       export · 196 characters
-    Save to a file          export · fdx-session-1eb5fb24.…
-    enter · /export <file> chooses the name · esc
-────────────────────────────────────────────────────────────
-> Try "how does this project work?"
-────────────────────────────────────────────────────────────
-  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab...
+  Enter to select · /export <file> names it · Esc to cancel

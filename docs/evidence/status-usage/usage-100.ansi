@@ -1,18 +1,8 @@
-[1m[36m ▟██████▙  [39mfdx 4.0.171[0m
-[1m[36m █  ✻   █  [0m[90msession-5b1ca869 ○ · stand-in[39m
-[1m[36m ▜██████▛  [0;2m[90m/tmp/demo/proj[0m
+[1m[38;5;173m ▟██████▙  [39mfdx 4.0.181[0m
+[1m[38;5;173m █  ✻   █  [0m[90msession-e8f4fbaf ○ · stand-in[39m
+[1m[38;5;173m ▜██████▛  [0m[90m/tmp/demo/proj[39m
 
-[2m[90m· New conversation · /resume 26fb13db goes back to the earlier one[0m
-[2m[90m· Usage[0m
-[2m[90m  last request 0 input tokens (estimated)[0m
-[2m[90m  context 0 of 200000 tokens (0%)[0m
-[2m[90m  total cost $0.0000 (estimated)[0m
-[2m[90m  [0m
-[2m[90m  By day (all sessions on this computer)[0m
-[2m[90m  today: 2.4k input · 68 output · 0 cache · cost not known[0m
-[2m[90m  2026-12-24: 81.0k input · 5.2k output · 649.0k cache · $0.84[0m
-[2m[90m  2026-12-22: 12.0k input · 800 output · 0 cache · cost not known[0m
-[2m[90m  last 30 days: 95.4k input · 6.1k output · 649.0k cache · $0.84 and what has no known price[0m
+[90m  ⎿  New conversation · /resume bcd15eb3 goes back to the earlier one[39m
 
 
 
@@ -34,7 +24,17 @@
 
 
 
-[90m────────────────────────────────────────────────────────────────────────────────────────────────────
-[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
-[90m────────────────────────────────────────────────────────────────────────────────────────────────────
-[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m
+[38;5;147m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+[39m  [1m[38;5;147mUsage[0m
+
+    last request  0 input tokens (estimated)
+    context       0 of 200000 tokens (0%)
+    total cost    $0.0000 (estimated)
+
+  By day (all sessions on this computer)
+    today: 2.4k input · 68 output · 0 cache · cost not known
+    2026-12-24: 81.0k input · 5.2k output · 649.0k cache · $0.84
+    2026-12-22: 12.0k input · 800 output · 0 cache · cost not known
+    last 30 days: 95.4k input · 6.1k output · 649.0k cache · $0.84 and what has no known price
+
+  [90m↑/↓ to scroll · Esc to close[39m

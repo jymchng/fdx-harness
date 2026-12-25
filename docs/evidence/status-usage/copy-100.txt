@@ -1,12 +1,12 @@
- ▟██████▙  fdx 4.0.171
- █  ✻   █  session-26fb13db ✓ · stand-in
+ ▟██████▙  fdx 4.0.181
+ █  ✻   █  session-bcd15eb3 ✓ · stand-in
  ▜██████▛  /tmp/demo/proj
 
-> blocks please, the login form is broken
+❯ blocks please, the login form is broken
 
 ● Look:
 
-● print(1)
+  print(1)
   print(2)
 
   ▎ a quote
@@ -30,11 +30,11 @@
 
 
 
-  ❯ Full response                    copy · 67 characters
-    py · 2 lines                     copy · print(1)
-    Quote · 2 lines                  copy · a quote
-    enter copies · w writes a file · esc
-────────────────────────────────────────────────────────────────────────────────────────────────────
-> Try "how does this project work?"
-────────────────────────────────────────────────────────────────────────────────────────────────────
-  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab/enter accept · esc close
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Copy
+
+  ❯ Full response               67 characters
+    py · 2 lines                print(1)
+    Quote · 2 lines             a quote
+
+  Enter to copy · w to write a file · Esc to cancel
