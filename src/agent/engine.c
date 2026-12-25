@@ -2216,6 +2216,7 @@ static char *debug_facts(EngCtx *c, char *text, TurnRules *own) {
         char *rule = xstrdupf("Read(/%s)", log);
         config_perm_add(&own->allow, rule, PERM_SRC_RUNTIME);
         free(rule);
+        tools_open_log(log);
     } else {
         sb_add(&b, "This session writes its log to the standard error output, not to a file.\n");
     }
