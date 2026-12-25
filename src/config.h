@@ -218,6 +218,7 @@ typedef struct Config {
     char api_key_helper[1024];        /* a command that prints the credential */
     int  vim;                         /* editorMode: "vim" */
     int  reduced_motion;              /* prefersReducedMotion: no animation, whatever else says */
+    int  no_syntax;                  /* syntaxHighlightingDisabled */
     int  hide_turn_time;              /* showTurnDuration: false */
     int  hide_tips;                   /* spinnerTipsEnabled: false */
     int  notif;                       /* preferredNotifChannel: NOTIF_* */
@@ -512,6 +513,7 @@ int config_window_save(const char *path, const char *model, long tokens);
 long config_window_parse(const char *text, int thousands);
 #define COMPACT_WINDOW_MIN 100000
 int config_theme_save(const char *path, const char *theme);
+int config_syntax_save(const char *path, int off);     /* syntaxHighlightingDisabled */
 /* Persists (or clears, when tmpl is empty) the footer status-line template,
  * atomically and preserving unknown keys. */
 int config_automem_save(const char *path, int on);      /* autoMemoryEnabled */

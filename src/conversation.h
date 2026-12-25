@@ -45,6 +45,7 @@ typedef struct Msg {
     /* render cache (owned by UI thread only) */
     SegLines cache;
     int cache_w;
+    int cache_look;               /* the colours it was built with */
     int act_expand;               /* cache built with expand_all */
     int force_expand;             /* per-message expand override (mouse) */
     int cache_cont;               /* cache built as a continued reply block */

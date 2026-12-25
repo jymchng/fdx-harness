@@ -1142,6 +1142,7 @@ static void settings_apply_documented(Config *c, const JVal *o, int source) {
     if ((v = j_obj_get(o, "editorMode"))) c->vim = !strcmp(j_as_str(v, ""), "vim");
     if ((v = j_obj_get(o, "prefersReducedMotion"))) c->reduced_motion = j_as_bool(v, 0);
     if ((v = j_obj_get(o, "spinnerTipsEnabled"))) c->hide_tips = !j_as_bool(v, 1);
+    if ((v = j_obj_get(o, "syntaxHighlightingDisabled"))) c->no_syntax = j_as_bool(v, 0);
     if ((v = j_obj_get(o, "showTurnDuration"))) c->hide_turn_time = !j_as_bool(v, 1);
     if ((v = j_obj_get(o, "startView"))) {
         const char *view = j_as_str(v, "");
@@ -1316,7 +1317,7 @@ static const char *const CLAUDE_KEYS[] = {
     "enabledMcpjsonServers", "disabledMcpjsonServers", "enableAllProjectMcpServers",
     "effortLevel", "maxEffortLevel", "modelSettings", "alwaysThinkingEnabled", "showThinkingSummaries",
     "autoCompactEnabled", "autoCompactWindow", "bashOutputMaxChars", "cleanupPeriodDays", "attribution", "includeCoAuthoredBy",
-    "language", "editorMode", "apiKeyHelper", "showTurnDuration", "spinnerVerbs", "prefersReducedMotion",
+    "language", "editorMode", "apiKeyHelper", "showTurnDuration", "syntaxHighlightingDisabled", "spinnerVerbs", "prefersReducedMotion",
     "terminalProgressBarEnabled", "verbose", "preferredNotifChannel",
     "spinnerTipsEnabled", "claudeMdExcludes", "pluginConfigs", "sandbox", "statusLine", "outputStyle", "worktree",
     "autoMemoryEnabled", "autoMemoryDirectory",
@@ -1461,7 +1462,7 @@ static void settings_apply_claude(Config *c, JVal *o, const SettingsFile *file) 
         snprintf(c->claude_model, sizeof c->claude_model, "%s", model);
         c->project_model = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
     }
-    if (ux_theme_find(theme) >= 0) {        /* "auto" and "custom:..." are not fdx's */
+    if (ux_theme_find(theme) >= 0) {        /* "custom:..." is not fdx's */
         snprintf(c->theme, sizeof c->theme, "%s", theme);
         c->theme_source = (unsigned char)source;
     }
@@ -3245,6 +3246,13 @@ int config_theme_save(const char *path, const char *theme) {
     if (!path || !*path || !theme) return -1;
     JVal *root = settings_root_load(path);
     j_obj_set(root, "theme", j_str(theme));
+    return settings_root_store(path, root);
+}
+
+int config_syntax_save(const char *path, int off) {
+    if (!path || !*path) return -1;
+    JVal *root = settings_root_load(path);
+    j_obj_set(root, "syntaxHighlightingDisabled", j_bool(off));
     return settings_root_store(path, root);
 }
 

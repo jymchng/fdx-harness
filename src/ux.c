@@ -2676,6 +2676,7 @@ typedef struct { int slot[UXC_SLOT_COUNT]; } Theme;
 
 static const Theme THEMES[] = {
     /* text, dim, accent, success, error, warning, permission, plan, mention */
+    { .slot = { 0 } },                          /* auto: "dark" or "light", see theme_shown() */
     { .slot = { FG_DEFAULT, FG_GRAY, FG_ORANGE, FG_GREEN, FG_RED, FG_YELLOW,            /* dark */
                 FG_PERIWINKLE, FG_TEAL, FG_PERIWINKLE } },
     { .slot = { FG_DEFAULT, FG_GRAY, FG_ORANGE, FG_GREEN, FG_RED, FG_YELLOW,            /* light */
@@ -2691,7 +2692,7 @@ static const Theme THEMES[] = {
 };
 
 static const char *THEME_NAMES[] = {
-    "dark", "light", "dark-daltonized", "light-daltonized",
+    "auto", "dark", "light", "dark-daltonized", "light-daltonized",
     "dark-ansi", "light-ansi"
 };
 
@@ -2703,7 +2704,9 @@ typedef struct {
 
 static CustomTheme g_custom[UX_MAX_CUSTOM_THEMES];
 static size_t g_ncustom = 0;
-static size_t g_theme = 0;
+enum { THEME_AUTO, THEME_DARK, THEME_LIGHT, THEME_DARK_CB, THEME_LIGHT_CB, THEME_DARK_ANSI, THEME_LIGHT_ANSI };
+static size_t g_theme = THEME_DARK;
+static int g_light;                             /* the ground of the terminal, for "auto" */
 static int g_preview[UXC_SLOT_COUNT];
 static int g_preview_active = 0;
 static size_t builtin_theme_count(void);
@@ -2719,6 +2722,7 @@ void ux_theme_preview_end(void) { g_preview_active = 0; }
 int ux_theme_slots(size_t idx, int slots[UXC_SLOT_COUNT]) {
     if (!slots || idx >= ux_theme_count()) return -1;
     if (idx < builtin_theme_count()) {
+        if (idx == THEME_AUTO) idx = g_light ? THEME_LIGHT : THEME_DARK;
         for (int i = 0; i < UXC_SLOT_COUNT; i++) slots[i] = THEMES[idx].slot[i];
     } else {
         size_t custom = idx - builtin_theme_count();
@@ -2861,15 +2865,39 @@ int ux_theme_apply_name(const char *name) {
     return idx;
 }
 
+static size_t theme_shown(void) {
+    return g_theme == THEME_AUTO ? (g_light ? THEME_LIGHT : THEME_DARK) : g_theme;
+}
+
+int ux_theme_light(int light) {
+    int changed = g_light != !!light;
+    g_light = !!light;
+    return changed && g_theme == THEME_AUTO;
+}
+
+int ux_look(void) { return (int)(theme_shown() * 2 + (size_t)g_preview_active); }
+
+int ux_syntax_color(UxSyntax what) {
+    static const uint8_t DARK[] = { FG_PINK, FG_YELLOW, FG_VIOLET, FG_GREEN }, LIGHT[] = { FG_MAGENTA, FG_BLUE, FG_INDIGO, FG_TEAL },
+                         DARK_ANSI[] = { FG_MAGENTA, FG_YELLOW, FG_CYAN, FG_GREEN }, LIGHT_ANSI[] = { FG_MAGENTA, FG_BLUE, FG_CYAN, FG_GREEN };
+    switch (theme_shown()) {
+        case THEME_LIGHT: case THEME_LIGHT_CB: return LIGHT[what];
+        case THEME_DARK_ANSI: return DARK_ANSI[what];
+        case THEME_LIGHT_ANSI: return LIGHT_ANSI[what];
+        default: return DARK[what];
+    }
+}
+
 /* The ground of a row (BG_*) as a TERM_COLOR_*: grey for what the person said,
  * green and red for the lines of a change. The ansi themes have none. */
 uint32_t ux_ground(int bg) {
     static const uint8_t DARK[] = { 0, 237, 22, 52 }, LIGHT[] = { 0, 254, 194, 224 }, DARK_CB[] = { 0, 237, 17, 52 },
                          LIGHT_CB[] = { 0, 254, 153, 224 };
     static const uint8_t *const OF[] = { DARK, LIGHT, DARK_CB, LIGHT_CB };
+    size_t of = theme_shown();
     if (bg <= BG_NONE || bg > BG_REMOVED) return 0;
-    if (g_theme >= 4 && g_theme < builtin_theme_count()) return 0;
-    return TERM_COLOR_256 | OF[g_theme < 4 ? g_theme : 0][bg];
+    if (of == THEME_DARK_ANSI || of == THEME_LIGHT_ANSI) return 0;
+    return TERM_COLOR_256 | OF[of <= THEME_LIGHT_CB ? of - THEME_DARK : 0][bg];
 }
 
 void ux_theme_set(size_t idx) {
@@ -2880,7 +2908,7 @@ size_t ux_theme_get(void) { return g_theme; }
 
 void ux_theme_clear_custom(void) {
     g_ncustom = 0;
-    if (g_theme >= ux_theme_count()) g_theme = 0;
+    if (g_theme >= ux_theme_count()) g_theme = THEME_DARK;
 }
 
 int ux_theme_add_custom(const char *name, const int slots[UXC_SLOT_COUNT], char *err, size_t errn) {
@@ -3174,7 +3202,7 @@ size_t ux_common_prefix(char *const *items, size_t n, char *out, size_t cap) {
 int ux_color(UxColorSlot slot) {
     if (slot >= UXC_SLOT_COUNT) return FG_DEFAULT;
     if (g_preview_active) return g_preview[slot];
-    if (g_theme < builtin_theme_count()) return THEMES[g_theme].slot[slot];
+    if (g_theme < builtin_theme_count()) return THEMES[theme_shown()].slot[slot];
     size_t custom = g_theme - builtin_theme_count();
     return custom < g_ncustom ? g_custom[custom].slot[slot] : FG_DEFAULT;
 }

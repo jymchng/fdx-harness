@@ -27,7 +27,7 @@
  * before this covered them, one server of its .mcp.json */
 enum { TRUST_ASK_FOLDER = 0, TRUST_ASK_HOOKS };
 
-#define START_THEMES 6       /* the built-in ones, which ST_THEME_ASK offers */
+#define START_THEMES 7       /* the built-in ones, which ST_THEME_ASK offers */
 
 typedef enum {
     ST_CONVERSATION,
@@ -606,6 +606,8 @@ void app_open_rewind(App *ap);          /* checkpoints of the attached session *
 TuiSession *app_session_by_id(App *ap, const char *id);
 TuiSession *app_pending_approval_session(App *ap);
 int  app_session_count(App *ap);          /* discovered sessions (PRD 13.3) */
+int app_follow_ground(App *ap);
+void app_toggle_syntax(App *ap);
 void app_save_theme(App *ap, const char *name);      /* for the person, in the user settings */
 void app_sync_sessions(App *ap);          /* adopt discovered sessions; never
                                            * waits for a session */

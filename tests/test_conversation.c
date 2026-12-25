@@ -1,5 +1,7 @@
 /* fdx - tests/test_conversation.c: message model + line building. */
 #include "../src/conversation.h"
+#include "../src/syntax.h"
+#include "../src/ux.h"
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -699,9 +701,69 @@ static void test_command_row(void) {
     conv_free(&c);
 }
 
+/* one letter for the colour of each byte of a line */
+static const char *inks(const char *lang, const char *line, int *state) {
+    static char out[200];
+    uint8_t ink[200] = { 0 };
+    size_t n = strlen(line);
+    if (!syntax_ink(lang, line, n, state, ink)) return "unknown";
+    for (size_t i = 0; i < n; i++)
+        out[i] = ink[i] == FG_DEFAULT ? '.' : ink[i] == FG_GRAY ? 'c' : ink[i] == ux_syntax_color(UX_SYN_WORD) ? 'w'
+               : ink[i] == ux_syntax_color(UX_SYN_TEXT) ? 't' : ink[i] == ux_syntax_color(UX_SYN_NUMBER) ? 'n' : 'f';
+    out[n] = 0;
+    return out;
+}
+
+static void test_syntax(void) {
+    static const struct { const char *lang, *line, *want; } ONE[] = {
+        { "c", "int f(char c) { return 'x' + 12; } // end", "www.f.wwww......wwwwww.ttt...nn....cccccc" },
+        { "src/a.py", "def f(a): return \"#no\"  # yes", "www.f.....wwwwww.ttttt..ccccc" },
+        { "js", "console.log(\"a\\\"b\");", "........fff.tttttt.." },
+        { "json", "{\"a\": true, \"b\": 1.5}", ".fff..wwww..fff..nnn." },
+        { "rust", "fn f<'a>(c: 'x')", "ww..........ttt." },
+        { "SQL", "SELECT x FROM t -- c", "wwwwww...wwww...cccc" },
+        { "bash", "echo ${#x} \"y", "wwww.......tt" },
+        { "nothing", "int x", "unknown" }, { "", "int x", "unknown" }, { "/a.b/c", "int x", "www.." },
+        { "c", "'", "t" }, { "c", "\"\\", "tt" },
+    };
+    for (size_t i = 0; i < sizeof ONE / sizeof *ONE; i++) {
+        int state = 0;
+        const char *got = inks(ONE[i].lang, ONE[i].line, &state);
+        if (strcmp(got, ONE[i].want)) printf("%s\n%s\n%s\n", ONE[i].line, got, ONE[i].want);
+        CHECK(!strcmp(got, ONE[i].want));
+    }
+    int state = 0;                              /* over several lines */
+    CHECK(!strcmp(inks("c", "a /* b", &state), "..cccc") && !strcmp(inks("c", "int", &state), "ccc"));
+    CHECK(!strcmp(inks("c", "x */ int", &state), "cccc.www") && !state);
+    CHECK(!strcmp(inks("py", "\"\"\"a", &state), "tttt") && !strcmp(inks("py", "if\"\"\" if", &state), "ttttt.ww") && !state);
+
+    /* a block of code in an answer: the same text, more colours; and none when they are off */
+    for (int on = 1; on >= 0; on--) {
+        syntax_enable(on);
+        Conv c; conv_init(&c);
+        Msg *a = conv_add_agent(&c);
+        const char *said = "```c\nreturn 12345678901234567890;\n```";
+        msg_append(a, said, strlen(said));
+        SegLine **lines = NULL;
+        size_t n = conv_build_lines(&c, 20, NULL, 0, &lines), most = 0;
+        CHECK(n == 2);
+        for (size_t i = 0; i < n; i++) if (lines[i]->n > most) most = lines[i]->n;
+        CHECK(on ? most >= 4 : most == 2);
+        n = conv_build_lines(&c, 60, NULL, 0, &lines);
+        CHECK(n == 1);
+        Sb b; sb_init(&b);
+        for (size_t k = 0; n && k < lines[0]->n; k++) sb_add(&b, lines[0]->segs[k].text);
+        CHECK(!strcmp(b.s, "● return 12345678901234567890;"));
+        sb_free(&b);
+        conv_free(&c);
+    }
+    syntax_enable(1);
+}
+
 int main(void) {
     test_arriving_text();
     test_command_row();
+    test_syntax();
     test_reply_block();
     test_sender_text();
     test_queued();

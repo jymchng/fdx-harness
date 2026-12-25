@@ -764,6 +764,11 @@ void ux_theme_scope_notice(const char *theme, const char *scope, char *buf, size
 /* active theme selection (persisted via config in the app layer) */
 void ux_theme_set(size_t idx);
 size_t ux_theme_get(void);
+/* What "auto" follows: a terminal with a light ground. 1: the screen looks different now. */
+int ux_theme_light(int light);
+int ux_look(void);              /* another number when what is drawn has other colours */
+typedef enum { UX_SYN_WORD, UX_SYN_TEXT, UX_SYN_NUMBER, UX_SYN_NAME } UxSyntax;
+int ux_syntax_color(UxSyntax what);
 /* resolve a slot to an FG_* constant honoring the active theme and
  * terminal color availability (term_has_color is consulted in term.c) */
 int ux_color(UxColorSlot slot);

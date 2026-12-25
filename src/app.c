@@ -15,6 +15,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "syntax.h"
 #include "agent/sandbox.h"
 #include "session/sidecar.h"
 #include "agents.h"
@@ -1992,6 +1993,7 @@ static void app_theme_favorite_toggle(Popup *p, const char *name) {
 
 static void app_open_theme_popup(App *ap) {
     app_popup_close(ap);
+    term_ask_ground(0);                     /* for "Auto" in the list */
     Popup *p = &ap->popup;
     p->theme_before = (int)ux_theme_get();
     p->theme_mode = 0;
@@ -4409,6 +4411,24 @@ static void perm_scope_path(App *ap, const char *scope, char *buf, size_t n) {
     } else {
         snprintf(buf, n, "%s/.fdx/settings.local.json", config_local_root(ap->root, main_dir, sizeof main_dir));
     }
+}
+
+/* "auto" looks like the terminal, also when that changes */
+int app_follow_ground(App *ap) {
+    int light = term_ground();
+    if (light < 0 || !ux_theme_light(light)) return 0;
+    ap->dirty = 1;
+    return 1;
+}
+
+void app_toggle_syntax(App *ap) {
+    char path[1024];
+    perm_scope_path(ap, "user", path, sizeof path);
+    ap->cfg.no_syntax = syntax_enabled();
+    syntax_enable(!ap->cfg.no_syntax);
+    if (config_syntax_save(path, ap->cfg.no_syntax) != 0 && ap->state == ST_CONVERSATION)
+        sys_msg_error(ap, "Syntax colors could not be saved.");
+    ap->dirty = 1;
 }
 
 void app_save_theme(App *ap, const char *name) {
@@ -7296,6 +7316,10 @@ static void dispatch_conversation(App *ap, Key *k) {
                 }
                 /* fall through */
             case K_TAB: app_popup_accept(ap); return;
+            case CTRL_KEY('t'):
+                if (ap->popup.kind != POPUP_THEME) break;
+                app_toggle_syntax(ap);
+                return;
             case K_ESC:
                 if (ap->popup.kind == POPUP_THEME && ap->popup.theme_mode == 0 &&
                     (ap->popup.theme_searching || ap->popup.theme_query[0])) {
@@ -11838,6 +11862,7 @@ int app_run(App *ap) {
 
         Key k;
         int has = term_read_key(&k, 50);
+        app_follow_ground(ap);
         if (term_eof()) break;
         if (has) {
             if (k.code != K_MOUSEMOVE) ap->last_input = now_ms();

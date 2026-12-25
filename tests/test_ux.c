@@ -38,12 +38,25 @@ static void test_command_registry(void) {
     CHECK(ux_command_ghost("") == NULL);
 
     /* aliases resolve to their target but stay out of the menu */
-    CHECK(ux_theme_find("dark") == 0);
-    CHECK(ux_theme_find("LIGHT") == 1);
+    CHECK(ux_theme_get() == 1);
+    CHECK(ux_theme_find("auto") == 0 && ux_theme_find("dark") == 1);
+    CHECK(ux_theme_find("LIGHT") == 2);
     CHECK(ux_theme_find("no-such-theme") == -1);
     ux_theme_set(0);
-    CHECK(ux_theme_apply_name("light") == 1 && ux_theme_get() == 1);
-    CHECK(ux_theme_apply_name("no-such-theme") == -1 && ux_theme_get() == 1);
+    CHECK(ux_theme_apply_name("light") == 2 && ux_theme_get() == 2);
+    CHECK(ux_theme_apply_name("no-such-theme") == -1 && ux_theme_get() == 2);
+    {   /* auto looks like "dark" or "light", as the terminal does */
+        uint32_t light_ground = ux_ground(BG_USER);
+        int light_mention = ux_color(UXC_MENTION), look = ux_look(), seen[9], light[9];
+        CHECK(ux_theme_slots(2, light) == 0);
+        CHECK(!ux_theme_light(1) && !ux_theme_light(0));        /* another theme does not care */
+        ux_theme_set(0);
+        CHECK(ux_color(UXC_MENTION) != light_mention && ux_ground(BG_USER) != light_ground && ux_look() != look);
+        CHECK(ux_theme_light(1) && !ux_theme_light(1));
+        CHECK(ux_color(UXC_MENTION) == light_mention && ux_ground(BG_USER) == light_ground && ux_look() == look);
+        CHECK(ux_theme_slots(0, seen) == 0 && !memcmp(seen, light, sizeof seen));
+        CHECK(ux_theme_light(0));
+    }
     ux_theme_set(0);
 
     ux_theme_clear_custom();

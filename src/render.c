@@ -6,6 +6,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "syntax.h"
 #include "agent/effort.h"
 #include "render.h"
 #include "app.h"
@@ -2695,6 +2696,7 @@ static void draw_hub(App *ap, int y0, int height) {
 enum { DLG_KEEP = 0, DLG_KEYS, DLG_NOTE, DLG_AIR };   /* what goes first when the screen is too small: the last */
 typedef struct {
     char *text; int x, fg, attr, option, give; int broken; uint32_t fill;
+    uint8_t *ink; int ground;              /* a colour for each byte of the text, and BG_* */
     char *note; int note_x, note_fg;       /* a second text in the row, in its own colour */
     int mark_x, mark_w;                    /* the tab that is open */
 } DlgRow;
@@ -2827,7 +2829,14 @@ static int dlg_draw(App *ap, Dlg *d, int *off) {
         if (!hidden && y >= 0) {
             if (r->fill) for (int x = 0; x < W; x++) put_cell(x, y, r->fill, r->fg, 0);
             else {
-                put_text(r->x, y, r->text, r->fg, r->attr, W - r->x);
+                if (!r->ink) put_text(r->x, y, r->text, r->fg, r->attr, W - r->x);
+                for (size_t k = 0, e; r->ink && r->text[k]; k = e) {         /* only ASCII has ink */
+                    for (e = k + 1; r->text[e] && r->ink[e] == r->ink[k]; e++) { }
+                    char *part = xstrndup(r->text + k, e - k);
+                    if (r->x + (int)k < W) put_text(r->x + (int)k, y, part, r->ink[k], r->attr, W - r->x - (int)k);
+                    free(part);
+                }
+                for (int x = r->x; r->ground && x < W - r->x + 1; x++) term_back_buffer()[y * W + x].xbg = ux_ground(r->ground);
                 /* no text of the question can stand there */
                 if (d->exact && r->broken && r->x > 0 && at >= 0 && at < d->body_n) put_text(0, y, "↳", FG_GRAY, 0, 1);
             }
@@ -2843,7 +2852,7 @@ static int dlg_draw(App *ap, Dlg *d, int *off) {
             y++;
         }
     }
-    for (int i = 0; i < d->n; i++) { free(d->v[i].text); free(d->v[i].note); }
+    for (int i = 0; i < d->n; i++) { free(d->v[i].text); free(d->v[i].note); free(d->v[i].ink); }
     free(d->v);
     dlg_init(d);
     return top < 0 ? 0 : top;
@@ -3134,7 +3143,7 @@ static void draw_approval_screen(App *ap) {
 /* ---- pickers: /model, /theme, /config, /effort and their like ---- */
 static const char *theme_label(const char *name) {
     static const char *const LABEL[][2] = {
-        { "dark", "Dark mode" }, { "light", "Light mode" },
+        { "auto", "Auto (match terminal)" }, { "dark", "Dark mode" }, { "light", "Light mode" },
         { "dark-daltonized", "Dark mode (colorblind-friendly)" }, { "light-daltonized", "Light mode (colorblind-friendly)" },
         { "dark-ansi", "Dark mode (ANSI colors only)" }, { "light-ansi", "Light mode (ANSI colors only)" },
     };
@@ -3150,11 +3159,23 @@ static void theme_sample(Dlg *d) {
     for (int i = in + 1; i < term_w() && at < (int)sizeof line - 4; i++) at += snprintf(line + at, sizeof line - (size_t)at, "╌");
     dlg_air(d);
     dlg_row(d, in, line, FG_GRAY, 0, DLG_AIR);
-    dlg_row(d, in + 1, "1  function greet() {", FG_DEFAULT, 0, DLG_NOTE);
-    dlg_row(d, in + 1, "2 -  console.log(\"Hello, World!\");", ux_color(UXC_ERROR), 0, DLG_NOTE);
-    dlg_row(d, in + 1, "2 +  console.log(\"Hello, fdx!\");", ux_color(UXC_SUCCESS), 0, DLG_NOTE);
-    dlg_row(d, in + 1, "3  }", FG_DEFAULT, 0, DLG_NOTE);
+    static const struct { const char *text; int ground; } CODE[] = {
+        { "1  function greet() {", BG_NONE }, { "2 -  console.log(\"Hello, World!\");", BG_REMOVED },
+        { "2 +  console.log(\"Hello, fdx!\");", BG_ADDED }, { "3  }", BG_NONE } };
+    int state = 0;
+    for (int i = 0; i < 4; i++) {
+        int g = CODE[i].ground;
+        DlgRow *r = dlg_row(d, in + 1, CODE[i].text, g == BG_ADDED ? ux_color(UXC_SUCCESS) : g ? ux_color(UXC_ERROR) : FG_DEFAULT, 0, DLG_NOTE);
+        r->ground = g;
+        /* as in the conversation: without a ground only the colour of the text tells a change */
+        if (syntax_enabled() && (!g || ux_ground(g))) {
+            r->ink = xcalloc(strlen(r->text) + 1, 1);
+            if (strlen(r->text) > 3) syntax_ink("js", r->text + 3, strlen(r->text) - 3, &state, r->ink + 3);
+        }
+    }
     dlg_row(d, in, line, FG_GRAY, 0, DLG_AIR);
+    dlg_row(d, in + 1, syntax_enabled() ? "Syntax colors on (ctrl+t to disable)" : "Syntax colors off (ctrl+t to enable)",
+            FG_GRAY, 0, DLG_AIR);
 }
 
 /* The pickers that are typed into the prompt stand above it. */
