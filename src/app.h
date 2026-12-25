@@ -251,7 +251,7 @@ typedef struct {
     int send_on_open;                /* Enter came while the session was starting */
     char unopened[16];               /* started here, runs, but did not open yet: what is
                                         typed next is meant for it */
-    int opening;                     /* ST_NEW_AGENT looks like a conversation: its session is starting */
+    int opening;                     /* ST_NEW_AGENT looks like a conversation: its session is starting; 2: ← was pressed */
     int hub_moved;                   /* ← led here from a conversation */
     char blank_id[16];               /* started here without a task: goes away unused */
     int hub_compact;                 /* Ctrl+S: flat status rows instead of sections */

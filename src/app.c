@@ -7224,8 +7224,10 @@ static void finish_session_create(App *ap) {
     }
     ap->create_resume_id[0] = 0;
     ap->create_err[0] = 0;
+    int back = ap->opening == 2 && ap->state == ST_CONVERSATION;
     ap->opening = 0;
     ap->dirty = 1;
+    if (back) send_to_background(ap);
 }
 
 /* ---- bounded automatic respawn of a dead hub session ---- */
@@ -10481,6 +10483,7 @@ static void dispatch_key(App *ap, Key *k) {
                 if (k->code != K_ESC) ap->state = ST_EXIT;
                 break;
             }
+            if (ap->opening && !e->buf.len && k->code == K_LEFT) { ap->opening = 2; break; }      /* when it is there */
             if (k->code == K_CHAR && k->cp == '?' && e->buf.len == 0) {
                 app_show_help(ap);
                 break;

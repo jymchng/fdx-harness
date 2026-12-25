@@ -9,7 +9,8 @@ def main():
         assert app.wait_for("Try "), app.screen.text()
         raw = app.raw.decode("utf-8", "replace")
         assert "\x1b]0;✳ fdx" in raw, "startup title missing: %r" % raw[-300:]
-        app.send("\x03", 0.3)  # leave the hub
+        app.send("\x03", 0.3)
+        app.send("\x03", 0.3)
         rc = app.wait_exit(5)
         assert rc == 0, "exit code = %r" % (rc,)
         raw = app.raw.decode("utf-8", "replace")

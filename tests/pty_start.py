@@ -45,6 +45,7 @@ def test_start_is_a_conversation(w):
 def test_words_before_the_session_is_there(w):
     del w.env["FDX_START_VIEW"]
     a = w.app()
+    a.see('Try "')
     os.write(a.master, b"typed early\rand a second one")
     a.see("ANSWER to typed early")
     a.see("and a second one")
@@ -65,6 +66,16 @@ def test_unused_conversation_leaves_nothing(w):
     said = leave(a)
     assert "Resume this session" not in said and "running" not in said, said
     a.until("the end of the session", lambda: not w.pids())
+
+
+def test_a_session_needs_an_answer(w):
+    del w.env["FDX_START_VIEW"]
+    a = w.app("run: touch made")
+    a.see("Do you want to proceed?")
+    b = w.app()
+    b.see("← for agents")
+    b.see("1 session needs an answer")
+    assert not os.path.exists(os.path.join(w.proj, "made"))
 
 
 def test_old_start(w):
