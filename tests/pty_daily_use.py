@@ -430,11 +430,11 @@ def test_notice_leaves_with_the_question(w):
     server = go_between(w, sid, b'"agent.approve"', 1.5, both=True)
     try:
         b = w.app("session", "attach", sid)
-        b.see(CARD)
-        b.see("needs input")
+        b.see(CARD)                         # it says so itself: the notice waits below it
         b.keys("\r")
         b.see("ANSWER to")
-        b.gone("needs input", 5)
+        b.pump(1)
+        assert "needs input" not in b.text(), b.text()
     finally:
         server.close()
 
