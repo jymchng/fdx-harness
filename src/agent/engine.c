@@ -4014,9 +4014,9 @@ static void *engine_main(void *arg) {
     c.ops.subagent = c.mgr->n && c.mgr->a[0] != c.a;
     c.ops.offered = eng_offered;
     c.ops.agent_kinds = eng_agent_kinds;
+    c.ops.box_note = box_note;
+    c.ops.box_version = sandbox_version;
     if (c.a->def) {
-        c.ops.box_note = box_note;
-        c.ops.box_version = sandbox_version;
         c.ops.agent_prompt = c.a->def->prompt[0] ? c.a->def->prompt : NULL;
         c.ops.no_memory = c.a->def->no_memory;
     }
