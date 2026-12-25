@@ -262,7 +262,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | "Yes, and don't ask again", a comment with the answer | same | goldens 10 and 10b |
 | Protected paths (`.git`, settings, shell start files) | same | `src/permissions.c:336` |
 | Working folders outside the project | same | `test_added_folder`, `test_added_folders` |
-| Sandbox for commands | partly | bubblewrap and `sandbox-exec` (this one not tried on a Mac). No proxy: the network is closed, `allowedDomains` has no effect. Stricter: all of `.claude` is read-only, a bare `Bash` ask rule still asks with auto-allow, no `/tmp/claude` and `~/.npm/_logs`; `tests/test_sandbox.c` |
+| Sandbox for commands | partly | bubblewrap and `sandbox-exec` (this one not tried on a Mac). The network goes through a proxy in fdx (`allowedDomains`, `deniedDomains`, a question for other hosts). Stricter: auto and plan mode ask about a host, a name that leads into a private network is refused like one that leads to loopback, all of `.claude` is read-only, a bare `Bash` ask rule still asks with auto-allow, no `/tmp/claude` and `~/.npm/_logs`; `tests/test_sandbox.c` |
 | Trust of a folder | same | goldens 42 and 43, `test_trust` |
 | `-p` in a folder never trusted | same | documented (permissions page, "What runs before you trust a folder"): hooks, `env`, `.mcp.json`, `allowed-tools` of skills are used, `allow` rules and added folders are not. Stricter in fdx: a no to the folder is kept and closes it, `--bare` leaves out `env` too, and `acceptEdits` from a project's settings or agent does not count; `test_unknown_project.py` |
 
@@ -385,7 +385,7 @@ managed settings, and `/doctor` names the keys without effect.
 | `permissions.additionalDirectories` | partly | read when a session starts, not again while it runs; `test_added_folder_of_a_project` |
 | `disableAutoMode`, `permissions.denyInsteadOfPrompting`, `permissions.blockReadsOutsideWorkingDirectories`, `permissions.blockWritesOutsideWorkingDirectories` | partly | added folders count as working directories; a refusal in place of a question needs an open interface; `tests/test_print_mode.py`, `tests/pty_daily_use.py` |
 | `allowedMcpServers`, `deniedMcpServers` | partly | no variables in the entries; `serverUrl` with the documented patterns; `test_server_lists`, `test_url_patterns` |
-| `sandbox` | partly | see the README; not followed: the keys of the proxy (`allowedDomains`, `httpProxyPort`, `strictAllowlist` ...), `allowUnixSockets` and `allowLocalBinding` (closed), `credentials` with `"mask"` (taken for `"deny"`), `filesystem.ask` (closed), `ignoreViolations`; `tests/test_sandbox.c` |
+| `sandbox` | partly | see the README; not followed: `network.tlsTerminate`, `network.allowMachLookup` (macOS leaves these lookups open), `enableWeakerNetworkIsolation`, the command parameter `allowed_domains` of auto mode, `credentials` with `"mask"` (taken for `"deny"`), `filesystem.ask` (closed), `ignoreViolations`; `tests/test_sandbox.c` |
 | `availableModels`, `availableModelsMatch`, `deniedModels`, `enforceAvailableModels`, `skillOverrides` | missing | named with a warning when set (`UNREAD` in `src/config.c`) |
 | `disabledMcpjsonServers` | same | from any settings file; `test_mcp` |
 | `enableAllProjectMcpServers`, `enabledMcpjsonServers` | same | from your own settings only; `test_mcp`, `tests/pty_mcp_json.py` |
@@ -507,7 +507,6 @@ Each line is one pull request.
 | 382 | Task tools and `EnterPlanMode` |
 | 383 | Output styles |
 | 384 | Tool search |
-| 385 | Sandbox for commands: what is left is the network proxy with `allowedDomains` |
 | 386 | MCP login |
 | 387 | Keys as documented, `keybindings.json` |
 

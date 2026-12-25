@@ -182,7 +182,7 @@ static void test_http(void) {
 
     /* no request that the proxy could be led astray with */
     static const char *const BAD[] = { "GET / HTTP/1.1", "CONNECT good.test HTTP/1.1", "CONNECT good.test:0 HTTP/1.1",
-        "CONNECT good.test:99999 HTTP/1.1", "GET http://x@evil.test:@/ HTTP/1.1", "GET ftp://good.test:@/ HTTP/1.1", "hello" };
+        "CONNECT good.test:99999 HTTP/1.1", "GET http://x\\x40good.test/ HTTP/1.1", "GET ftp://good.test:@/ HTTP/1.1", "hello" };
     hits = standin_hits;
     for (size_t i = 0; i < sizeof BAD / sizeof *BAD; i++) {
         char *c = xstrdupf("exec 3<>/dev/tcp/${FDX_SANDBOX_PROXY/://}; printf '%s\\r\\n\\r\\n' >&3; head -1 <&3", BAD[i]);

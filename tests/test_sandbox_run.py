@@ -5,10 +5,12 @@ runs everywhere; what the real one keeps from a command is in test_sandbox.c.
 
     python3 tests/test_sandbox_run.py [name...]
 """
+import http.server
 import json
 import os
 import subprocess
 import sys
+import threading
 import traceback
 
 import pty_daily_use as day
@@ -124,13 +126,114 @@ def test_cannot_be_made():
     w.close()
 
 
-def test_background_and_domains():
-    w = world(dict(BOX, network={"allowedDomains": ["example.com"]}))
+def test_background():
+    w = world()
     r = w.run(*ALL, calls=[bash("echo \"[$FAKE_BOX]\" > bg", run_in_background=True), bash("sleep 1; cat bg")])
     assert "[yes]" in w.results(), w.results()
-    assert "no network at all" in r.stderr, r.stderr
+    assert "andbox" not in r.stderr, r.stderr
     assert not os.path.exists(w.proj + "/.fdx"), "a placeholder stayed"
     w.close()
+
+
+def curl(url, *more):
+    return bash("curl -sS -m 20 --noproxy '' %s %s; echo" % (" ".join(more), url))
+
+
+def web_server():
+    """The host that the commands want: http://127.0.0.1:PORT. No network."""
+    class H(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"PAGE " + self.path.encode())
+
+        def log_message(self, *a):
+            pass
+    s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    return s, "127.0.0.1:%d" % s.server_address[1]
+
+
+def test_hosts():
+    """-p: a host needs a setting, a rule with its domain, or bypass mode."""
+    s, at = web_server()
+    url = "http://%s/one" % at
+    try:
+        w = world(dict(BOX, network={"allowedDomains": [at]}))
+        w.run(*ALL, calls=[curl(url)])
+        assert "PAGE /one" in w.results(), w.results()
+        system = json.dumps(w.requests[0]["system"])
+        assert "Allowed hosts: %s." % at in system, system[-2000:]
+        w.close()
+        w = world()
+        r = w.run(*ALL, calls=[curl(url)])
+        assert "PAGE" not in w.results() and "[sandbox] no connection to 127.0.0.1" in w.results(), w.results()
+        w.run("--allowed-tools", "Bash", "WebFetch", calls=[curl(url)])     # as documented: only the form with a domain
+        assert "PAGE" not in w.results(), w.results()
+        w.run("--allowed-tools", "Bash", "WebFetch(domain:127.0.0.1)", calls=[curl(url)])
+        assert "PAGE /one" in w.results(), w.results()
+        w.run("--permission-mode", "auto", calls=[curl(url)])
+        assert "PAGE" not in w.results(), w.results()
+        w.run("--permission-mode", "bypassPermissions", calls=[curl(url)])
+        assert "PAGE /one" in w.results(), w.results()
+        w.close()
+        w = world(dict(BOX, network={"deniedDomains": ["127.0.0.1"], "allowedDomains": [at]}))
+        w.run("--permission-mode", "bypassPermissions", calls=[curl(url)])
+        assert "PAGE" not in w.results() and "on the deny list" in w.results(), w.results()
+        w.close()
+        w = world(dict(BOX, network={"strictAllowlist": True}))
+        w.run("--permission-mode", "bypassPermissions", calls=[curl(url)])
+        assert "PAGE" not in w.results() and "allow no others" in w.results(), w.results()
+        w.close()
+        # a project nobody trusts gives nothing and may take away
+        w = world()
+        os.makedirs(w.proj + "/.fdx", exist_ok=True)
+        with open(w.proj + "/.fdx/settings.json", "w") as f:
+            json.dump({"sandbox": {"network": {"allowedDomains": [at], "httpProxyPort": s.server_address[1]}},
+                       "permissions": {"allow": ["WebFetch(domain:127.0.0.1)"]}}, f)
+        w.run(*ALL, calls=[curl(url)])
+        assert "PAGE" not in w.results(), w.results()
+        w.close()
+    finally:
+        s.shutdown()
+
+
+def test_host_question():
+    """In a session: yes holds for the session, the second answer for the project."""
+    s, at = web_server()
+    w = day.World()
+    w.env["PATH"] = fake_bwrap(w.base) + ":" + w.env["PATH"]
+    try:
+        a = w.app()
+        a.new_session("hello")
+        a.see("ANSWER to hello")
+        a.say("/sandbox auto-allow")
+        a.see("auto-allow for bash commands")
+        get = "run: curl -sS --noproxy '' http://%s/" % at
+        a.say(get + "one")
+        a.see("Network request outside of sandbox")
+        a.see(at)
+        a.see("This is your own computer")
+        a.keys("\x1b")
+        a.see("was not approved")
+        a.say(get + "two")
+        a.see("Yes, for this session")
+        a.keys("\r")
+        a.see("PAGE /two")
+        a.say(get + "three")
+        a.see("PAGE /three")
+        assert "Network request" not in a.text(), a.text()
+        a.say(get.replace("127.0.0.1", "localhost") + "four")
+        a.see("Network request outside of sandbox")
+        a.keys("\x1b[B")
+        a.keys("\r")
+        a.see("PAGE /four")
+        with open(w.proj + "/.fdx/settings.local.json") as f:
+            assert json.load(f)["permissions"]["allow"] == ["WebFetch(domain:localhost)"]
+        a.close()
+    finally:
+        w.close()
+        s.shutdown()
 
 
 def test_screen():

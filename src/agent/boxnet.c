@@ -192,7 +192,7 @@ static int listed(const Config *c, const BoxSettings *b, int denies, const char 
         if (entry_parse(h, denies, &e) && entry_hits(&e, host, port)) return 1;
         if (denies && strchr(h, '*')) {                         /* "example.*" */
             char *url = xstrdupf(strchr(host, ':') ? "http://[%s]/" : "http://%s/", host);
-            int hit = perm_rule_matches(rules->v[i].text, "WebFetch", url);
+            int hit = perm_rule_matches(rules->v[i].text, "web.fetch", url);
             free(url);
             if (hit) return 1;
         }
