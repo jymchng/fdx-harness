@@ -1,4 +1,3 @@
-
 Welcome to fdx vX.Y.Z
 
  Let's get started.
@@ -6,7 +5,8 @@ Welcome to fdx vX.Y.Z
  Choose the text style that looks best with your terminal
  To change this later, run /theme
 
- ❯ ✔ Dark mode
+ ❯ ✔ Auto (match terminal)
+     Dark mode
      Light mode
      Dark mode (colorblind-friendly)
      Light mode (colorblind-friendly)
@@ -19,6 +19,6 @@ Welcome to fdx vX.Y.Z
   2 +  console.log("Hello, fdx!");
   3  }
  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+  Syntax colors on (ctrl+t to disable)
 
  Enter to confirm
-

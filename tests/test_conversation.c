@@ -896,6 +896,15 @@ int main(void) {
         /* inline markers: bold/italic/code/underscore stripped, link → label */
         char *o = render_md("A **bold**, *italic*, `code`, [link](https://x.test) and __u__ _i_.", 80);
         CHECK(has(o, "A bold, italic, code, link and u i."));
+        free(o);
+        static const char *const PLAIN[] = { "Cron 0 5 * * * runs", "2 * 3 * 4", "a ** b ** c", "x _ y _ z", "p __ q __ r", "*a * b", "**a ** b", "_a _ b" };
+        for (size_t i = 0; i < sizeof PLAIN / sizeof *PLAIN; i++) {     /* a blank inside: no marker */
+            o = render_md(PLAIN[i], 80);
+            CHECK(has(o, PLAIN[i]));
+            free(o);
+        }
+        o = render_md("0 5 * * * is *each* day at **five** and 2 * 3", 80);
+        CHECK(has(o, "0 5 * * * is each day at five and 2 * 3"));
         CHECK(!has(o, "**"));
         CHECK(!has(o, "`"));
         CHECK(!has(o, "]("));

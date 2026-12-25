@@ -495,7 +495,7 @@ void conv_look(int prose_width) {
 
 /* what the lines of a message were built with, besides the width */
 static unsigned look_now(void) {
-    return look_rev * 32 + (unsigned)ux_look() * 2 + (unsigned)syntax_enabled();
+    return look_rev * 4096 + (unsigned)ux_look() * 2 + (unsigned)syntax_enabled();
 }
 
 static const char *md_skip_ws(const char *s) {
@@ -598,6 +598,12 @@ static void em_ch(Sb *b, Sb *mask, char c, int attrs) {
     if (mask) sb_addch(mask, (char)('0' + attrs));
 }
 
+/* As in CommonMark: what opens has no blank behind it, what closes none in
+ * front, so `0 5 * * *` stays as it is. */
+static int md_blank_at(const char *s, size_t i, size_t to) {
+    return i >= to || s[i] == ' ' || s[i] == '\t' || s[i] == '\n';
+}
+
 static size_t md_find_close(const char *s, size_t from, size_t to, char c, size_t run) {
     size_t i = from;
     while (i < to) {
@@ -608,7 +614,7 @@ static size_t md_find_close(const char *s, size_t from, size_t to, char c, size_
         size_t rl = j - i;
         int enough = run >= 2 ? rl >= 2 : rl >= 1;
         int boundary = j >= to || !md_word_char(s[j]);
-        if (enough && boundary && i > from) return i;
+        if (enough && boundary && i > from && !md_blank_at(s, i - 1, to)) return i;
         i = j;
     }
     return (size_t)-1;
@@ -647,7 +653,7 @@ static void md_inline_range(Sb *b, Sb *mask, int attrs, const char *s,
             size_t j = i;
             while (j < to && s[j] == c) j++;
             size_t run = j - i;
-            int can_open = i == 0 || !md_word_char(s[i - 1]);
+            int can_open = (i == 0 || !md_word_char(s[i - 1])) && !md_blank_at(s, j, to);
             size_t close = can_open ? md_find_close(s, j, to, c, run) : (size_t)-1;
             if (close != (size_t)-1) {
                 size_t cl = close;
@@ -1369,7 +1375,7 @@ static char *md_arriving(const char *text) {
                 if (c != '`' && c != '*' && c != '_') { i++; continue; }
                 size_t run = strspn(last + i, c == '`' ? "`" : c == '*' ? "*" : "_");
                 int code = depth && open[depth - 1][0] == '`';
-                if (depth && open[depth - 1][0] == c && strlen(open[depth - 1]) == run) {
+                if (depth && open[depth - 1][0] == c && strlen(open[depth - 1]) == run && (c == '`' || last[i - 1] != ' ')) {
                     depth--;
                     i += run;
                     if (i > kept) kept = i;
@@ -1390,6 +1396,9 @@ static char *md_arriving(const char *text) {
                 *mid = 0;
                 memmove(link, link + 1, strlen(link));
             }
+            /* what is closed here must not end in a blank */
+            size_t shown = strlen(last);
+            while (depth && open[depth - 1][0] != '`' && shown && last[shown - 1] == ' ') last[--shown] = 0;
             while (depth && closers + strlen(open[depth - 1]) < sizeof tail)
                 closers += (size_t)snprintf(tail + closers, sizeof tail - closers, "%s", open[--depth]);
         }

@@ -49,7 +49,7 @@ Verdict legend for the tables:
 
 | Surface | Claude Code (observed) | fdx (current) | Verdict |
 |---|---|---|---|
-| First-run flow | Theme picker (7 styles, live diff preview) → login method (3 options) → API-key confirmation → 2 security notes → main UI; later launches skip them **[O]** (captures 01, 03, 22, 23) | Theme picker (6 styles, live sample) → login method (3 options) → key → trust → main UI; a key in the environment is asked about once **[F]** (`theme_question`, `login_prompt` in `src/main.c`, `draw_sign_in`). The security notes stand in the trust question. No Claude subscription: only Claude Code may use that login; a ChatGPT account takes its place | Close |
+| First-run flow | Theme picker (7 styles, live diff preview) → login method (3 options) → API-key confirmation → 2 security notes → main UI; later launches skip them **[O]** (captures 01, 03, 22, 23) | Theme picker (Auto and 6 styles, live sample) → login method (3 options) → key → trust → main UI; a key in the environment is asked about once **[F]** (`theme_question`, `login_prompt` in `src/main.c`, `draw_sign_in`). The security notes stand in the trust question. No Claude subscription: only Claude Code may use that login; a ChatGPT account takes its place | Close |
 | Landing screen | Main conversation: logo header, `▎` startup notice, effort line, rule-framed `❯` input with a rotating `Try "…"` placeholder, footer pill + `← for agents` **[O]** (24) | The same conversation, from the first frame on; what is typed while the session starts goes with it **[F]** (golden 02). `startView: "agents"` opens the agents view | Match |
 | Empty state | Empty hub: three sections with explanatory subtitles + a tagline. Empty conversation: input placeholder only **[O]** (17, 18) | The same sections and tagline, without "New ones default to a git worktree", which is not so in fdx; an empty conversation has only the placeholder **[F]** (`draw_hub_empty`, golden 01) | Match |
 | Startup notices / effort | `▎`-gutter notice (auto-mode explanation) and right-aligned `◐ medium · /effort` above the top rule **[O]** (24) | The effort line at the same place, until a turn has ended **[F]** (`draw_effort_row`). No startup notice: fdx has nothing to announce there | Close |
@@ -184,9 +184,9 @@ Before and now: [`docs/evidence/ui-2-panels`](../evidence/ui-2-panels/README.md)
 | Model scope | `s` = session only; Enter saves the default **[O]** (menus/04) | `s` = session only; Enter = this session and new ones of this window **[F]** (`app_accept_model_popup`) | Close |
 | Model cancel | Prints `❯ /model` + `⎿ Kept model as Opus 5.5 (default)` **[O]** (menus/04) | `Kept model as provider/model` **[F]** | Close |
 | Theme entry | `/theme` **[O]** (menus/05) | `/theme` **[F]** (`src/app.c`) | Close |
-| Theme options | Auto + 6 styles + `New custom theme…` **[O]** (menus/05) | The same six styles by the same names, then own themes **[F]** (`theme_label`). No `Auto (match terminal)`; `n` makes a new theme | Close |
-| Theme preview | Live diff preview + `Syntax theme: … (ctrl+t to disable)` **[O]** (menus/05) | The dialog and the conversation above it take the colours at once; the same small diff between `╌` rules shows red and green **[F]** (`theme_sample`), without syntax colours | Close |
-| Theme keys / footer | Up/Down, Enter select, Ctrl+T, Esc **[O]** (menus/05) | `Enter to select … Esc to cancel`, with the keys for search and new themes **[F]** | Close |
+| Theme options | Auto + 6 styles + `New custom theme…` **[O]** (menus/05) | `Auto (match terminal)` and the same six styles by the same names, then own themes **[F]** (`theme_label`); `n` makes a new theme | Close |
+| Theme preview | Live diff preview + `Syntax theme: … (ctrl+t to disable)` **[O]** (menus/05) | The dialog and the conversation above it take the colours at once; the same small diff between `╌` rules shows red and green and syntax colours, with `Syntax colors on (ctrl+t to disable)` **[F]** (`theme_sample`). No name of a syntax theme | Match |
+| Theme keys / footer | Up/Down, Enter select, Ctrl+T, Esc **[O]** (menus/05) | `Enter to select … Esc to cancel`, Ctrl+T, with the keys for search and new themes **[F]** | Close |
 | Theme visual | Captured **[O]** (menus/05) | The dialog in place of the prompt, `▔` rule and `✔` **[F]** (`draw_picker`; `docs/evidence/ui-2/`) | Match |
 
 ## 11. Streaming / working indicator
@@ -375,6 +375,9 @@ key handler), `src/render.c` (`draw_popup`), `tests/test_ux.c`,
 
 ### 9. Theme selector has no live preview
 
+**Resolved.** The dialog takes the colours of the highlighted theme at once, with
+a sample in syntax colours; Ctrl+T turns those off. What follows is the finding of then.
+
 The reference previews the highlighted theme (a syntax-highlighted diff) and
 toggles syntax highlighting inside the picker. fdx lists six names with an
 `active` label; you must accept and look at the screen to judge a theme.
@@ -440,7 +443,6 @@ fdx still clears silently.
 | Cause of the background session stop (`No LLM gateway`) | UNKNOWN | Esc may have caused it or it may have failed alone. |
 | Role of the short-lived helper process at exit | UNKNOWN | PIDs were gone when inspected. |
 | Byte-exact SGR before/after launch | UNKNOWN | Terminal mode flags matched; bytes were not compared. |
-| fdx theme-picker visual | UNKNOWN | No capture; code path only. |
 | fdx hub at 40x16 | Invariant only | Covered by visual invariant 27, not a golden frame. |
 
 ---

@@ -1022,8 +1022,8 @@ static int start_question(App *ap, AppState state, int rows) {
     }
 }
 
-/* The very first start: nobody has trusted a folder yet or chosen colours. Esc
- * keeps the usual ones; either way this was asked once. */
+/* The very first start: nobody has trusted a folder yet or chosen colours. Esc takes
+ * the first row, the colours that follow the terminal; either way this was asked once. */
 static void theme_question(App *ap) {
     char trust[PATH_MAX];
     if (ap->cfg.theme_source || strcmp(ap->cfg.theme, "dark") || getenv("NO_COLOR") ||

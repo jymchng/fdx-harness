@@ -94,7 +94,7 @@ static void test_command_registry(void) {
     CHECK(ux_theme_in_category((size_t)ocean, UX_THEME_CUSTOM, NULL, 0, NULL, 0));
     CHECK(ux_theme_in_category((size_t)ocean, UX_THEME_RECENT, recent_names, 1, NULL, 0));
     CHECK(ux_theme_in_category(0, UX_THEME_BUILTIN, NULL, 0, NULL, 0));
-    CHECK(ux_theme_in_category(0, UX_THEME_FAVORITES, NULL, 0, favorite_names, 1));
+    CHECK(ux_theme_in_category(1, UX_THEME_FAVORITES, NULL, 0, favorite_names, 1));
     CHECK(!ux_theme_in_category(0, UX_THEME_CUSTOM, NULL, 0, NULL, 0));
     char palette_label[96];
     ux_theme_preview_label((size_t)ocean, palette_label, sizeof palette_label);
@@ -1511,11 +1511,12 @@ static void test_activity_rendering(void) {
     n = conv_build_lines(&c, 80, NULL, 0, &lines);
     int saw_red = 0, saw_green = 0;
     for (size_t i = 0; i < n; i++) {
-        for (size_t s = 0; s < lines[i]->n; s++) {
-            const char *txt = lines[i]->segs[s].text;
-            if (strstr(txt, "-    return a - b") && lines[i]->bg == BG_REMOVED) saw_red = 1;
-            if (strstr(txt, "+    return a + b") && lines[i]->bg == BG_ADDED) saw_green = 1;
-        }
+        Sb line;            /* its syntax colours cut it into segments */
+        sb_init(&line);
+        for (size_t s = 0; s < lines[i]->n; s++) sb_add(&line, lines[i]->segs[s].text);
+        if (strstr(line.s, "-    return a - b") && lines[i]->bg == BG_REMOVED) saw_red = 1;
+        if (strstr(line.s, "+    return a + b") && lines[i]->bg == BG_ADDED) saw_green = 1;
+        sb_free(&line);
     }
     CHECK(saw_red);
     CHECK(saw_green);

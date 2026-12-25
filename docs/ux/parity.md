@@ -96,7 +96,7 @@ events `src/engine/hooks.c`. What is still open stands in
 | `/subtask` | partly | a subagent with the conversation as text, not a real copy of the context (`cmd_side_agent()` in `src/app.c`) |
 | `/tasks` | partly | the board of agents (`app_do_command()` in `src/app.c`); run: `/bashes` is unknown |
 | `/terminal-setup` | partly | explains, changes nothing (`app_do_command()` in `src/app.c`) |
-| `/theme` | partly | the six styles of Claude Code by the same names, asked for at the very first start (`theme_question()` in `src/main.c`); no `Auto (match terminal)` |
+| `/theme` | same | `Auto (match terminal)` and the six styles by the same names, asked for at the very first start; Ctrl+T turns syntax colours off; `pty_start.py` theme_question, auto_theme |
 | `/tui` | missing | fdx has one renderer |
 | `/update-config` | missing | |
 | `/usage`, `/cost`, `/stats` | partly | one text: tokens and cost of the session by model, and of all sessions on this computer by day, 30 days back; also with `-p`; no limits of a plan and no recommendations; `test_usage` (`src/cmdtext.c`) |
@@ -416,7 +416,8 @@ last (`src/managed.c`). `/doctor` names the keys without effect.
 | `env` | same | `settings_apply_obj()` in `src/config.c` |
 | `hooks`, `disableAllHooks`, `allowedHttpHookUrls`, `httpHookAllowedEnvVars` | partly | also from the settings files of Claude Code (`config_settings_files()` in `src/config.c`) |
 | `model` | partly | in a file of Claude Code only when the provider is `anthropic`; not `opusplan`; `[1m]` only where the model has that window anyway, so not for Opus and Sonnet 4.6 |
-| `theme` | partly | own names; `auto` and `custom:` have no effect |
+| `theme` | partly | also `auto`; own themes stand in the settings (`themes`), no files in `~/.claude/themes` and no `custom:` |
+| `syntaxHighlightingDisabled`, `CLAUDE_CODE_SYNTAX_HIGHLIGHT` | same | Ctrl+T in `/theme`; the variable counts for diffs; `test_conversation` syntax |
 | `statusLine` | same | with `padding`, `refreshInterval`, `hideVimModeIndicator`; `config_status_load()`, `tests/test_statusline.c`, `docs/evidence/card-378` |
 | `permissions.additionalDirectories` | partly | read when a session starts, not again while it runs; `test_added_folder_of_a_project` |
 | `disableAutoMode`, `permissions.denyInsteadOfPrompting`, `permissions.blockReadsOutsideWorkingDirectories`, `permissions.blockWritesOutsideWorkingDirectories` | partly | added folders count as working directories; a refusal in place of a question needs an open interface; `tests/test_print_mode.py`, `tests/pty_daily_use.py` |
@@ -453,7 +454,7 @@ last (`src/managed.c`). `/doctor` names the keys without effect.
 | `spinnerTipsEnabled` | same | fdx has tips of its own; `spinnerTipsOverride` is not read |
 | `bashOutputMaxChars` | same | `tests/test_print_mode.py` |
 | `defaultShell`, `taskOutputMaxChars` | missing | no card |
-| `autoContinueAtUsageLimit`, `awaySummaryEnabled`, `axScreenReader`, `bashEditDiffEnabled`, `companyAnnouncements`, `copyFullResponse`, `copyOnSelect`, `crossSessionInbound`, `customHeadersHelper`, `defaultToAgentsView`, `dialogExpiry`, `diffTool`, `disableAgentView`, `emojiCompletionEnabled`, `externalEditorContext`, `fileCheckpointingEnabled`, `fileSuggestion`, `footerLinksRegexes`, `idleCompaction`, `includeGitInstructions`, `inputNeededNotifEnabled`, `isolatePeerMachines`, `keybindingFlavor`, `leftArrowOpensAgents`, `modelOverrides`, `modelPicker`, `permissionExplainerEnabled`, `precomputeCompactionEnabled`, `processWrapper`, `promptCacheTtl`, `prStatusFooterEnabled`, `prUrlTemplate`, `respondToBashCommands`, `showNotificationPreviews`, `skipDangerousModePermissionPrompt`, `spellcheck`, `syntaxHighlightingDisabled`, `teammateDefaultModel`, `teammateMode`, `terminalTitleFromRename`, `timeZone`, `tui`, `wheelScrollAccelerationEnabled` | missing | |
+| `autoContinueAtUsageLimit`, `awaySummaryEnabled`, `axScreenReader`, `bashEditDiffEnabled`, `companyAnnouncements`, `copyFullResponse`, `copyOnSelect`, `crossSessionInbound`, `customHeadersHelper`, `defaultToAgentsView`, `dialogExpiry`, `diffTool`, `disableAgentView`, `emojiCompletionEnabled`, `externalEditorContext`, `fileCheckpointingEnabled`, `fileSuggestion`, `footerLinksRegexes`, `idleCompaction`, `includeGitInstructions`, `inputNeededNotifEnabled`, `isolatePeerMachines`, `keybindingFlavor`, `leftArrowOpensAgents`, `modelOverrides`, `modelPicker`, `permissionExplainerEnabled`, `precomputeCompactionEnabled`, `processWrapper`, `promptCacheTtl`, `prStatusFooterEnabled`, `prUrlTemplate`, `respondToBashCommands`, `showNotificationPreviews`, `skipDangerousModePermissionPrompt`, `spellcheck`, `teammateDefaultModel`, `teammateMode`, `terminalTitleFromRename`, `timeZone`, `tui`, `wheelScrollAccelerationEnabled` | missing | |
 | `respectGitignore`, `timeFormat`, `viewMode`, `maxProseWidth` | same | each with a row in `/config`; [captures](../evidence/screen-settings/README.md), `tests/pty_screen_settings.py`, `test_config`, `test_conversation`, `test_fileindex` |
 | `vimInsertModeRemaps` | same | only `<Esc>` as the target; `/config` shows and sets `jj`, `jk`, `kj`; `test_input` |
 | `askUserQuestionTimeout` | partly | a half-typed answer is not sent, the agent hears that nobody answered; the questions of a session in the background wait |

@@ -14,6 +14,9 @@ Every merge is a release of its own; the number in brackets is the pull request.
   with the time, and row and result are there again after a resume.
 - While an answer arrives, its Markdown is shown only as far as it is certain: no
   open backtick or asterisk, no half link, and a table from its first whole row.
+- Code in answers and diffs has syntax colours, and the theme `auto` follows the
+  background of the terminal, also when it changes. Ctrl+T in `/theme` turns the
+  syntax colours off.
 - The very first start asks for the theme, with a sample of its colours. It is
   asked once, not when a theme is set or a folder was trusted before, and never
   in `fdx -p`.
@@ -311,6 +314,8 @@ Every merge is a release of its own; the number in brackets is the pull request.
   tool search is off.
 
 ### Fixed
+- Asterisks and underscores with blanks around them stay in an answer: `0 5 * * *`
+  was shown as `0 5   *`.
 - `/background` says so when the session does not answer and it is not known
   whether its scheduled prompts go on.
 - A damaged or unreadable file with credentials is reported and never written over.

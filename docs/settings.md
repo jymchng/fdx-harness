@@ -43,7 +43,7 @@ of it. `--setting-sources` leaves files out
 | `outputStyle` | [output styles](ux/output-styles.md) |
 | `statusLine` | [the status line](#status-line) |
 | `worktree` | [worktrees](worktrees.md) |
-| `theme`, `themes` | [themes](themes.md) |
+| `theme`, `themes`, `syntaxHighlightingDisabled` | [themes](themes.md) |
 | `keybindings` | six keys; all others in `~/.claude/keybindings.json` ([keys](ux/keyboard-shortcuts.md#keybindingsjson)) |
 | `startView` | `"agents"`: `fdx` opens the agents view and not a conversation; also `FDX_START_VIEW=agents` |
 | `animation`, `showTimestamps`, `autoScroll`, `showActivity` | what the screen shows |
@@ -298,7 +298,7 @@ fine. All values are the defaults, except those behind `#`;
 
 ```toml
 [general]
-theme = "dark"              # dark | light | *-daltonized | *-ansi; "mono"/"none" disables color
+theme = "dark"              # auto | dark | light | *-daltonized | *-ansi; "mono"/"none" disables color
 show_timestamps = false
 auto_scroll = true
 

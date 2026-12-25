@@ -19,7 +19,7 @@ The reference captures hold no colours, so colours are not compared here.
 
 | Capture | fdx | What differs, and why |
 | --- | --- | --- |
-| 01 theme | different | Asked at the very first start, with the sample below it. Still missing: `Auto (match terminal)`, as fdx does not ask the terminal for its background, and colours for the syntax of the sample. On purpose: the logo is one of three rows, no picture; without the height for all rows it is left out |
+| 01 theme | same | Asked at the very first start, `Auto (match terminal)` first, with the sample in syntax colours below it. No name of a syntax theme in the line below the sample: fdx has one for each style. On purpose: the logo is one of three rows, no picture; without the height for all rows it is left out |
 | 02, 03, 04, 20 login | on purpose | The same question. A Claude subscription can only be used by Claude Code itself; in its place stands a ChatGPT account |
 | 22 key in the environment | same | |
 | 23 security notes | on purpose | No page of its own. What it warns of stands in the question about the folder, where the decision is made |
