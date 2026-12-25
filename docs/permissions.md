@@ -50,8 +50,9 @@ the whole command.
 
 **Files outside the project.** Read, Grep, Glob, LS, Write, Edit and NotebookEdit ask
 before they touch a file outside the project and its [added
-folders](ux/permission-dialogs.md), in every mode but bypass. In `fdx -p` the call is
-refused, and the answer names the rule that would allow it.
+folders](ux/permission-dialogs.md). Only bypass and auto mode answer that themselves;
+accept edits does not. In `fdx -p` the call is refused, and the answer names the rule
+that would allow it.
 
 | `allow` rule | Outside the project |
 |---|---|
