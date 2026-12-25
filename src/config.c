@@ -1948,6 +1948,11 @@ void config_login(Config *c) {
     if (c->login != LOGIN_NONE) snprintf(c->provider, sizeof c->provider, "%s", stored ? stored : "anthropic");
 }
 
+AsksWhom config_asks(const Config *c) {
+    if (c->perm_deny_prompts) return ASKS_NOBODY;
+    return !c->print_mode ? ASKS_PERSON : run_options()->prompt_tool ? ASKS_HOST : ASKS_NOBODY;
+}
+
 void config_load_settings(Config *c, const char *project_root, int project_level) {
     c->project_held = 0;
     c->project_sends[0] = 0;
@@ -1999,6 +2004,7 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     if (run->bare) hooks_keep_managed(&c->hooks);
     managed_end(c, managed);
     managed_rules_hold(c);
+    if (run->no_prompts) c->perm_deny_prompts = 1;
     if (c->permissions_only || c->ui_only) return;
     /* environment variables keep their per-key precedence (Claude: a paired
      * env var overrides the settings key) */

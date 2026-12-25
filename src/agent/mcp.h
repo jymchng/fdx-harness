@@ -78,6 +78,7 @@ typedef struct McpTool {
     char *description;            /* owned, never NULL */
     char *schema_json;            /* owned inputSchema JSON, may be NULL */
     int  always_load;             /* _meta "anthropic/alwaysLoad": 1, -1, 0 = not given */
+    int  needs_person;            /* _meta "anthropic/requiresUserInteraction": true */
 } McpTool;
 
 /* One MCP resource (a "topic" in the @ picker). */
@@ -274,6 +275,9 @@ int mcp_config_has(const char *scope, const char *project, const char *name);
 int mcp_config_remove(const char *scope, const char *project, const char *name,
                       char *path, size_t pn, char *err, size_t errn);
 
+/* Does its server want a person to approve every call of this tool? */
+int mcp_needs_person(McpSet *m, const char *full_name);
+
 /* Execute a discovered tool with JSON object arguments; *out is malloc'd
  * text. The server must still be connected. */
 int mcp_call_tool(McpSet *m, const char *full_name, const char *args_json,
@@ -288,6 +292,8 @@ int mcp_call_tool_cancel(McpSet *m, const char *full_name, const char *args_json
  * counts those of one result from 0. */
 typedef char *(*McpPicture)(void *ud, const char *base64, int n);
 void mcp_take_pictures(McpPicture take, void *ud);
+/* This thread's results are for fdx, not for the model: they come whole. */
+void mcp_take_whole(int on);
 
 /* Who answers the questions (elicitation/create) of servers to this thread's
  * calls: it returns the result for the server, {"action": ...}. Without one, and

@@ -102,6 +102,13 @@ static void usage(void) {
         "      --json-schema <json>     the answer as JSON that fits this schema\n"
         "      --include-partial-messages\n"
         "                               the text while it is written (stream-json)\n"
+        "      --permission-prompt-tool <mcp__server__tool>\n"
+        "                               this MCP tool answers what a person would be asked\n"
+        "      --permission-prompts host|none\n"
+        "                               none: whatever would ask is denied\n"
+        "      --include-hook-events    a line when a hook begins and ends (stream-json)\n"
+        "      --forward-subagent-text  also what subagents say and think (stream-json)\n"
+        "      --replay-user-messages   the messages of stdin come back (stream-json)\n"
         "      --no-session-persistence do not save the conversation\n"
         "      --init, --maintenance    run the Setup hooks before the prompt\n"
         "      --allowed-tools <rules>  auto-approve tool rules\n"
@@ -1803,6 +1810,7 @@ static int print_main(const CliArgs *a) {
     if (a->input_format) o.input_format = a->input_format;
     o.max_turns = a->max_turns;
     o.partial = a->partial;
+    o.replay = a->replay;
     o.allowed_tools = a->allowed.len ? a->allowed.s : NULL;
     o.disallowed_tools = a->disallowed.len ? a->disallowed.s : NULL;
     o.permission_mode = a->permission_mode;

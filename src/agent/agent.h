@@ -128,6 +128,9 @@ typedef struct Agent {
     /* subagent delegation (PRD 3.2D): parent-child linkage is kept on the
      * child; 0/NULL parent means a root agent. depth 0 = root. */
     int parent_id;         /* id of the spawning agent (0 = root) */
+    char call_now[80];     /* the tool call that starts an agent just now (its own thread) */
+    char parent_call[80];  /* the one that started it, or "forked-command-NAME"; "" = none */
+    int told_msg;          /* fdx -p has been told what it said up to here (its own thread) */
     int delegation_depth;  /* 0 = root, 1 = direct subagent, ... */
     AgentMode mode;        /* permission mode (guarded by mx); plan = read-only */
     int own_mode;          /* permissionMode of its kind, or that of the agent above; -1 none */
@@ -205,6 +208,8 @@ void   mgr_resume(AgentMgr *m, Agent *a);
 void   agent_resolve_approval(Agent *a, int allow, int always);
 /* plan-aware variant: also records a comment for the model and the selected
  * follow-up mode (1 = accept edits, 2 = manual, 0 = keep planning). */
+/* The MCP tool of --permission-prompt-tool answers the open question. */
+void   agent_ask_host(Agent *a, const char *tool);
 void   agent_resolve_approval_ex(Agent *a, int allow, int always,
                                  const char *comment, int choice);
 /* What permission mode `mode` (a UxMode) answers to a request instead of the

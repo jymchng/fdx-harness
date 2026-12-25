@@ -2500,7 +2500,7 @@ static char *search_tools(AgentOps *ops, const JVal *in, int *fail) {
  * goes on has to stay. */
 static void refresh_tools(HttpCtx *h, AgentOps *ops, int within) {
     int anthropic = h->dialect == PROV_DIALECT_ANTHROPIC;
-    JVal *ntools = tool_schema_build_only(anthropic, h->cfg.print_mode || h->cfg.perm_deny_prompts,
+    JVal *ntools = tool_schema_build_only(anthropic, config_asks(&h->cfg),
                                           ops->only_tools);
     h->mcp_waits = servers_wait(ops);       /* before its tools: none is missed */
     JVal *mcp = ops->mcp_tools ? ops->mcp_tools(ops->ud) : NULL;

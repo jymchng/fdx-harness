@@ -130,6 +130,7 @@ typedef struct Approval {
     char *about;    /* what the model says a command does, or NULL */
     int destructive;
     int by_rule;    /* an ask rule wants the person's answer, in every mode; or: */
+#define APPROVAL_PERSON 3       /* an MCP tool that wants a person each time: nothing is remembered */
 #define APPROVAL_LEAVES_BOX 2   /* the command leaves the sandbox: an allow rule may answer, a mode not */
     /* resolution (guarded by the owning agent's mutex) */
     int resolved;
@@ -142,6 +143,7 @@ typedef struct Approval {
     char *plan;
     char *comment;
     int choice;     /* plan: 1 = accept edits, 2 = manual, 0 = keep planning */
+    int to_host;    /* resolved, but the MCP tool in `comment` decides (--permission-prompt-tool) */
 } Approval;
 
 Approval *approval_new(const char *tool, const char *title, const char *target,

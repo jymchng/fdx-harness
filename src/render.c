@@ -2979,7 +2979,7 @@ static int draw_approval(App *ap, TuiSession *t) {
     dlg_text(&d, 1, "Do you want to proceed?", FG_DEFAULT, 0, DLG_KEEP);
 
     UxPermOption opts[UX_PERM_OPTION_COUNT];
-    int nopts = ux_perm_options(ap->cfg.managed_rules_only || !strcmp(t->appr_tool ? t->appr_tool : "", "EnterPlanMode") ? UX_PERM_ONLY_ONCE
+    int nopts = ux_perm_options(ap->cfg.managed_rules_only || t->appr_once || !strcmp(t->appr_tool ? t->appr_tool : "", "EnterPlanMode") ? UX_PERM_ONLY_ONCE
                                 : is_host ? UX_PERM_FOR_HOST : is_exec && t->appr_no_auto ? 2 : is_exec, opts);
     int mcp = t->appr_tool && !strncmp(t->appr_tool, "mcp__", 5);
     for (int i = 0; i < nopts; i++) {
