@@ -150,6 +150,27 @@ static void test_transcript_timestamps(void) {
 
 /* Image attachments are chips with a metadata box; they never carry the
    binary into the prompt as pasted text. */
+/* one line, or the text; and its place between the prompt and the answer */
+static void test_thinking_folded(void) {
+    Conv c;
+    memset(&c, 0, sizeof c);
+    conv_add_user(&c, "q", NULL, 0);
+    conv_add_thinking(&c, "one\ntwo");
+    Msg *m = conv_add_agent(&c);
+    msg_append(m, "a", 1);
+    conv_add_thinking(&c, "");
+    SegLine **v;
+    size_t folded = conv_build_lines(&c, 40, 0, 0, &v), marks = 0, hints = 0;
+    for (size_t i = 0; i < folded; i++)
+        for (size_t k = 0; k < v[i]->n; k++) {
+            marks += strstr(v[i]->segs[k].text, "Thinking") != NULL;
+            hints += strstr(v[i]->segs[k].text, "ctrl+o") != NULL;
+        }
+    CHECK(marks == 2 && hints == 1);
+    CHECK(conv_build_lines(&c, 40, 0, 1, &v) == folded + 2);
+    conv_free(&c);
+}
+
 static void test_image_attachment(void) {
     Attachment *a = att_new_image("7", "/tmp/shot.png", 2048);
     char ref[128];
@@ -170,7 +191,7 @@ static void test_image_attachment(void) {
         }
     }
     CHECK(saw_name);
-    CHECK(saw_notice);
+    CHECK(!saw_notice);          /* what the provider takes is said when it is attached */
     conv_free(&ic);
     att_free(a);
 }
@@ -515,6 +536,7 @@ int main(void) {
     test_sender_text();
     test_blank_after_activity();
     test_transcript_timestamps();
+    test_thinking_folded();
     test_image_attachment();
     test_export_text();
     test_focus_view();

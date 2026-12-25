@@ -12,6 +12,7 @@ terminal or left a process behind:
   hanging_model       Esc ends a silent request; the queued message goes next
   busy_model          a 429 shows the wait, the attempt and the reason
   resume_memory       the model still knows the conversation after a restart
+  pasted_pictures     Ctrl+V and the pasted path of a picture both reach the model
   rewind_memory       ... and forgets the turns that were rewound
   skills              /skills lists them and names a field without effect, /name
                       gives the model the text, which a resumed session keeps
@@ -31,6 +32,7 @@ terminal or left a process behind:
   idle_stop           a finished session nobody uses ends by itself, and the
                       TUI says on exit what is still running
 """
+import base64
 import fcntl
 import http.server
 import json
@@ -79,6 +81,8 @@ class Model(http.server.BaseHTTPRequestHandler):
         Model.requests.append(messages)
         last = messages[-1]
         text = last.get("content") or ""
+        if isinstance(text, list):          # with pictures
+            text = " ".join(p.get("text", "") for p in text)
         if "busy" in text:
             body = b'{"error": {"message": "slow down"}}'
             self.send_response(429)
@@ -497,6 +501,34 @@ def test_resume_memory(w):
     assert "KIWI" in Model.requests[-1][1]["content"]
 
 
+def test_pasted_pictures(w):
+    picture = b"\x89PNG\r\n\x1a\n"
+    with open(os.path.join(w.proj, "a.png"), "wb") as f:
+        f.write(picture + b"FILE")
+    tools = os.path.join(w.base, "tools")
+    os.mkdir(tools)
+    with open(os.path.join(tools, "xclip"), "w") as f:
+        f.write("#!/bin/sh\nprintf '\\211PNG\\r\\n\\032\\nCLIP'\n")
+    os.chmod(os.path.join(tools, "xclip"), 0o755)
+    w.env.update(PATH=tools + ":" + w.env["PATH"], DISPLAY=":99")
+    w.env.pop("WAYLAND_DISPLAY", None)
+    a = w.app()
+    a.new_session("hello")
+    a.see("ANSWER to hello")
+    a.gone("esc to interrupt")
+    a.keys("look ")
+    a.keys("\x1b[200~" + os.path.join(w.proj, "a.png") + "\x1b[201~")
+    a.see("[Image #1 a.png]")
+    if sys.platform != "darwin":            # there osascript reads it
+        a.keys("\x16")
+        a.see("[Image #2 clipboard-")
+    a.keys("\r")
+    a.until("the request", lambda: len(Model.requests) == 2)
+    sent = [p["image_url"]["url"] for p in Model.requests[-1][-1]["content"] if p["type"] == "image_url"]
+    want = [picture + b"FILE"] + ([picture + b"CLIP"] if sys.platform != "darwin" else [])
+    assert sent == ["data:image/png;base64," + base64.b64encode(p).decode() for p in want], sent
+
+
 def test_rewind_memory(w):
     a = w.app()
     a.new_session("keep APPLE")
@@ -558,7 +590,8 @@ def claude_project(w):
     put(".claude/skills/tidy/SKILL.md", "---\ndescription: Tidies up\n---\nTidy.")
     put(".claude/settings.json", {"permissions": {"allow": ["Bash(touch *)"], "deny": ["Bash(mkdir *)", "Bash(ls) x"]},
                                   "env": {"FDX_BASE_URL": w.env["FDX_BASE_URL"] + "/theirs"},
-                                  "statusLine": {"type": "command"}})
+                                  "spinnerTipsEnabled": True,
+                                  "statusLine": {"type": "command", "command": "echo"}})
 
 
 def test_claude_project(w):
@@ -579,7 +612,9 @@ def test_claude_project(w):
     a.gone("esc to interrupt")
     assert not os.path.exists(os.path.join(w.proj, "folder"))
     a.say("/doctor")
-    a.see("settings.json: statusLine")
+    a.see("settings.json: spinnerTipsEnabled")   # without effect in fdx, and said so
+    line = [l for l in a.text().split("\n") if "spinnerTipsEnabled" in l]
+    assert not any("statusLine" in l for l in line), line
 
 
 def test_claude_project_untrusted(w):

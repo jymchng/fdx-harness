@@ -14,6 +14,9 @@ VERSION="${FDX_VERSION:-latest}"
 say() { printf '%s\n' "$*"; }
 die() { printf 'fdx: %s\n' "$*" >&2; exit 1; }
 
+# Older releases have files for Macs; they are taken only when FDX_VERSION names one.
+no_mac="there are no ready-made files for Macs any more. Build fdx there: git clone https://github.com/$REPO && make -C ${REPO#*/}"
+
 for t in curl tar uname; do
     command -v "$t" >/dev/null 2>&1 || die "$t is required"
 done
@@ -39,11 +42,14 @@ else
     base="https://github.com/$REPO/releases/download/$VERSION"
 fi
 
+[ "$os" != darwin ] || [ "$VERSION" != latest ] || die "$no_mac"
+
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT INT TERM HUP
 
 say "Downloading $asset ..."
 if ! curl -fsSL "$base/$asset" -o "$tmp/$asset"; then
+    [ "$os" != darwin ] || die "$no_mac"
     [ "$VERSION" = latest ] || die "download failed: $base/$asset (does $VERSION have a file for $os-$arch?)"
     # The build for this platform may have failed in the latest release:
     # take the newest one that has it, and say so.

@@ -3,10 +3,10 @@
 ## Unit / integration suites
 
 ```sh
-make test          # all 51 suites
+make test          # all 53 suites
 ```
 
-The suite list is the `TESTS` variable in the `Makefile` (51 entries).
+The suite list is the `TESTS` variable in the `Makefile` (53 entries).
 
 `make docs-check` verifies that the suite and visual-screen counts quoted in
 the docs match the `Makefile` and `tests/visual_capture.py`.
@@ -35,6 +35,7 @@ the docs match the `Makefile` and `tests/visual_capture.py`.
 | test_security | permission enforcement, path boundaries |
 | test_stress | bounded queues under load |
 | test_tools_exec | command tool: 4 MB throughput, 256 KB cap + truncation line, background children, timeout/cancel, exit codes, fd leaks; search outside the cwd |
+| test_media | what `Read` makes of pictures, PDF files (stand-ins for `pdftoppm` and `pdfinfo`), notebooks and other binary files; which answers of a provider mean that a model takes no pictures |
 | test_hooks | the hook runner: settings, matchers, exit codes, JSON answers, hooks that hang, trust. Each event in the real program: `tests/hooks_events.py` |
 | test_taskboard / test_workspace / test_toolreg / test_approvals / test_orchestrator / test_subagents / test_engine_ipc | execution engine (subagents: spawn/wait, delegation depth, capability inheritance) |
 | test_permissions_engine | allow/ask/deny rules applied to real tool calls through the engine |
@@ -50,9 +51,9 @@ CI runs everything on Linux x64. On Linux arm64 it runs all suites,
 `make install-check`, `make mock-check` and `make smoke`; `make visual-check` is
 left out there, because the golden frames are the same on every platform.
 
-There are no tests on a Mac. After a release is out, `release-mac.yml` builds its
-files for Macs, checks the signature of the arm64 ones and starts the Intel one.
-Nothing more is known of them. Some tests skip on macOS what cannot work there:
+fdx supports macOS, but nothing is built or tested on a Mac, and releases have no
+files for Macs any more: fdx is built there from source with `make`. Older
+releases keep the Mac files they have. Some tests skip on macOS what cannot work there:
 in `test_sweep` the listener with a full backlog, whose `connect()` the kernel
 refuses, and the memory figure of `pty_file_picker.py --bench`, read from `/proc`.
 

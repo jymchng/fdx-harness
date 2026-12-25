@@ -9,6 +9,8 @@
  *   ~/.claude/agents),
  *   Explore, Plan and general-purpose.
  * The seven roles of fdx (planner ... reviewer) come after them.
+ * A project that is not trusted comes last: it takes no name of the person's own
+ * agents, of a built-in one or of a role.
  * See docs/ux/subagents.md. */
 #ifndef FDX_AGENTS_H
 #define FDX_AGENTS_H
@@ -44,20 +46,29 @@ typedef struct AgentDef {
     int no_memory;              /* omitClaudeMd: without the memory files */
 } AgentDef;
 
-typedef struct { AgentDef *v; size_t n; } AgentSet;
+typedef struct { char *name, *path; int builtin; } AgentPassed;
+typedef struct {
+    AgentDef *v; size_t n;
+    AgentPassed *passed; size_t npassed;    /* a project's files whose name is taken, see agents_passed_over() */
+} AgentSet;
 
 /* Read all definitions for a project. level: PROJECT_*, what the project may
  * say (config.h). problems (or NULL): one line for each file that was skipped. */
 void agents_discover(AgentSet *s, const char *project, int level, Sb *problems);
 void agents_free(AgentSet *s);
-/* How many agents in the project's .claude/ choose a permission mode that needs
- * the person's trust: for the question about it. */
+/* How many agents in the project's .claude/ need the person's trust, for a
+ * permission mode or a name that is taken: for the question about it. */
 int agents_claude_acting(const char *project);
 /* What a session says whose agent is not there any more (malloc'd). */
 char *agents_gone_text(const char *name, const char *project);
 /* By name; when none is written that way, without regard to case. */
 const AgentDef *agents_find(const AgentSet *s, const char *name);
 const char *agents_source_label(AgentSource src);
+
+/* A project that is not trusted has a file for this name too, and it is not
+ * used: text that says so (malloc'd), or NULL. For when the agent is started
+ * or chosen. */
+char *agents_passed_over(const AgentSet *s, const char *name);
 
 /* 1 for Explore, Plan, general-purpose and the roles. */
 int agent_name_builtin(const char *name);

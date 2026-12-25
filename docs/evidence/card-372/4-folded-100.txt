@@ -1,0 +1,30 @@
+ ▟██████▙  fdx 4.0.149
+ █  ✻   █  session-706982f8 ✓ · claude-opus-5-5
+ ▜██████▛  /data/workspace/wt/tmp-fdx-372/c2100/proj
+
+> what do the notes say
+
+∴ Thinking (ctrl+o to expand)
+
+● I look.
+⏺ Read notes  ✓
+
+∴ Thinking (ctrl+o to expand)
+
+● done
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

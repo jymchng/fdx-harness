@@ -140,7 +140,9 @@ void agent_free(Agent *a) {
     memory_free(a->memory);
     free(a->memory_report);
     free(a->model);
+    free(a->passed);
     agentdef_free(a->def);
+    free(a->cwd);
     conv_free(&a->conv);
     ed_free(&a->ed);
     for (size_t i = 0; i < a->nch; i++) {

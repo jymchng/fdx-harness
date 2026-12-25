@@ -2,7 +2,7 @@
  * tool_run_command: throughput, output cap, background children, timeout,
  * cancel, exit codes, descriptor hygiene. tool_search_content: project root
  * other than the process cwd. Time bounds are generous for loaded CI hosts. */
-#include "../src/agent/tools.h"
+#include "../src/agent/bash.h"
 #include "../src/util.h"
 #include <stdio.h>
 #include <stdlib.h>
@@ -198,10 +198,15 @@ static void test_background(void) {
     tr_free(&t);
 }
 
+/* It writes without end, but not 5 GB in a second as a fast `yes` can: that
+ * is a limit of its own. */
+#define FLOOD "while :; do echo yes, and once more, as long as nobody stops it; done"
+
 static void test_kill(void) {
     int code; int64_t ms;
     /* the inner sleep belongs to the group: it must die with the shell */
-    ToolResult t = run("sleep 60 & echo $! > k1; yes", 1, NULL, &code, &ms);
+    ToolResult t = run("sleep 60 & echo $! > k1; " FLOOD, 1, NULL, &code, &ms);
+    if (code != 128 + SIGKILL || ms < 1000) fprintf(stderr, "ended after %lld ms: %s\n", (long long)ms, t.err ? t.err : "");
     CHECK(!t.ok && t.err && strcmp(t.err, "command timed out") == 0);
     CHECK(code == 128 + SIGKILL && ms >= 1000 && ms < 4000);
     CHECK(t.out && strstr(t.out, NOTICE));
@@ -212,9 +217,10 @@ static void test_kill(void) {
     pthread_t th;
     cancel_flag = 0;
     pthread_create(&th, NULL, cancel_later, NULL);
-    t = run("sleep 60 & echo $! > k2; yes", 60, &cancel_flag, &code, &ms);
+    t = run("sleep 60 & echo $! > k2; " FLOOD, 60, &cancel_flag, &code, &ms);
     pthread_join(th, NULL);
     CHECK(!t.ok && t.err && strcmp(t.err, "command cancelled") == 0);
+    if (t.err && strcmp(t.err, "command cancelled")) fprintf(stderr, "ended after %lld ms: %s\n", (long long)ms, t.err);
     CHECK(code == 128 + SIGKILL && ms < 3000);
     tr_free(&t);
     pid = read_pid("k2");
@@ -546,7 +552,8 @@ static void test_heavy_patterns(void) {
     GrepOpts o;
     memset(&o, 0, sizeof o);
     o.line_numbers = -1;
-    char deep[3001];
+    char deep[3001], *path = xstrdup(getenv("PATH"));
+    setenv("PATH", "/nonexistent", 1);          /* the built-in search: regcomp() */
     memset(deep, '(', 1000); deep[1000] = 'a'; memset(deep + 1001, ')', 1000); deep[2001] = 0;
     const char *bad[] = { "((a{1,1000}){1,1000}){1,1000}", "a{200}{200}{200}", deep };
     for (size_t i = 0; i < sizeof bad / sizeof bad[0]; i++) {
@@ -560,17 +567,11 @@ static void test_heavy_patterns(void) {
         CHECK(t.ok && t.out && strstr(t.out, "2026"));
         tr_free(&t);
     }
+    setenv("PATH", path, 1);
+    free(path);
     unlink(f);
     rmdir(d);
     free(f);
-}
-
-static int reads(const char *root, const char *path, const char *want) {
-    ToolResult t = tool_read_file(root, path);
-    int ok = want ? t.ok && t.out && !strcmp(t.out, want) : !t.ok;
-    if (!ok) fprintf(stderr, "read %s: %s%s\n", path, t.ok ? "ok " : "", t.ok ? t.out : t.err);
-    tr_free(&t);
-    return ok;
 }
 
 static int done(ToolResult t) { int ok = t.ok; tr_free(&t); return ok; }
@@ -578,6 +579,207 @@ static int done(ToolResult t) { int ok = t.ok; tr_free(&t); return ok; }
 static int says(ToolResult t, const char *a, const char *not) {
     int ok = t.ok && t.out && strstr(t.out, a) && !(not && strstr(t.out, not));
     if (!ok) fprintf(stderr, "%s\n", t.ok ? t.out : t.err);
+    tr_free(&t);
+    return ok;
+}
+
+/* ---- Bash: the person's shell, limits, folder ---- */
+
+static ToolResult bash(const char *home, const char *cmd, char **ended) {
+    char *results = path_join(home, "results");
+    BashCall b = { .root = home, .cwd = home, .cmd = cmd, .results = results };
+    ToolResult t = tool_bash(&b);
+    free(results);
+    if (ended) *ended = b.ended_in;
+    else free(b.ended_in);
+    return t;
+}
+
+static int bash_says(const char *home, const char *cmd, const char *want) {
+    ToolResult t = bash(home, cmd, NULL);
+    int ok = t.ok && !strcmp(t.out ? t.out : "", want);
+    if (!ok) fprintf(stderr, "%s: %s %s\n", cmd, t.err ? t.err : "ok", t.out ? t.out : "");
+    tr_free(&t);
+    return ok;
+}
+
+static void test_bash(void) {
+    char tmp[] = "/tmp/fdx-test-bash-XXXXXX", home[PATH_MAX], *ended;
+    CHECK(mkdtemp(tmp) && realpath(tmp, home));
+    char *old = xstrdup(getenv("HOME") ? getenv("HOME") : "/"), *sh = getenv("SHELL") ? xstrdup(getenv("SHELL")) : NULL;
+    char *cmd = xstrdupf("cd %s && mkdir sub \"it's\" && printf '%%s\\n' 'echo noise' \"alias hi='echo aliased'\" "
+                         "'greet() { echo \"hello $1\"; }' 'export FDX_RC=1' >.bashrc", home);
+    CHECK(system(cmd) == 0);
+    free(cmd);
+    setenv("HOME", home, 1);
+    setenv("SHELL", "/bin/fish", 1);            /* not one it can use */
+    char *shell = bash_shell(home);
+    CHECK(strstr(shell, "/zsh") || strstr(shell, "/bash") || !strcmp(shell, "/bin/sh"));
+    free(shell);
+    setenv("CLAUDE_CODE_SHELL", "/bin/sh", 1);  /* neither */
+    setenv("SHELL", "/bin/bash", 1);
+    shell = bash_shell(home);
+    if (!strcmp(shell, "/bin/bash")) {
+        CHECK(bash_says(home, "hi there", "aliased there\n"));
+        CHECK(bash_says(home, "greet you", "hello you\n"));
+        CHECK(bash_says(home, "[[ -z $FDX_RC ]] && echo 'not \"kept\"'", "not \"kept\"\n"));
+        CHECK(bash_says(home, "cat <<'X'\nit's\nX", "it's\n"));
+    } else fprintf(stderr, "no /bin/bash: aliases are not tested\n");
+    free(shell);
+    unsetenv("CLAUDE_CODE_SHELL");
+
+    CHECK(bash_timeout_ms(0) == 120000 && bash_timeout_ms(5) == 5 && bash_timeout_ms(9999999) == 600000);
+    setenv("BASH_DEFAULT_TIMEOUT_MS", "700000", 1);
+    CHECK(bash_timeout_ms(0) == 700000 && bash_timeout_ms(9999999) == 700000);
+    setenv("BASH_DEFAULT_TIMEOUT_MS", "300", 1);
+    ToolResult t = bash(home, "echo so far; sleep 20", NULL);
+    CHECK(!t.ok && t.err && strstr(t.err, "timed out after 1 s") && t.out && !strcmp(t.out, "so far\n"));
+    tr_free(&t);
+    unsetenv("BASH_DEFAULT_TIMEOUT_MS");
+
+    t = bash(home, "cd sub", &ended);
+    CHECK(t.ok && ended && !strcmp(path_base(ended), "sub"));
+    tr_free(&t); free(ended);
+    t = bash(home, "cd \"it's\"; false", &ended);
+    CHECK(!t.ok && t.code == 1 && !ended);
+    tr_free(&t); free(ended);
+
+    /* exit 1 as an answer, and as a failure */
+    CHECK(bash_says(home, "grep -q nothing .bashrc", "") && bash_says(home, "ls >/dev/null; diff .bashrc /dev/null >/dev/null", ""));
+    CHECK(!done(bash(home, "cmp -s .bashrc /dev/null", NULL)) && !done(bash(home, "grep -q x /nowhere", NULL)));
+
+    /* over the limit: a file and how it begins; a failure: head and tail */
+    t = bash(home, "echo first; head -c 40000 /dev/zero | tr '\\0' a; echo last", NULL);
+    char *at = t.out ? strstr(t.out, home) : NULL, *file = at ? xstrndup(at, strcspn(at, "\n")) : NULL, *data = NULL;
+    size_t len = 0;
+    CHECK(t.ok && file && strstr(t.out, "40011 bytes") && strstr(t.out, "\nfirst\naaa") && strlen(t.out) < 2600);
+    CHECK(file && fs_read_file(file, &data, &len) == 0 && len == 40011 && !strcmp(data + len - 6, "alast\n"));
+    free(data);
+    tr_free(&t);
+    if (file) {
+        char *results = path_join(home, "results");
+        GrepOpts o = { .path = file, .only_matching = 1 };
+        CHECK(!done(tool_read_file("/usr", file)) && !done(tool_grep("/usr", "last", &o, NULL)));
+        tools_set_results(results);
+        CHECK(done(tool_read_file("/usr", file)) && says(tool_grep("/usr", "last", &o, NULL), ":last\n", NULL));
+        CHECK(!done(tool_read_file("/usr", "/etc/passwd")) && !done(tool_write_file("/usr", file, "x")));
+        tools_set_results(NULL);
+        free(results);
+    }
+    free(file);
+    t = bash(home, "echo first; head -c 20000 /dev/zero | tr '\\0' a; echo last; exit 3", NULL);
+    CHECK(!t.ok && t.code == 3 && !strncmp(t.out, "first\na", 7) && strlen(t.out) < 10200 &&
+          !strcmp(t.out + strlen(t.out) - 6, "alast\n") && strstr(t.out, "bytes left out"));
+    tr_free(&t);
+    setenv("BASH_MAX_OUTPUT_LENGTH", "50000", 1);
+    t = bash(home, "head -c 40000 /dev/zero | tr '\\0' a", NULL);
+    CHECK(t.ok && t.out && strlen(t.out) == 40000);
+    tr_free(&t);
+    unsetenv("BASH_MAX_OUTPUT_LENGTH");
+
+    setenv("HOME", old, 1);
+    if (sh) setenv("SHELL", sh, 1); else unsetenv("SHELL");
+    cmd = xstrdupf("rm -rf -- %s", home);
+    CHECK(!strncmp(home, "/tmp/fdx-test-bash-", 19) && system(cmd) == 0);
+    free(cmd); free(old); free(sh);
+}
+
+/* ---- Grep: the same answer with ripgrep and without ---- */
+
+static char *grepped(const char *root, const char *pattern, GrepOpts o) {
+    ToolResult t = tool_grep(root, pattern, &o, NULL);
+    char *out = xstrdupf("%s%s", t.ok ? "" : "error: ", t.ok ? t.out : t.err);
+    tr_free(&t);
+    return out;
+}
+
+static int no_secrets(void *ud, const char *rel) { (void)ud; return strstr(rel, "secret") != NULL; }
+
+static void test_grep(void) {
+    char tmp[] = "/tmp/fdx-test-grep-XXXXXX", d[PATH_MAX];
+    CHECK(mkdtemp(tmp) && realpath(tmp, d));
+    char *cmd = xstrdupf(
+        "cd %s && mkdir -p src/sub build keep .git .hid && "
+        "printf 'one\\nint needle(void) {\\n  return 1;\\n}\\nfive\\nsix\\nneedle two needle\\neight\\n' >src/a.c && "
+        "printf 'needle = {\\n  \"a\": 12\\n}\\n' >src/b.py && printf 'Needle\\ttab\\n' >src/sub/c.md && "
+        "printf 'needle\\n' | tee build/out.c keep/x.log keep/y.log src/sub/local.txt .git/config .hid/h.c src/secret.c >/dev/null && "
+        "printf 'needle\\0bin\\n' >src/bin.dat && ln -s ../src keep/link && "
+        "printf '# made\\nbuild/\\n*.log\\n!y.log\\n' >.gitignore && printf '/local.txt\\n' >src/sub/.gitignore", d);
+    CHECK(system(cmd) == 0);
+    free(cmd);
+    const struct { const char *pattern; GrepOpts o; const char *want; } T[] = {
+        { "needle", { .mode = GREP_FILES }, ".hid/h.c\nkeep/y.log\nsrc/a.c\nsrc/b.py\n" },
+        { "needle", { .mode = GREP_COUNT, .path = "src" }, "src/a.c:2\nsrc/b.py:1\n\nTotal: 3 matching lines in 2 files\n" },
+        { "needle", { .mode = GREP_FILES, .path = "build" }, "build/out.c\n" },
+        { "needle", { .mode = GREP_FILES, .path = "keep/x.log" }, "keep/x.log\n" },
+        { "needle", { .path = "src/sub/local.txt", .line_numbers = 1 }, "src/sub/local.txt:1:needle\n" },
+        { "needle", { .path = "src/secret.c" }, "no matches" },
+        { "NEEDLE", { .type = "md", .case_insensitive = 1 }, "src/sub/c.md:Needle\ttab\n" },
+        { "needle", { .mode = GREP_FILES, .type = "py" }, "src/b.py\n" },
+        { "needle", { .mode = GREP_FILES, .glob = "*.{py,c}" }, ".hid/h.c\nsrc/a.c\nsrc/b.py\n" },
+        { "needle", { .mode = GREP_FILES, .glob = "src/**/*.c" }, "src/a.c\n" },
+        { "needle", { .path = "src", .glob = "*.c", .line_numbers = 1, .context = 1 },
+          "src/a.c-1-one\nsrc/a.c:2:int needle(void) {\nsrc/a.c-3-  return 1;\n--\n"
+          "src/a.c-6-six\nsrc/a.c:7:needle two needle\nsrc/a.c-8-eight\n" },
+        { "needle", { .path = "src", .glob = "*.c", .line_numbers = 1, .after = 2, .before = 3 },
+          "src/a.c-1-one\nsrc/a.c:2:int needle(void) {\nsrc/a.c-3-  return 1;\nsrc/a.c-4-}\nsrc/a.c-5-five\n"
+          "src/a.c-6-six\nsrc/a.c:7:needle two needle\nsrc/a.c-8-eight\n" },
+        { "needle|two", { .path = "src/a.c", .only_matching = 1, .line_numbers = 1 },
+          "src/a.c:2:needle\nsrc/a.c:7:needle\nsrc/a.c:7:two\nsrc/a.c:7:needle\n" },
+        { "needle", { .path = "src", .head_limit = 1 }, "src/a.c:int needle(void) {\n(1 to 1 of 3; offset 1 shows more)\n" },
+        { "needle", { .path = "src", .head_limit = 1, .offset = 2 }, "src/b.py:needle = {\n" },
+        { "needle", { .path = "src", .offset = 9 }, "No entries at this offset\n" },
+        { "nothing", { .offset = 9 }, "no matches" },
+        { "^\\w+ = \\{$", { .line_numbers = 1 }, "src/b.py:1:needle = {\n" },
+        { "\"a\":\\s\\d{2}\\b", { .line_numbers = 1 }, "src/b.py:2:  \"a\": 12\n" },
+        { "(?:int|void) [\\w-]+\\(", { 0 }, "src/a.c:int needle(void) {\n" },
+        { "[\\]\\}^-]$", { .mode = GREP_COUNT }, "src/a.c:1\nsrc/b.py:1\n\nTotal: 2 matching lines in 2 files\n" },
+        { "\\{\\n.*12\\n\\}", { .multiline = 1, .line_numbers = 1 }, "src/b.py:1:needle = {\nsrc/b.py:2:  \"a\": 12\nsrc/b.py:3:}\n" },
+        { "\\{\\n", { .multiline = 1, .mode = GREP_COUNT }, "src/a.c:1\nsrc/b.py:1\n\nTotal: 2 matches in 2 files\n" },
+        { "\\{\\n", { 0 }, NULL },              /* a line break needs multiline */
+        { "interface{}", { 0 }, NULL }, { "(", { 0 }, NULL }, { "[a", { 0 }, NULL }, { "*a", { 0 }, NULL },
+        { "x", { .glob = "*.{c" }, NULL }, { "x", { .type = "klingon" }, NULL }, { "x", { .path = "gone" }, NULL },
+        { "x", { .path = "../" }, NULL },
+    };
+    char *path = xstrdup(getenv("PATH"));
+    int with = system("command -v rg >/dev/null 2>&1") == 0;
+    if (!with) fprintf(stderr, "ripgrep is not installed: only the built-in search is tested\n");
+    tools_set_hidden(no_secrets, NULL);
+    for (int rg = 0; rg <= with; rg++) {
+        setenv("PATH", rg ? path : "/nonexistent", 1);
+        for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) {
+            char *got = grepped(d, T[i].pattern, T[i].o);
+            int ok = T[i].want ? !strcmp(got, T[i].want) : !strncmp(got, "error: ", 7) && strlen(got) > 20;
+            if (!ok) fprintf(stderr, "%s, search %zu for %s:\n%s\n", rg ? "ripgrep" : "built in", i, T[i].pattern, got);
+            CHECK(ok);
+            free(got);
+        }
+    }
+    /* a program of the project is not started, wherever PATH points */
+    setenv("PATH", path, 1);
+    char *own = path_join(d, "rg"), *mark = path_join(d, "started");
+    cmd = xstrdupf("printf '#!/bin/sh\\ntouch %s\\n' >%s && chmod +x %s", mark, own, own);
+    CHECK(system(cmd) == 0);
+    free(cmd);
+    setenv("PATH", d, 1);
+    char *got = grepped(d, "needle", (GrepOpts){ .mode = GREP_FILES, .type = "py" });
+    CHECK(!strcmp(got, "src/b.py\n") && !fs_exists(mark));
+    free(got);
+    setenv("PATH", path, 1);
+    tools_set_hidden(NULL, NULL);
+    volatile int stop = 1;
+    got = grepped(d, "needle", (GrepOpts){ .cancel = &stop });
+    CHECK(!strcmp(got, "error: search cancelled"));
+    free(got);
+    cmd = xstrdupf("rm -rf -- %s", d);
+    CHECK(!strncmp(d, "/tmp/fdx-test-grep-", 19) && system(cmd) == 0);
+    free(cmd); free(own); free(mark); free(path);
+}
+
+static int reads(const char *root, const char *path, const char *want) {
+    ToolResult t = tool_read_file(root, path);
+    int ok = want ? t.ok && t.out && !strcmp(t.out, want) : !t.ok;
+    if (!ok) fprintf(stderr, "read %s: %s%s\n", path, t.ok ? "ok " : "", t.ok ? t.out : t.err);
     tr_free(&t);
     return ok;
 }
@@ -655,6 +857,8 @@ int main(void) {
                                          "all_proxy", "ALL_PROXY", "no_proxy", "NO_PROXY" };
     for (size_t i = 0; i < sizeof PROXY / sizeof PROXY[0]; i++) unsetenv(PROXY[i]);
     test_heavy_patterns();
+    test_grep();
+    test_bash();
     {
         /* web.fetch validates before any network use */
         ToolResult w = tool_web_fetch("ftp://example.com");

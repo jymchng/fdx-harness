@@ -29,7 +29,8 @@
 
 /* ---- role authorization matrix (PRD 15.3) ----
  * Observer: read state/events. Controller: send/interrupt/approve + context.
- * Administrator: lifecycle (system.shutdown). Every request is checked. */
+ * Administrator: lifecycle (system.shutdown). Every request is checked.
+ * Anybody: a message that names its sender (names_sender below). */
 static int role_allows(ClientRole role, const char *method) {
     static const char *observer_ok[] = {
         "system.hello",   /* bootstrap: role assignment happens here */
@@ -91,6 +92,14 @@ static int role_allows(ClientRole role, const char *method) {
     if (role == ROLE_ADMIN &&
         (!strcmp(method, "system.shutdown") || !strcmp(method, "session.add_rule"))) return 1;
     return 0;
+}
+
+/* agent.send_message with a `from` is another session's or program's message.
+ * It takes no control: the model is told that it is not the user and approves
+ * nothing. So it needs no lease, and arrives while a terminal has the session
+ * open. Without `from` it would be the user's own words. */
+static int names_sender(const char *method, const JVal *pl) {
+    return !strcmp(method, "agent.send_message") && j_obj_get(pl, "from") != NULL;
 }
 
 static SessClient *sess_client_by_handle(FdxSession *s, const IpcSrvClient *cl) {
@@ -285,7 +294,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
     if (!sc) { proto_free_fields(type, rid, method, event, pl); return; }
 
     /* authorization: validate every request (PRD 15.3) */
-    if (!role_allows(sc->role, method)) {
+    if (!role_allows(sc->role, method) && !names_sender(method, pl)) {
         respond_error(cl, rid, "forbidden", "method requires the controller role");
         log_msg(LOG_WARN, "observer %d denied %s", sc->cid, method);
         proto_free_fields(type, rid, method, event, pl);
@@ -556,6 +565,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
                 j_obj_set(resp, "usage", used);
                 j_obj_set(resp, "total_usage", usage_total_json());
             }
+            sagent_status_facts(s, resp);
             j_obj_set(resp, "available", j_bool(1));
         } else {
             j_obj_set(resp, "available", j_bool(0));
@@ -713,6 +723,12 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             if (*name) effort_pick(level ? level : EFFORT_AUTO);
             EffortTerms t;
             provider_effort(s->agent ? s->agent->prov : NULL, &t);
+            if (j_as_bool(j_obj_get(pl, "toggle_thinking"), 0) && t.can_stop) {
+                thinking_pick(t.stop);
+                provider_effort(s->agent ? s->agent->prov : NULL, &t);
+            }
+            j_obj_set(resp, "can_stop", j_bool(t.can_stop));
+            j_obj_set(resp, "stop", j_bool(t.stop));
             j_obj_set(resp, "effort", j_str(effort_name(t.level)));
             j_obj_set(resp, "wanted", j_str(effort_name(t.wanted)));
             j_obj_set(resp, "from", j_num(t.from));

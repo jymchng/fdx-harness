@@ -1,0 +1,24 @@
+ ▟██████▙  fdx 4.0.153
+ █  ✻   █  session-f803322a ✓ · standin-1
+ ▜██████▛  /home/me/shop
+
+> hello
+
+● Hello from the stand-in. You said: hello
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  standin-1  no name  example/shop
+                       0% of the context, and a long end …
+  ⏸ manual mode on (shift+tab to cycle)

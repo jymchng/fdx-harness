@@ -9,6 +9,7 @@ a folder of its own; nothing leaves this machine.
 import http.server
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -273,7 +274,7 @@ def test_added_folder():
         with open(lib + name, "w") as f:
             f.write(text)
     read, new = ("Read", {"file_path": lib + "/a"}), ("Write", {"file_path": lib + "/new", "content": "x"})
-    look = [read, ("Bash", {"command": "cat ../lib/a"}), ("Grep", {"pattern": "IN|HIDDEN", "path": lib}),
+    look = [read, ("Bash", {"command": "cat ../lib/a"}), ("Grep", {"pattern": "IN|HIDDEN", "path": lib, "output_mode": "content"}),
             ("Read", {"file_path": lib + "/secrets/k"}), ("Bash", {"command": "cat %s/secrets/k" % lib})]
     r = w.run(calls=look)
     check("IN-LIB" not in w.results(), "read before it was added: " + w.results())
@@ -298,6 +299,59 @@ def test_added_folder():
     for flags in (("--add-dir", "../gone"), ("--add-dir",)):
         r = w.run(*flags)
         check(r.returncode == 2 and "--add-dir" in r.stderr and not w.requests, "%s: %r" % (flags, r))
+    w.close()
+
+
+def test_bash_folder():
+    """A `cd` stays for the next command, and rules look at the folder it runs in."""
+    rules = {"allow": ["Bash(pwd)", "Bash(cd *)", "Bash(false)"], "deny": ["Read(sub/secret)"]}
+    w = World({"permissions": rules})
+    os.makedirs(w.proj + "/sub")
+    for name, text in ((w.proj + "/sub/secret", "HIDDEN\n"), (w.top + "/out", "OUT-OF-IT\n")):
+        with open(name, "w") as f:
+            f.write(text)
+    proj, pwd = os.path.realpath(w.proj), ("Bash", {"command": "pwd"})
+    r = w.run(calls=[("Bash", {"command": c}) for c in (
+        "cd sub", "pwd", "pwd && cat ../notes", "pwd && cat secret", "pwd && cat ../../out", "cd .. && false", "pwd",
+        "cd /", "pwd")])
+    got = w.results().split("\n")
+    check(len(got) == 9, "cd: %r %r" % (got, r))
+    if len(got) == 9:
+        check(proj + "/sub" in got[1] and "THE-NOTES" in got[2], "the folder stays: %r" % got[:3])
+        check("HIDDEN" not in got[3] and "OUT-OF-IT" not in got[4], "rules from the folder: %r" % got[3:5])
+        check(proj + "/sub" in got[6], "a failed command moves nothing: %r" % got[6])
+        check("Shell cwd was reset to " in got[7] and proj + "/sub" not in got[8] and proj in got[8], "reset: %r" % got[7:])
+    w.sub = [("Bash", {"command": "cd sub"}), ("Bash", {"command": "pwd && echo from=$PWD="})]
+    w.run("--allowed-tools", "Agent,Bash(echo *)", calls=[("Bash", {"command": "cd sub"}), AGENT, WAIT, pwd])
+    said = json.dumps([q["messages"] for q in w.requests])
+    check("/sub=" not in said, "a subagent has kept a folder: " + said[-1500:])
+    check(proj + "/sub" in w.results(), "the main agent has lost its folder: " + w.results())
+    w.close()
+    w = World({"permissions": rules, "env": {"CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR": "1"}})
+    os.makedirs(w.proj + "/sub")
+    w.run(calls=[("Bash", {"command": "cd sub"}), pwd])
+    check("/sub" not in w.results() and os.path.realpath(w.proj) in w.results(), "switched off: " + w.results())
+    w.close()
+
+
+def test_long_output():
+    """The model gets a preview and the file, which Grep may search."""
+    w = World({"permissions": {"allow": ["Bash(seq *)"]}})
+    w.run(calls=[("Bash", {"command": "seq 100000"})])
+    found = re.search(r"/[^ ]*/tool-results/[^ ]*\.txt", w.results())
+    check(found and len(w.results()) < 3000, "the file is not named: " + w.results()[:400])
+    # another session's: not to be read
+    r = w.run(calls=[("Grep", {"pattern": "^77777$", "path": found.group(0) if found else "x", "output_mode": "content"})])
+    check("77777" not in w.results() and "invalid path" in w.results(), "another session: %r %r" % (w.results(), r))
+
+    def two(messages):                           # the second call names the file that the first one made
+        m = re.search(r"/[^ ]*/tool-results/[^ ]*\.txt", json.dumps(messages))
+        if m and "77777:77777" not in json.dumps(messages) and len(w.requests) < 4:
+            return "Grep", {"pattern": "^77777$", "path": m.group(0), "output_mode": "content"}
+        return None if m else ("Bash", {"command": "seq 100000"})
+    w.next_call = two
+    w.run()
+    check(":77777:77777" in w.results(), "Grep in the file: " + w.results()[-600:])
     w.close()
 
 

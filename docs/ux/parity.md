@@ -87,7 +87,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/skill-doctor` | missing | |
 | `/skills` | partly | a list with the source, the restrictions and the fields without effect; no sorting, no switching off (`pty_daily_use skills`) |
 | `/status` | partly | session, task, state, mode; no version, model or account (`src/app.c:3994`) |
-| `/statusline` | partly | a template with five placeholders (`src/ux.c:638`); card 378 |
+| `/statusline` | same | the model writes `~/.config/fdx/statusline.sh`; text with `{model}` `{mode}` `{cwd}` `{session}` `{project}` stays a template; `test_status_line` |
 | `/stop` | same | `src/app.c:4421` |
 | `/subtask` | partly | a subagent with the conversation as text, not a real copy of the context (`src/app.c:3551`) |
 | `/tasks` | partly | the board of agents (`src/app.c:4009`); run: `/bashes` is unknown |
@@ -201,12 +201,12 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 
 | Tool | Status | Difference, and proof |
 | --- | --- | --- |
-| `Read` | partly | text only: no images, PDF files or `pages`; at most 256 KB (`src/agent/tools.c:32`); card 375 |
+| `Read` | partly | pictures, PDF files with `pages`, notebooks; `test_media`, `docs/evidence/card-375`. A picture over 3.75 MB is refused with a hint, not made smaller; a longer text file is cut at 256 KB (`src/agent/tools.c:35`), a notebook refused from 60 KB of cells on; no `allow_large` |
 | `Write`, `Edit` | same | `test_tools_exec` |
 | `NotebookEdit` | same | `test_notebook` |
-| `Bash` | partly | `/bin/sh`, 60 s by default, up to 64 KB of the output go to the model (`src/agent/provider_http.c:59`); a `cd` does not carry over (`src/agent/tools.c:640`); card 376 |
-| `Glob` | partly | knows no `.gitignore`; card 376 |
-| `Grep` | partly | POSIX expressions; no context lines, `multiline`, `type` or `offset`; other default mode; card 376 |
+| `Bash` | partly | no `bashOutputMaxChars`; background commands run with `/bin/sh` and without a time limit (`src/engine/procmgr.c`); `tests/test_tools_exec.c`, `tests/test_print_mode.py` |
+| `Glob` | partly | passes over `node_modules`, `build`, `dist` and the like (`src/util.c`); `CLAUDE_CODE_GLOB_NO_IGNORE` and `CLAUDE_CODE_GLOB_HIDDEN` have no effect |
+| `Grep` | same | with ripgrep when it is installed, else a search of its own (`src/agent/grep.c`); `test_tools_exec` |
 | `WebFetch` | partly | gives the text of the page as it is, `prompt` is not used |
 | `WebSearch` | partly | needs a search address of your own ([guide](../searxng-user-guide.md)) |
 | `Agent` | partly | own agents, Explore, Plan, general-purpose and seven roles; no `model` or `isolation` for a single call; without a type it is `coder` (`test_own_agents.py`, `test_subagents`) |
@@ -249,6 +249,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | Feature | Status | Difference, and proof |
 | --- | --- | --- |
 | `default`/`manual`, `acceptEdits`, `plan`, `dontAsk` | same | `src/ux.c:2150`, `test_permissions`, `test_plan_mode` |
+| The mode while no terminal has the session open | same | the session answers by it; what only a person can answer waits for one; `test_engine_ipc` |
 | `auto` | partly | fixed rules decide, there is no classifier |
 | `bypassPermissions` | partly | destructive commands still ask; meant so |
 | Order: deny, ask, allow | same | `test_permissions` |
@@ -345,13 +346,13 @@ A `#` at the start of a message is fdx's own: a note for the session.
 | Ctrl+G | partly | opens the Agents Hub; the editor is on Ctrl+X Ctrl+E; card 387 makes it the editor |
 | Ctrl+B | partly | goes to the hub; does not send a running command to the background (`src/app.c:5270`); card 387 |
 | Ctrl+T | partly | opens the board of agents; the checklist is `/todos` |
-| Ctrl+V for an image | missing | only the pasted path of an image file becomes a chip (`src/app.c:5344`) |
+| Ctrl+V for an image | partly | with `wl-paste`, `xclip` or `osascript`, else it names the package; in a session, not yet in the Agents Hub; `docs/evidence/card-375` (macOS and Wayland not run) |
 | Ctrl+X Ctrl+E | same | `src/app.c`, `ctrl_x_armed` |
 | Ctrl+X Ctrl+K, Ctrl+X Ctrl+S, Ctrl+Enter | missing | card 387 |
 | Esc, Esc Esc | same | `test_rewind` |
 | Shift+Tab | same | manual, accept edits, plan, auto (`src/ux.c:2139`) |
 | Alt+P | same | model picker |
-| Alt+T, Shift+Up, Shift+Down (thinking, effort) | missing | card 372 |
+| Alt+T, Shift+Up, Shift+Down, Ctrl+X `=` and `-` (thinking, effort) | same | `tests/pty_thinking.py` keys; they cannot be bound to other keys |
 | Alt+O (fast mode) | not for fdx | |
 | Tab, arrows, Ctrl+P, Ctrl+N | same | `src/app.c:5318` |
 | Ctrl+A, Ctrl+E, Ctrl+K, Ctrl+U, Ctrl+W, Ctrl+Y, Alt+Y, Alt+B, Alt+F, Alt+D, Ctrl+_ | same | `src/app.c:5262`, `test_input` |
@@ -378,7 +379,7 @@ managed settings, and `/doctor` names the keys without effect.
 | `hooks`, `disableAllHooks`, `allowedHttpHookUrls`, `httpHookAllowedEnvVars` | partly | also from the settings files of Claude Code (`config_settings_files()` in `src/config.c`) |
 | `model` | partly | in a file of Claude Code only when the provider is `anthropic`; not `opusplan` or `[1m]` |
 | `theme` | partly | own names; `auto` and `custom:` have no effect |
-| `statusLine` | missing | card 378 |
+| `statusLine` | same | with `padding`, `refreshInterval`, `hideVimModeIndicator`; `config_status_load()`, `tests/test_statusline.c`, `docs/evidence/card-378` |
 | `permissions.additionalDirectories` | partly | read when a session starts, not again while it runs; `test_added_folder_of_a_project` |
 | `disableAutoMode`, `permissions.denyInsteadOfPrompting`, `permissions.blockReadsOutsideWorkingDirectories`, `permissions.blockWritesOutsideWorkingDirectories` | partly | added folders count as working directories; a refusal in place of a question needs an open interface; `tests/test_print_mode.py`, `tests/pty_daily_use.py` |
 | `allowedMcpServers`, `deniedMcpServers` | partly | no variables in the entries; `serverUrl` with the documented patterns; `test_server_lists`, `test_url_patterns` |
@@ -387,7 +388,7 @@ managed settings, and `/doctor` names the keys without effect.
 | `enableAllProjectMcpServers`, `enabledMcpjsonServers` | same | from your own settings only; `test_mcp`, `tests/pty_mcp_json.py` |
 | `effortLevel`, `maxEffortLevel`, `alwaysThinkingEnabled` | same | `test_thinking.py` order_of_levels, thinking_off |
 | `modelSettings` | partly | `effortLevel` and `maxEffortLevel` |
-| `showThinkingSummaries` | partly | the summaries are asked for, the screen does not show them yet; card 372 |
+| `showThinkingSummaries` | same | `tests/pty_thinking.py` folded |
 | `fallbackModel` | same | `test_print_mode.py` fallback |
 | `modelPricing` | partly | read from the settings of the person, fdx has no managed ones (`test_config`, `test_prompt_cache`) |
 | `outputStyle` | missing | card 383 |
@@ -401,7 +402,7 @@ managed settings, and `/doctor` names the keys without effect.
 | `editorMode` | partly | only `/vim`; card 379 |
 | `prefersReducedMotion` | partly | `animation` |
 | `apiKeyHelper`, `attribution` with `.commit`, `.pr` and `.sessionUrl`, `includeCoAuthoredBy`, `language`, `cleanupPeriodDays`, `showTurnDuration`, `spinnerTipsEnabled`, `spinnerTipsOverride`, `spinnerVerbs`, `terminalProgressBarEnabled`, `verbose` | missing | card 379 |
-| `bashOutputMaxChars`, `respectGitignore`, `defaultShell`, `taskOutputMaxChars` | missing | card 376 |
+| `bashOutputMaxChars`, `respectGitignore`, `defaultShell`, `taskOutputMaxChars` | missing | no card |
 | `askUserQuestionTimeout`, `autoContinueAtUsageLimit`, `awaySummaryEnabled`, `axScreenReader`, `bashEditDiffEnabled`, `companyAnnouncements`, `copyFullResponse`, `copyOnSelect`, `crossSessionInbound`, `customHeadersHelper`, `defaultToAgentsView`, `dialogExpiry`, `diffTool`, `disableAgentView`, `disableBundledSkills`, `emojiCompletionEnabled`, `externalEditorContext`, `fileCheckpointingEnabled`, `fileSuggestion`, `footerLinksRegexes`, `idleCompaction`, `includeGitInstructions`, `inputNeededNotifEnabled`, `isolatePeerMachines`, `keybindingFlavor`, `leftArrowOpensAgents`, `maxProseWidth`, `modelOverrides`, `modelPicker`, `permissionExplainerEnabled`, `plansDirectory`, `precomputeCompactionEnabled`, `preferredNotifChannel`, `processWrapper`, `promptCacheTtl`, `promptSuggestionEnabled`, `prStatusFooterEnabled`, `prUrlTemplate`, `respondToBashCommands`, `showClearContextOnPlanAccept`, `showNotificationPreviews`, `skipDangerousModePermissionPrompt`, `spellcheck`, `syntaxHighlightingDisabled`, `teammateDefaultModel`, `teammateMode`, `terminalTitleFromRename`, `timeFormat`, `timeZone`, `tui`, `viewMode`, `vimInsertModeRemaps`, `wheelScrollAccelerationEnabled` | missing | |
 | `autoUpdatesChannel`, `minimumVersion`, `requiredMinimumVersion`, `requiredMaximumVersion` | missing | `[update] auto` in `config.toml` |
 | Workflows: `disableWorkflows`, `enableWorkflows`, `workflowKeywordTriggerEnabled`, `workflowSizeGuideline`, `ultracode` | missing | |
@@ -442,7 +443,7 @@ is likely to set.
 | `ANTHROPIC_API_KEY` | same | `src/agent/provider_registry.c:12` |
 | `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL` | partly | `FDX_BASE_URL`, `FDX_MODEL`; card 379 |
 | `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_CUSTOM_HEADERS`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL` | missing | card 379 |
-| `BASH_DEFAULT_TIMEOUT_MS`, `BASH_MAX_TIMEOUT_MS`, `BASH_MAX_OUTPUT_LENGTH`, `CLAUDE_ENV_FILE` | missing | card 376 |
+| `BASH_DEFAULT_TIMEOUT_MS`, `BASH_MAX_TIMEOUT_MS`, `BASH_MAX_OUTPUT_LENGTH`, `CLAUDE_ENV_FILE` | same | `src/agent/bash.c` |
 | `CLAUDE_CONFIG_DIR` | partly | settings, skills and commands; fdx writes nothing there |
 | `CLAUDE_CODE_EFFORT_LEVEL`, `CLAUDE_CODE_SUBAGENT_EFFORT`, `MAX_THINKING_TOKENS`, `CLAUDE_CODE_DISABLE_THINKING`, `CLAUDE_CODE_MAX_OUTPUT_TOKENS` | same | `test_thinking.py` |
 | `CLAUDE_CODE_MAX_OUTPUT_TOKENS` | missing | always 8192 (`src/agent/provider_http.c:55`); card 379 |
@@ -457,14 +458,14 @@ is likely to set.
 | --- | --- | --- |
 | Checkpoints: conversation and files | same | `test_rewind` |
 | Compaction by itself, and by hand | same | golden 44; a resume keeps it: `test_resume_compacted.py` |
-| Extended thinking, effort | partly | asked for, sent back unchanged, dropped when refused (`test_thinking.py`); not shown on the screen yet: card 372 |
+| Extended thinking, effort | partly | asked for, sent back unchanged, dropped when refused (`test_thinking.py`), folded on the screen (`pty_thinking.py`); a thought is shown when it is complete, not while it streams |
 | Prompt cache | same | `test_prompt_cache` |
 | Output styles | missing | card 383 |
-| Status line from a command | missing | card 378 |
+| Status line from a command | partly | not in the JSON: `prompt_cache`, `rate_limits`, `pr`, `worktree`, `agent`, `output_style`, `thinking`, `fast_mode`, `transcript_path`; cost and duration start again when a session is resumed |
 | Scheduled prompts | partly | `/loop` with an interval; card 381 |
 | Worktrees for sessions | partly | only for fdx's own workers (`src/engine/workspace.c:207`); card 380 |
 | Many sessions at once | same | the Agents Hub, goldens 25, 26 and 35 to 40 |
-| Images in a prompt | partly | by pasting the path of the file, if the provider takes images (`src/app.c:577`); `@picture.png` is not one; card 375 |
+| Images in a prompt | partly | Ctrl+V, the pasted path of the file, or `@picture.png` for one in the project; a PDF file is not attached by `@`, the model reads it; `test_agent_loop`, `docs/evidence/card-375` |
 | Messages typed while the model works | partly | read after the current step; no key to send them at once; card 387 |
 | Plugins and marketplaces | missing | |
 | Connection to an editor (IDE) | missing | |
@@ -487,10 +488,9 @@ Each line is one pull request.
 | 370 | More working folders |
 | 371 | MCP over HTTP, `fdx mcp add` |
 | 372 | Thinking and effort |
-| 375 | `Read` of images, PDF files and notebooks |
 | 376 | `Bash` and `Grep` with the documented parameters and limits |
 | 377 | `/plan`, `/branch`, `/fork` |
-| 378 | Status line from a command |
+| 378 | Status line from a command (done) |
 | 379 | Settings and variables under their documented names |
 | 380 | Worktrees |
 | 381 | Scheduled prompts and `Monitor` |

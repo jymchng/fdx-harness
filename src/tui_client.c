@@ -211,6 +211,8 @@ static void mirror_set_history(TuiSession *t, JVal *hist) {
         else if (!strcmp(type, "agent")) {
             Msg *am = conv_add_agent(&t->conv);
             msg_append(am, text, strlen(text));
+        } else if (!strcmp(type, "thinking")) {
+            conv_add_thinking(&t->conv, text);
         } else if (!strcmp(type, "activity")) {
             const char *sum = j_as_str(j_obj_get(m, "summary"), "");
             const char *det = j_as_str(j_obj_get(m, "detail"), "");
@@ -224,6 +226,7 @@ static void mirror_set_history(TuiSession *t, JVal *hist) {
             if (det && *det && !strcmp(dk, "diff")) conv_set_activity_kind(am, ACT_DETAIL_DIFF);
             else if (det && *det && !strcmp(dk, "plan")) conv_set_activity_kind(am, ACT_DETAIL_PLAN);
             conv_set_activity_expanded(am, j_as_str(j_obj_get(m, "expanded"), ""));
+            am->from_id = (int)j_as_long(j_obj_get(m, "id"), 0);
         } else if (!strcmp(type, "error")) conv_add_error(&t->conv, text);
         else msg_set_detail(conv_add_system(&t->conv, text), j_as_str(j_obj_get(m, "detail"), ""));
         t->conv.msgs[t->conv.n - 1]->mirrored = 1;
@@ -345,7 +348,20 @@ static Msg *mirror_running_activity(TuiSession *t) {
     return NULL;
 }
 
-static void mirror_activity(TuiSession *t, const char *summary, const char *op,
+/* The row an event is about: ids only grow, so a lower one ends the search. */
+static Msg *mirror_row(TuiSession *t, int id) {
+    for (size_t i = t->conv.n; i > 0; i--) {
+        Msg *m = t->conv.msgs[i - 1];
+        if (m->type != MSG_ACTIVITY || !m->from_id) continue;
+        if (m->from_id == id) return m;
+        if (m->from_id < id) break;
+    }
+    return NULL;
+}
+
+/* `id`: of the row in the session; 0 from an older one, which tells only of
+ * its latest row. */
+static void mirror_activity(TuiSession *t, int id, const char *summary, const char *op,
                             const char *detail, const char *detailKind,
                             const char *expanded, const char *status) {
     ActStatus as = !strcmp(status, "running") ? ACT_RUNNING
@@ -357,12 +373,12 @@ static void mirror_activity(TuiSession *t, const char *summary, const char *op,
      * survive under a completed tool row. */
     const char *shown = detail && *detail ? detail
         : op && *op && !(as != ACT_RUNNING && ux_transient_activity(op)) ? op : NULL;
-    Msg *live = mirror_running_activity(t);
-    Msg *m = live;
+    Msg *m = id ? mirror_row(t, id) : mirror_running_activity(t);
     if (m) {
         conv_set_activity(m, summary, shown, as);
     } else {
         m = conv_add_activity(&t->conv, summary, shown, as);
+        m->from_id = id;
     }
     if (m && detail && *detail)
         conv_set_activity_kind(m, !strcmp(detailKind, "diff") ? ACT_DETAIL_DIFF :
@@ -406,6 +422,11 @@ int tui_pump(TuiSession *t, int timeout_ms) {
                 if (t->conv.msgs[i - 1]->type == MSG_AGENT) dst = t->conv.msgs[i - 1];
             if (dst) msg_append(dst, delta, strlen(delta));
             changed = 1;
+        } else if (!strcmp(ev, "agent.thinking")) {
+            conv_add_thinking(&t->conv, j_as_str(j_obj_get(pl, "delta"), ""));
+            t->retry_note[0] = 0;
+            t->text_open = 0;
+            changed = 1;
         } else if (!strcmp(ev, "agent.message.completed")) {
             t->text_open = 0;
             changed = 1;
@@ -441,7 +462,7 @@ int tui_pump(TuiSession *t, int timeout_ms) {
              * to mirror. A row made up here ("Working") would belong to no
              * activity of the session, and nothing would ever finish it. */
         } else if (!strcmp(ev, "agent.activity")) {
-            mirror_activity(t,
+            mirror_activity(t, (int)j_as_long(j_obj_get(pl, "message_id"), 0),
                             j_as_str(j_obj_get(pl, "description"), ""),
                             j_as_str(j_obj_get(pl, "operation"), ""),
                             j_as_str(j_obj_get(pl, "detail"), ""),
@@ -501,6 +522,9 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             snprintf(t->mode, sizeof t->mode, "%s",
                      j_as_str(j_obj_get(pl, "mode"), "default"));
             changed = 1;
+        } else if (t->run_calls && !strcmp(ev, "agent.spawned")) {
+            const char *said = j_as_str(j_obj_get(pl, "passed_over"), "");
+            if (*said) fprintf(stderr, "fdx: warning: %s\n", said);        /* nobody sees the row */
         } else if (t->run_calls && (!strcmp(ev, "agent.tool_call") || !strcmp(ev, "agent.hook_stopped"))) {
             j_arr_add(t->run_calls, pl);
             pl = NULL;
@@ -871,11 +895,13 @@ JVal *tui_todos(TuiSession *t) {
     return resp;
 }
 
-JVal *tui_context_stats(TuiSession *t) {
+JVal *tui_context_stats(TuiSession *t) { return tui_context_stats_within(t, 1500); }
+
+JVal *tui_context_stats_within(TuiSession *t, int timeout_ms) {
     if (!t || !t->cl || !t->attached) return NULL;
     int ok = 0;
     JVal *resp = NULL;
-    if (ipc_client_request(t->cl, "agent.context_stats", j_obj(), 1500, &ok,
+    if (ipc_client_request(t->cl, "agent.context_stats", j_obj(), timeout_ms, &ok,
                            &resp) != 0 || !ok) {
         j_free(resp);
         return NULL;
@@ -906,12 +932,12 @@ JVal *tui_compact(TuiSession *t, const char *focus, char *err, size_t errn) {
     return resp;
 }
 
-/* Set the effort of the attached session (level NULL: only ask). */
-int tui_effort(TuiSession *t, const char *level, TuiEffort *out) {
+static int effort_request(TuiSession *t, const char *level, int turn_thinking, TuiEffort *out) {
     memset(out, 0, sizeof *out);
     if (!t || !t->cl || !t->attached) return -1;
     JVal *pl = j_obj(), *resp = NULL;
     if (level) j_obj_set(pl, "level", j_str(level));
+    if (turn_thinking) j_obj_set(pl, "toggle_thinking", j_bool(1));
     int ok = 0, rc = ipc_client_request(t->cl, "session.set_effort", pl, 1500, &ok, &resp);
     if (rc == 0 && ok) {
         snprintf(out->model, sizeof out->model, "%s", j_as_str(j_obj_get(resp, "model"), ""));
@@ -919,10 +945,17 @@ int tui_effort(TuiSession *t, const char *level, TuiEffort *out) {
         out->level = effort_parse(j_as_str(j_obj_get(resp, "effort"), ""));
         out->wanted = effort_parse(j_as_str(j_obj_get(resp, "wanted"), ""));
         out->from = (int)j_as_long(j_obj_get(resp, "from"), 0);
+        out->can_stop = j_as_bool(j_obj_get(resp, "can_stop"), 0);
+        out->stop = j_as_bool(j_obj_get(resp, "stop"), 0);
     }
     j_free(resp);
     return rc == 0 && ok ? 0 : -1;
 }
+
+/* Set the effort of the attached session (level NULL: only ask). */
+int tui_effort(TuiSession *t, const char *level, TuiEffort *out) { return effort_request(t, level, 0, out); }
+
+int tui_toggle_thinking(TuiSession *t, TuiEffort *out) { return effort_request(t, NULL, 1, out); }
 
 /* Ask the attached session to switch provider/model (must be idle). */
 int tui_set_model(TuiSession *t, const Config *c, const char *source, const char *requested,

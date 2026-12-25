@@ -1,0 +1,24 @@
+ ▟██████▙  fdx 4.0.154
+ █  ✻   █  session-4d68548f ✓ · stand-in
+ ▜██████▛  /home/user/proj
+
+> run: sh -c 'date > made'
+· Auto-declined by don't ask mode.
+● The command said: Error: Operation denied by the user. User feedback: declined by don't ask mode
+⏺ Denied Execute command · sh -c 'date > made'  ✗
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ don't ask mode on (shift+tab to cycle)

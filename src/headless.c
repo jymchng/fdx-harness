@@ -380,13 +380,14 @@ static void emit_block(Run *r, JVal *block, const char *id, const char *stop) {
     emit_line(r, o, 1);
 }
 
-static void emit_assistant(Run *r, const char *text, int idx) {
+/* `kind`: "text", or "thinking", which is never a part of the result */
+static void emit_assistant(Run *r, const char *text, int idx, const char *kind) {
     if (!r->stream_out || !text || !*text) return;
     char mid[64];
-    snprintf(mid, sizeof mid, "msg_%s_%d", r->session_id, idx);
+    snprintf(mid, sizeof mid, "msg_%s_%s%d", r->session_id, strcmp(kind, "text") ? "t" : "", idx);
     JVal *block = j_obj();
-    j_obj_set(block, "type", j_str("text"));
-    j_obj_set(block, "text", j_str(text));
+    j_obj_set(block, "type", j_str(kind));
+    j_obj_set(block, kind, j_str(text));
     emit_block(r, block, mid, "end_turn");
 }
 
@@ -654,17 +655,22 @@ static char *collect_answer(Run *r, size_t base) {
          * the tool calls is in the assistant events */
         Sb last;
         sb_init(&last);
-        int idx = 0, after_tool = 0;
+        int idx = 0, after_tool = 0, thoughts = 0;
         for (size_t i = start; i < n; i++) {
             JVal *m = j_arr_get(hist, i);
             const char *type = j_as_str(j_obj_get(m, "type"), "");
             if (!strcmp(type, "activity")) after_tool = 1;
-            if (strcmp(type, "agent")) continue;
+            int thought = !strcmp(type, "thinking");
+            if (!thought && strcmp(type, "agent")) continue;
+            emit_calls(r, (int)j_as_long(j_obj_get(m, "id"), 0));   /* those before it */
             const char *text = j_as_str(j_obj_get(m, "text"), "");
+            if (thought) {
+                emit_assistant(r, text, ++thoughts, "thinking");
+                continue;
+            }
             add_answer(&last, text, &after_tool);
-            emit_calls(r, (int)j_as_long(j_obj_get(m, "id"), 0));
             part_text(r, ++idx, text, 1);
-            emit_assistant(r, text, idx);
+            emit_assistant(r, text, idx, "text");
         }
         emit_calls(r, 0);
         j_free(hist);
@@ -857,11 +863,21 @@ static void end_session(Run *r, SessionManager *mgr) {
     if (r->session_id[0] && !r->shared) smgr_stop(mgr, r->session_id, 5000);
 }
 
+/* The setting "agent", for a new conversation. */
+static void warn_setting_agent(const char *project, const char *name) {
+    AgentSet set;
+    char *passed;
+    if (!*name || run_options()->agent) return;
+    agents_discover(&set, project, trust_is_trusted(project) ? PROJECT_TRUSTED : PROJECT_PRINT, NULL);
+    if ((passed = agents_passed_over(&set, name))) fprintf(stderr, "fdx: warning: %s\n", passed);
+    free(passed);
+    agents_free(&set);
+}
+
 /* The conversation ran as an agent whose limits do not hold any more: the
  * session says it in its transcript, which nobody sees here. */
-static void warn_agent_gone(const char *project, const char *id) {
-    char *name = run_options()->agent ? NULL : epersist_agent(project, id);
-    if (!name) return;
+static void warn_agent(const char *project, const char *name) {
+    if (!name || !*name || run_options()->agent) return;        /* main() has looked at --agent */
     AgentSet set;
     agents_discover(&set, project, trust_is_trusted(project) ? PROJECT_TRUSTED : PROJECT_PRINT, NULL);
     if (!agents_find(&set, name)) {
@@ -869,8 +885,10 @@ static void warn_agent_gone(const char *project, const char *id) {
         fprintf(stderr, "fdx: warning: %s\n", said);
         free(said);
     }
+    char *passed = agents_passed_over(&set, name);
+    if (passed) fprintf(stderr, "fdx: warning: %s\n", passed);
+    free(passed);
     agents_free(&set);
-    free(name);
 }
 
 /* Says which remote server of the project this run cannot reach, and which
@@ -925,7 +943,9 @@ static int open_session(Run *r, SessionManager *mgr) {
         if (src == SMGR_OK && run_prompt_kept(r->project, from))
             fprintf(stderr, "fdx: warning: this conversation keeps the system prompt it began with until "
                             "it is compacted (--system-prompt-snapshot off changes that)\n");
-        if (src == SMGR_OK && !r->shared) warn_agent_gone(r->project, from);
+        char *agent = src == SMGR_OK && !r->shared ? epersist_agent(r->project, from) : NULL;
+        warn_agent(r->project, agent);
+        free(agent);
         if (src == SMGR_OK) src = smgr_resume(mgr, r->project, from, id);
         if (src != SMGR_OK && o->resume_id && !g_interrupted) {
             fprintf(stderr, "fdx: cannot resume '%s': %s\n", o->resume_id, smgr_strerror(src));
@@ -1202,6 +1222,7 @@ int headless_main(const char *project, const char *prompt_arg,
             rules_free(r.deny, r.ndeny);
             return 1;
         }
+        if (!opts->resume_id && !opts->continue_latest) warn_setting_agent(proj, eff.agent);
         warn_flag_rules("deny", "--disallowed-tools", r.deny, r.ndeny);
         warn_flag_rules("allow", "--allowed-tools", r.allow, r.nallow);
         if (!eff.provider[0] || !strcmp(eff.provider, "mock"))

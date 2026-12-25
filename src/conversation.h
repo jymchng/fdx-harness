@@ -6,7 +6,8 @@
 #include "util.h"
 #include "text.h"
 
-typedef enum { MSG_USER, MSG_AGENT, MSG_ACTIVITY, MSG_PASTED, MSG_ERROR, MSG_SYSTEM } MsgType;
+typedef enum { MSG_USER, MSG_AGENT, MSG_ACTIVITY, MSG_PASTED, MSG_ERROR, MSG_SYSTEM,
+               MSG_THINKING   /* text "" = the provider kept it to itself */ } MsgType;
 typedef enum { ACT_PENDING, ACT_RUNNING, ACT_DONE, ACT_FAIL } ActStatus;
 /* How to present an activity's detail lines. Diff lines are colored by their
  * +/-/@@ prefix; everything else is plain text. */
@@ -31,6 +32,7 @@ typedef struct {
     size_t bytes;
 } Attachment;
 
+struct Conv;
 typedef struct Msg {
     MsgType type;
     int id;
@@ -48,9 +50,14 @@ typedef struct Msg {
     int dirty;
     int mirrored;                 /* terminal: the session has it (or ends it);
                                      unset on a notice of the terminal itself */
+    struct Conv *conv;            /* where it was added */
+    int unsent;                   /* session: an activity that changed since its last event */
+    unsigned long sent;           /* and a hash of what that said, 0 = none yet */
+    int from_id;                  /* terminal: its id in the session, 0 = not known */
 } Msg;
 
-typedef struct {
+typedef struct Conv {
+    int unsent_from;            /* no activity with a lower id is `unsent`, 0 = none is */
     Msg **msgs; size_t n, cap;  /* pointer-stable: messages live on the heap */
     int next_msg_id;
     int scroll_off; /* lines above viewport bottom; 0 = follow bottom */
@@ -100,6 +107,7 @@ char *conv_sender_text(const char *from, const char *text);
 Msg *conv_add_agent(Conv *c);
 Msg *conv_add_activity(Conv *c, const char *summary, const char *detail, ActStatus st);
 Msg *conv_add_error(Conv *c, const char *text);
+Msg *conv_add_thinking(Conv *c, const char *text);
 Msg *conv_add_system(Conv *c, const char *text);
 void msg_append(Msg *m, const char *text, size_t n);
 void conv_set_activity(Msg *m, const char *summary, const char *detail, ActStatus st);

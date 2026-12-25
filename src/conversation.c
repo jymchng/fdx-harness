@@ -63,6 +63,13 @@ void att_ref(char *buf, size_t n, const Attachment *a) {
         snprintf(buf, n, "[Pasted text #%s]", a->id);
 }
 
+/* caller: an activity was added or changed */
+static void act_changed(Msg *m) {
+    m->dirty = 1;
+    m->unsent = 1;
+    if (!m->conv->unsent_from || m->id < m->conv->unsent_from) m->conv->unsent_from = m->id;
+}
+
 static Msg *conv_alloc_msg(Conv *c, MsgType type) {
     if (c->n == c->cap) { c->cap = c->cap ? c->cap * 2 : 16; c->msgs = xrealloc(c->msgs, c->cap * sizeof *c->msgs); }
     Msg *m = xcalloc(1, sizeof *m);
@@ -72,6 +79,8 @@ static Msg *conv_alloc_msg(Conv *c, MsgType type) {
     m->id = c->next_msg_id++;
     m->ts = time(NULL);
     m->dirty = 1;
+    m->conv = c;
+    if (type == MSG_ACTIVITY) act_changed(m);
     return m;
 }
 
@@ -92,6 +101,11 @@ char *conv_sender_text(const char *from, const char *text) {
 Msg *conv_add_agent(Conv *c) { return conv_alloc_msg(c, MSG_AGENT); }
 Msg *conv_add_error(Conv *c, const char *text) {
     Msg *m = conv_alloc_msg(c, MSG_ERROR);
+    m->text = xstrdup(text ? text : "");
+    return m;
+}
+Msg *conv_add_thinking(Conv *c, const char *text) {
+    Msg *m = conv_alloc_msg(c, MSG_THINKING);
     m->text = xstrdup(text ? text : "");
     return m;
 }
@@ -133,18 +147,18 @@ void conv_set_activity(Msg *m, const char *summary, const char *detail, ActStatu
         (m->act.status == ACT_RUNNING || m->act.status == ACT_PENDING))
         m->act.elapsed = (int)(time(NULL) - m->ts); /* stop-condition stamp */
     m->act.status = st;
-    m->dirty = 1;
+    act_changed(m);
 }
 void conv_set_activity_kind(Msg *m, ActDetailKind kind) {
     if (!m || m->type != MSG_ACTIVITY || m->act.detail_kind == kind) return;
     m->act.detail_kind = kind;
-    m->dirty = 1;
+    act_changed(m);
 }
 void conv_set_activity_expanded(Msg *m, const char *text) {
     if (!m || m->type != MSG_ACTIVITY) return;
     free(m->act.expanded);
     m->act.expanded = text && *text ? xstrdup(text) : NULL;
-    m->dirty = 1;
+    act_changed(m);
 }
 
 void msg_set_detail(Msg *m, const char *detail) {
@@ -167,6 +181,7 @@ void msg_free(Msg *m) {
 void conv_free_msgs(Conv *c) {
     for (size_t i = 0; i < c->n; i++) msg_free(c->msgs[i]);
     c->n = 0;
+    c->unsent_from = 0;
     c->scroll_off = 0;
     seglines_free(&c->synth);
     free(c->flat);
@@ -292,9 +307,6 @@ static void build_attachment_box(SegLines *sl, int width, Attachment *a) {
         char size[64];
         snprintf(size, sizeof size, "  │ %.1f KB", (double)a->bytes / 1024.0);
         seg_add(&l, size, FG_GRAY, AT_DIM);
-        push_line(sl, l);
-        memset(&l, 0, sizeof l);
-        seg_add(&l, "  │ image input is not supported by this provider", FG_YELLOW, AT_DIM);
         push_line(sl, l);
         memset(&l, 0, sizeof l);
         seg_add(&l, "  └────────────────", FG_GRAY, AT_DIM);
@@ -1458,6 +1470,22 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
                       FG_RED, 0, &m->cache);
             break;
         }
+        case MSG_THINKING: {
+            /* folded to one line; the transcript has the text */
+            int any = m->text[strspn(m->text, " \t\r\n")] != 0;
+            SegLine l; memset(&l, 0, sizeof l);
+            if (sep) { push_line(&m->cache, l); memset(&l, 0, sizeof l); }
+            seg_add(&l, "∴ Thinking", FG_GRAY, AT_DIM | AT_ITALIC);
+            if (any && !expand_all) seg_add(&l, " (ctrl+o to expand)", FG_GRAY, AT_DIM);
+            push_line(&m->cache, l);
+            if (any && expand_all) {
+                SegLines text;                  /* wrap_text() begins a new list */
+                wrap_text(m->text, width, "  ", FG_GRAY, 0, "  ", FG_GRAY, 0, FG_GRAY, AT_ITALIC, &text);
+                for (size_t i = 0; i < text.n; i++) push_line(&m->cache, text.lines[i]);
+                free(text.lines);
+            }
+            break;
+        }
         case MSG_SYSTEM: case MSG_PASTED: {
             Sb fp, rp;
             sb_init(&fp); sb_init(&rp);
@@ -1508,7 +1536,7 @@ char *conv_copy_block(const Msg *m, const char **kind) {
             if (!m->text || !m->text[0]) return NULL;
             if (kind) *kind = strstr(m->text, "```") ? "code" : "message";
             return xstrdup(m->text);
-        case MSG_SYSTEM:
+        case MSG_SYSTEM: case MSG_THINKING:
             if (!m->text || !m->text[0]) return NULL;
             if (kind) *kind = "message";
             return xstrdup(m->text);
@@ -1721,7 +1749,8 @@ size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
          * activity that preceded it. */
         int sep = pv && m->type == MSG_AGENT &&
                   (pv->type == MSG_USER || pv->type == MSG_AGENT ||
-                   pv->type == MSG_ACTIVITY);
+                   pv->type == MSG_ACTIVITY || pv->type == MSG_THINKING);
+        if (m->type == MSG_THINKING) sep = pv && pv->type != MSG_THINKING;
         int ea = expand_all || m->force_expand;
         if (m->dirty || m->cache_w != width || m->act_expand != ea ||
             m->cache_cont != cont || m->cache_sep != sep) {

@@ -92,6 +92,7 @@ typedef struct {
     int level;                /* what the next message gets, 0 = none is sent */
     int wanted;               /* before the caps and the limits of the model */
     int from;                 /* EffortFrom */
+    int can_stop, stop;       /* thinking: can be turned off, is off */
 } TuiEffort;
 
 /* allocate an unattached record (metadata only) */
@@ -131,6 +132,7 @@ int  tui_rewind(TuiSession *t, int to_msg_id, int code, int *nrev);
 void tui_clear_history(TuiSession *t);
 /* context accounting for /context; owned JVal or NULL (no provider stats) */
 JVal *tui_context_stats(TuiSession *t);
+JVal *tui_context_stats_within(TuiSession *t, int timeout_ms);
 /* Code-review findings: method is "review.list", "review.get" or
  * "review.waive"; params is the payload (ownership passes to the request).
  * Returns the owned response, or NULL with err filled. */
@@ -151,6 +153,8 @@ int  tui_set_mode(TuiSession *t, const char *mode);
 int  tui_add_rule(TuiSession *t, const char *socket_path, const char *list, const char *rule);
 /* Set the effort of the attached session, a level or "auto"; NULL: only ask. */
 int  tui_effort(TuiSession *t, const char *level, TuiEffort *out);
+/* Alt+T: thinking off or on again for the session, where the model allows it. */
+int  tui_toggle_thinking(TuiSession *t, TuiEffort *out);
 /* Push the auto-compaction threshold (0 = off) to the attached session. */
 int  tui_set_autocompact(TuiSession *t, int pct);
 /* Push a theme to one running session; force also replaces its override. */

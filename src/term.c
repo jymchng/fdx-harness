@@ -46,6 +46,7 @@ static Sb PASTE;
 static int pasting = 0;
 
 static int g_fg = -1, g_attr = -1;
+static uint32_t g_xfg, g_xbg;
 static int last_x = -1, last_y = -1;
 
 int term_w(void) { return W; }
@@ -232,9 +233,17 @@ void term_clear_screen(void) {
 }
 
 /* ---- rendering ---- */
-static void set_style(int fg, int attr) {
-    if (fg == g_fg && attr == g_attr) return;
-    g_fg = fg; g_attr = attr;
+static void add_color(uint32_t c, int ground) {
+    unsigned v = c & 0xffffff;
+    if ((c & ~0xffffffu) == TERM_COLOR_RGB)
+        sb_addf(&OUT, ";%d8;2;%u;%u;%u", ground ? 4 : 3, v >> 16, v >> 8 & 255, v & 255);
+    else if ((c & ~0xffffffu) == TERM_COLOR_256) sb_addf(&OUT, ";%d8;5;%u", ground ? 4 : 3, v);
+    else sb_addf(&OUT, ";%u", (v & 7) + (v > 7 ? 90 : 30) + (ground ? 10 : 0));
+}
+
+static void set_style(int fg, int attr, uint32_t xfg, uint32_t xbg) {
+    if (fg == g_fg && attr == g_attr && xfg == g_xfg && xbg == g_xbg) return;
+    g_fg = fg; g_attr = attr; g_xfg = xfg; g_xbg = xbg;
     if (!have_color) {
         sb_add(&OUT, "\033[0m");
         if (attr & AT_BOLD) sb_add(&OUT, "\033[1m");
@@ -252,7 +261,9 @@ static void set_style(int fg, int attr) {
     if (attr & AT_UNDERLINE) sb_add(&OUT, ";4");
     if (attr & AT_REV) sb_add(&OUT, ";7");
     if (attr & AT_STRIKE) sb_add(&OUT, ";9");
-    switch (fg) {
+    if (xbg) add_color(xbg, 1);
+    if (xfg) add_color(xfg, 0);
+    else switch (fg) {
         case FG_GRAY:   sb_add(&OUT, ";90"); break;
         case FG_CYAN:   sb_add(&OUT, ";36"); break;
         case FG_GREEN:  sb_add(&OUT, ";32"); break;
@@ -284,9 +295,11 @@ static void put_cell_link(int x, int y, uint32_t cp, int fg, int attr, int link)
     if (x < 0 || y < 0 || x >= W || y >= H) return;
     int w = utf8_cp_width(cp);
     Cell *c = &back[y * W + x];
+    c->xfg = c->xbg = 0;
     if (w == 2 && x + 1 < W) {
         c->cp = cp; c->fg = (uint8_t)fg; c->attr = (uint8_t)attr; c->flags = 1; c->link = (uint16_t)link;
         Cell *c2 = &back[y * W + x + 1];
+        c2->xfg = c2->xbg = 0;
         c2->cp = 0; c2->fg = (uint8_t)fg; c2->attr = (uint8_t)attr; c2->flags = 2; c2->link = (uint16_t)link;
     } else {
         if (w == 0) cp = ' '; /* control chars render as space */
@@ -296,6 +309,18 @@ static void put_cell_link(int x, int y, uint32_t cp, int fg, int attr, int link)
 
 void put_cell(int x, int y, uint32_t cp, int fg, int attr) {
     put_cell_link(x, y, cp, fg, attr, 0);
+}
+
+void put_colored(int x, int y, uint32_t cp, int fg, uint32_t xfg, uint32_t xbg, int attr, const char *url) {
+    if (x < 0 || y < 0 || x >= W || y >= H) return;
+    /* links are kept for good: half of the places stay for the conversation */
+    int link = 0;
+    for (int i = 1; url && i <= g_link_n && !link; i++) if (!strcmp(g_link_url[i], url)) link = i;
+    if (url && !link && g_link_n < TERM_LINK_MAX / 2) link = term_link_id(url);
+    put_cell_link(x, y, cp, fg, attr, link);
+    Cell *c = &back[y * W + x];
+    c->xfg = xfg; c->xbg = xbg;
+    if (c->flags & 1) { c[1].xfg = xfg; c[1].xbg = xbg; }
 }
 
 void put_text_link(int x, int y, const char *s, int fg, int attr, int max_w,
@@ -327,9 +352,10 @@ void term_flip(void) {
             if (b->flags & 2) { front[y * W + x] = *b; x++; continue; }
             Cell *f = &front[y * W + x];
             if (b->cp == f->cp && b->fg == f->fg && b->attr == f->attr &&
-                b->flags == f->flags && b->link == f->link) { x++; continue; }
+                b->flags == f->flags && b->link == f->link &&
+                b->xfg == f->xfg && b->xbg == f->xbg) { x++; continue; }
             if (last_x + 1 != x || last_y != y) emit_goto(x, y);
-            set_style(b->fg, b->attr);
+            set_style(b->fg, b->attr, b->xfg, b->xbg);
             if (b->link != out_link) {
                 if (out_link) sb_add(&OUT, "\033]8;;\033\\");
                 if (b->link) sb_addf(&OUT, "\033]8;;%s\033\\", g_link_url[b->link]);
@@ -348,7 +374,7 @@ void term_flip(void) {
     }
     if (out_link) sb_add(&OUT, "\033]8;;\033\\");
     if (OUT.len) {
-        set_style(-2, 0);
+        set_style(-2, 0, 0, 0);
         term_write(OUT.s, OUT.len);
     }
 }
@@ -466,8 +492,8 @@ static int parse_one(Key *k, int allow_lone_esc) {
                 int first = 0, mod = 0;
                 if (sscanf(PEND.s + 2, "%d;%d", &first, &mod) == 2) modifier = mod;
             }
-            if (fin == 'A') code = modifier == 3 ? K_ALTUP : K_UP;
-            else if (fin == 'B') code = modifier == 3 ? K_ALTDOWN : K_DOWN;
+            if (fin == 'A') code = modifier == 3 ? K_ALTUP : modifier == 2 ? K_SHIFTUP : K_UP;
+            else if (fin == 'B') code = modifier == 3 ? K_ALTDOWN : modifier == 2 ? K_SHIFTDOWN : K_DOWN;
             else if (fin == 'Z') code = K_BTAB;      /* Shift+Tab */
             else if (fin == 'C') code = K_RIGHT;
             else if (fin == 'D') code = K_LEFT;

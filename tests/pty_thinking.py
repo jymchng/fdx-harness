@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """fdx - tests of /effort and of what the screen shows of the thinking, with
-the real programs. The terminal comes from pty_daily_use.py, the stand-in for
+the real programs. The terminal comes from pty_command_line.py, the stand-in for
 the model from test_thinking.py.
 
     python3 tests/pty_thinking.py [name...]
@@ -10,12 +10,12 @@ import os
 import sys
 import threading
 
-import pty_daily_use as day
+import pty_command_line as line
 from pty_trust import time_limit
 from test_thinking import READ, StandIn
 
 
-class World(day.World):
+class World(line.World):
     def __init__(self, model="claude-opus-5-5"):
         super().__init__()
         self.api = StandIn()
@@ -100,6 +100,63 @@ def test_ultrathink(w):
     assert w.level(a, "ultrathink about it") == "xhigh"
     assert "deeper reasoning" in json.dumps(w.api.requests[-1]["messages"][-1])
     assert w.level(a, "what does `ultrathink` do") == "medium"
+
+
+def test_folded(w):
+    """One line in the conversation, the text with Ctrl+O, the same after a restart."""
+    w.save(showThinkingSummaries=True)
+    w.api.calls = [READ]
+    a = w.app("hello")
+    a.see("done")
+    a.gone("esc to interrupt")
+    assert a.text().count("∴ Thinking (ctrl+o to expand)") == 2, a.text()
+    assert "Let me look" not in a.text()
+    rows = [row for row in a.text().splitlines() if "∴" in row or "I look." in row or "done" in row]
+    assert ["∴" in row for row in rows] == [True, False, True, False], rows
+    a.keys("\x0f")
+    a.see("Let me look at the notes first.")
+    a.keys("\x0f")
+    a.gone("Let me look")
+    a.close()
+    w.stop_all()
+    b = w.app("--continue")
+    b.see("∴ Thinking (ctrl+o to expand)")
+
+
+def test_kept_to_itself(w):
+    """Without the text there is nothing to open."""
+    a = w.app("hello")
+    a.see("done")
+    assert a.text().count("∴ Thinking") == 1 and "ctrl+o to expand" not in a.text(), a.text()
+
+
+def test_keys(w):
+    a = w.app("hello")
+    a.see("done")
+    a.keys("\x1b[1;2A")
+    a.see("Effort high")
+    assert w.level(a, "second") == "high"
+    a.keys("\x18")
+    a.keys("-")
+    a.see("Effort medium")
+    a.keys("\x1b[1;2B")
+    a.keys("\x1b[1;2B")
+    a.see("Effort stays low")
+    assert w.level(a, "third") == "low" and not w.saved()
+    a.keys("\x1bt")
+    a.see("Thinking can't be turned off")
+    b = World("claude-opus-4-8")
+    try:
+        c = b.app("hello")
+        c.see("done")
+        c.keys("\x1bt")
+        c.see("Thinking off")
+        b.level(c, "second")
+        assert b.api.requests[-1]["thinking"] == {"type": "disabled"}, b.api.requests[-1]["thinking"]
+        c.keys("\x1bt")
+        c.see("Thinking on")
+    finally:
+        b.close()
 
 
 if __name__ == "__main__":

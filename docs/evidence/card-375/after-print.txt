@@ -1,0 +1,18 @@
+$ fdx -p "what is in @screen.png ?"
+Pictures in this request: image/png 320x200
+
+$ fdx -p "read sales.ipynb"
+The tool said: <cell index="0" id="a" type="markdown">
+# Sales
+</cell>
+<cell index="1" id="b" type="code">
+plot(sales)
+</cell>
+<output>
+12 rows
+[picture 1, shown below]
+</output>
+
+
+Pictures in this request: image/png 64x48
+

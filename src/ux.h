@@ -76,6 +76,11 @@ char *ux_review_list_text(JVal *resp);
 char *ux_review_finding_text(JVal *finding);
 /* Expands a status-line template: {model} {mode} {cwd} {session} {project}.
  * Unknown placeholders stay literal. Caller frees; NULL for a NULL template. */
+/* The five placeholders of a template: does the text have one of them? */
+int ux_statusline_is_template(const char *text);
+/* What /statusline asks the model: a script that shows `wish`, or what the
+ * person's shell prompt shows when that is empty. */
+char *ux_statusline_prompt(const char *wish);
 char *ux_statusline_format(const char *tmpl, const char *model, const char *mode,
                            const char *cwd, const char *session, const char *project);
 /* A pre-filled bug report: what happened plus the environment a maintainer
@@ -606,8 +611,6 @@ const char *ux_verb_rot(int agent_status, const char *op, int tick);
 /* Detects a pasted/dropped image file path (png/jpg/jpeg/gif/webp/bmp),
  * trimming whitespace and matching quotes. Copies the path into out. */
 int ux_image_path(const char *s, char *out, size_t n);
-/* MIME type for a recognised image path (falls back to image/png). */
-const char *ux_image_media_type(const char *path);
 
 /* Whether the terminal understands OSC 8 hyperlinks. FDX_HYPERLINKS=0/1
  * overrides; otherwise common terminal programs and tmux are accepted. */
