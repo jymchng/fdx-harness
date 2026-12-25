@@ -43,7 +43,7 @@ CORE = src/util.c src/runopts.c src/text.c src/conversation.c src/contextview.c 
        src/agent/model_discovery.c \
        src/agent/prompt_cache.c src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/effort.c src/agent/sysprompt.c src/agent/memory.c src/agent/tasks.c src/agent/tool_schema.c src/agent/tool_search.c \
        src/engine/task_board.c src/engine/workspace.c src/engine/toolreg.c \
-       src/engine/procmgr.c src/engine/schedule.c src/engine/codeintel.c src/engine/approvals.c \
+       src/engine/procmgr.c src/engine/schedule.c src/engine/goal.c src/engine/codeintel.c src/engine/approvals.c \
        src/engine/hooks.c src/trust.c src/worktree.c \
        src/engine/comm.c src/engine/review.c src/engine/integration.c \
        src/engine/persist.c src/engine/core.c src/engine/orchestrator.c \
@@ -97,7 +97,7 @@ TESTS = tests/test_util tests/test_text tests/test_diff tests/test_config \
 	tests/test_prompt_cache tests/test_mcp tests/test_hooks tests/test_provider_retry \
 	tests/test_tools_exec tests/test_media tests/test_fileindex tests/test_sweep tests/test_headless tests/test_agent_loop \
 	tests/test_resume tests/test_rewind tests/test_checkpoint tests/test_contextview tests/test_tool_search tests/test_auth tests/test_model_discovery \
-	tests/test_notebook tests/test_trust tests/test_update tests/test_cli tests/test_agents tests/test_plugins tests/test_effort tests/test_statusline tests/test_keymap tests/test_memory tests/test_worktree tests/test_tasks tests/test_schedule tests/test_sandbox tests/test_boxnet
+	tests/test_notebook tests/test_trust tests/test_update tests/test_cli tests/test_agents tests/test_plugins tests/test_effort tests/test_goal tests/test_statusline tests/test_keymap tests/test_memory tests/test_worktree tests/test_tasks tests/test_schedule tests/test_sandbox tests/test_boxnet
 
 tests: $(TESTS)
 
@@ -252,6 +252,8 @@ tests/test_tasks: tests/test_tasks.c src/agent/tasks.c src/ux.c src/text.c src/u
 	$(CC) $(CFLAGS) -o $@ tests/test_tasks.c src/agent/tasks.c src/ux.c src/text.c src/util.c src/ipc/json.c $(LDLIBS)
 tests/test_notebook: tests/test_notebook.c src/notebook.c src/ipc/json.c src/util.c src/log.c
 	$(CC) $(CFLAGS) -o $@ tests/test_notebook.c src/notebook.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
+tests/test_goal: tests/test_goal.c src/engine/goal.c src/util.c src/log.c src/ipc/json.c
+	$(CC) $(CFLAGS) -o $@ tests/test_goal.c src/engine/goal.c src/util.c src/log.c src/ipc/json.c $(LDLIBS)
 tests/test_schedule: tests/test_schedule.c src/engine/schedule.c src/util.c src/log.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_schedule.c src/engine/schedule.c src/util.c src/log.c src/ipc/json.c $(LDLIBS)
 tests/test_plugins: tests/test_plugins.c $(AGENTS_SRC)
@@ -276,42 +278,46 @@ tests/test_recovery2: tests/test_recovery2.c $(RUNTIME) $(IPC_NOJSON) src/sessio
 	$(CC) $(CFLAGS) -o $@ tests/test_recovery2.c $(RUNTIME) $(IPC_NOJSON) src/session/manager.c $(ENGINE_CORE) $(LDLIBS)
 
 # ---- headless PTY smoke test ----
-smoke: $(BIN) $(BIN_SESSION)
-	python3 tests/pty_smoke.py
-	python3 tests/pty_shell_mode.py
-	python3 tests/pty_file_picker.py
-	python3 tests/pty_exit_semantics.py
-	python3 tests/pty_signal_restore.py
-	python3 tests/pty_title.py
-	python3 tests/pty_suspend.py
-	python3 tests/pty_theme_hot_reload.py
-	python3 tests/pty_daily_use.py
-	python3 tests/hooks_events.py
-	python3 tests/pty_hub_typing.py
-	python3 tests/pty_keys.py
-	python3 tests/pty_command_line.py
-	python3 tests/pty_resume_anywhere.py
-	python3 tests/pty_branch_fork.py
-	python3 tests/pty_new_conversation.py
-	python3 tests/pty_rewind.py
-	python3 tests/pty_context.py
-	python3 tests/pty_output_style.py
-	python3 tests/pty_mcp_json.py
-	python3 tests/pty_thinking.py
-	python3 tests/pty_tasks.py
-	python3 tests/pty_skills.py
-	python3 tests/pty_schedule.py
-	python3 tests/test_print_run.py
-	python3 tests/test_tool_search.py
-	python3 tests/test_run_options.py
-	python3 tests/test_own_agents.py
-	python3 tests/test_skill_scope.py
-	python3 tests/test_agent_messages.py
-	python3 tests/test_output_styles.py
-	python3 tests/test_unknown_project.py
-	python3 tests/test_plugin_parts.py
-	python3 tests/test_plugin_store.py
-	python3 tests/pty_plugins.py
+SMOKE = tests/pty_smoke.py \
+        tests/pty_shell_mode.py \
+        tests/pty_file_picker.py \
+        tests/pty_exit_semantics.py \
+        tests/pty_signal_restore.py \
+        tests/pty_title.py \
+        tests/pty_suspend.py \
+        tests/pty_theme_hot_reload.py \
+        tests/pty_daily_use.py \
+        tests/hooks_events.py \
+        tests/pty_hub_typing.py \
+        tests/pty_keys.py \
+        tests/pty_command_line.py \
+        tests/pty_resume_anywhere.py \
+        tests/pty_branch_fork.py \
+        tests/pty_new_conversation.py \
+        tests/pty_rewind.py \
+        tests/pty_context.py \
+        tests/pty_goal.py \
+        tests/pty_output_style.py \
+        tests/pty_mcp_json.py \
+        tests/pty_thinking.py \
+        tests/pty_tasks.py \
+        tests/pty_skills.py \
+        tests/pty_schedule.py \
+        tests/test_print_run.py \
+        tests/test_tool_search.py \
+        tests/test_run_options.py \
+        tests/test_own_agents.py \
+        tests/test_skill_scope.py \
+        tests/test_agent_messages.py \
+        tests/test_output_styles.py \
+        tests/test_unknown_project.py \
+        tests/test_plugin_parts.py \
+        tests/test_plugin_store.py \
+        tests/pty_plugins.py
+# one after another; `make -j3 -k -Otarget smoke` runs them side by side and goes on after a failure
+smoke: $(SMOKE:%=run-%)
+$(SMOKE:%=run-%): run-%: $(BIN) $(BIN_SESSION)
+	python3 $*
 
 # mock Anthropic Messages API: SSE sequence, tool blocks, validation; and the
 # permission modes of `fdx -p` and what a resume keeps of a compaction, with a
@@ -352,7 +358,7 @@ clean:
 	rm -f $(OBJ) $(DEP) $(SESSION_OBJ) $(BIN) $(BIN_SESSION) $(TESTS)
 	rm -f tests/*.o tests/*.d
 
-.PHONY: all test tests smoke milestone clean mock-check docs-check install-check asan fuzz
+.PHONY: $(SMOKE:%=run-%) all test tests smoke milestone clean mock-check docs-check install-check asan fuzz
 -include $(DEP)
 
 shell-check: ## PTY regression: Ctrl+L during a running ! shell must not crash

@@ -7,6 +7,7 @@
 #define _GNU_SOURCE
 #endif
 #include "engine.h"
+#include "goal.h"
 #include "../agent/sandbox.h"
 #include "../util.h"
 #include "../worktree.h"
@@ -42,6 +43,7 @@ int engine_init(Engine *e, AgentMgr *mgr, const Config *cfg,
     mail_init(&e->mail);
     e->pm = pm_new();
     e->sched = sched_new();
+    e->goal = goal_new();
     pthread_mutex_init(&e->mx, NULL);
     pthread_mutex_init(&e->spawn_mx, NULL);
     pthread_cond_init(&e->cv, NULL);
@@ -72,6 +74,8 @@ void engine_free(Engine *e) {
     pm_free(e->pm);
     sched_free(e->sched);
     e->sched = NULL;
+    goal_free(e->goal);
+    e->goal = NULL;
     agent_trees_end(e);
     tb_free(&e->board);
     wsm_free(&e->wsm);

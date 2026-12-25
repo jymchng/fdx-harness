@@ -72,7 +72,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/autocompact", "[auto|500k]", "When to compact the context by itself", 0 },
     { "/effort",      "[level|auto|status]", "Set how much the model thinks", 0 },
     { "/copy",        "[N]",       "Copy the Nth latest reply to the clipboard", 0 },
-    { "/goal",        "[text|clear]", "Set a goal the agent checks before stopping", 0 },
+    { "/goal",        "[condition|clear]", "Work on, turn after turn, until a condition is met", 0 },
     { "/plan",        "[open|task]", "Turn plan mode on, or open the plan in the editor", 0 },
     { "/branch",      "[name]",    "Go on in a copy of this conversation", 0 },
     { "/fork",        "[prompt]",  "Start a copy of this conversation in the background", 0 },
@@ -2882,11 +2882,32 @@ char *ux_questions_text(const char *json) {
     return b.s;
 }
 
-char *ux_goal_prompt(const char *goal, const char *text) {
-    if (!goal || !goal[0]) return xstrdup(text ? text : "");
-    Sb b; sb_init(&b);
-    sb_addf(&b, "Goal: %s\nKeep working until the goal is met, and check it "
-                "before you stop.\n\n%s", goal, text ? text : "");
+int ux_goal_clears(const char *arg) {
+    static const char *const W[] = { "clear", "stop", "off", "reset", "none", "cancel", NULL };
+    for (int i = 0; W[i]; i++) if (!strcasecmp(arg, W[i])) return 1;
+    return 0;
+}
+
+char *ux_goal_text(const JVal *st) {
+    static const struct { const char *how, *text; } ENDED[] = {
+        { "met", "Goal achieved" }, { "limit", "Goal ended by its own stop rule" }, { "impossible", "Goal failed: it could not be met" },
+        { "error", "Goal cleared after an error" }, { "cleared", "Goal cleared" } };
+    const char *condition = j_as_str(j_obj_get(st, "condition"), ""), *ended = j_as_str(j_obj_get(st, "ended"), "");
+    const char *reason = j_as_str(j_obj_get(st, "reason"), "");
+    long turns = j_as_long(j_obj_get(st, "turns"), 0);
+    char took[32], tokens[32];
+    if (!*condition || !strcmp(ended, "cleared")) return xstrdup("No goal set. /goal <condition> sets one: fdx works until it is met.");
+    const char *head = "◎ Goal active";
+    for (size_t i = 0; i < sizeof ENDED / sizeof *ENDED; i++) if (!strcmp(ended, ENDED[i].how)) head = ENDED[i].text;
+    ux_duration(j_as_long(j_obj_get(st, "seconds"), 0), took, sizeof took);
+    ux_tokens_short(j_as_long(j_obj_get(st, "tokens"), 0), tokens, sizeof tokens);
+    Sb b;
+    sb_init(&b);
+    sb_addf(&b, "%s: %s\n%s", head, condition, took);
+    if (turns) sb_addf(&b, " · %ld turn%s checked", turns, turns == 1 ? "" : "s");
+    sb_addf(&b, " · %s output tokens", tokens);
+    if (*reason) sb_addf(&b, "\nLast answer: %s", reason);
+    if (!*ended) sb_add(&b, "\n/goal clear removes it");
     return b.s;
 }
 

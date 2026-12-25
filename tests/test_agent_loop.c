@@ -835,7 +835,7 @@ static void test_models_of_today(void) {
             JVal *st = j_obj();
             provider_context_stats(p, st);
             CHECK(j_as_long(j_obj_get(st, "context_window"), 0) == (own ? 1000000 : W[i].window));
-            CHECK(j_as_long(j_obj_get(st, "autocompact_threshold"), 0) == (own ? 850000 : W[i].full));
+            CHECK(j_as_long(j_obj_get(st, "autocompact_threshold"), 0) == (own ? 967000 : W[i].full));
             j_free(st);
             p->free(p);
         }

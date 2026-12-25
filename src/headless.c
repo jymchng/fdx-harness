@@ -732,7 +732,17 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
     r->stopped = NULL;
     r->stopped_early = 0;
     t->status = AG_IDLE;             /* the end of an earlier turn is not the end of this one */
-    int send_rc = tui_send(t, prompt, NULL, &queued);
+    int send_rc;
+    const char *goal = !strncmp(prompt, "/goal ", 6) ? prompt + 6 + strspn(prompt + 6, " ") : "";
+    if (*goal && !ux_goal_clears(goal)) {       /* the turns toward it are one run */
+        char why[256] = "";
+        JVal *set = tui_goal(t, NULL, goal, why, sizeof why);
+        send_rc = set ? 0 : -1;
+        if (!set) fprintf(stderr, "fdx: /goal: %s\n", why);
+        j_free(set);
+    } else {
+        send_rc = tui_send(t, prompt, NULL, &queued);
+    }
 
     int done = 0, failed = 0, interrupted = 0, timed_out = 0, lost = 0;
     if (send_rc != 0) {

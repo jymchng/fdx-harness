@@ -10,6 +10,7 @@
 #define _GNU_SOURCE
 #endif
 #include "session.h"
+#include "../engine/goal.h"
 #include "../agent/sysprompt.h"
 #include "../agent/effort.h"
 #include "../agent/provider.h"
@@ -519,7 +520,7 @@ static void accept_prompt(FdxSession *s, const char *display, const char *prompt
     sess_sync_state(s);
 }
 
-int sagent_run_skill(FdxSession *s, const char *name, const char *args, const char *goal,
+int sagent_run_skill(FdxSession *s, const char *name, const char *args,
                      char *err, size_t errn, int *queued) {
     Agent *a = s->agent;
     *queued = 0;
@@ -535,19 +536,16 @@ int sagent_run_skill(FdxSession *s, const char *name, const char *args, const ch
     skills_free(&set);
     if (!ok) return -1;
     char *text = xstrdupf("/%s%s%s", name, args && *args ? " " : "", args ? args : "");
-    char *frame = ux_goal_prompt(goal, "\x03");
     JVal *item = j_obj();
     j_obj_set(item, "skill", j_str(name));
     j_obj_set(item, "args", j_str(args ? args : ""));
-    j_obj_set(item, "frame", j_str(frame));
     accept_prompt(s, text, NULL, item, text, NULL, NULL, queued);
     j_free(item);
-    free(frame);
     free(text);
     return 0;
 }
 
-int sagent_send_message(FdxSession *s, const char *text, const char *goal, JVal *attachments,
+int sagent_send_message(FdxSession *s, const char *text, JVal *attachments,
                         const char *from, const char *reply_to, int *queued) {
     Agent *a = s->agent;
     if (!a) return -1;
@@ -560,9 +558,7 @@ int sagent_send_message(FdxSession *s, const char *text, const char *goal, JVal 
     Sb display; sb_init(&display);
     /* the marks inside a prompt are fdx's own: a sender cannot write one */
     while (*text == '\x01') text++;
-    char *with_goal = ux_goal_prompt(goal, text);
-    sb_add(&prompt, with_goal);
-    free(with_goal);
+    sb_add(&prompt, text);
     char *shown = conv_sender_text(from, text);
     sb_add(&display, shown);
     free(shown);
@@ -634,6 +630,62 @@ int sagent_stop_wakeup(FdxSession *s) {
     return 1;
 }
 
+JVal *sagent_goal_json(FdxSession *s) {
+    return s->eng && s->eng->goal ? goal_json(s->eng->goal, engine_goal_tokens(), now_ms()) : j_obj();
+}
+
+int sagent_goal_set(FdxSession *s, const char *text, int *queued, char *err, size_t errn) {
+    if (!s->agent || !s->eng || !s->eng->goal) { snprintf(err, errn, "the session has no agent"); return -1; }
+    if (s->cfg.hooks.disabled) {
+        snprintf(err, errn, "/goal is not there with \"disableAllHooks\": a model checks it, as in a hook.");
+        return -1;
+    }
+    if (s->cfg.project_level == PROJECT_UNTRUSTED) {
+        snprintf(err, errn, "/goal needs a folder that you trust (fdx trust).");
+        return -1;
+    }
+    if (goal_set(s->eng->goal, text, engine_goal_tokens(), now_ms(), err, errn) != 0) return -1;
+    engine_terms_save(s->eng);
+    char *shown = xstrdupf("/goal %s", text), *prompt = engine_goal_prompt(text);
+    accept_prompt(s, shown, prompt, NULL, shown, NULL, NULL, queued);
+    free(shown);
+    free(prompt);
+    return 0;
+}
+
+void sagent_goal(FdxSession *s) {
+    Agent *a = s->agent;
+    struct Goal *g = s->eng ? s->eng->goal : NULL;
+    if (!a || !g) return;
+    unsigned v = goal_version(g);
+    if (v != s->goal_told) {
+        s->goal_told = v;
+        sess_publish(s, "goal.changed", sagent_goal_json(s));
+    }
+    if (s->print_mode || s->cfg.hooks.disabled) return;
+    pthread_mutex_lock(&a->mx);
+    int busy = a->status == AG_WORKING || a->status == AG_WAITING || a->nq || a->paused;
+    pthread_mutex_unlock(&a->mx);
+    if (busy || !sess_attended(s)) return;
+    int last = 0, queued = 0;
+    GoalDue due = goal_due(g, now_ms(), &last);
+    char *goal = due == GOAL_NOTHING ? NULL : goal_text(g), *text = NULL;
+    if (!goal) return;
+    if (due == GOAL_CHECK_IN) {
+        Sb list;
+        sb_init(&list);
+        engine_goal_running(&s->mgr, &list);
+        text = engine_goal_check_in(goal, list.s ? list.s : "", last);
+        sb_free(&list);
+    } else {
+        text = xstrdupf("The turn before ended with an error of the provider. Go on toward the goal: %s", goal);
+    }
+    const char *shown = due == GOAL_CHECK_IN ? "/goal (check-in)" : "/goal (next try)";
+    accept_prompt(s, shown, text, NULL, shown, NULL, NULL, &queued);
+    free(text);
+    free(goal);
+}
+
 void sagent_scheduled(FdxSession *s) {
     time_t now = time(NULL);
     Agent *a = s->agent;
@@ -679,7 +731,7 @@ void sagent_scheduled(FdxSession *s) {
         char *shown = xstrdupf("/loop (%s)", file ? file : "maintenance");
         accept_prompt(s, shown, text, NULL, shown, NULL, NULL, &queued);
         free(shown);
-    } else sagent_send_message(s, prompt, NULL, NULL, NULL, NULL, &queued);
+    } else sagent_send_message(s, prompt, NULL, NULL, NULL, &queued);
     free(text);
     free(prompt);
 }
@@ -1043,7 +1095,7 @@ static void pump_worker_status(FdxSession *s) {
         if (report && due == 2 && st != AG_STOPPED && !s->shutdown && !s->sig_shutdown) {
             /* a skill's agent: the model of the session takes it up */
             int queued = 0;
-            sagent_send_message(s, report, NULL, NULL, a->name, NULL, &queued);
+            sagent_send_message(s, report, NULL, a->name, NULL, &queued);
             free(report);
         } else if (report) {
             /* in the saved conversation, so it is there after a detach or a

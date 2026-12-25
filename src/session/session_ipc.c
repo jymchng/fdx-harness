@@ -10,6 +10,7 @@
 #include "../skills.h"
 #include "../agent/sandbox.h"
 #include "session.h"
+#include "../engine/goal.h"
 #include "../agent/memory.h"
 #include "../agent/provider_http.h"
 #include "../storage.h"
@@ -55,7 +56,7 @@ static int role_allows(ClientRole role, const char *method) {
         "approval.list", "approval.get",
         "review.list", "review.get",
         "todo.list",
-        "schedule.list",
+        "schedule.list", "goal.status",
         "integration.get",
         "execution.status",
         "context.search", "context.list",
@@ -63,6 +64,7 @@ static int role_allows(ClientRole role, const char *method) {
         NULL
     };
     static const char *controller_ok[] = {
+        "goal.set", "goal.clear",
         "schedule.loop", "schedule.stop_loops", "schedule.stop_wakeup", "session.background",
         "agent.send_message", "agent.interrupt", "agent.approve", "agent.reject",
         "agent.revert_change", "agent.rewind", "agent.rewind_points", "agent.clear_history", "agent.compact", "session.cancel",
@@ -469,6 +471,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
     JVal *resp = j_obj();
 
     if (!strcmp(method, "system.hello")) {
+        j_obj_set(resp, "goal", sagent_goal_json(s));
         j_obj_set(resp, "todos", todos_payload(s));
         char *skill_dirs = skills_nested_list();
         j_obj_set(resp, "skill_dirs", j_str(skill_dirs));
@@ -618,15 +621,14 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
                           "reply_to likewise, and it needs from");
         } else {
             int queued = 0;
-            /* a goal is the user's: another sender cannot set one */
-            const char *goal = from ? NULL : j_as_str(j_obj_get(pl, "goal"), NULL);
+            if (!from && s->eng && s->eng->goal) goal_person(s->eng->goal);
             /* a message without a limit does not lift that of the running turn */
             int max_turns = (int)j_as_long(j_obj_get(pl, "max_turns"), 0);
             if (a) pthread_mutex_lock(&a->mx);
             if (a && (max_turns > 0 || (a->status != AG_WORKING && a->status != AG_WAITING)))
                 a->max_turns = max_turns > 0 ? max_turns : 0;
             if (a) pthread_mutex_unlock(&a->mx);
-            sagent_send_message(s, text, goal, j_obj_get(pl, "attachments"), from, reply_to, &queued);
+            sagent_send_message(s, text, j_obj_get(pl, "attachments"), from, reply_to, &queued);
             j_obj_set(resp, "queued", j_bool(queued));
         }
 
@@ -634,8 +636,8 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         /* what the person typed as /name args; the skill itself is read here */
         char why[256] = "";
         int queued = 0;
-        if (sagent_run_skill(s, j_as_str(j_obj_get(pl, "name"), ""), j_as_str(j_obj_get(pl, "args"), ""),
-                             j_as_str(j_obj_get(pl, "goal"), NULL), why, sizeof why, &queued) != 0) {
+        if (s->eng && s->eng->goal) goal_person(s->eng->goal);
+        if (sagent_run_skill(s, j_as_str(j_obj_get(pl, "name"), ""), j_as_str(j_obj_get(pl, "args"), ""), why, sizeof why, &queued) != 0) {
             ok = 0;
             j_free(resp);
             resp = NULL;
@@ -1042,6 +1044,10 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         pthread_mutex_lock(&s->mx);
         s->leaving = 1;
         s->background = 0;              /* its scheduled prompts wait for a resume */
+        if (s->eng && s->eng->goal) {   /* and /clear ends its goal */
+            free(goal_end(s->eng->goal, GOAL_CLEARED, NULL, engine_goal_tokens(), now_ms()));
+            engine_terms_save(s->eng);
+        }
         pthread_mutex_unlock(&s->mx);
     } else if (!strcmp(method, "session.rename")) {
         const char *name = j_as_str(j_obj_get(pl, "name"), "");
@@ -1547,6 +1553,32 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             j_obj_set(resp, "id", j_str(id));
             j_obj_set(resp, "schedule", j_str(cron));
             j_obj_set(resp, "seconds", j_num((double)every));
+        }
+
+    } else if (!strcmp(method, "goal.status")) {
+        j_free(resp);
+        resp = sagent_goal_json(s);
+
+    } else if (!strcmp(method, "goal.clear")) {
+        char *was = s->eng && s->eng->goal ? goal_end(s->eng->goal, GOAL_CLEARED, NULL, engine_goal_tokens(), now_ms()) : NULL;
+        if (was) {
+            engine_terms_save(s->eng);
+            j_obj_set(resp, "cleared", j_str(was));
+        }
+        free(was);
+
+    } else if (!strcmp(method, "goal.set")) {
+        const char *text = j_as_str(j_obj_get(pl, "text"), "");
+        int queued = 0;
+        char err[256] = "";
+        s->leaving = 0;
+        if (!*text) snprintf(err, sizeof err, "a condition is needed");
+        else if (sagent_goal_set(s, text, &queued, err, sizeof err) == 0) j_obj_set(resp, "queued", j_bool(queued));
+        if (err[0]) {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid, "rejected", err);
         }
 
     } else if (!strcmp(method, "schedule.stop_wakeup")) {
