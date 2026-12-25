@@ -108,7 +108,8 @@ def test_agents_view_menu(w):
     a.see("? for shortcuts")
     a.keys("/")
     a.see("command · ")
-    a.see("skill · ", "/verify")
+    a.see("skill · ")
+    a.see("/verify")                         # the last one, too
     a.keys("mod")
     a.see("❯ /model")
     assert "enter to create" not in a.text(), a.text()
