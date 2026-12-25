@@ -10787,6 +10787,7 @@ int app_run(App *ap) {
         statusbar_tick(ap);
 
         approval_follow(ap);
+        if (ap->appr_fresh) approval_drop_early_keys(ap);      /* before the drawing: a quick answer counts */
         if (ap->dirty) {
             if (ap->state == ST_CONVERSATION && ap->cur && ap->cur->attached && !ap->cur->effort_known) {
                 TuiEffort asked;
@@ -10795,7 +10796,6 @@ int app_run(App *ap) {
             ui_render(ap);
             ap->dirty = 0;
         }
-        if (ap->appr_fresh) approval_drop_early_keys(ap);
 
         Key k;
         int has = term_read_key(&k, 50);

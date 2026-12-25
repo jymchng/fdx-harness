@@ -580,7 +580,9 @@ static void draw_command_menu(App *ap, int y_bottom) {
         int sel = first + i == p->sel, fg = sel ? ux_color(UXC_MENTION) : FG_GRAY;
         int lines = text[i].n > 1 ? 2 : 1;
         const char *raw = p->items[first + i];
-        char *word = xstrndup(raw, strcspn(raw, " ")), *name = ellipsis1(word, col - 5);
+        /* the command without its arguments, but with the mark of an MCP prompt */
+        char *word = str_ends_with(raw, " (MCP)") ? xstrdup(raw) : xstrndup(raw, strcspn(raw, " "));
+        char *name = ellipsis1(word, col - 5);
         for (int l = 0; l < lines; l++, y++) {
             if (y < 1) continue;
             clear_row(y, W);
