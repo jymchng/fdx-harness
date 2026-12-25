@@ -562,7 +562,7 @@ def test_server_with_sign_in():
         only("once")
         a.tokens.clear()
         r = ask(())
-        check("needs authentication" in r.stderr and a.count("mcp initialize") == 2, "no refresh token: %r %s" % (r, a.log))
+        check("needs authentication" in r.stderr and a.count("mcp server/discover") == 2, "no refresh token: %r %s" % (r, a.log))
         only("open")
         a.tokens.clear()
         r = ask()
