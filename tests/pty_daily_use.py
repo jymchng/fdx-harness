@@ -18,7 +18,7 @@ terminal or left a process behind:
                       gives the model the text, which a resumed session keeps
   crash_keeps_prompt  a crash in the middle of a turn does not lose the prompt
   stop_stays_stopped  a hub does not restart a session stopped elsewhere
-  side_agents         /goal, /btw: the goal and the report survive a crash, once
+  side_agents         /btw: the report survives a crash, once
   subagent_question   a subagent that asks keeps the session, and gets the answer
   subagent_rules      a deny rule added now holds for the subagent at work and /btw
   rules_everywhere    ... and for every running session of the project, whoever has
@@ -664,24 +664,17 @@ def test_side_agents(w):
     sid = a.new_session("first one")
     a.see("ANSWER to first one")
     a.gone("esc to interrupt")
-    a.say("/goal ship the PEAR")
-    a.see("Goal set")
     a.say("/btw which fruit")
     a.see("planner-2 reports:")
     a.say("second one, slowly")
     a.see("part 3")
-    assert "PEAR" in user_texts(Model.requests[-1])[-1]
     os.kill(w.pids()[sid], signal.SIGKILL)
     a.see("was started again")
     a.see("second one, slowly")     # saved although there is a second agent
     a.pump(2)
     assert a.text().count("planner-2 reports:") == 1, a.text()
-    # on the screen only in the notice, never in what the person said
-    assert a.text().count("PEAR") == 1 and "Goal set: ship the PEAR" in a.text(), a.text()
     a.say("third one")
     a.until("the third request", lambda: "third one" in user_texts(Model.requests[-1])[-1])
-    told = user_texts(Model.requests[-1])
-    assert "PEAR" in told[-1] and "PEAR" not in "".join(told[:-1]), told
     assert "reports:" not in json.dumps(Model.requests[-1])
 
 

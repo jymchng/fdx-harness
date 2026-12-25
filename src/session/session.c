@@ -395,11 +395,11 @@ static void sess_initial_prompt(FdxSession *s) {
         size_t n = strcspn(text + 1, " \n");
         char *name = xstrndup(text + 1, n), err[200];
         const char *args = text + 1 + n;
-        int rc = sagent_run_skill(s, name, args + (*args != 0), NULL, err, sizeof err, &queued);
+        int rc = sagent_run_skill(s, name, args + (*args != 0), err, sizeof err, &queued);
         free(name);
         if (rc == 0) return;
     }
-    sagent_send_message(s, text, NULL, NULL, NULL, NULL, &queued);
+    sagent_send_message(s, text, NULL, NULL, NULL, &queued);
 }
 
 /* The mode a session begins in: --permission-mode of the fdx that started it,
@@ -695,6 +695,7 @@ int sess_run(FdxSession *s) {
         agent_hooks_tick(&s->mgr);
         sagent_monitors(s);
         sagent_scheduled(s);
+        sagent_goal(s);
         sess_sync_state(s);
         /* Crash durability for the flat backend: snapshot at turn
          * boundaries, and every few seconds while an agent works (below). */

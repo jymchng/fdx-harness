@@ -784,7 +784,10 @@ const char *ux_autocompact_slider_label(int index);
 /* Nearest slider entry for a threshold (0 = off). */
 int ux_autocompact_slider_index(int pct);
 /* Prefix a prompt with the session goal (empty goal returns text as-is). */
-char *ux_goal_prompt(const char *goal, const char *text);
+/* Is it a word that removes the goal (clear, stop, off, reset, none, cancel)? */
+int ux_goal_clears(const char *arg);
+/* The answer of goal.status as text (malloc'd). */
+char *ux_goal_text(const JVal *st);
 /* The prompt of a /btw question or a /subtask: the last exchange of the
  * conversation (long texts are cut), then the text itself. */
 char *ux_side_prompt(const Conv *conv, int question, const char *text);

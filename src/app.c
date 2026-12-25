@@ -4709,6 +4709,19 @@ static void cmd_loop(App *ap, const char *arg) {
     free(prompt);
 }
 
+static void cmd_goal(App *ap, const char *arg) {
+    char err[256] = "";
+    if (!ap->cur) { sys_msg_error(ap, "No session attached."); return; }
+    int clear = ux_goal_clears(arg);
+    JVal *r = tui_goal(ap->cur, clear ? "goal.clear" : "goal.status", *arg && !clear ? arg : NULL, err, sizeof err);
+    if (!r) sys_msg_error(ap, xstrdupf("/goal: %s", err));
+    else if (clear) {
+        const char *was = j_as_str(j_obj_get(r, "cleared"), NULL);
+        sys_msg(ap, was ? xstrdupf("Goal cleared: %s", was) : "No goal set");
+    } else if (!*arg) sys_msg_owned(ap, ux_goal_text(r));
+    j_free(r);
+}
+
 /* Esc on an empty prompt: 1 = it stopped a self-paced loop that waited. The
  * session shows the notice. */
 static int stop_wakeup(App *ap) {
@@ -5714,21 +5727,8 @@ void app_do_command(App *ap, const char *line) {
         } else {
             sys_msg_error(ap, "Usage: /effort [low|medium|high|xhigh|max|auto|status]");
         }
-    } else if (!strcmp(cmd, "/goal")) {
-        if (!ap->cur) { sys_msg_error(ap, "No session attached."); return; }
-        if (!arg[0]) {
-            if (ap->cur->goal) sys_msg(ap, xstrdupf("Goal: %s", ap->cur->goal));
-            else sys_msg(ap, "No goal set. /goal <text> · /goal clear");
-        } else if (!strcmp(arg, "clear") || !strcmp(arg, "off")) {
-            free(ap->cur->goal);
-            ap->cur->goal = NULL;
-            sys_msg(ap, "Goal cleared.");
-        } else {
-            free(ap->cur->goal);
-            ap->cur->goal = xstrdup(arg);
-            sys_msg(ap, xstrdupf("Goal set: %s\nIt goes to the agent with every message from here on.", arg));
-        }
-    } else if (!strcmp(cmd, "/plan")) cmd_plan(ap, arg);
+    } else if (!strcmp(cmd, "/goal")) cmd_goal(ap, arg);
+    else if (!strcmp(cmd, "/plan")) cmd_plan(ap, arg);
     else if (!strcmp(cmd, "/branch")) cmd_copy(ap, arg, COPY_BRANCH);
     else if (!strcmp(cmd, "/fork")) cmd_copy(ap, arg, COPY_FORK);
     else if (!strcmp(cmd, "/subtask")) cmd_side_agent(ap, arg, 0);

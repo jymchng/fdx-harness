@@ -76,7 +76,8 @@ typedef struct TuiSession {
     int turns, turn_limit;     /* how the last turn ended: answers of the model, TurnLimit */
     int64_t turn_took;         /* ms of a turn that has just ended, 0 = told */
     int64_t turn_started;      /* ms timestamp of the current run, 0 = idle */
-    char *goal;                 /* /goal, sent with every message; NULL = none */
+    char *goal;                 /* the active /goal of the session, NULL = none */
+    int64_t goal_since;         /* ms */
     long turn_output_chars;     /* streamed reply characters this turn */
 
     /* change list mirror (agent.get_changes) */
@@ -168,6 +169,8 @@ int   tui_scheduled(TuiSession *t, int *background);
  * empty prompt is loop.md or the built-in one. The STOPs give {"stopped": n}:
  * all loops, or the self-paced one that waits. NULL and err when it fails. */
 typedef enum { TUI_LOOP_START, TUI_LOOP_STOP, TUI_LOOP_STOP_WAKEUP } TuiLoop;
+/* /goal. text: sets it; NULL: `method` is "goal.status" or "goal.clear". The answer, or NULL and err. */
+JVal *tui_goal(TuiSession *t, const char *method, const char *text, char *err, size_t errn);
 JVal *tui_loop(TuiSession *t, TuiLoop what, long seconds, const char *prompt, char *err, size_t errn);
 /* The model's todo checklist ({"todos":[{content,status,activeForm}]}) or NULL. */
 JVal *tui_todos(TuiSession *t);

@@ -46,6 +46,13 @@ Every merge is a release of its own; the number in brackets is the pull request.
   not look into TLS.
 
 ### Changed
+- `/goal` works on until its condition is met: after each turn another model
+  judges by the conversation, and "not yet" starts the next turn with what is
+  missing. Also with `fdx -p "/goal ..."`. Before, the text only went along with
+  your messages.
+- `/autocompact 1M` compacts at 967,000 tokens, and every window from 400,000 on
+  33,000 below its size. When the provider counts more tokens than fdx had
+  estimated, its count decides.
 - Claude's current models: `opus`, `sonnet`, `haiku`, `fable` and `best` mean
   Opus 5.6, Sonnet 5.6, Haiku 5.5 and Fable 5.2, and `/model default` goes back.
   At Anthropic's own address the models with 1M tokens have that window, and fdx

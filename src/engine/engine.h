@@ -502,6 +502,7 @@ typedef struct Engine {
     pthread_mutex_t todos_mx;
 
     Sched *sched;                 /* the lead agent's prompts for later */
+    struct Goal *goal;            /* /goal (goal.h) */
 
     /* persistence handle (PRD 13) */
     struct EPersist *ep;
@@ -582,7 +583,15 @@ int  engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
 
 /* persistence glue (PRD 12.5/13) */
 void engine_state_save(Engine *e);
-void engine_terms_save(Engine *e);          /* permission mode, todos, scheduled prompts; any thread */
+void engine_terms_save(Engine *e);          /* permission mode, todos, scheduled prompts, goal; any thread */
+
+/* /goal, in agent/engine.c; its state is goal.h */
+char *engine_goal_prompt(const char *goal);     /* what the model gets when one is set */
+long  engine_goal_tokens(void);                 /* written by the models of this session */
+/* Subagents and commands in the background, without monitors; `list` (or NULL): one line for each. */
+int   engine_goal_running(struct AgentMgr *m, Sb *list);
+/* `running`: that list, "" when nothing runs any more. `last`: the last one before the person is back. */
+char *engine_goal_check_in(const char *goal, const char *running, int last);
 
 /* persistence backend (persist.c) */
 typedef struct EPersist EPersist;
