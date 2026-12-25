@@ -1,0 +1,32 @@
+────────────────────────────────────────────────────────────
+ Write file
+  40 echo row39
+  41 echo row40
+  42 echo row41
+  43 echo row42
+  44 echo row43
+  45 echo row44
+  46 echo row45
+  47 echo row46
+  48 echo row47
+  49 echo row48
+  50 echo row49
+  51 echo row50
+  52 echo row51
+  53 echo row52
+  54 echo row53
+  55 echo row54
+  56 echo row55
+  57 echo row56
+  58 echo row57
+  59 echo row58
+  60 echo row59
+ … 41 more lines not shown here · PgUp/PgDn
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again this session
+   3. No
+
+ Esc to cancel · Tab to amend

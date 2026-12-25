@@ -1,0 +1,32 @@
+────────────────────────────────────────────────────────────
+ MCP tool · visual · tool_0
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+↳032","row 033","row 034","row 035","row 036","row
+↳037","row 038","row 039","row 040","row 041","row
+↳042","row 043","row 044","row 045","row 046","row
+↳047","row 048","row 049","row 050","row 051","row
+↳052","row 053","row 054","row 055","row 056","row
+↳057","row 058","row 059","row 060","row 061","row
+↳062","row 063","row 064","row 065","row 066","row
+↳067","row 068","row 069","row 070","row 071","row
+↳072","row 073","row 074","row 075","row 076","row
+↳077","row 078","row 079","row 080","row 081","row
+↳082","row 083","row 084","row 085","row 086","row
+↳087","row 088","row 089","row 090","row 091","row
+↳092","row 093","row 094","row 095","row 096","row
+↳097","row 098","row 099","row 100","row 101","row
+↳102","row 103","row 104","row 105","row 106","row
+↳107","row 108","row 109","row 110","row 111","row
+↳112","row 113","row 114","row 115","row 116","row
+↳117","row 118","row 119"],"last":"the-end"}
+ … 7 more lines not shown here · PgUp/PgDn
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again this session
+   3. Yes, and always allow this tool in this project
+   4. Yes, and switch to auto mode
+   5. No
+
+ Esc to cancel · Tab to amend

@@ -1,0 +1,32 @@
+[90m[48;5;237m  [39mrow44\necho row45\necho row46\necho row47\necho
+[90m  [39mrow48\necho row49\necho row50\necho row51\necho
+[90m  [39mrow52\necho row53\necho row54\necho row55\necho
+[90m  [39mrow56\necho row57\necho row58\necho row59\n"}
+[49m
+[31m● [1m[39mWrite[0m(deploy.sh)
+[90m  ⎿  [31mDenied[39m
+
+● ANSWER to Error: Operation denied by the user.
+
+[90m✻ Brewed for 6s · done 4:00 PM[39m
+
+[90m[48;5;237m❯ [39mcall: Agent {"description": "Look", "prompt": "Look
+[90m  [39maround\n and say what you find", "subagent_type":
+[90m  [39m"Explore"}
+[49m
+[38;5;147m────────────────────────────────────────────────────────────
+[39m [1m[38;5;147mSpawn subagent[0m
+ Look   around
+     and say what you find
+[90m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m description: Look
+ subagent_type: Explore
+[90m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m [90m│ A permission rule asks before this tool runs.[39m
+
+ Do you want to proceed?
+ [38;5;147m❯ 1. Yes[39m
+   2. Yes, and don't ask again this session
+   3. No
+
+ [90mEsc to cancel · Tab to amend[39m
