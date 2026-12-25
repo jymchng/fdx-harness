@@ -1,6 +1,6 @@
 ● ANSWER to hello
 > call: Write {"file_path":
-  "/tmp/demo/home/.local/state/fdx/memory/-tmp-fdx-day-7wq4cogn-proj-59c197fc/tabs.md",
+  "/tmp/demo/home/.local/state/fdx/memory/-tmp-fdx-day-mdhhjcnq-proj-7dc7cd19/tabs.md",
   "content": "---\nname: tabs\ndescription: how to indent\ntype: feedback\n---\nUse TABS here.\n"}
 ⏺ Saved 1 memory · tabs.md  ✓
   ⎿ 1 ---
@@ -10,7 +10,7 @@
 
 ● ANSWER to Done (no output).
 > call: Write {"file_path":
-  "/tmp/demo/home/.local/state/fdx/memory/-tmp-fdx-day-7wq4cogn-proj-59c197fc/MEMORY.md"
+  "/tmp/demo/home/.local/state/fdx/memory/-tmp-fdx-day-mdhhjcnq-proj-7dc7cd19/MEMORY.md"
   , "content": "- [tabs](tabs.md) how to indent\n"}
 ⏺ Saved 1 memory · MEMORY.md  ✓
   ⎿ 1 - [tabs](tabs.md) how to indent
@@ -18,15 +18,15 @@
 
 ● ANSWER to Done (no output).
 > call: Read {"file_path":
-  "/tmp/demo/home/.local/state/fdx/memory/-tmp-fdx-day-7wq4cogn-proj-59c197fc/tabs.md"}
+  "/tmp/demo/home/.local/state/fdx/memory/-tmp-fdx-day-mdhhjcnq-proj-7dc7cd19/tabs.md"}
 ⏺ Recalled 1 memory · tabs.md  ✓
 
   ❯ Auto memory: on                  memory · enter turns it off
     User instructions (new)          memory · ~/.claude/CLAUDE.md
     Project instructions (new)       memory · /tmp/demo/proj/CLAUDE.md
     Local instructions (new)         memory · /tmp/demo/proj/CLAUDE.local.md
-    Memory index                     memory · ~/.local/state/fdx/memory/-tmp-fdx-day-7wq4cogn-proj…
-    Memory                           memory · ~/.local/state/fdx/memory/-tmp-fdx-day-7wq4cogn-proj…
+    Memory: MEMORY.md                memory · ~/.local/state/fdx/memory/-tmp-fdx-day-mdhhjcnq-proj…
+    Memory: tabs.md                  memory · ~/.local/state/fdx/memory/-tmp-fdx-day-mdhhjcnq-proj…
     enter opens a file in your editor · esc
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 > Try "how does this project work?"

@@ -1,9 +1,9 @@
  ▟██████▙  fdx 4.0.171
- █  ✻   █  session-c06a76c8 ✓ · stand-in
+ █  ✻   █  session-bcb94280 ✓ · stand-in
  ▜██████▛  /tmp/demo/proj
 
 > hello
-⏺ Auto memory: MEMORY.md is over its limit (215 lines, 2257
+⏺ MEMORY.md is over its limit: 200 of 215 lines are loaded
 
 ● ANSWER to hello
 

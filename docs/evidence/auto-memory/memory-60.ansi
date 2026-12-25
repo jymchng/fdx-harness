@@ -8,7 +8,7 @@
 [1m[36m● [0mANSWER to Done (no output).
 [1m> [0mcall: Write {"file_path":
   "/tmp/demo/home/.local/state/fdx/memory/-tmp-f
-  dx-day-84bv6giv-proj-9ba5c868/MEMORY.md", "content": "-
+  dx-day-5kd9uhqk-proj-aebe98f2/MEMORY.md", "content": "-
   [tabs](tabs.md) how to indent\n"}
 [1m[36m⏺ [39mSaved 1 memory · MEMORY.md[0;2m[32m  ✓[0m
 [2m[90m  ⎿ 1 - [tabs](tabs.md) how to indent[0m
@@ -17,16 +17,16 @@
 [1m[36m● [0mANSWER to Done (no output).
 [1m> [0mcall: Read {"file_path":
   "/tmp/demo/home/.local/state/fdx/memory/-tmp-f
-  dx-day-84bv6giv-proj-9ba5c868/tabs.md"}
+  dx-day-5kd9uhqk-proj-aebe98f2/tabs.md"}
 [1m[36m⏺ [39mRecalled 1 memory · tabs.md[0;2m[32m  ✓[0m
 
-[1m[36m● [0mANSWER to fied: 2026-12-25T06:42:32Z
+[1m[36m● [0mANSWER to fied: 2026-12-25T06:53:26Z
 [36m  ❯ [1m[39mAuto memory: on[0m         memory · enter turns it off
 [90m    [39mUser instructions (ne…  [2m[90mmemory · ~/.claude/CLAUDE.md[0m
 [90m    [39mProject instructions …  [2m[90mmemory · /tmp/demo…[0m
 [90m    [39mLocal instructions (n…  [2m[90mmemory · /tmp/demo…[0m
-[90m    [39mMemory index            [2m[90mmemory · ~/.local/state/fdx/me…[0m
-[90m    [39mMemory                  [2m[90mmemory · ~/.local/state/fdx/me…[0m
+[90m    [39mMemory: MEMORY.md       [2m[90mmemory · ~/.local/state/fdx/me…[0m
+[90m    [39mMemory: tabs.md         [2m[90mmemory · ~/.local/state/fdx/me…[0m
     [2m[90menter opens a file in your editor · esc[0m
 [90m────────────────────────────────────────────────────────────
 [1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m

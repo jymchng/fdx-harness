@@ -1,7 +1,7 @@
 ● ANSWER to hello
 > call: Write {"file_path":
   "/tmp/demo/home/.local/state/fdx/memory/-tmp-f
-  dx-day-84bv6giv-proj-9ba5c868/tabs.md", "content":
+  dx-day-5kd9uhqk-proj-aebe98f2/tabs.md", "content":
   "---\nname: tabs\ndescription: how to indent\ntype:
   feedback\n---\nUse TABS here.\n"}
 ⏺ Saved 1 memory · tabs.md  ✓
@@ -13,7 +13,7 @@
 ● ANSWER to Done (no output).
 > call: Write {"file_path":
   "/tmp/demo/home/.local/state/fdx/memory/-tmp-f
-  dx-day-84bv6giv-proj-9ba5c868/MEMORY.md", "content": "-
+  dx-day-5kd9uhqk-proj-aebe98f2/MEMORY.md", "content": "-
   [tabs](tabs.md) how to indent\n"}
 ⏺ Saved 1 memory · MEMORY.md  ✓
   ⎿ 1 - [tabs](tabs.md) how to indent
@@ -22,10 +22,10 @@
 ● ANSWER to Done (no output).
 > call: Read {"file_path":
   "/tmp/demo/home/.local/state/fdx/memory/-tmp-f
-  dx-day-84bv6giv-proj-9ba5c868/tabs.md"}
+  dx-day-5kd9uhqk-proj-aebe98f2/tabs.md"}
 ⏺ Recalled 1 memory · tabs.md  ✓
 
-● ANSWER to fied: 2026-12-25T06:42:32Z
+● ANSWER to fied: 2026-12-25T06:53:26Z
   6 ---
   7 Use TABS here.
 ────────────────────────────────────────────────────────────

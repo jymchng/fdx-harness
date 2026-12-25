@@ -1,9 +1,9 @@
 [1m[36m ▟██████▙  [39mfdx 4.0.171[0m
-[1m[36m █  ✻   █  [0m[90msession-c06a76c8 ✓ · stand-in[39m
+[1m[36m █  ✻   █  [0m[90msession-bcb94280 ✓ · stand-in[39m
 [1m[36m ▜██████▛  [0;2m[90m/tmp/demo/proj[0m
 
 [1m> [0mhello
-[1m[31m⏺ Auto memory: MEMORY.md is over its limit (215 lines, 2257
+[1m[31m⏺ MEMORY.md is over its limit: 200 of 215 lines are loaded
 [0m
 [1m[36m● [0mANSWER to hello
 

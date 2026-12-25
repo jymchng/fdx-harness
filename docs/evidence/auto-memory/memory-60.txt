@@ -8,7 +8,7 @@
 ● ANSWER to Done (no output).
 > call: Write {"file_path":
   "/tmp/demo/home/.local/state/fdx/memory/-tmp-f
-  dx-day-84bv6giv-proj-9ba5c868/MEMORY.md", "content": "-
+  dx-day-5kd9uhqk-proj-aebe98f2/MEMORY.md", "content": "-
   [tabs](tabs.md) how to indent\n"}
 ⏺ Saved 1 memory · MEMORY.md  ✓
   ⎿ 1 - [tabs](tabs.md) how to indent
@@ -17,16 +17,16 @@
 ● ANSWER to Done (no output).
 > call: Read {"file_path":
   "/tmp/demo/home/.local/state/fdx/memory/-tmp-f
-  dx-day-84bv6giv-proj-9ba5c868/tabs.md"}
+  dx-day-5kd9uhqk-proj-aebe98f2/tabs.md"}
 ⏺ Recalled 1 memory · tabs.md  ✓
 
-● ANSWER to fied: 2026-12-25T06:42:32Z
+● ANSWER to fied: 2026-12-25T06:53:26Z
   ❯ Auto memory: on         memory · enter turns it off
     User instructions (ne…  memory · ~/.claude/CLAUDE.md
     Project instructions …  memory · /tmp/demo…
     Local instructions (n…  memory · /tmp/demo…
-    Memory index            memory · ~/.local/state/fdx/me…
-    Memory                  memory · ~/.local/state/fdx/me…
+    Memory: MEMORY.md       memory · ~/.local/state/fdx/me…
+    Memory: tabs.md         memory · ~/.local/state/fdx/me…
     enter opens a file in your editor · esc
 ────────────────────────────────────────────────────────────
 > Try "how does this project work?"
