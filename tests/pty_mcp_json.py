@@ -279,7 +279,6 @@ def test_form(w):
     a = asks(w, {"ask": {"message": "Which one do you want?", "requestedSchema": {"type": "object", "required": ["who"], "properties": {
         "who": {"type": "string", "title": "Your name"}, "count": {"type": "integer", "minimum": 2},
         "color": {"type": "string", "enum": ["red", "green"]}}}}})
-    a.see("fdx / Question")
     a.see("The MCP server one asks")
     a.see("Which one do you want?")
     a.see("Your name *")
@@ -297,6 +296,7 @@ def test_form(w):
 def test_form_no(w):
     ask = {"ask": {"message": "Go on?", "requestedSchema": {"type": "object", "properties": {"sure": {"type": "boolean"}}}}}
     a = asks(w, ask)
+    a.see("The MCP server one asks")      # its text is in the prompt, too
     a.see("Go on?")
     a.keys(DOWN * 2 + "\r")
     a.see("ANSWER to")
@@ -317,6 +317,7 @@ def test_answer_hook(w):
     w.settings(os.path.join(w.env["HOME"], ".claude"), hooks={"ElicitationResult": [
         {"matcher": "one", "hooks": [{"type": "command", "command": "sh " + script}]}]})
     a = asks(w, {"ask": {"message": "Go on?", "requestedSchema": {"type": "object", "properties": {"sure": {"type": "boolean"}}}}})
+    a.see("The MCP server one asks")      # its text is in the prompt, too
     a.see("Go on?")
     a.keys("y" + DOWN + "\r")
     a.see("ANSWER to")

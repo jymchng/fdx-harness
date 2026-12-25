@@ -49,7 +49,7 @@ rows, input 2 rows (border + content), footer 2 rows. `[FDX]`
 
 - Left: `✻ fdx` brand glyph (spinner glyph reused, accent color);
   screen-qualified variants: `✻ fdx / Agents Hub`,
-  `✻ fdx / Permission Required`, `✻ fdx / Changes`, `✻ fdx / Transcript
+  `✻ fdx / Changes`, `✻ fdx / Transcript
   (ctrl+o to close)`, `✻ fdx / Keyboard shortcuts`.
 - Mid (attached): ` · session-<8-hex> <status glyph>` — glyph mirrors the
   session state (`○ idle ● working ! waiting ✓ done ✗ failed ■ stopped`).

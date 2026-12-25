@@ -61,7 +61,7 @@ Verdict legend for the tables:
 | Identity lines | `Claude Code v2.1.336` / `Opus 5.5 · API Usage Billing` / `~/fdx`; agents view: `New sessions: Opus 5.5 · medium effort · ~/fdx` + `nothing running` **[O]** (24, 07) | `fdx 4.0` / `Agents Hub · N sessions` or `session-<id> ✓` / project root **[F]** (golden 01, 25) | Close |
 | Conversation header | Content, not chrome: it scrolls away with the transcript **[O]** (first-screen doc) | Same: `draw_header` returns early once `conv.n > 0`; header lines are prepended to the transcript **[F]** (`build_header_lines`; golden 03 shows the logo partly scrolled off) | Match |
 | Narrow widths | Art dropped at 68 columns in the agents view; 3 text rows remain; text wraps at 40x16 **[O]** (17/18 series; first-screen doc) | Art kept down to 60 columns, then a 1-row `✻ fdx · session … /root` header **[F]** (`logo_header`) | Close |
-| Secondary screens | No separate chrome header: menus and dialogs overlay the transcript, whose header may still be visible above **[O]** (menus/04, 05) | Every state gets a header: `✻ fdx / Permission Required`, `/Transcript`, `/Keyboard shortcuts`, `/New Session`, `/Agents Hub` **[F]** (`draw_header`) | Different |
+| Secondary screens | No separate chrome header: menus and dialogs overlay the transcript, whose header may still be visible above **[O]** (menus/04, 05) | Every state gets a header: `✻ fdx / Transcript`, `/Keyboard shortcuts`, `/New Session`, `/Agents Hub` **[F]** (`draw_header`) | Different |
 
 ## 3. Conversation message markers
 
@@ -122,14 +122,14 @@ not implement it; only tool/activity lines get any structural treatment.
 |---|---|---|---|
 | Open / anchor | `/` opens the menu above the input, growing upward over the transcript **[O]** (01-slash-menu; general notes) | Same: `draw_popup` anchored at `header + conv_rows` above the input **[F]** (`src/render.c`) | Match |
 | Selection field | `  ❯ ` selected, 4 spaces otherwise **[O]** (01-slash-menu) | Same **[F]** (`draw_popup`) | Match |
-| Row budget / overflow | 16 rows + `↓ N more` at 100x32 in the agents view; fewer when the conversation fills the pane **[O]** (09, 06-resize) | Up to 17 rows + `↓/↑ N more` **[F]** (`draw_popup`) | Close |
-| Description column | 37 / 28 / 20 at 100 / 60 / 40 columns **[O]** (06-resize) | Measured same; clamped 20..37 **[F]** (`popup_desc_col`) | Match |
-| Filtering | Fuzzy; matches words in descriptions too (`/update-config` appears for `mo`) **[O]** (01-slash-menu) | Prefix then substring on the item name/argument hint only; descriptions are not searched **[F]** (`app_popup_filter`) | Different |
-| Group prefix | None in the main menu; `command · ` in the agents menu **[O]** (01-slash-menu vs 09-agents-slash) | Always `command · ` **[F]** (`popup_group`) | Different |
-| Selected description | Wraps to a second line at the description column **[O]** (06-resize notes) | Wraps when selected **[F]** (`draw_popup`) | Match |
-| No-match state | `No commands match "/mozzz"`; typed text stays **[O]** (01-slash-menu) | The popup closes as soon as the filter is empty **[F]** (`src/app.c` K_CHAR → `app_popup_close`) | Missing |
+| Row budget / overflow | 16 rows + `↓ N more` at 100x32 in the agents view; fewer when the conversation fills the pane **[O]** (09, 06-resize) | Five commands, three below 30 rows; no badge **[F]** (`draw_command_menu`). The agents view has no slash menu | Match |
+| Description column | 37 / 28 / 20 at 100 / 60 / 40 columns **[O]** (06-resize) | 32 from 80 columns on, 28 from 60, half the width below **[F]** (`draw_command_menu`) | Match |
+| Filtering | Fuzzy; matches words in descriptions too (`/update-config` appears for `mo`) **[O]** (01-slash-menu) | Name prefix, then name and alias, then descriptions **[F]** (`command_match_score`). Not fuzzy: letters that are not next to each other find nothing | Close |
+| Group prefix | None in the main menu; `command · ` in the agents menu **[O]** (01-slash-menu vs 09-agents-slash) | None **[F]** | Match |
+| Selected description | Wraps to a second line at the description column **[O]** (06-resize notes) | Every description takes up to two rows **[F]** (`draw_command_menu`) | Match |
+| No-match state | `No commands match "/mozzz"`; typed text stays **[O]** (01-slash-menu) | `No commands match "/zzz"`; typed text stays **[F]** (`draw_popup`) | Match |
 | Esc | Closes the menu, keeps the text **[O]** (01-slash-menu) | Same **[F]** (`app_popup_close`) | Match |
-| Footer | Keeps the mode pill **[O]** (01-slash-menu) | Mode pill + `↑↓ select · tab/enter accept · esc close` **[F]** (golden 11) | Close |
+| Footer | Keeps the mode pill **[O]** (01-slash-menu) | The mode pill stays **[F]** (golden 11) | Match |
 
 ## 7. Mentions
 
@@ -137,7 +137,7 @@ not implement it; only tool/activity lines get any structural treatment.
 |---|---|---|---|
 | Trigger | `@` in the main input **[O]** (02-mentions) | `@` anywhere in the input **[F]** (`src/app.c`) | Match |
 | Listing | cwd entries, directories with a trailing `/`, every row prefixed `+ `; agents (`*`) and MCP topics (`◇`) share the ranked menu **[O]** (02/05/07 mentions, round N) | One ranked list of project files/directories (`+`), agent roles (`*`), skill paths and MCP resource topics (`◇`) **[F]** (`src/mention.c`; golden 12) | Match |
-| Group label | None **[O]** (02-mentions) | `file` or `directory` in the description column **[F]** (`popup_group`) | Different |
+| Group label | None **[O]** (02-mentions) | None **[F]** | Match |
 | Filtering | Type-to-filter | Fuzzy first, then substring **[F]** (`app_popup_filter`) | Close |
 | Keys | Up/Down, Enter, Esc **[O]** (02-mentions) | Up/Down, Tab/Enter, Esc **[F]** (`app_popup_accept`) | Match |
 | Insertion | Path inserted (docs: plus trailing space) | Path + trailing space **[F]** (`app_popup_accept`) | Match |
@@ -149,10 +149,10 @@ not implement it; only tool/activity lines get any structural treatment.
 | Surface | Claude Code (observed) | fdx (current) | Verdict |
 |---|---|---|---|
 | Trigger | `?` on empty input **[O]** (03-help) | `?` on empty input **[F]** (`draw_help`) | Match |
-| Presentation | Toggles a keybinding panel in the footer; the transcript stays visible **[O]** (03-help) | Switches to a full-screen `ST_HELP` view with `✻ fdx / Keyboard shortcuts` header **[F]** (golden 14) | Different |
-| Content | shell mode, `/`, `@`, `/btw`, esc esc, modes, transcript, tasks, `\`+Enter, effort, undo, suspend, image paste, model, stash, `$EDITOR`, keybindings **[O]** (03-help) | Enter, Ctrl+C, Esc, Esc Esc, Ctrl+D, Ctrl+O, Ctrl+R, Ctrl+T, Ctrl+G, Ctrl+L, Ctrl+S, kill keys, Ctrl+_, Shift+Tab, Alt+P, word motion, Up/Down, PgUp/PgDn, `/`, `@`, `!`, `#`, `?` **[F]** (`draw_help`) | Close |
-| Layout | 3 grouped columns **[O]** (03-help) | 2 columns: key + description **[F]** (golden 14) | Different |
-| Close | `?` again **[O]** (03-help) | `?` or Esc; footer `? or esc close` plus a `? close` line **[F]** | Close |
+| Presentation | Toggles a keybinding panel in the footer; the transcript stays visible **[O]** (03-help) | The keys stand below the prompt in place of the footer; the conversation stays **[F]** (`help_panel`, golden 14). In the agents view still a page | Match |
+| Content | shell mode, `/`, `@`, `/btw`, esc esc, modes, transcript, tasks, `\`+Enter, effort, undo, suspend, image paste, model, stash, `$EDITOR`, keybindings **[O]** (03-help) | The same list **[F]** (`help_panel`); all keys are in `docs/ux/keyboard-shortcuts.md` | Match |
+| Layout | 3 grouped columns **[O]** (03-help) | 3 columns, 2 below 80 and 1 below 60 **[F]** | Match |
+| Close | `?` again **[O]** (03-help) | `?`, Esc, or any other key, which then does its own work **[F]** | Match |
 
 ## 9. Modes
 
@@ -170,14 +170,14 @@ not implement it; only tool/activity lines get any structural treatment.
 | Surface | Claude Code (observed) | fdx (current) | Verdict |
 |---|---|---|---|
 | Model entry | `/model` **[O]** (menus/04) | `/model` or Alt+P **[F]** (`src/app.c`) | Close |
-| Model presentation | Full-width dialog with `▔` top rule, title, subtitle, numbered 1–5 options, effort row, per-model prices **[O]** (menus/04) | Popup above the input: `provider/model ✔` + `model · label · description · no API key` **[F]** (`draw_popup`; `research/fdx/screens/model-selector-all-providers.txt`) | Different |
-| Model scope | `s` = session only; Enter saves the default **[O]** (menus/04) | Applies to the attached session when possible, otherwise new sessions (system message says which) **[F]** (`app_popup_accept`) | Close |
-| Model cancel | Prints `❯ /model` + `⎿ Kept model as Opus 5.5 (default)` **[O]** (menus/04) | Closes silently **[F]** | Different |
+| Model presentation | Full-width dialog with `▔` top rule, title, subtitle, numbered 1–5 options, effort row, per-model prices **[O]** (menus/04) | The same dialog in place of the prompt: `▔` rule, title, subtitle, numbered rows, effort row, keys **[F]** (`draw_model_dialog`, golden 13). The rows are `provider/model` of all providers instead of five aliases, without prices, and scroll when they do not fit | Close |
+| Model scope | `s` = session only; Enter saves the default **[O]** (menus/04) | `s` = session only; Enter = this session and new ones of this window **[F]** (`app_accept_model_popup`) | Close |
+| Model cancel | Prints `❯ /model` + `⎿ Kept model as Opus 5.5 (default)` **[O]** (menus/04) | `Kept model as provider/model` **[F]** | Close |
 | Theme entry | `/theme` **[O]** (menus/05) | `/theme` **[F]** (`src/app.c`) | Close |
-| Theme options | Auto + 6 styles + `New custom theme…` **[O]** (menus/05) | 6 fixed names: dark, light, dark-daltonized, light-daltonized, dark-ansi, light-ansi **[F]** (`ux.c`) | Close |
-| Theme preview | Live diff preview + `Syntax theme: … (ctrl+t to disable)` **[O]** (menus/05) | None; the list shows only names and `active` **[F]** (`app_build_theme_popup`) | Missing |
-| Theme keys / footer | Up/Down, Enter select, Ctrl+T, Esc **[O]** (menus/05) | Up/Down, Tab/Enter accept, Esc; footer `… · esc close` **[F]** | Close |
-| Theme visual | Captured **[O]** (menus/05) | **UNKNOWN** — no capture; code path only **[F]** | UNKNOWN |
+| Theme options | Auto + 6 styles + `New custom theme…` **[O]** (menus/05) | The same six styles by the same names, then own themes **[F]** (`theme_label`). No `Auto (match terminal)`; `n` makes a new theme | Close |
+| Theme preview | Live diff preview + `Syntax theme: … (ctrl+t to disable)` **[O]** (menus/05) | The dialog and the conversation above it take the colours at once; a small diff shows red and green **[F]** (`theme_sample`), without syntax colours | Close |
+| Theme keys / footer | Up/Down, Enter select, Ctrl+T, Esc **[O]** (menus/05) | `Enter to select … Esc to cancel`, with the scope and the keys for search and new themes **[F]** | Close |
+| Theme visual | Captured **[O]** (menus/05) | The dialog in place of the prompt, `▔` rule and `✔` **[F]** (`draw_picker`; `docs/evidence/ui-2/`) | Match |
 
 ## 11. Streaming / working indicator
 
@@ -211,16 +211,16 @@ not implement it; only tool/activity lines get any structural treatment.
 
 | Surface | Claude Code (observed) | fdx (current) | Verdict |
 |---|---|---|---|
-| Layout | Open layout, no box: headline, `╌` fences, `│` reason gutter, `⚠`, question, numbered options, one footer **[O]** (47/48) | Same measured structure, no box **[F]** (golden 10) | Match |
-| Placement | Modal inline in the conversation; the transcript stays visible above **[O]** (47) | Dedicated full-screen `ST_APPROVAL` with `✻ fdx / Permission Required` header **[F]** (`draw_approval`) | Different |
-| Headline / description | `Bash command` + `Create a marker file` **[O]** (47) | `Create file` + fenced `notes.txt` **[F]** (golden 10) | Close |
-| Target display | Exact command fenced (`touch /data/tmp/perm-demo`) **[O]** (47) | Exact path fenced (`notes.txt`) **[F]** | Close |
-| Reason gutter | Yes (auto-mode explanation) **[O]** (47) | Yes (`The agent wants to create the file notes.txt.`) **[F]** | Match |
+| Layout | Open layout, no box: headline, `╌` fences, `│` reason gutter, `⚠`, question, numbered options, one footer **[O]** (47/48) | Same structure in the same order **[F]** (goldens 10, 10c) | Match |
+| Placement | Modal inline in the conversation; the transcript stays visible above **[O]** (47) | In place of the prompt; the conversation stays visible above **[F]** (`draw_approval_screen`) | Match |
+| Headline / description | `Bash command` + `Create a marker file` **[O]** (47) | `Bash command`, `Create file` **[F]** (golden 10). No description line: fdx does not pass on the one the model gives | Close |
+| Target display | Exact command fenced (`touch /data/tmp/perm-demo`) **[O]** (47) | All of the command between fences, scrolled with PgUp/PgDn when it is longer than the screen **[F]** | Match |
+| Reason gutter | Yes (auto-mode explanation) **[O]** (47) | Only when it adds something: a hook, the network, a protected file **[F]** (`reason_adds_nothing`) | Match |
 | Warning / countdown | `⚠ Claude Code will automatically block this request in 1:59 …` **[O]** (47/49) | None **[F]** | Missing |
-| Options | `1. Yes`, `2. Yes, and always allow access to /data/tmp from this project`, `3. No` **[O]** (47/48) | `1. Yes`, `2. Yes, and don't ask again (session)`, `3. No, tell fdx what to do differently (esc)` **[F]** (`ux_perm_label`) | Close |
+| Options | `1. Yes`, `2. Yes, and always allow access to /data/tmp from this project`, `3. No` **[O]** (47/48) | `1. Yes`, `2. Yes, and don't ask again this session`, for commands also `… in this project` and `… switch to auto mode`, last `No` **[F]** (`ux_perm_label`). A digit chooses, Enter answers | Close |
 | Selection / default | `❯` marker, default option 1 **[O]** (47) | `❯` marker, default option 1 **[F]** (golden 10) | Match |
-| Footer | `Esc to cancel · Tab to amend · ctrl+x r to report unwanted prompt` **[O]** (47) | `Esc to cancel · Tab to amend · Enter to confirm` **[F]** | Close |
-| Tab / comment | Tab amends / opens a comment field **[O]** (docs; footer) | Tab opens a comment field (`Tab to add a comment` in the card) **[F]** (golden 10) | Close |
+| Footer | `Esc to cancel · Tab to amend · ctrl+x r to report unwanted prompt` **[O]** (47) | `Esc to cancel · Tab to amend` **[F]**; there is nobody to report an unwanted prompt to | Close |
+| Tab / comment | Tab amends / opens a comment field **[O]** (docs; footer) | Tab writes a note into the chosen answer **[F]** (golden 10b) | Match |
 
 ## 14. Agents Hub
 
@@ -246,8 +246,8 @@ not implement it; only tool/activity lines get any structural treatment.
 | Working | Mode pill + `esc to interrupt` **[O]** (25) | Mode pill + `esc to interrupt` **[F]** | Match |
 | Manual wording | `⏸ manual mode on · ? for shortcuts` **[O]** (10-modes) | `⏸ manual mode on (shift+tab to cycle) · ? for shortcuts` **[F]** | Close |
 | Agents view | `  ? for shortcuts` **[O]** (17) | Pill + `enter to resume · space to reply · tab details · ? for shortcuts · ctrl+r rename` **[F]** (golden 25, truncated at width) | Different |
-| Help open | Footer is replaced by the key panel **[O]** (03-help) | `? or esc close` **[F]** (golden 14) | Different |
-| Popup open | Mode pill kept **[O]** (01-slash-menu) | `pill · ↑↓ select · tab/enter accept · esc close` **[F]** (golden 11) | Close |
+| Help open | Footer is replaced by the key panel **[O]** (03-help) | The key panel replaces it **[F]** (golden 14) | Match |
+| Popup open | Mode pill kept **[O]** (01-slash-menu) | Mode pill kept under the slash and file menus; other pickers are dialogs with keys of their own **[F]** (golden 11) | Match |
 | Background work | Not observed **[U]** | Appends `N background tasks` / `N shells` **[F]** (`draw_footer`) | UNKNOWN |
 | Narrow width | One-line hint (`? for shortcuts`) fits at every captured width; the header wraps at 60x24 **[O]** (18-agents-sections-60x24) | Hints truncate/ellipsize at the pane width (golden 11 `esc ...`, golden 25 `tab...`) **[F]** | Close |
 
@@ -444,8 +444,8 @@ fdx still clears silently.
 - **Effort line and startup notices** — `◐ medium · /effort` and the `▎`
   startup notice have no fdx equivalent (provider-independent runtime;
   `src/render.c`).
-- **Model dialog depth** — no effort row, no prices, no session-only
-  option, silent cancel (`src/app.c`).
+- **Model dialog depth** — no prices, no short names for models
+  (`src/agent/model_discovery.c`).
 - **Resume picker** — preview, rename and archive now match the reference
   (`src/app.c`, `draw_resume`, `src/session/persisted.c`); the picker's
   visual is still not covered by a golden.

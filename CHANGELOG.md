@@ -95,6 +95,17 @@ Every merge is a release of its own; the number in brackets is the pull request.
   tool search is off.
 
 ### Changed
+- Approvals, plan approval and questions stand below the conversation, in place
+  of the prompt, instead of on a page of their own. A command that is longer than
+  the screen scrolls with PgUp and PgDn, a note is written into the answer, and
+  keys typed before a question appeared no longer answer it.
+- `/model`, `/theme`, `/config`, `/effort` and the other pickers are dialogs in
+  the same place. Models are numbered, and `s` takes the choice for this session
+  only; `/theme` shows a sample. The slash menu lists names and descriptions
+  without `command · `, five at a time.
+- `?` shows the keys below the prompt, and the conversation stays.
+- The questions about trust, imports, MCP servers and plugins are shorter and
+  look the same.
 - `Agent` without a type starts `general-purpose`, which works in the project itself,
   not `coder` in a copy. 64 subagents may work at once (32 with 4 GB of memory or
   less), three levels deep; `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` and

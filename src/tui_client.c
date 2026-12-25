@@ -123,6 +123,7 @@ static void approval_show(TuiSession *t, JVal *pl) {
     t->appr_no_bypass = j_as_bool(j_obj_get(pl, "no_bypass"), 0);
     t->appr_no_auto = j_as_bool(j_obj_get(pl, "no_auto"), 0);
     t->appr_pending = 1;
+    t->appr_seq++;
     /* a subagent that asks does not stop the turn shown here */
     if (!j_as_bool(j_obj_get(pl, "worker"), 0)) t->status = AG_WAITING;
 }

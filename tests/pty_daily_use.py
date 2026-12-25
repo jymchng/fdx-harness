@@ -307,6 +307,47 @@ def test_approval_on_attach(w):
     b.see("ANSWER to")
 
 
+def test_keys_before_the_question(w):
+    """What was typed before a question was on the screen does not answer it."""
+    a = w.app()
+    a.new_session("hello")
+    a.see("ANSWER to hello")
+    a.gone("esc to interrupt")
+    n = len(Model.requests)
+    a.keys("run: touch made")
+    os.write(a.master, b"\r")
+    a.until("the request", lambda: len(Model.requests) > n)
+    os.kill(a.p.pid, signal.SIGSTOP)        # a terminal that is slow just now
+    time.sleep(2)
+    os.write(a.master, b"\rab\r\r\r")
+    os.kill(a.p.pid, signal.SIGCONT)
+    a.see(CARD)
+    a.pump(1)
+    assert CARD in a.text() and "❯ 1. Yes" in a.text(), a.text()
+    assert not os.path.exists(os.path.join(w.proj, "made")), "approved unseen"
+    a.keys("\r")
+    a.gone(CARD)
+    a.until("the command", lambda: os.path.exists(os.path.join(w.proj, "made")))
+
+
+def test_long_command_scrolls(w):
+    """All of a command can be read before it is approved."""
+    a = w.app()
+    a.new_session("hello")
+    a.see("ANSWER to hello")
+    a.say("run: touch " + " ".join("word%03d" % i for i in range(600)))
+    a.see(CARD)
+    seen = set(re.findall(r"word\d{3}", a.text()))
+    assert "more lines not shown here" in a.text() and "5. No" in a.text(), a.text()
+    for _ in range(30):
+        a.keys("\x1b[6~")
+        seen |= set(re.findall(r"word\d{3}", a.text()))
+    assert len(seen) == 600, "%d of 600 words" % len(seen)
+    assert "❯ 1. Yes" in a.text(), a.text()
+    a.keys("\x1b")
+    a.gone(CARD)
+
+
 def go_between(w, sid, needle, seconds, both=False):
     """Stand between the clients and a session: a request that contains needle
     is held back for a while, as on a busy machine; with both, it goes on at
