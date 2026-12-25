@@ -1,0 +1,36 @@
+[1m[36m✻ fdx / Rewind[0m                                 [90m4 checkpoints
+[39m  [90m>[39m [1mput: login.c int login(void) { return 0; }[0m
+    [2m[90mLeft alone:[0m
+      [33mlogin.c (changed outside of fdx)[39m
+    [2m[90mRestoring code changes:[0m
+      login.h  +1 -1
+
+  [36m❯[39m [1m1. Restore code and conversation[0m
+  [36m [39m 2. Restore conversation
+  [36m [39m 3. Restore code
+  [36m [39m 4. Summarize from here  [2m[90madd context (optional)[0m
+  [36m [39m 5. Summarize up to here  [2m[90madd context (optional)[0m
+  [36m [39m 6. Never mind
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2m[90m  ↑↓ or number select · enter confirm · esc back[0m

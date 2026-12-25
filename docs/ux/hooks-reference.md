@@ -171,7 +171,7 @@ where they are known `prompt_id`, `permission_mode`, `agent_id` and `agent_type`
 | `PostToolUseFailure` | as `PreToolUse`, and `error`, `is_interrupt`, `duration_ms` |
 | `PostToolBatch` | `tool_calls`: a list of `tool_name`, `tool_input`, `tool_use_id`, `tool_response` |
 | `Notification` | `message`, `notification_type` |
-| `Stop`, `SubagentStop` | `stop_hook_active`, `last_assistant_message`, `background_tasks`, `session_crons` (always empty) |
+| `Stop`, `SubagentStop` | `stop_hook_active`, `last_assistant_message`, `background_tasks`, `session_crons` |
 | `StopFailure` | `error`, `error_details`, `last_assistant_message` |
 | `Interrupt` | `source`, `reason`, `via` |
 | `PreCompact` | `trigger`, `custom_instructions` |

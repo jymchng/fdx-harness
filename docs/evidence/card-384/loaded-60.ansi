@@ -1,0 +1,44 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.168[0m
+[1m[36m █  ✻   █  [0m[90msession-9124daec ✓ · standin-1[39m
+[1m[36m ▜██████▛  [0;2m[90m/tmp/demo[0m
+
+[1m> [0mdo:
+  [["ToolSearch",{"query":"select:mcp__tracker__tool_7,mcp__
+  tracker__tool_9"}],["mcp__tracker__tool_7",{"what":"x"}]]
+[1m[36m⏺ [39mLoaded 2 tools[0;2m[32m  ✓[0m
+[2m[90m  ⎿ mcp__tracker__tool_7[0m
+[2m[90m    mcp__tracker__tool_9[0m
+[1m[36m⏺ [39mCalled {"what":"x"}[0;2m[32m  ✓[0m
+
+[1m[36m● [0mall done
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[90m────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m
