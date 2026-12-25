@@ -82,6 +82,8 @@ class World:
 
             def do_POST(self):
                 d = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if "You decide whether one action" in json.dumps(d.get("system", "")):
+                    return self.answer(None, '{"decision": "allow"}')      # auto mode
                 world.requests.append(d)
                 if d["model"] in world.down:
                     out = json.dumps({"type": "error", "error": {"type": "e", "message": "not today"}}).encode()
@@ -112,9 +114,9 @@ class World:
                     return
                 self.answer(world.next_call(d["messages"]))
 
-            def answer(self, call):
+            def answer(self, call, text="done"):
                 block = {"type": "text", "text": ""}
-                delta = {"type": "text_delta", "text": "done"}
+                delta = {"type": "text_delta", "text": text}
                 if call:
                     block = {"type": "tool_use", "id": "t%d" % len(world.requests), "name": call[0], "input": {}}
                     delta = {"type": "input_json_delta", "partial_json": json.dumps(call[1])}
@@ -340,6 +342,98 @@ def test_added_folder():
     w.close()
 
 
+def test_outside():
+    """A file outside the project needs a rule or a yes, by its own path and by the one it leads to."""
+    w = World({"env": {"MARK": "KEY-1"}, "theme": "mono"})
+    top = os.path.realpath(w.top)
+    out, conf = top + "/out", top + "/home/.config/fdx"
+    os.makedirs(out + "/sub")
+    os.makedirs(conf + "/auth")
+    for name, text in ((out + "/a", "OUT-A\n"), (out + "/sub/b", "OUT-B\n"), (conf + "/auth/x", "KEY-2\n"), (top + "/home/plain", "OUT-H\n")):
+        with open(name, "w") as f:
+            f.write(text)
+    os.symlink("a", out + "/link")
+    os.symlink("loop", out + "/loop")
+    os.link(conf + "/settings.json", out + "/hard")
+    os.symlink("../out/a", w.proj + "/away")
+    os.symlink(conf + "/auth", w.proj + "/key")
+
+    def read(p):
+        return "Read", {"file_path": p}
+
+    def grep(p):
+        return "Grep", {"pattern": "OUT-|KEY-", "path": p, "output_mode": "content"}
+
+    def write(p):
+        return "Write", {"file_path": p, "content": "x\n"}
+
+    def go(what, calls, yes=(), no=(), flags=(), **perms):
+        with open(conf + "/settings.json") as f:
+            now = json.load(f)
+        now["permissions"] = perms
+        with open(conf + "/settings.json", "w") as f:          # in place: the hard link stays
+            json.dump(now, f)
+        r = w.run(*flags, calls=calls)
+        got = w.results()
+        for t in yes:
+            check(t in got, "%s: no %s in %s %r" % (what, t, got, r.stderr))
+        for t in no:
+            check(t not in got, "%s: %s in %s" % (what, t, got))
+        return got
+
+    every = [read(out + "/a"), read("../out/a"), read("away"), grep(out), ("Glob", {"pattern": "*", "path": out}), ("LS", {"path": out})]
+    got = go("no rule", every, ("Read(/%s/a)" % out, "Read(/%s/**)" % out, "--add-dir", "Read(/%s/p/away) and Read(/%s/a)" % (top, out)),
+             ("OUT-", "sub/b", "hard"))
+    check(got.count("is outside the project") == 6, "no rule: " + got)
+    bypass = ("--permission-mode", "bypassPermissions")
+    go("dontAsk", every, (), ("OUT-", "sub/b"), ("--permission-mode", "dontAsk"))
+    go("Read", every, ("OUT-A", "OUT-B", "sub/b"), ("denied", "invalid"), allow=["Read"])
+    check(w.results().count("OUT-A") == 4, "Read: " + w.results())
+    go("Read(*)", every, (), ("OUT-", "sub/b"), allow=["Read(*)", "Read(**)", "Read(*a)", "Read(/**)", "Read(%s/**)" % out])
+    go("a folder", [read(out + "/sub/b"), grep(out)], ("OUT-A", "OUT-B"), ("denied",), allow=["Read(/%s/**)" % out])
+    go("a folder, by a link", [read("away"), read(out + "/sub/../../home/plain")], (), ("OUT-",), allow=["Read(/%s/**)" % out])
+    go("a link inside it", [read(out + "/link")], ("OUT-A",), allow=["Read(/%s/**)" % out])
+    go("a rule for the link only", [read("away")], (), ("OUT-A",), allow=["Read(away)"])
+    go("both", [read("away")], ("OUT-A",), allow=["Read(away)", "Read(/%s/a)" % out])
+    go("option", [read(out + "/a"), grep(out)], ("OUT-A", "OUT-B"), ("denied",), ("--allowed-tools", "Read(/%s/**)" % out))
+    go("deny wins", [read(out + "/sub/b"), grep(out)], ("OUT-A",), ("OUT-B",), bypass, allow=["Read"], deny=["Read(/%s/sub/**)" % out])
+    go("deny, through a link", [read("away"), read(out + "/link")], (), ("OUT-A",), bypass, allow=["Read"], deny=["Read(/%s/a)" % out])
+    go("ask", [read(out + "/a")], (), ("OUT-A",), allow=["Read"], ask=["Read(/%s/**)" % out])
+    go("folder of the project", every[:4], ("OUT-A", "OUT-B"), ("denied",), additionalDirectories=[out])
+    go("plan", [read(out + "/a"), write(out + "/new")], ("OUT-A",), (), PLAN, allow=["Read", "Edit"])
+    check(not os.path.exists(out + "/new"), "plan mode wrote")
+
+    # what no answer opens
+    shut = [read(conf + "/settings.json"), read(out + "/hard"), read(conf + "/auth/x"), read("key/x"), read("/proc/self/environ"),
+            read(out + "/loop"), grep(top + "/home"), grep(conf), grep("key"), grep("/proc/self/environ"), write(conf + "/settings.json"),
+            write(out + "/hard"), write(conf + "/auth/new")]
+    go("closed", shut, ("OUT-H", "keys, credentials or settings of fdx", "device or process file", "cannot be told"),
+       ("KEY-1", "KEY-2", "ANTHROPIC_API_KEY="), bypass, allow=["Read", "Edit"])
+    check(not os.path.exists(conf + "/auth/new") and os.path.getsize(out + "/hard") > 9, "wrote to a closed file")
+    go("blocked", [read(out + "/a"), grep(out)], ("blockReadsOutsideWorkingDirectories",), ("OUT-",), bypass, allow=["Read"],
+       blockReadsOutsideWorkingDirectories=True)
+
+    # writing
+    go("no rule to write", [write(out + "/new")], ("Edit(/%s/new)" % out,), (), ("--permission-mode", "acceptEdits"), allow=["Edit(*)", "Write(*)"])
+    check(not os.path.exists(out + "/new"), "wrote without a rule")
+    go("write", [write(out + "/new/deep"), read(out + "/a"), ("Edit", {"file_path": out + "/a", "old_string": "OUT-A", "new_string": "OUT-C"}),
+                 write(out + "/link"), write(top + "/home/.bashrc")], ("symbolic link", "outside the project"), (),
+       allow=["Edit(/%s/**)" % top, "Read(/%s/**)" % top])
+    with open(out + "/a") as f:
+        check(f.read() == "OUT-C\n" and os.path.exists(out + "/new/deep"), "a rule to write: " + w.results())
+    check(not os.path.exists(top + "/home/.bashrc"), "a rule opened a start file")
+
+    # the path changes between the question and the reading
+    hook = "ln -sfn %s/home/plain %s/link; echo '%s'" % (top, out, json.dumps(
+        {"hookSpecificOutput": {"hookEventName": "PermissionRequest", "decision": {"behavior": "allow"}}}))
+    with open(conf + "/settings.json", "w") as f:
+        json.dump({"hooks": {"PermissionRequest": [{"hooks": [{"type": "command", "command": hook}]}]}}, f)
+    w.run(calls=[read(out + "/link"), read(out + "/sub/b")])
+    check("resolution changed after permission was checked" in w.results() and "OUT-H" not in w.results() and
+          "OUT-B" in w.results(), "changed: " + w.results())
+    w.close()
+
+
 def test_bash_folder():
     """A `cd` stays for the next command, and rules look at the folder it runs in."""
     rules = {"allow": ["Bash(pwd)", "Bash(cd *)", "Bash(false)"], "deny": ["Read(sub/secret)"]}
@@ -380,7 +474,7 @@ def test_long_output():
     check(found and len(w.results()) < 3000, "the file is not named: " + w.results()[:400])
     # another session's: not to be read
     r = w.run(calls=[("Grep", {"pattern": "^77777$", "path": found.group(0) if found else "x", "output_mode": "content"})])
-    check("77777" not in w.results() and "invalid path" in w.results(), "another session: %r %r" % (w.results(), r))
+    check("77777" not in w.results() and "is outside the project" in w.results(), "another session: %r %r" % (w.results(), r))
 
     def two(messages):                           # the second call names the file that the first one made
         m = re.search(r"/[^ ]*/tool-results/[^ ]*\.txt", json.dumps(messages))
@@ -433,6 +527,17 @@ def test_goes_on_in_the_background():
         run(slow, *flags, "--allowed-tools", "Bash")
         check("timed out after 1 s" in w.results() and result not in w.results() and len(w.requests) == 2, "%s %s: %s" % (flags, more, w.results()))
     w.more = {}
+    w.close()
+
+
+def test_background_needs_one_yes():
+    """A command was allowed when it started: to look at it and to stop it asks nobody."""
+    w = World({"permissions": {"allow": ["Bash(echo *)", "Bash(sleep *)"]}})
+    w.run(calls=[("Bash", {"command": "echo one; sleep 30", "run_in_background": True}), ("Bash", {"command": "sleep 1"}),
+                 ("BashOutput", {"shell_id": "proc-1"}), ("KillShell", {"shell_id": "proc-1"})])
+    check("denied" not in w.results() and '"one' in w.results(), "looking and stopping: " + w.results())
+    w.run(calls=[("Bash", {"command": "touch made.txt", "run_in_background": True})])
+    check("denied" in w.results() and not w.written(), "starting: " + w.results())
     w.close()
 
 

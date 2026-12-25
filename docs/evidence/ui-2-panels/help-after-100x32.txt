@@ -1,0 +1,32 @@
+ ▟██████▙  fdx 4.0.179
+ █  ✻   █  session-86b66cef ✓ · standin-1
+ ▜██████▛  /work/demo
+
+❯ hello
+
+● Hello from the stand-in. You said: hello
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Help   General   Commands   Custom commands
+
+  fdx understands your project, makes edits with your permission, and runs commands, right in your
+  terminal. Sessions keep running when you exit.
+
+  Shortcuts
+  ! for shell mode        esc esc to clear input                ctrl+shift+_ to undo
+  / for commands          shift+tab to cycle modes              ctrl+z to suspend
+  @ for file paths        ctrl+x =/- to change effort           ctrl+v to paste images
+  /btw for side question  ctrl+o to see full transcript         alt+p to switch model
+                          ctrl+t to toggle tasks                ctrl+s to stash prompt
+                          backslash (\) then enter for newline  ctrl+g to edit in $EDITOR
+                                                                /keybindings to customize
+
+  For more help: https://github.com/jymchng/fdx-harness/tree/main/docs
+
+  ←/→ to switch tabs · Esc to close

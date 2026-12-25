@@ -1,0 +1,20 @@
+ ▜██████▛  /work/de
+
+❯ hello
+
+● Hello from the stand-in. You said: hello
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  docs
+
+  ⌕ Search…
+
+    Tools
+  ❯ tool_0
+    tool_1
+    tool_2
+
+    Prompts
+    prompt_0
+
+  ↑/↓ to navigate · Enter to select · Type to search · Esc
+  to go back

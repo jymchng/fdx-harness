@@ -1561,7 +1561,8 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
         }
     }
     ap.root_label = path_tilde(ap.root);
-    {
+    const char *no_title = getenv("CLAUDE_CODE_DISABLE_TERMINAL_TITLE");
+    if (!no_title || strcmp(no_title, "1")) {
         char title[300];
         snprintf(title, sizeof title, "✳ fdx · %s", path_base(ap.root));
         term_set_title(title);

@@ -51,7 +51,7 @@ typedef struct TuiSession {
     JVal *run_told;           /* for `fdx -p`, which sets it: what the session tells of the run, in its order;
                                * each has "event", such as "agent.told" */
     JVal *run_retries;        /* and agent.api_retry, until it has been given out */
-    int appr_by_rule;          /* an ask rule wants the person's own answer */
+    int appr_by_rule;          /* 1: an ask rule wants the person's own answer; or APPROVAL_JUDGED */
     int appr_once;            /* no "don't ask again" */
     int appr_unsandboxed;      /* as that, but an allow rule may answer */
     int appr_no_bypass;        /* the session's settings turn bypass mode off */
@@ -104,6 +104,12 @@ typedef struct TuiSession {
     int64_t retry_at;         /* and when it was true (ux_countdown) */
     int lost;                 /* the process went away while we were attached */
     int lost_told;            /* ... and the conversation says so */
+
+    int queue_known;          /* the session says what waits (agent.queue) */
+    int queue_editable;       /* messages that can be taken back */
+    char take_id[64];         /* agent.take_queued without an answer so far, "" = none */
+    int take_due;             /* ask again, or take what the event brought: */
+    JVal *taken;
 } TuiSession;
 
 /* Make `style` the output style of the attached session, from its next message
@@ -145,7 +151,9 @@ void tui_use_dirs(const TuiSession *t);
 int  tui_pump(TuiSession *t, int timeout_ms);
 
 /* control operations (controller) */
-int  tui_send(TuiSession *t, const char *text, JVal *attachments, int *queued);
+/* typed: what the person sees in the input for it (NULL = text), to come back
+ * there when the message is taken back. */
+int  tui_send(TuiSession *t, const char *text, const char *typed, JVal *attachments, int *queued);
 /* Run a skill as the person: /name args. */
 int  tui_run_skill(TuiSession *t, const char *name, const char *args, char *err, size_t errn);
 /* The MCP tool of --permission-prompt-tool answers the open question. 1 = it was
@@ -157,6 +165,11 @@ int  tui_interrupt(TuiSession *t);
 int  tui_move_work(TuiSession *t);
 /* The queued messages now: how many there were, -1 failed. */
 int  tui_send_now(TuiSession *t, int *moved);
+/* Takes back what the person queued, out of the session: an array of {"text",
+ * "attachments"}, the oldest first. NULL: the session did not answer; then
+ * take_due is set as soon as asking again can give what this call has missed.
+ * commands: a /command may come, alone. */
+JVal *tui_take_queued(TuiSession *t, int commands);
 void tui_approve(TuiSession *t, int always);
 void tui_approve_ex(TuiSession *t, int always, const char *comment);  /* Tab comment */
 void tui_reject_ex(TuiSession *t, const char *comment);               /* decline w/ comment */
@@ -183,7 +196,7 @@ JVal *tui_context_stats_within(TuiSession *t, int timeout_ms);
 JVal *tui_review_request(TuiSession *t, const char *method, JVal *params,
                         char *err, size_t errn);
 /* The session goes on without a window: its scheduled prompts, too. How many
- * it has, or -1. */
+ * it has, -1 without a session, -2 when it did not answer. */
 int   tui_background(TuiSession *t);
 int   tui_scheduled(TuiSession *t, int *background);
 /* /loop. START: the prompt every `seconds`, or 0 = as the model paces it; an
@@ -203,6 +216,10 @@ JVal *tui_compact(TuiSession *t, const char *focus, char *err, size_t errn);
 /* What is before the message at becomes a summary, or (later) it and all after it. */
 JVal *tui_summarize(TuiSession *t, const char *focus, int at, int later, char *err, size_t errn);
 int  tui_rename(TuiSession *t, const char *socket_path, const char *name);
+/* The session makes a name from the conversation; it arrives as an event. */
+int  tui_make_name(TuiSession *t, char *err, size_t errn);
+/* {version, provider, model, address, key_from, background}, or NULL */
+JVal *tui_about(TuiSession *t);
 /* `err`: why a hook of the session refused, else "". */
 int  tui_set_model(TuiSession *t, const Config *c, const char *source, const char *requested,
                    char *err, size_t errn);
@@ -211,6 +228,9 @@ int  tui_set_mode(TuiSession *t, const char *mode);
 /* Add a "deny" or "ask" rule to a running session, attached or not, which
  * decides on its own about calls it never asks for. 0 when it took the rule. */
 int  tui_add_rule(TuiSession *t, const char *socket_path, const char *list, const char *rule);
+/* The session forgets a rule that is in no settings file any more. Only the
+ * terminal that has the session may say so. */
+int  tui_drop_rule(TuiSession *t, const char *list, const char *rule);
 /* The session reads "sandbox" of the settings files again. */
 int  tui_reload_sandbox(TuiSession *t, const char *socket_path);
 /* Set the effort of the attached session, a level or "auto"; NULL: only ask. */

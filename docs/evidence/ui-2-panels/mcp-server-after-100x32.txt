@@ -1,0 +1,32 @@
+ ▟██████▙  fdx 4.0.179
+ █  ✻   █  session-86b66cef ✓ · standin-1
+ ▜██████▛  /work/demo
+
+❯ hello
+
+● Hello from the stand-in. You said: hello
+
+
+
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  docs
+
+  Status:        ✔ connected
+  Command:       python3 /work/fdx/tests/fixtures/mcp_test_server.py
+                 --prompts 1
+  Scope:         user
+  Capabilities:  3 tools · 1 prompt
+
+  ❯ View tools, resources and prompts
+    Reconnect
+    Disable
+    Back
+
+  ↑/↓ to navigate · Enter to select · Esc to go back

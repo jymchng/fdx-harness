@@ -11,6 +11,7 @@
 
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include <stdio.h>
 
 TuiSession *tui_new(const char *id, const char *project, const char *task, pid_t pid) {
@@ -41,6 +42,7 @@ void tui_free(TuiSession *t) {
     free(t->terminal_sequence);
     j_free(t->run_retries);
     j_free(t->run_told);
+    j_free(t->taken);
     free(t->appr_tool);
     free(t->appr_title);
     free(t->appr_target);
@@ -120,7 +122,7 @@ static void approval_show(TuiSession *t, JVal *pl) {
     t->appr_plan_diff = NULL;
     t->plan_diff = 0;
     t->appr_destructive = j_as_bool(j_obj_get(pl, "destructive"), 0);
-    t->appr_by_rule = j_as_bool(j_obj_get(pl, "by_rule"), 0);
+    t->appr_by_rule = j_as_bool(j_obj_get(pl, "judged"), 0) ? APPROVAL_JUDGED : j_as_bool(j_obj_get(pl, "by_rule"), 0);
     t->appr_once = j_as_bool(j_obj_get(pl, "once"), 0);
     t->appr_unsandboxed = j_as_bool(j_obj_get(pl, "unsandboxed"), 0);
     t->appr_no_bypass = j_as_bool(j_obj_get(pl, "no_bypass"), 0);
@@ -237,6 +239,35 @@ static void text_open(TuiSession *t, int open) {
         if (t->conv.msgs[i - 1]->type == MSG_AGENT) { msg_set_open(t->conv.msgs[i - 1], open); break; }
 }
 
+/* What the agent adds goes above the messages that wait. A session of an
+ * earlier fdx does not say when it has read one: there the order stays. */
+static void above_queued(TuiSession *t) {
+    if (t->queue_known) conv_before_queued(&t->conv);
+}
+
+static void mirror_queue(TuiSession *t, const JVal *q) {
+    if (!q) return;
+    t->queue_known = 1;
+    t->queue_editable = (int)j_as_long(j_obj_get(q, "editable"), 0);
+    size_t wait = (size_t)j_as_long(j_obj_get(q, "waiting"), 0);
+    /* read: they stay where they are, as messages like any other */
+    for (size_t n = conv_queued(&t->conv); n > wait; n--) conv_unqueue(&t->conv, n - 1, 0);
+}
+
+static void mirror_taken(TuiSession *t, JVal *pl) {
+    const JVal *rows = j_obj_get(pl, "rows");       /* counted from the last one, the oldest first */
+    for (size_t i = 0; i < j_arr_len(rows); i++) {
+        long nth = j_as_long(j_arr_get(rows, i), -1);
+        if (nth >= 0) conv_unqueue(&t->conv, (size_t)nth, 1);
+    }
+    mirror_queue(t, pl);
+    if (t->take_id[0] && !strcmp(t->take_id, j_as_str(j_obj_get(pl, "id"), ""))) {
+        j_free(t->taken);
+        t->taken = j_obj_take(pl, "messages");
+        t->take_due = 1;
+    }
+}
+
 /* Rebuild the conversation mirror from a history. UI thread only. */
 static void mirror_set_history(TuiSession *t, JVal *hist) {
     notices_take(t);
@@ -246,7 +277,10 @@ static void mirror_set_history(TuiSession *t, JVal *hist) {
         JVal *m = j_arr_get(hist, i);
         const char *type = j_as_str(j_obj_get(m, "type"), "");
         const char *text = j_as_str(j_obj_get(m, "shown"), j_as_str(j_obj_get(m, "text"), ""));
-        if (!strcmp(type, "user")) conv_add_user(&t->conv, text, NULL, 0);
+        if (!strcmp(type, "user")) {
+            conv_add_user(&t->conv, text, NULL, 0)->mirrored = 1;
+            if (j_as_bool(j_obj_get(m, "queued"), 0)) conv_add_system(&t->conv, FDX_QUEUED_NOTE);
+        }
         else if (!strcmp(type, "agent")) {
             Msg *am = conv_add_agent(&t->conv);
             msg_append(am, text, strlen(text));
@@ -298,6 +332,7 @@ int tui_attach(TuiSession *t, const char *socket_path, char *err, size_t errn) {
     t->mirror_msg_id = -1;
     t->text_open = 0;
     t->conv.scroll_off = 0;
+    t->queue_known = t->queue_editable = 0;
     /* t->ed stays: an unsent draft belongs to the session it was typed in */
     t->cl = ipc_client_new(socket_path, FDX_DEFAULT_MAX_MSG);
     if (ipc_client_connect(t->cl, 2000) != 0) {
@@ -313,6 +348,8 @@ int tui_attach(TuiSession *t, const char *socket_path, char *err, size_t errn) {
         return -1;
     }
     t->is_controller = strcmp(j_as_str(j_obj_get(hello, "role"), ""), "controller") == 0;
+    const char *task = j_as_str(j_obj_get(hello, "task"), "");
+    if (*task) snprintf(t->task, sizeof t->task, "%s", task);      /* it may have got a title since it was listed */
     snprintf(t->state, sizeof t->state, "%s",
              j_as_str(j_obj_get(hello, "status"), "READY"));
     snprintf(t->mode, sizeof t->mode, "%s",
@@ -353,6 +390,7 @@ int tui_attach(TuiSession *t, const char *socket_path, char *err, size_t errn) {
         JVal *past = j_obj_get(hist, "history");
         if (past) mirror_set_history(t, past);
         else mirror_load_history(t);         /* a session of an older fdx */
+        mirror_queue(t, j_obj_get(hist, "queue"));
         t->last_seq = j_as_long(j_obj_get(hist, "last_seq"), 0);
         t->mirror_msg_id = (int)j_as_long(j_obj_get(hist, "delta_msg_id"), -1);
         text_open(t, j_as_bool(j_obj_get(hist, "delta_open"), 0));
@@ -369,6 +407,7 @@ int tui_attach(TuiSession *t, const char *socket_path, char *err, size_t errn) {
         if (req) approval_show(t, req);
         j_free(hist);
     }
+    if (t->take_id[0]) t->take_due = 1;      /* the connection broke before the answer came */
     return 0;
 }
 
@@ -406,6 +445,28 @@ static Msg *mirror_row(TuiSession *t, int id) {
 
 /* `id`: of the row in the session; 0 from an older one, which tells only of
  * its latest row. */
+/* A message that a client sent: this one shows it since it sent it, but what
+ * the agent has said since then may stand below it. One that has its notice
+ * already is another message with the same text. 1 = it is there. */
+static int echo_of(TuiSession *t, const char *text, int queued) {
+    Conv *c = &t->conv;
+    int near = 1;
+    for (size_t i = c->n; i > 0; i--) {
+        Msg *m = c->msgs[i - 1];
+        if (i + 3 <= c->n || m->type == MSG_AGENT || m->type == MSG_ACTIVITY) near = 0;
+        int waits = i < c->n && c->msgs[i]->type == MSG_SYSTEM && !strcmp(c->msgs[i]->text, FDX_QUEUED_NOTE);
+        if (m->type != MSG_USER || (m->mirrored && (!near || waits)) || strcmp(m->text ? m->text : "", text)) continue;
+        m->mirrored = 1;
+        if (queued && t->queue_known && !near) {
+            memmove(c->msgs + i - 1, c->msgs + i, (c->n - i) * sizeof *c->msgs);
+            c->msgs[c->n - 1] = m;
+            c->gen++;
+        }
+        return 1;
+    }
+    return 0;
+}
+
 static void mirror_activity(TuiSession *t, int id, const char *summary, const char *op,
                             const char *detail, const char *detailKind,
                             const char *expanded, const char *status) {
@@ -423,6 +484,7 @@ static void mirror_activity(TuiSession *t, int id, const char *summary, const ch
     } else {
         m = conv_add_activity(&t->conv, summary, shown, as);
         m->from_id = id;
+        above_queued(t);
     }
     if (m && detail && *detail)
         conv_set_activity_kind(m, !strcmp(detailKind, "diff") ? ACT_DETAIL_DIFF :
@@ -453,6 +515,7 @@ int tui_pump(TuiSession *t, int timeout_ms) {
                 t->mirror_msg_id = (int)mid;
                 text_open(t, 0);
                 conv_add_agent(&t->conv);
+                above_queued(t);
             }
             /* also a late tail of the same message after its completed event
              * (turn-end ordering race or replay): it goes on in that message */
@@ -466,6 +529,7 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             changed = 1;
         } else if (!strcmp(ev, "agent.thinking")) {
             conv_add_thinking(&t->conv, j_as_str(j_obj_get(pl, "delta"), ""));
+            above_queued(t);
             t->retry_note[0] = 0;
             text_open(t, 0);
             changed = 1;
@@ -480,15 +544,8 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             char *text = conv_sender_text(j_as_str(j_obj_get(pl, "from"), ""),
                                           j_as_str(j_obj_get(pl, "text"), ""));
             int queued = j_as_bool(j_obj_get(pl, "queued"), 0);
-            /* self-echo: we already added it locally when sending */
-            int dup = 0;
-            for (size_t i = t->conv.n; i > 0 && i + 3 > t->conv.n; i--) {
-                Msg *m = t->conv.msgs[i - 1];
-                if (m->type == MSG_USER && strcmp(m->text ? m->text : "", text) == 0) { dup = 1; break; }
-                if (m->type == MSG_AGENT || m->type == MSG_ACTIVITY) break;
-            }
-            if (!dup) {
-                conv_add_user(&t->conv, text, NULL, 0);
+            if (!echo_of(t, text, queued)) {
+                conv_add_user(&t->conv, text, NULL, 0)->mirrored = 1;
                 changed = 1;
             }
             free(text);
@@ -496,6 +553,12 @@ int tui_pump(TuiSession *t, int timeout_ms) {
                 conv_add_system(&t->conv, FDX_QUEUED_NOTE)->mirrored = 1;
                 changed = 1;
             }
+        } else if (!strcmp(ev, "agent.queue")) {
+            mirror_queue(t, pl);
+            changed = 1;
+        } else if (!strcmp(ev, "agent.queue_taken")) {
+            mirror_taken(t, pl);
+            changed = 1;
         } else if (!strcmp(ev, "agent.activity") && !*j_as_str(j_obj_get(pl, "description"), "") &&
                    (op_waits(j_as_str(j_obj_get(pl, "operation"), "")) || t->retry_note[0])) {
             const char *op = j_as_str(j_obj_get(pl, "operation"), "");
@@ -531,7 +594,8 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             if (!strcmp(ev, "agent.started")) t->turns_begun++;
             t->turns = (int)j_as_long(j_obj_get(pl, "turns"), 0);
             t->turn_limit = (int)j_as_long(j_obj_get(pl, "limit"), 0);
-            if (prev != AG_WORKING && t->status == AG_WORKING) {
+            /* after a question the same turn goes on */
+            if (t->status == AG_WORKING && !(t->turn_started && (prev == AG_WORKING || prev == AG_WAITING))) {
                 t->turn_started = now_ms();          /* elapsed timer for the status row */
                 t->turn_output_chars = 0;
             }
@@ -550,20 +614,35 @@ int tui_pump(TuiSession *t, int timeout_ms) {
                 conv_add_system(&t->conv, "Interrupted · What should fdx do instead?");
             t->asked_stop = 0;
             if (*notice) conv_before_queued(&t->conv);
-            if (!t->turn_started) conv_drop_system(&t->conv, FDX_QUEUED_NOTE);
+            if (!t->turn_started && !t->queue_known) conv_drop_system(&t->conv, FDX_QUEUED_NOTE);
             changed = 1;
         } else if (!strcmp(ev, "session.status")) {
             snprintf(t->state, sizeof t->state, "%s",
                      j_as_str(j_obj_get(pl, "state"), t->state));
             changed = 1;
+        } else if (!strcmp(ev, "session.renamed")) {
+            snprintf(t->task, sizeof t->task, "%.511s", j_as_str(j_obj_get(pl, "name"), t->task));
+            if (j_as_bool(j_obj_get(pl, "asked"), 0)) {     /* by /rename without a name */
+                char *said = xstrdupf("Session renamed to: %s", t->task);
+                conv_add_system(&t->conv, said)->mirrored = 1;
+                free(said);
+            }
+            changed = 1;
+        } else if (!strcmp(ev, "session.rename_failed")) {
+            char *said = xstrdupf("No name was made: %s. /rename <name> gives one.", j_as_str(j_obj_get(pl, "error"), ""));
+            conv_add_error(&t->conv, said);
+            free(said);
+            changed = 1;
         } else if (!strcmp(ev, "agent.report")) {       /* of /btw or /subtask */
             conv_add_system(&t->conv, j_as_str(j_obj_get(pl, "text"), ""))->mirrored = 1;
+            above_queued(t);
             changed = 1;
         } else if (!strcmp(ev, "goal.changed")) {
             mirror_goal(t, pl);
             changed = 1;
         } else if (!strcmp(ev, "agent.notice")) {
             conv_add_system(&t->conv, j_as_str(j_obj_get(pl, "text"), ""))->mirrored = 1;
+            above_queued(t);
             changed = 1;
         } else if (!strcmp(ev, "agent.compacted")) {
             Msg *mark = conv_add_system(&t->conv, j_as_str(j_obj_get(pl, "text"), ""));
@@ -659,16 +738,25 @@ int tui_pump(TuiSession *t, int timeout_ms) {
 
 /* ---- control operations ---- */
 
-int tui_send(TuiSession *t, const char *text, JVal *attachments, int *queued) {
+/* An fdx that was started inside a session is used by its agent: what it sends
+ * is not the person's word there (auto mode). */
+static JVal *from_here(JVal *pl) {
+    const char *within = getenv("FDX_SESSION_ID");
+    if (within && *within) j_obj_set(pl, "by_agent", j_bool(1));
+    return pl;
+}
+
+int tui_send(TuiSession *t, const char *text, const char *typed, JVal *attachments, int *queued) {
     if (!t->cl || !t->attached || !t->is_controller) return -1;
     JVal *pl = j_obj();
     j_obj_set(pl, "text", j_str(text));
+    if (typed && strcmp(typed, text)) j_obj_set(pl, "typed", j_str(typed));
     if (t->max_turns > 0) j_obj_set(pl, "max_turns", j_num(t->max_turns));
     if (attachments && j_arr_len(attachments) > 0)
         j_obj_set(pl, "attachments", attachments);   /* consumed */
     int ok = 0;
     JVal *resp = NULL;
-    int rc = ipc_client_request(t->cl, "agent.send_message", pl, 3000, &ok, &resp);
+    int rc = ipc_client_request(t->cl, "agent.send_message", from_here(pl), 3000, &ok, &resp);
     if (rc == 0 && ok) *queued = j_as_bool(j_obj_get(resp, "queued"), 0);
     j_free(resp);
     if (rc != 0 || !ok) return -1;
@@ -687,7 +775,7 @@ int tui_run_skill(TuiSession *t, const char *name, const char *args, char *err, 
     j_obj_set(pl, "name", j_str(name));
     j_obj_set(pl, "args", j_str(args ? args : ""));
     int ok = 0;
-    int rc = ipc_client_request(t->cl, "agent.run_skill", pl, 3000, &ok, &resp);
+    int rc = ipc_client_request(t->cl, "agent.run_skill", from_here(pl), 3000, &ok, &resp);
     if (rc != 0 || !ok) {
         /* a session started by an earlier fdx does not have the method */
         int old = !strcmp(j_as_str(j_obj_get(resp, "error"), ""), "unknown_method");
@@ -737,6 +825,33 @@ int tui_send_now(TuiSession *t, int *moved) {
     if (rc != 0 || !ok) return -1;
     if (sent && !*moved) t->asked_stop = 1;
     return sent;
+}
+
+JVal *tui_take_queued(TuiSession *t, int commands) {
+    static unsigned count;
+    int again = t->take_id[0] != 0;
+    t->take_due = 0;
+    if (t->taken) {
+        JVal *got = t->taken;
+        t->taken = NULL;
+        t->take_id[0] = 0;
+        return got;
+    }
+    if (!t->cl || !t->attached || !t->is_controller) return NULL;
+    if (!t->take_id[0])
+        snprintf(t->take_id, sizeof t->take_id, "%ld-%lld-%u", (long)getpid(), (long long)now_ms(), ++count);
+    int ok = 0;
+    JVal *pl = j_obj(), *resp = NULL;
+    j_obj_set(pl, "id", j_str(t->take_id));
+    j_obj_set(pl, "commands", j_bool(commands));
+    if (ipc_client_request(t->cl, "agent.take_queued", pl, again ? 8000 : 3000, &ok, &resp) != 0) {
+        j_free(resp);
+        return NULL;                         /* they may be taken: the id stays */
+    }
+    t->take_id[0] = 0;
+    JVal *msgs = ok ? j_obj_take(resp, "messages") : NULL;
+    j_free(resp);
+    return msgs ? msgs : j_arr();
 }
 
 void tui_approve(TuiSession *t, int always) {
@@ -856,6 +971,16 @@ static int tell_rules(TuiSession *t, const char *socket_path, const char *list, 
 
 int tui_add_rule(TuiSession *t, const char *socket_path, const char *list, const char *rule) {
     return tell_rules(t, socket_path, list, rule);
+}
+
+int tui_drop_rule(TuiSession *t, const char *list, const char *rule) {
+    if (!t->cl || !t->attached || !t->is_controller) return -1;
+    JVal *pl = j_obj(), *resp = NULL;
+    j_obj_set(pl, "list", j_str(list));
+    j_obj_set(pl, "rule", j_str(rule));
+    int ok = 0, rc = ipc_client_request(t->cl, "session.drop_rule", pl, 3000, &ok, &resp);
+    j_free(resp);
+    return rc == 0 && ok ? 0 : -1;
 }
 
 int tui_reload_sandbox(TuiSession *t, const char *socket_path) { return tell_rules(t, socket_path, NULL, NULL); }
@@ -1044,6 +1169,7 @@ int tui_background(TuiSession *t) {
     if (!t || !t->cl || !t->attached) return -1;
     if (ipc_client_request(t->cl, "session.background", j_obj(), 2000, &ok, &resp) == 0 && ok)
         n = (int)j_as_long(j_obj_get(resp, "scheduled"), 0);
+    else n = -2;
     j_free(resp);
     return n;
 }
@@ -1066,7 +1192,7 @@ JVal *tui_goal(TuiSession *t, const char *method, const char *text, char *err, s
     JVal *pl = j_obj(), *resp = NULL;
     int ok = 0;
     if (text) j_obj_set(pl, "text", j_str(text));
-    int rc = ipc_client_request(t->cl, text ? "goal.set" : method, pl, 3000, &ok, &resp);
+    int rc = ipc_client_request(t->cl, text ? "goal.set" : method, from_here(pl), 3000, &ok, &resp);
     if (rc == 0 && ok) {
         if (text) {
             char *shown = xstrdupf("/goal %s", text);
@@ -1183,6 +1309,25 @@ JVal *tui_memory(TuiSession *t, int on) {
         return resp;
     j_free(resp);
     return NULL;
+}
+
+JVal *tui_about(TuiSession *t) {
+    JVal *resp = NULL;
+    int ok = 0;
+    if (!t || !t->cl || !t->attached) return NULL;
+    if (ipc_client_request(t->cl, "session.about", j_obj(), 1500, &ok, &resp) == 0 && ok) return resp;
+    j_free(resp);
+    return NULL;
+}
+
+int tui_make_name(TuiSession *t, char *err, size_t errn) {
+    snprintf(err, errn, "the session did not answer");
+    if (!t || !t->cl || !t->attached) return -1;
+    JVal *resp = NULL;
+    int ok = 0, rc = ipc_client_request(t->cl, "session.make_name", j_obj(), 3000, &ok, &resp);
+    if (rc == 0 && !ok) snprintf(err, errn, "%s", j_as_str(j_obj_get(resp, "message"), "the session cannot do it"));
+    j_free(resp);
+    return rc == 0 && ok ? 0 : -1;
 }
 
 int tui_style(TuiSession *t, const char *style, char *now, size_t n) {
@@ -1512,7 +1657,7 @@ int tui_hub_reply(TuiSession *t, const char *socket_path, const char *text,
     j_obj_set(pl, "text", j_str(text));
     int ok = 0;
     JVal *resp = NULL;
-    int rc = ipc_client_request(c, "agent.send_message", pl, 4000, &ok, &resp);
+    int rc = ipc_client_request(c, "agent.send_message", from_here(pl), 4000, &ok, &resp);
     if (rc == 0 && ok) {
         if (queued) *queued = j_as_bool(j_obj_get(resp, "queued"), 0);
     } else if (err && errn) {
@@ -1576,7 +1721,7 @@ int tui_copy_begin(TuiSession *t, const char *socket_path, JVal *terms, const ch
             j_obj_set(pl, "attachments", attachments);
             attachments = NULL;
         }
-        resp = controller_ask(c, "agent.send_message", pl, err, errn);
+        resp = controller_ask(c, "agent.send_message", from_here(pl), err, errn);
     }
     j_free(attachments);
     if (own) ipc_client_free(c);

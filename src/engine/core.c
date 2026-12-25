@@ -8,6 +8,7 @@
 #endif
 #include "engine.h"
 #include "goal.h"
+#include "../agent/classifier.h"
 #include "../agent/sandbox.h"
 #include "../util.h"
 #include "../worktree.h"
@@ -44,6 +45,7 @@ int engine_init(Engine *e, AgentMgr *mgr, const Config *cfg,
     e->pm = pm_new();
     e->sched = sched_new();
     e->goal = goal_new();
+    e->autolog = autolog_new();
     pthread_mutex_init(&e->mx, NULL);
     pthread_mutex_init(&e->spawn_mx, NULL);
     pthread_cond_init(&e->cv, NULL);
@@ -76,6 +78,8 @@ void engine_free(Engine *e) {
     e->sched = NULL;
     goal_free(e->goal);
     e->goal = NULL;
+    autolog_free(e->autolog);
+    e->autolog = NULL;
     agent_trees_end(e);
     tb_free(&e->board);
     wsm_free(&e->wsm);
@@ -85,9 +89,10 @@ void engine_free(Engine *e) {
     mail_free(&e->mail);
     pthread_mutex_lock(&e->todos_mx);
     free(e->todos_json);
+    free(e->old_note);
     free(e->initial_prompt);
     free(e->agent);
-    e->initial_prompt = e->agent = NULL;
+    e->initial_prompt = e->agent = e->old_note = NULL;
     e->todos_json = NULL;
     pthread_mutex_unlock(&e->todos_mx);
     pthread_mutex_destroy(&e->todos_mx);
@@ -842,6 +847,8 @@ static int agent_spawn(Engine *e, Agent *parent, const char *prompt, const JVal 
         }
         free(child->task);
         child->task = xstrdup(label && *label ? label : prompt);
+        free(child->order);
+        child->order = xstrdup(prompt ? prompt : "");
         if (item) agent_push_item(child, item);
         else agent_push_queue(child, prompt);
         pthread_mutex_unlock(&child->mx);
@@ -1209,7 +1216,7 @@ int engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
     else if (!strcmp(tool, "ci.definition")) tr = ci_definition(root, p);
     else if (!strcmp(tool, "ci.references")) tr = ci_references(root, p);
     else if (!strcmp(tool, "git")) tr = tool_git(root, p ? p : "status");
-    else if (!strcmp(tool, "web.fetch")) tr = tool_web_fetch(p);
+    else if (!strcmp(tool, "web.fetch")) tr = tool_web_fetch(p, NULL);
     else if (!strcmp(tool, "web.search")) tr = tool_web_search(e->cfg->web_search_url, p, e->cfg->web_search_allow, e->cfg->web_search_deny);
     else if (!strncmp(tool, "git.", 4)) tr = tool_git_ext(root, tool + 4, p);
     else if (!strcmp(tool, "spawn_agent")) {

@@ -50,8 +50,10 @@
 #include "agent/sysprompt.h"
 #include "agent/media.h"
 #include "permissions.h"
+#include "copyblocks.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
@@ -653,6 +655,9 @@ static void send_to_background(App *ap) {
         snprintf(ap->hub_note, sizeof ap->hub_note, "%d scheduled prompt%s go%s on in the background", n,
                  n == 1 ? "" : "s", n == 1 ? "es" : "");
         ap->hub_note_err = 0;
+    } else if (n == -2) {
+        snprintf(ap->hub_note, sizeof ap->hub_note, "The session does not answer: unknown whether its scheduled prompts go on");
+        ap->hub_note_err = 1;
     }
 }
 
@@ -1249,7 +1254,7 @@ int app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment *
     Sb attached; sb_init(&attached);
     if (text && strchr(text, '@')) attach_resources(ap, t, text, payload, &attached);
     int queued = 0;
-    if (tui_send(t, prompt.s, payload, &queued) != 0) {
+    if (tui_send(t, prompt.s, text, payload, &queued) != 0) {
         j_free(payload);   /* freed by tui_send on success (consumed) */
         sb_free(&prompt);
         sb_free(&attached);
@@ -1299,6 +1304,7 @@ void app_popup_close(App *ap) {
     }
     fs_free_list(p->all_items, p->nall);
     fs_free_list(p->all_descs, p->nall);
+    fs_free_list(p->payload, p->npayload);
     if (p->files) fileindex_release(ap->files, p->files);
     mention_list_free(&p->mentions);
     mention_extra_free(p->extras, p->nextra);
@@ -2066,6 +2072,7 @@ static void app_open_styles(App *ap) {
 }
 
 static void app_accept_memory(App *ap);
+static void app_accept_text(App *ap, int to_file);
 
 static void app_accept_style(App *ap) {
     char *name = xstrdup(ap->popup.items[ap->popup.sel]);
@@ -2833,6 +2840,7 @@ void app_popup_accept(App *ap) {
     }
     if (ap->popup.kind == POPUP_STYLE) { app_accept_style(ap); return; }
     if (ap->popup.kind == POPUP_MEMORY) { app_accept_memory(ap); return; }
+    if (ap->popup.kind == POPUP_COPY || ap->popup.kind == POPUP_EXPORT) { app_accept_text(ap, 0); return; }
     if (ap->popup.kind == POPUP_MODEL) {
         app_accept_model_popup(ap, 0);
         return;
@@ -3662,34 +3670,8 @@ void app_show_help(App *ap) {
 
 /* ---- slash commands ---- */
 
-static void cmd_help(App *ap) {
-    Sb b; sb_init(&b);
-    sb_add(&b, "Commands:\n");
-    size_t total = ux_command_count();
-    for (size_t i = 0; i < total; i++) {
-        const UxCmd *c = ux_command_at(i);
-        if (!c || c->hidden) continue;
-        char abuf[96] = "";
-        int na = ux_command_aliases(c->name, abuf, sizeof abuf);
-        char desc[512];
-        if (na > 0) snprintf(desc, sizeof desc, "%s (also %s)", c->desc, abuf);
-        else        snprintf(desc, sizeof desc, "%s", c->desc);
-        if (c->args[0]) {
-            char label[128];
-            snprintf(label, sizeof label, "%s %s", c->name, c->args);
-            sb_addf(&b, "  %-22s %s\n", label, desc);
-        } else {
-            sb_addf(&b, "  %-22s %s\n", c->name, desc);
-        }
-    }
-    sb_add(&b, "\nInput:  ! shell mode   @ file mention   # note   [paste chip]\n");
-    sb_add(&b, "Keys:   Ctrl+C interrupt/clear/exit · Esc interrupt · Esc Esc clear draft\n");
-    sb_add(&b, "        Ctrl+R history search · Ctrl+O transcript · ? shortcuts\n");
-    sb_add(&b, "        Shift+Tab mode · ← agents · PgUp/PgDn scroll\n");
-    sb_add(&b, "Sessions are independent processes: they keep running when you exit.");
-    sys_msg(ap, b.s);
-    sb_free(&b);
-}
+static void panel_open(App *ap, int kind);
+static void cmd_help(App *ap) { panel_open(ap, PANEL_HELP); }
 
 /* /bug: collect the environment into a report file the user can attach. */
 static void cmd_bug(App *ap, const char *desc) {
@@ -3970,6 +3952,45 @@ static void cmd_plugin(App *ap, const char *arg) {
     free(copy);
 }
 
+/* login, logout, reconnect, disable or enable; what came of it, for the caller to free. */
+static char *mcp_do(App *ap, const char *action, const char *server, int *bad) {
+    TuiSession *t = ap->cur;
+    int signs = !strcmp(action, "login") ? 1 : !strcmp(action, "logout") ? 2 : 0;
+    char said[900] = "";
+    *bad = 1;
+    if (signs && server[0]) {
+        int rc;
+        if (signs == 1) {
+            term_suspend();             /* as an editor: the address must be easy to copy */
+            rc = mcp_login(t->project, server, 0, said, sizeof said);
+            term_resume();
+        } else rc = mcp_logout(t->project, server, said, sizeof said);
+        if (rc) return xstrdup(said);
+        action = "reconnect";           /* with the new token, or without */
+    }
+    const char *method = !strcmp(action, "reconnect") ? "mcp.reconnect"
+                       : !strcmp(action, "disable") ? "mcp.disable"
+                       : !strcmp(action, "enable") ? "mcp.enable" : NULL;
+    if (!method || !server[0]) {
+        *bad = 0;
+        return xstrdup("usage: /mcp login|logout|reconnect|disable|enable <server>");
+    }
+    JVal *pl = j_obj(), *resp = NULL;
+    j_obj_set(pl, "server", j_str(server));
+    int ok = 0;
+    const char *gap = said[0] ? "\n" : "";
+    char *text;
+    if (ipc_client_request(t->cl, method, pl, signs ? 15000 : 5000, &ok, &resp) != 0 || !ok) {
+        text = xstrdupf("%s%sMCP %s failed.", said, gap, action);
+    } else {
+        const char *err = j_as_str(j_obj_get(resp, "error"), ""), *msg = j_as_str(j_obj_get(resp, "message"), "ok");
+        *bad = err[0] && signs != 2;                /* signed out it is without a token */
+        text = err[0] && signs == 2 ? xstrdup(said) : xstrdupf("%s%sMCP %s: %s", said, gap, action, err[0] ? err : msg);
+    }
+    j_free(resp);
+    return text;
+}
+
 static void cmd_mcp(App *ap, const char *arg) {
     TuiSession *t = ap->cur;
     if (!t || !t->cl) { sys_msg(ap, "No session attached."); return; }
@@ -4102,66 +4123,228 @@ static void cmd_mcp(App *ap, const char *arg) {
             free(copy);
             return;
         }
-        int signs = !strcmp(action, "login") ? 1 : !strcmp(action, "logout") ? 2 : 0;
-        if (signs && server[0]) {
-            char said[900] = "";
-            int bad;
-            if (signs == 1) {
-                term_suspend();             /* as an editor: the address must be easy to copy */
-                bad = mcp_login(t->project, server, 0, said, sizeof said);
-                term_resume();
-            } else bad = mcp_logout(t->project, server, said, sizeof said);
-            if (bad) { sys_msg_error(ap, said); return; }
-            sys_msg(ap, said);
-            snprintf(action, sizeof action, "reconnect");      /* with the new token, or without */
-        }
-        const char *method = !strcmp(action, "reconnect") ? "mcp.reconnect"
-                           : !strcmp(action, "disable") ? "mcp.disable"
-                           : !strcmp(action, "enable") ? "mcp.enable" : NULL;
-        if (!method || !server[0]) {
-            sys_msg(ap, "usage: /mcp login|logout|reconnect|disable|enable <server>");
-        } else {
-            JVal *pl = j_obj();
-            j_obj_set(pl, "server", j_str(server));
-            int aok = 0;
-            JVal *resp = NULL;
-            if (ipc_client_request(t->cl, method, pl, signs ? 15000 : 5000, &aok, &resp) != 0 || !aok) {
-                sys_msg_error(ap, xstrdupf("MCP %s failed.", action));
-            } else {
-                const char *err = j_as_str(j_obj_get(resp, "error"), "");
-                const char *msg = j_as_str(j_obj_get(resp, "message"), "ok");
-                if (err[0] && signs == 2) {}         /* it is without a token now */
-                else if (err[0]) sys_msg_error(ap, xstrdupf("MCP %s: %s", action, err));
-                else sys_msg(ap, xstrdupf("MCP %s: %s", action, msg));
-            }
-            j_free(resp);
-        }
+        int bad = 0;
+        char *said = mcp_do(ap, action, server, &bad);
+        say(ap, said, bad);
+        return;
     }
-    int bad = 0;
-    say(ap, cmdtext_mcp(t, &bad), bad);
+    panel_open(ap, PANEL_MCP);
+}
+
+/* ---- /export and /copy: a text for the clipboard or a file ---- */
+
+static size_t utf8_len(const char *s) {
+    size_t n = 0;
+    for (; *s; s++) n += ((unsigned char)*s & 0xC0) != 0x80;
+    return n;
+}
+
+/* The text goes into a file that does not exist yet. 0, or errno. */
+static int new_file(const char *path, const char *text) {
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600), bad = 0;
+    if (fd < 0) return errno;
+    for (size_t left = strlen(text); left && !bad; ) {
+        ssize_t n = write(fd, text, left);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) bad = n < 0 ? errno : EIO;
+        else text += n, left -= (size_t)n;
+    }
+    if (close(fd) != 0 && !bad) bad = errno;
+    if (bad) unlink(path);
+    return bad;
+}
+
+/* The same as `name` in the project, or with a number when that is taken. */
+static void text_to_new_file(App *ap, const char *name, const char *text) {
+    char *path = NULL;
+    int rc = EEXIST;
+    for (int i = 1; i < 1000 && rc == EEXIST; i++) {
+        const char *dot = strrchr(name, '.');
+        char *file = i == 1 ? xstrdup(name) : xstrdupf("%.*s-%d%s", (int)(dot - name), name, i, dot);
+        free(path);
+        path = path_join(ap->cur->project, file);
+        free(file);
+        rc = new_file(path, text);
+    }
+    char *shown = path_tilde(path);
+    if (rc == 0) sys_msg_owned(ap, xstrdupf("Saved %zu characters in %s", utf8_len(text), shown));
+    else {
+        char *said = xstrdupf("Could not write %s: %s", shown, strerror(rc));
+        sys_msg_error(ap, said);
+        free(said);
+    }
+    free(shown);
+    free(path);
+}
+
+/* A terminal does not say whether it took the text. Here on this computer that
+ * is nearly sure; through SSH it depends on the terminal at the other end. */
+static void text_to_clipboard(App *ap, const char *what, const char *text) {
+    UxClipMode mode = ux_clip_mode(ap->cfg.clipboard, term_osc52_enabled());
+    ux_yank_push(&ap->yank, text, what);
+    if (mode != UX_CLIP_OSC52) {
+        char *said = xstrdupf("Nothing was sent to the clipboard: it is off here, or the terminal cannot do it. ctrl+y inserts the %s.", what);
+        sys_msg_error(ap, said);
+        free(said);
+        return;
+    }
+    term_copy(text);
+    const char *ssh = getenv("SSH_CONNECTION"), *tty = getenv("SSH_TTY");
+    int remote = (ssh && *ssh) || (tty && *tty);
+    sys_msg_owned(ap, xstrdupf(remote ? "Sent the %s (%zu characters) to your terminal for its clipboard. If it is not there, /copy with w or /export saves a file."
+                                      : "Copied the %s (%zu characters) to the clipboard.", what, utf8_len(text)));
+}
+
+static char *export_text(const Conv *c) {
+    Sb b; sb_init(&b);
+    for (size_t i = 0; i < c->n; i++) {
+        const Msg *m = c->msgs[i];
+        const char *who = m->type == MSG_USER ? "You" :
+                          m->type == MSG_AGENT ? "fdx" :
+                          m->type == MSG_ACTIVITY ? "tool" :
+                          m->type == MSG_ERROR ? "error" : "system";
+        sb_addf(&b, "[%s]\n%s%s\n\n", who,
+                m->act.summary && m->type == MSG_ACTIVITY ? m->act.summary : "",
+                m->type == MSG_ACTIVITY && m->act.detail ? m->act.detail :
+                (m->text ? m->text : ""));
+    }
+    return b.s ? b.s : xstrdup("");
+}
+
+/* Rows of a picker, each with the text it stands for. */
+typedef struct { char **items, **descs, **texts; size_t n; } TextRows;
+
+static void text_row(TextRows *r, char *item, char *desc, char *text) {
+    r->items = xrealloc(r->items, (r->n + 1) * sizeof *r->items);
+    r->descs = xrealloc(r->descs, (r->n + 1) * sizeof *r->descs);
+    r->texts = xrealloc(r->texts, (r->n + 1) * sizeof *r->texts);
+    r->items[r->n] = item;
+    r->descs[r->n] = desc;
+    r->texts[r->n++] = text;
+}
+
+/* A text to read in the place of the prompt. Takes it. */
+static void show_text(App *ap, int kind, char *text) {
+    char **items = NULL, **descs = NULL;
+    size_t n = 0;
+    for (char *p = text, *end; p; p = end ? end + 1 : NULL) {
+        end = strchr(p, '\n');
+        items = xrealloc(items, (n + 1) * sizeof *items);
+        descs = xrealloc(descs, (n + 1) * sizeof *descs);
+        items[n] = end ? xstrndup(p, (size_t)(end - p)) : xstrdup(p);
+        descs[n++] = xstrdup("");
+    }
+    free(text);
+    popup_set_owned(ap, kind, items, descs, n);
+    snprintf(ap->popup.notice, sizeof ap->popup.notice, "↑/↓ to scroll · Esc to close");
+    ap->dirty = 1;
+}
+
+static void open_text_popup(App *ap, int kind, TextRows *r, const char *notice) {
+    popup_set_owned(ap, kind, r->items, r->descs, r->n);
+    ap->popup.payload = r->texts;
+    ap->popup.npayload = r->n;
+    snprintf(ap->popup.notice, sizeof ap->popup.notice, "%s", notice);
+    ap->dirty = 1;
+}
+
+/* Enter on a row, or `w`: into a file. */
+static void app_accept_text(App *ap, int to_file) {
+    Popup *p = &ap->popup;
+    if (!ap->cur || p->sel < 0 || (size_t)p->sel >= p->npayload) { app_popup_close(ap); return; }
+    int export = p->kind == POPUP_EXPORT;
+    char *text = p->payload[p->sel], *item = xstrdup(p->items[p->sel]);
+    p->payload[p->sel] = NULL;
+    if (export) to_file |= p->sel == 1;
+    app_popup_close(ap);
+    char name[80];
+    if (export) snprintf(name, sizeof name, "fdx-session-%.40s.txt", ap->cur->id);
+    else snprintf(name, sizeof name, "fdx-reply.%s", !strncmp(item, "Full", 4) ? "md" : "txt");
+    if (to_file) text_to_new_file(ap, name, text);
+    else text_to_clipboard(ap, export ? "conversation" : !strncmp(item, "Full", 4) ? "reply" : !strncmp(item, "Quote", 5) ? "quote" : "code", text);
+    free(item);
+    free(text);
+}
+
+static void copy_reply(App *ap, const char *arg) {
+    if (!ap->cur) { sys_msg_error(ap, "No session attached."); return; }
+    int which = 1;
+    if (arg[0]) {
+        char *end = NULL;
+        long value = strtol(arg, &end, 10);
+        while (end && (*end == ' ' || *end == '\t')) end++;
+        if (value < 1 || value > 1000000 || (end && *end)) {
+            sys_msg_error(ap, "Usage: /copy [N] (1 = latest reply)");
+            return;
+        }
+        which = (int)value;
+    }
+    Msg *reply = conv_nth_agent_reply(&ap->cur->conv, which);
+    if (!reply) {
+        char *said = xstrdupf("No reply #%d to copy.", which);
+        sys_msg_error(ap, said);
+        free(said);
+        return;
+    }
+    char *text = conv_copy_block(reply, NULL);
+    if (!text || !text[0]) { free(text); sys_msg_error(ap, "That reply has no text to copy."); return; }
+    CopyBlock *v = NULL;
+    size_t n = copy_blocks(text, &v);
+    if (!n) text_to_clipboard(ap, "reply", text);
+    else {
+        TextRows rows = { 0 };
+        text_row(&rows, xstrdup("Full response"), xstrdupf("%zu characters", utf8_len(text)), text);
+        text = NULL;
+        for (size_t i = 0; i < n; i++) {
+            size_t lines = 1;
+            for (const char *p = v[i].text; *p; p++) lines += *p == '\n';
+            const char *line = v[i].text + strspn(v[i].text, " \t\n");
+            char *first = xstrndup(line, strcspn(line, "\n")), *safe = utf8_visible(first);
+            text_row(&rows, xstrdupf("%s · %zu line%s", v[i].quote ? "Quote" : v[i].lang[0] ? v[i].lang : "Code", lines, lines == 1 ? "" : "s"),
+                     safe, v[i].text);
+            v[i].text = NULL;
+            free(first);
+        }
+        open_text_popup(ap, POPUP_COPY, &rows, "Enter to copy · w to write a file · Esc to cancel");
+    }
+    copy_blocks_free(v, n);
+    free(text);
 }
 
 static void cmd_export(App *ap, const char *arg) {
     TuiSession *t = ap->cur;
     if (!t) { sys_msg(ap, "No session attached."); return; }
-    char def[600];
-    if (arg && *arg) snprintf(def, sizeof def, "%s", arg);
-    else snprintf(def, sizeof def, "%s/fdx-session-%s.txt", ap->root, t->id);
-    FILE *fp = fopen(def, "w");
-    if (!fp) { sys_msg_error(ap, "Could not open the export file."); return; }
-    for (size_t i = 0; i < t->conv.n; i++) {
-        Msg *m = t->conv.msgs[i];
-        const char *who = m->type == MSG_USER ? "You" :
-                          m->type == MSG_AGENT ? "fdx" :
-                          m->type == MSG_ACTIVITY ? "tool" :
-                          m->type == MSG_ERROR ? "error" : "system";
-        fprintf(fp, "[%s]\n%s%s\n\n", who,
-                m->act.summary && m->type == MSG_ACTIVITY ? m->act.summary : "",
-                m->type == MSG_ACTIVITY && m->act.detail ? m->act.detail :
-                (m->text ? m->text : ""));
+    char *name = str_trim(xstrdup(arg)), *text = export_text(&t->conv);
+    size_t n = strlen(name);
+    if (n > 1 && (name[0] == '"' || name[0] == '\'') && name[n - 1] == name[0]) {
+        name[n - 1] = 0;
+        memmove(name, name + 1, n - 1);
     }
-    fclose(fp);
-    sys_msg(ap, xstrdupf("Conversation exported to %s", path_tilde(def)));
+    if (!name[0]) {
+        TextRows rows = { 0 };
+        text_row(&rows, xstrdup("Copy to clipboard"), xstrdupf("%zu characters", utf8_len(text)), xstrdup(text));
+        text_row(&rows, xstrdup("Save to a file"), xstrdupf("fdx-session-%.40s.txt in the project", t->id), text);
+        open_text_popup(ap, POPUP_EXPORT, &rows, "Enter to select · /export <file> names it · Esc to cancel");
+        free(name);
+        return;
+    }
+    char *home = fs_home_dir();
+    char *path = !strncmp(name, "~/", 2) ? path_join(home, name + 2)
+               : name[0] == '/' ? xstrdup(name) : path_join(t->project, name);
+    int rc = new_file(path, text);
+    char *shown = path_tilde(path);
+    if (rc == 0) sys_msg_owned(ap, xstrdupf("Conversation exported to %s", shown));
+    else {
+        char *said = rc == EEXIST ? xstrdupf("%s exists already and was not changed. Choose another name, or run /export.", shown)
+                                  : xstrdupf("Could not write %s: %s", shown, strerror(rc));
+        sys_msg_error(ap, said);
+        free(said);
+    }
+    free(shown);
+    free(path);
+    free(home);
+    free(text);
+    free(name);
 }
 
 /* settings file for a /permissions scope: user | project | local */
@@ -4326,15 +4509,22 @@ static void plan_approval_mode(App *ap, TuiSession *t, int accept_edits) {
 
 /* /rename, the hub and --name: the running session and its saved conversation
  * get the name, so that --resume <name> finds it. */
-static int rename_session(App *ap, TuiSession *t, const char *name) {
-    char sock[700];
+#define NAME_EMPTY (-2)
+static int rename_session(App *ap, TuiSession *t, const char *given) {
+    char sock[700], *name = name_clean(given);
+    if (!name[0]) { free(name); return NAME_EMPTY; }
     pthread_mutex_lock(&ap->smgr_mx);
     session_socket_path(&ap->smgr.rt, t->id, sock, sizeof sock);
     pthread_mutex_unlock(&ap->smgr_mx);
-    if (tui_rename(t, sock, name) != 0) return -1;
-    snprintf(t->task, sizeof t->task, "%.511s", name);
-    smgr_rename_persisted(t->project, t->id, name);
-    return 0;
+    int rc = tui_rename(t, sock, name) == 0 ? 0 : -1;
+    if (rc == 0) {
+        char *fits = xstrncut(name, sizeof t->task - 1);
+        snprintf(t->task, sizeof t->task, "%s", fits);
+        free(fits);
+        smgr_rename_persisted(t->project, t->id, t->task);
+    }
+    free(name);
+    return rc;
 }
 
 /* Every mode-changing path goes through here: the session owns the mode, so
@@ -4383,6 +4573,32 @@ static void tell_sessions(App *ap, const char *scope, const char *list, const ch
         sys_msg_error(ap, xstrdupf("Did not take %s: %s. Stop and resume to apply it there.",
                                    list ? "the rule" : "the sandbox setting", missed.s));
     sb_free(&missed);
+}
+
+/* Adds a rule here, in the settings of `scope` ("" = the usual one) and in the
+ * sessions that run; what came of it, for the caller to free. */
+static char *rule_save(App *ap, const char *list, const char *scope, const char *rule, int *bad) {
+    char why[200], path[1024];
+    *bad = 1;
+    if (!config_perm_valid(rule)) return xstrdupf("Malformed rule '%s' (use Tool or Tool(specifier)).", rule);
+    int allow = !strcmp(list, "allow");
+    if (allow && ap->cfg.managed_rules_only)
+        return xstrdup("Not added: on this machine only the allow rules of the managed settings count "
+                       "(allowManagedPermissionRulesOnly).");
+    if (perm_rule_problem(list, rule, why, sizeof why))
+        return xstrdupf("Not added: %s. This rule would do nothing.", why);
+    config_perm_add(!strcmp(list, "deny") ? &ap->cfg.perm_deny : allow ? &ap->cfg.perm_allow : &ap->cfg.perm_ask,
+                    rule, PERM_SRC_RUNTIME);
+    if (!scope[0]) scope = ap->root && ap->root[0] ? "local" : "user";
+    perm_scope_path(ap, scope, path, sizeof path);
+    char *file = path_tilde(path), *text;
+    *bad = config_perm_settings_add(path, list, rule) != 0;
+    text = *bad ? xstrdupf("Added %s rule %s for this session, but could not write %s.", list, rule, file)
+                : xstrdupf("Added %s rule %s to %s settings (%s).", list, rule, scope, file);
+    free(file);
+    /* after the file: a session that starts now reads the rule there */
+    if (!allow) send_rule(ap, scope, list, rule);
+    return text;
 }
 
 static void cmd_permissions(App *ap, const char *arg) {
@@ -4436,66 +4652,452 @@ static void cmd_permissions(App *ap, const char *arg) {
             sys_msg_error(ap, "Usage: /permissions [allow|deny|ask] [user|project|local] <rule>");
             return;
         }
-        if (!config_perm_valid(rest)) {
-            sys_msg_error(ap, xstrdupf("Malformed rule '%s' (use Tool or Tool(specifier)).", rest));
-            return;
-        }
-        if (!strcmp(list, "allow") && ap->cfg.managed_rules_only) {
-            sys_msg_error(ap, "Not added: on this machine only the allow rules of the managed settings count "
-                              "(allowManagedPermissionRulesOnly).");
-            return;
-        }
-        PermRuleSet *set = !strcmp(list, "deny") ? &ap->cfg.perm_deny :
-                           !strcmp(list, "ask") ? &ap->cfg.perm_ask : &ap->cfg.perm_allow;
-        config_perm_add(set, rest, PERM_SRC_RUNTIME);
-        if (!scope[0])
-            snprintf(scope, sizeof scope, "%s",
-                     ap->root && ap->root[0] ? "local" : "user");
-        char path[1024];
-        perm_scope_path(ap, scope, path, sizeof path);
-        if (config_perm_settings_add(path, list, rest) == 0)
-            sys_msg(ap, xstrdupf("Added %s rule %s to %s settings (%s).",
-                                 list, rest, scope, path_tilde(path)));
-        else
-            sys_msg_error(ap, xstrdupf("Added %s rule %s for this session, but could not write %s.",
-                                       list, rest, path_tilde(path)));
-        char why[200];
-        if (perm_rule_problem(list, rest, why, sizeof why))
-            sys_msg_error(ap, xstrdupf("This rule is not understood and does nothing: %s.", why));
-        /* after the file: a session that starts now reads the rule there */
-        if (strcmp(list, "allow")) send_rule(ap, scope, list, rest);
+        int bad = 0;
+        char *said = rule_save(ap, list, scope, rest, &bad);
+        say(ap, said, bad);
         return;
     }
+    panel_open(ap, PANEL_PERMISSIONS);
+}
 
-    Config *now = app_rules_of(ap, ap->cur ? ap->cur->project : ap->root);
-    Sb b; sb_init(&b);
-    sb_addf(&b, "Permission mode: %s  (Shift+Tab cycles)\n", ux_mode_label(ap->mode));
-    sb_add(&b, "Engine: deny → ask → allow, first match wins\n");
-    sb_addf(&b, "  auto-approve reads:     %s\n", now->auto_approve_reads ? "on" : "off");
-    sb_addf(&b, "  auto-approve writes:    %s\n", now->auto_approve_writes ? "on" : "off");
-    sb_addf(&b, "  auto-approve commands:  %s\n", now->auto_approve_commands ? "on" : "off");
-    const struct { const char *name; const PermRuleSet *set; } lists[] = {
-        { "deny",  &now->perm_deny },
-        { "ask",   &now->perm_ask },
-        { "allow", &now->perm_allow },
-    };
-    int total = 0;
-    for (size_t i = 0; i < sizeof lists / sizeof lists[0]; i++) {
-        sb_addf(&b, "%s (%d)\n", lists[i].name, lists[i].set->n);
-        total += lists[i].set->n;
-        for (int j = 0; j < lists[i].set->n; j++)
-            sb_addf(&b, "  %-44s %s\n", lists[i].set->v[j].text,
-                    config_perm_source_name(lists[i].set->v[j].source));
+/* ---- /help, /permissions and /mcp (panel.h) ---- */
+
+enum { PERM_LIST, PERM_ADD, PERM_WHERE, PERM_RULE, PERM_DIR_ADD, PERM_DIR };
+enum { MCP_LIST, MCP_SERVER, MCP_OFFER, MCP_TOOL };
+enum { DO_BACK = 1, DO_TOOLS, DO_LOGIN, DO_LOGOUT, DO_RECONNECT, DO_DISABLE, DO_ENABLE };
+#define ROW_ADD -1
+static const char *const RULE_LISTS[] = { "allow", "ask", "deny" };
+
+static void help_fill(Panel *p) {
+    p->ntabs = 3;
+    p->title = "Help";
+    p->tabs[0] = "General"; p->tabs[1] = "Commands"; p->tabs[2] = "Custom commands";
+    if (!p->tab) {                          /* the keys are drawn as below the prompt */
+        p->about = xstrdup("fdx understands your project, makes edits with your permission, and runs commands, "
+                           "right in your terminal. Sessions keep running when you exit.");
+        return;
     }
-    if (!total) sb_add(&b, "  (no allow/deny/ask rules loaded)\n");
-    Sb bad; sb_init(&bad);
-    if (perm_rules_report(now, &bad)) sb_addf(&b, "Not understood:\n%s", bad.s);
-    sb_free(&bad);
+    p->search = p->columns = 1;
+    p->about = xstrdup(p->tab == 1 ? "Browse the commands of fdx:" : "Browse your commands and skills:");
+    size_t own = ux_command_builtin(), n = ux_command_count();
+    for (size_t i = p->tab == 1 ? 0 : own; i < (p->tab == 1 ? own : n); i++) {
+        const UxCmd *c = ux_command_at(i);
+        if (!c || c->hidden) continue;
+        char others[96] = "";
+        char *text = ux_command_aliases(c->name, others, sizeof others) > 0
+                   ? xstrdupf("%s (also %s)", c->desc, others) : xstrdup(c->desc);
+        panel_add(p, PR_CHOICE, (int)i, c->name, text, TONE_GREY);
+        free(text);
+    }
+    if (!p->n) panel_add(p, PR_LINE, 0, "No custom commands found", NULL, TONE_GREY);
+}
+
+/* Where a rule comes from, and the settings file that has it, if one does. */
+static int rule_home(App *ap, const Panel *p, int source, SettingsFile *f, char *said, size_t n) {
+    int found = source != PERM_SRC_MANAGED && source != PERM_SRC_FLAG && source != PERM_SRC_CONFIG &&
+                config_perm_file(app_project(ap), p->list, p->arg, f);
+    if (found) {
+        char *file = path_tilde(f->path);
+        snprintf(said, n, "%s settings, %s", config_perm_source_name(f->source), file);
+        free(file);
+    } else snprintf(said, n, "%s", source == PERM_SRC_RUNTIME ? "this session only" : source == PERM_SRC_FLAG
+                    ? "the command line" : source == PERM_SRC_MANAGED ? "managed settings" : config_perm_source_name(source));
+    return found;
+}
+
+static const PermRuleSet *rules_named(const Config *c, const char *list) {
+    return !strcmp(list, "allow") ? &c->perm_allow : !strcmp(list, "ask") ? &c->perm_ask : &c->perm_deny;
+}
+
+static int rule_source(App *ap, const Panel *p) {
+    Config *now = app_rules_of(ap, app_project(ap));
+    const PermRuleSet *set = rules_named(now, p->list);
+    int source = -1;
+    for (int i = 0; i < set->n; i++) if (!strcmp(set->v[i].text, p->arg)) source = set->v[i].source;
     free(now);
-    sb_add(&b, "Add: /permissions allow|deny|ask [user|project|local] <rule>\n");
-    sb_add(&b, "Prompts offer: 1 Yes · 2 don't ask again · 3 No (esc).");
-    sys_msg(ap, b.s);
-    sb_free(&b);
+    return source;
+}
+
+static void rules_fill(App *ap, Panel *p) {
+    static const char *const ABOUT[] = {
+        "fdx won't ask before using allowed tools.",
+        "fdx will always ask for confirmation before using these tools.",
+        "fdx will always reject requests to use denied tools.",
+    };
+    snprintf(p->list, sizeof p->list, "%s", RULE_LISTS[p->tab]);
+    p->about = xstrdup(ABOUT[p->tab]);
+    p->search = 1;
+    panel_add(p, PR_FIXED, ROW_ADD, "Add a new rule…", NULL, 0);
+    Config *now = app_rules_of(ap, app_project(ap));
+    const PermRuleSet *set = rules_named(now, p->list);
+    for (int i = 0; i < set->n; i++) {
+        char why[200];
+        if (!set->v[i].text[0]) continue;
+        int no = perm_rule_problem(p->list, set->v[i].text, why, sizeof why);
+        char *note = no ? xstrdupf("does nothing: %s", why) : NULL;
+        panel_add(p, PR_CHOICE, i, set->v[i].text, note, TONE_WARN);
+        free(note);
+    }
+    if (!p->tab && (now->auto_approve_writes || now->auto_approve_commands))
+        panel_add(p, PR_LINE, 0, now->auto_approve_commands ? "Commands run without a question (auto_approve_commands)."
+                                                            : "Edits run without a question (auto_approve_writes).", NULL, TONE_WARN);
+    free(now);
+}
+
+static void perm_fill(App *ap, Panel *p) {
+    const char *project = app_project(ap);
+    SettingsFile f;
+    char home[1300];
+    if (p->page == PERM_LIST) {
+        p->title = "Permissions:";
+        p->ntabs = 4;
+        p->tabs[0] = "Allow"; p->tabs[1] = "Ask"; p->tabs[2] = "Deny"; p->tabs[3] = "Workspace";
+        if (p->tab < 3) { rules_fill(ap, p); return; }
+        p->about = xstrdup("fdx can read files in the workspace, and make edits when accept edits is on.");
+        panel_add(p, PR_FIXED, ROW_ADD, "Add directory…", NULL, 0);
+        panel_add(p, PR_LINE, 0, project && *project ? project : "(no project)", "the project", TONE_GREY);
+        char *all = xstrdup(ap->cur && ap->cur->dirs ? ap->cur->dirs : ""), *save = NULL;
+        for (char *d = strtok_r(all, "\n", &save); d; d = strtok_r(NULL, "\n", &save)) panel_add(p, PR_CHOICE, 1, d, NULL, 0);
+        free(all);
+    } else if (p->page == PERM_ADD) {
+        p->title = !strcmp(p->list, "allow") ? "Add allow permission rule" : !strcmp(p->list, "ask")
+                 ? "Add ask permission rule" : "Add deny permission rule";
+        p->about = xstrdup("Permission rules are a tool name, optionally followed by a specifier in parentheses.\n"
+                           "e.g., WebFetch or Bash(ls *)");
+        p->typing = 1;
+        p->hint = "Enter permission rule…";
+    } else if (p->page == PERM_WHERE) {
+        p->title = !strcmp(p->list, "allow") ? "Add allow permission rule" : !strcmp(p->list, "ask")
+                 ? "Add ask permission rule" : "Add deny permission rule";
+        p->about = xstrdupf("%s\n\nWhere should this rule be saved?", p->arg);
+        p->columns = 1;
+        if (project && *project) {
+            panel_add(p, PR_CHOICE, 0, "Project settings (local)", "Saved in .fdx/settings.local.json", TONE_GREY);
+            panel_add(p, PR_CHOICE, 1, "Project settings", "Checked in at .fdx/settings.json", TONE_GREY);
+        }
+        panel_add(p, PR_CHOICE, 2, "User settings", "Saved in ~/.config/fdx/settings.json", TONE_GREY);
+    } else if (p->page == PERM_RULE) {
+        int source = rule_source(ap, p), found = rule_home(ap, p, source, &f, home, sizeof home);
+        int mine = found ? !f.claude && f.source != PERM_SRC_ENV : source == PERM_SRC_RUNTIME;
+        p->title = !mine ? "Rule details" : !strcmp(p->list, "allow") ? "Delete allowed tool?" : !strcmp(p->list, "ask")
+                 ? "Delete ask rule?" : "Delete denied tool?";
+        p->about = xstrdupf("%s\nFrom %s\n\n%s", p->arg, home,
+                            mine ? "Are you sure you want to delete this permission rule?"
+                                 : found ? "fdx does not change this file. Take the rule out of it there."
+                                         : "This rule cannot be changed here.");
+        if (mine) panel_add(p, PR_CHOICE, 1, "Yes", NULL, 0);
+        panel_add(p, PR_CHOICE, 0, mine ? "No" : "Back", NULL, 0);
+    } else if (p->page == PERM_DIR_ADD) {
+        p->title = "Add directory to workspace";
+        p->about = xstrdup("fdx will be able to read files in this directory, and make edits when accept edits is on.");
+        p->typing = 1;
+        p->hint = "Enter a path…";
+    } else {
+        p->title = "Remove directory from workspace?";
+        p->about = xstrdupf("%s\n\nfdx will no longer have access to files in this directory.", p->arg);
+        panel_add(p, PR_CHOICE, 1, "Yes", NULL, 0);
+        panel_add(p, PR_CHOICE, 0, "No", NULL, 0);
+    }
+}
+
+/* ✔ connected · 3 tools */
+static const char *mcp_state(const JVal *s, int *tone) {
+    static const struct { const char *key, *says; int tone; } IS[] = {
+        { "pending", "… pending approval", TONE_WARN }, { "rejected", "⊘ rejected", TONE_GREY },
+        { "disabled", "⊘ disabled", TONE_GREY }, { "connecting", "… connecting", TONE_GREY },
+        { "needs_auth", "! needs authentication", TONE_WARN }, { "initialized", "✔ connected", TONE_GOOD },
+        { "alive", "… connecting", TONE_GREY },
+    };
+    for (size_t i = 0; i < sizeof IS / sizeof *IS; i++)
+        if (j_as_bool(j_obj_get(s, IS[i].key), 0) && (strcmp(IS[i].key, "initialized") || j_as_bool(j_obj_get(s, "alive"), 0))) {
+            *tone = IS[i].tone;
+            return IS[i].says;
+        }
+    *tone = TONE_BAD;
+    return "✘ failed";
+}
+
+static JVal *mcp_ask_session(App *ap, const char *method) {
+    int ok = 0;
+    JVal *got = NULL;
+    if (!ap->cur || !ap->cur->cl || ipc_client_request(ap->cur->cl, method, j_obj(), 1500, &ok, &got) != 0 || !ok) {
+        j_free(got);
+        return NULL;
+    }
+    return got;
+}
+
+static char *count_of(long n, const char *what) { return xstrdupf("%ld %s%s", n, what, n == 1 ? "" : "s"); }
+
+static void mcp_list_fill(Panel *p, const JVal *all) {
+    static const struct { const char *scope, *head; } GROUP[] = {
+        { "project", "Project MCPs" }, { "local", "Local MCPs" }, { "user", "User MCPs" }, { "plugin", "Plugin MCPs" },
+        { NULL, "Other MCPs" },
+    };
+    size_t n = j_arr_len(all);
+    p->title = "Manage MCP servers";
+    if (!n) {
+        p->about = xstrdup("No MCP servers configured. `fdx mcp add` adds one, or name it under mcpServers in .mcp.json; "
+                           "a session takes new ones when it starts.");
+        return;
+    }
+    p->about = count_of((long)n, "server");
+    for (size_t g = 0; g < sizeof GROUP / sizeof *GROUP; g++) {
+        int head = 0;
+        for (size_t i = 0; i < n; i++) {
+            const JVal *s = j_arr_get(all, i);
+            const char *scope = j_as_str(j_obj_get(s, "scope"), "");
+            size_t at = 0;
+            while (GROUP[at].scope && strcmp(GROUP[at].scope, scope)) at++;
+            if (at != g) continue;
+            if (!head++) panel_add(p, PR_HEAD, 0, GROUP[g].head, NULL, 0);
+            int tone;
+            const char *state = mcp_state(s, &tone);
+            char *tools = count_of(j_as_long(j_obj_get(s, "tools"), 0), "tool");
+            char *note = tone == TONE_GOOD ? xstrdupf("%s · %s", state, tools) : xstrdup(state);
+            panel_add(p, PR_CHOICE, (int)i, j_as_str(j_obj_get(s, "name"), "?"), note, tone);
+            free(note);
+            free(tools);
+        }
+    }
+}
+
+static void mcp_server_fill(Panel *p, const JVal *s) {
+    static const struct { const char *key, *what; } HAS[] = { { "tools", "tool" }, { "resources", "resource" }, { "prompts", "prompt" } };
+    int tone, off = j_as_bool(j_obj_get(s, "disabled"), 0), remote = j_as_str(j_obj_get(s, "origin"), "")[0] != 0;
+    int waits = j_as_bool(j_obj_get(s, "pending"), 0), no = j_as_bool(j_obj_get(s, "rejected"), 0);
+    int auth = j_as_bool(j_obj_get(s, "needs_auth"), 0);
+    const char *problem = j_as_str(j_obj_get(s, "problem"), ""), *state = mcp_state(s, &tone);
+    p->title = p->server;
+    panel_add(p, PR_LINE, 0, "Status:", state, tone);
+    panel_add(p, PR_LINE, 0, remote ? "URL:" : "Command:", j_as_str(j_obj_get(s, "command"), ""), TONE_PLAIN);
+    panel_add(p, PR_LINE, 0, "Scope:", j_as_str(j_obj_get(s, "scope"), ""), TONE_PLAIN);
+    Sb has; sb_init(&has);
+    for (int i = 0; i < 3; i++) {
+        long n = j_as_long(j_obj_get(s, HAS[i].key), 0);
+        if (n) sb_addf(&has, "%s%ld %s%s", has.len ? " · " : "", n, HAS[i].what, n == 1 ? "" : "s");
+    }
+    panel_add(p, PR_LINE, 0, "Capabilities:", has.len ? has.s : "none", TONE_PLAIN);
+    if (problem[0]) panel_add(p, PR_LINE, 0, "Issue:", problem, TONE_BAD);
+    if (waits) panel_add(p, PR_LINE, 0, "fdx asks about this server when it starts the next time.", NULL, TONE_GREY);
+    if (no) panel_add(p, PR_LINE, 0, "You refused it. `fdx mcp reset-project-choices` lets fdx ask again.", NULL, TONE_GREY);
+    panel_add(p, PR_LINE, 0, "", NULL, 0);
+    if (has.len) panel_add(p, PR_CHOICE, DO_TOOLS, "View tools, resources and prompts", NULL, 0);
+    sb_free(&has);
+    if (!waits && !no && !off) {
+        if (remote) panel_add(p, PR_CHOICE, DO_LOGIN, auth ? "Authenticate" : "Re-authenticate", NULL, 0);
+        if (remote && !auth) panel_add(p, PR_CHOICE, DO_LOGOUT, "Clear authentication", NULL, 0);
+        panel_add(p, PR_CHOICE, DO_RECONNECT, "Reconnect", NULL, 0);
+        panel_add(p, PR_CHOICE, DO_DISABLE, "Disable", NULL, 0);
+    } else if (off) panel_add(p, PR_CHOICE, DO_ENABLE, "Enable", NULL, 0);
+    panel_add(p, PR_CHOICE, DO_BACK, "Back", NULL, 0);
+}
+
+/* What the server offers; with `one` only the description of that. */
+static void mcp_items_fill(App *ap, Panel *p, const char *one) {
+    static const struct { const char *method, *head, *name; } KIND[] = {
+        { "tool.list", "Tools", "tool" }, { "mcp.resources", "Resources", "uri" }, { "mcp.prompts", "Prompts", "name" },
+    };
+    p->title = one ? p->arg : p->server;
+    p->search = !one;
+    for (int k = 0; k < 3; k++) {
+        JVal *got = mcp_ask_session(ap, KIND[k].method);
+        const JVal *all = k ? got : j_obj_get(got, "mcp_tools");
+        int head = 0;
+        for (size_t i = 0; i < j_arr_len(all); i++) {
+            const JVal *o = j_arr_get(all, i);
+            const char *name = j_as_str(j_obj_get(o, KIND[k].name), ""), *about = j_as_str(j_obj_get(o, "description"), "");
+            if (!name[0]) name = j_as_str(j_obj_get(o, "name"), "?");
+            if (strcmp(j_as_str(j_obj_get(o, "server"), ""), p->server)) continue;
+            if (one) {
+                if (strcmp(name, one) || p->about) continue;
+                char *first = xstrndup(about, 1000), *lines = ux_excerpt_lines(first, 12), *clean = panel_visible(lines);
+                p->about = xstrdupf("%s\n\n%s", p->server, *clean ? clean : "(no description)");
+                free(clean); free(lines); free(first);
+                continue;
+            }
+            if (!head++) panel_add(p, PR_HEAD, 0, KIND[k].head, NULL, 0);
+            panel_add(p, PR_CHOICE, 1, name, NULL, 0);
+        }
+        j_free(got);
+    }
+    if (one) panel_add(p, PR_CHOICE, DO_BACK, "Back", NULL, 0);
+    else if (!p->n) panel_add(p, PR_LINE, 0, "It offers nothing now.", NULL, TONE_GREY);
+}
+
+static void mcp_fill(App *ap, Panel *p) {
+    if (p->page == MCP_OFFER || p->page == MCP_TOOL) { mcp_items_fill(ap, p, p->page == MCP_TOOL ? p->arg : NULL); return; }
+    JVal *all = mcp_ask_session(ap, "mcp.status");
+    const JVal *s = NULL;
+    for (size_t i = 0; p->page == MCP_SERVER && i < j_arr_len(all) && !s; i++)
+        if (!strcmp(j_as_str(j_obj_get(j_arr_get(all, i), "name"), ""), p->server)) s = j_arr_get(all, i);
+    if (!all) {
+        p->title = "Manage MCP servers";
+        p->about = xstrdup("The session does not say which servers it has.");
+    } else if (s) mcp_server_fill(p, s);
+    else {
+        if (p->page) panel_go(p, MCP_LIST);          /* it is gone */
+        mcp_list_fill(p, all);
+    }
+    j_free(all);
+}
+
+static void panel_fill(App *ap) {
+    Panel *p = &ap->panel;
+    panel_clear(p);
+    if (p->kind == PANEL_HELP) help_fill(p);
+    else if (p->kind == PANEL_MCP) mcp_fill(ap, p);
+    else perm_fill(ap, p);
+    panel_settle(p);
+    p->at = now_ms();
+    ap->dirty = 1;
+}
+
+static void panel_open(App *ap, int kind) {
+    if (!ap->cur) return;
+    panel_free(&ap->panel);
+    panel_init(&ap->panel, kind);
+    ap->state = ST_PANEL;
+    panel_fill(ap);
+}
+
+static void panel_to(App *ap, int page) {
+    panel_go(&ap->panel, page);
+    panel_fill(ap);
+}
+
+/* A server that connects says so by itself. */
+static void panel_follow(App *ap) {
+    Panel *p = &ap->panel;
+    if (ap->state != ST_PANEL || p->kind != PANEL_MCP || p->page > MCP_SERVER || now_ms() - p->at < 1000) return;
+    panel_fill(ap);
+}
+
+/* Out of the settings file, out of this program and out of the open session. */
+static char *rule_delete(App *ap, const Panel *p, int *bad) {
+    SettingsFile f;
+    int went = 0;
+    *bad = 1;
+    while (config_perm_file(app_project(ap), p->list, p->arg, &f)) {
+        if (f.claude || f.source == PERM_SRC_ENV) break;              /* another program's or a named file: it stays */
+        if (config_perm_settings_remove(f.path, p->list, p->arg) != 0) {
+            char *file = path_tilde(f.path), *text = xstrdupf("Could not write %s: the rule stays.", file);
+            free(file);
+            return text;
+        }
+        went++;
+    }
+    PermRuleSet *set = (PermRuleSet *)rules_named(&ap->cfg, p->list);
+    for (int i = 0; i < set->n; i++) {
+        if (set->v[i].source == PERM_SRC_MANAGED || set->v[i].source == PERM_SRC_FLAG || strcmp(set->v[i].text, p->arg)) continue;
+        memmove(&set->v[i], &set->v[i + 1], (size_t)(set->n - i - 1) * sizeof set->v[0]);
+        set->n--;
+        break;
+    }
+    int told = tui_drop_rule(ap->cur, p->list, p->arg) == 0;
+    int left = rule_source(ap, p) >= 0;
+    *bad = !told || left;
+    return left ? xstrdupf("%s also stands in another file and still holds.", p->arg)
+         : told ? xstrdupf("Deleted %s rule %s.%s", p->list, p->arg,
+                           ap->nsess > 1 && went ? " Other open sessions keep it until they start again." : "")
+         : xstrdupf("Deleted %s rule %s, but this session keeps it until it starts again.", p->list, p->arg);
+}
+
+static void perm_enter(App *ap, Panel *p, const PanelRow *r) {
+    int bad = 0;
+    char *said = NULL;
+    switch (p->page) {
+        case PERM_LIST:
+            if (p->tab == 3) {
+                if (r->id != ROW_ADD) snprintf(p->arg, sizeof p->arg, "%s", r->text);
+                panel_to(ap, r->id == ROW_ADD ? PERM_DIR_ADD : PERM_DIR);
+                if (p->page == PERM_DIR) { p->sel = 1; ap->dirty = 1; }
+                return;
+            }
+            if (r->id != ROW_ADD) {                    /* as it is written, not as it is shown */
+                Config *now = app_rules_of(ap, app_project(ap));
+                const PermRuleSet *set = rules_named(now, p->list);
+                snprintf(p->arg, sizeof p->arg, "%s", r->id < set->n ? set->v[r->id].text : "");
+                free(now);
+            }
+            panel_to(ap, r->id == ROW_ADD ? PERM_ADD : PERM_RULE);
+            if (p->page == PERM_RULE) p->sel = p->n - 1;             /* No */
+            return;
+        case PERM_ADD: {
+            char why[200] = "";
+            if (p->ed.buf.len >= sizeof p->arg || !config_perm_valid(p->ed.buf.s))
+                said = xstrdup("That is no rule. Write Tool or Tool(specifier).");
+            else if (perm_rule_problem(p->list, p->ed.buf.s, why, sizeof why))
+                said = xstrdupf("This rule would do nothing: %s.", why);
+            if (said) { panel_say(p, said, 1); ap->dirty = 1; return; }          /* it can be corrected in place */
+            snprintf(p->arg, sizeof p->arg, "%s", p->ed.buf.s);
+            panel_to(ap, PERM_WHERE);
+            return;
+        }
+        case PERM_WHERE: {
+            static const char *const SCOPE[] = { "local", "project", "user" };
+            said = rule_save(ap, p->list, SCOPE[r->id], p->arg, &bad);
+            break;
+        }
+        case PERM_RULE: if (r->id) said = rule_delete(ap, p, &bad); break;
+        case PERM_DIR_ADD: case PERM_DIR: {
+            int add = p->page == PERM_DIR_ADD;
+            char why[400];
+            if (!add && !r->id) break;
+            if (add) snprintf(p->arg, sizeof p->arg, "%s", p->ed.buf.s);
+            bad = tui_change_dir_list(ap->cur, add, p->arg, why, sizeof why) < 0;
+            if (bad && add) { panel_say(p, xstrdup(why), 1); ap->dirty = 1; return; }
+            said = bad ? xstrdup(why) : xstrdupf("%s %s %s this session.", add ? "Added" : "Removed", p->arg, add ? "to" : "from");
+            break;
+        }
+        default: break;
+    }
+    panel_to(ap, PERM_LIST);
+    if (said) panel_say(p, said, bad);
+}
+
+static void mcp_enter(App *ap, Panel *p, const PanelRow *r) {
+    static const char *const ACTION[] = { [DO_LOGIN] = "login", [DO_LOGOUT] = "logout", [DO_RECONNECT] = "reconnect",
+                                          [DO_DISABLE] = "disable", [DO_ENABLE] = "enable" };
+    if (p->page == MCP_LIST) {
+        snprintf(p->server, sizeof p->server, "%s", r->text);
+        panel_to(ap, MCP_SERVER);
+    } else if (p->page == MCP_OFFER) {
+        snprintf(p->arg, sizeof p->arg, "%s", r->text);
+        panel_to(ap, MCP_TOOL);
+    } else if (r->id == DO_BACK) panel_to(ap, p->page == MCP_TOOL ? MCP_OFFER : MCP_LIST);
+    else if (r->id == DO_TOOLS) panel_to(ap, MCP_OFFER);
+    else {
+        int bad = 0;
+        char *said = mcp_do(ap, ACTION[r->id], p->server, &bad);
+        panel_to(ap, MCP_SERVER);                    /* the page stays, with what came of it */
+        panel_say(p, said, bad);
+    }
+}
+
+static void panel_back(App *ap) {
+    Panel *p = &ap->panel;
+    if (p->page) {
+        int to = p->kind == PANEL_MCP ? p->page - 1 : p->page == PERM_WHERE ? PERM_ADD : PERM_LIST;
+        panel_to(ap, to);
+        return;
+    }
+    panel_free(p);
+    ap->state = ap->cur ? ST_CONVERSATION : ST_AGENTS_HUB;
+    ap->dirty = 1;
+}
+
+static void dispatch_panel(App *ap, Key *k) {
+    Panel *p = &ap->panel;
+    PanelDid did = panel_key(p, k->code, k->cp);
+    ap->dirty = 1;
+    if (did == PANEL_BACK) panel_back(ap);
+    else if (did == PANEL_TAB) panel_fill(ap);
+    else if (did == PANEL_ENTER && (p->typing || p->sel >= 0)) {
+        PanelRow none = { 0 }, *r = p->typing ? &none : &p->v[p->sel];
+        if (p->kind == PANEL_PERMISSIONS) perm_enter(ap, p, r);
+        else if (p->kind == PANEL_MCP) mcp_enter(ap, p, r);
+    }
 }
 
 /* ---- /skills ---- */
@@ -5589,15 +6191,24 @@ static void run_command(App *ap, const char *line) {
         sb_add(&files, "\nSandbox: ");
         sandbox_report(rules, &files);
         free(rules);
-        char msg[4000];
-        snprintf(msg, sizeof msg,
-                 "session-%.8s · %s %s\nTask: %.300s\nCurrent: %.200s\nSession state: %.23s\nProject: %.300s\nMode: %s\nSetting sources: %s",
+        JVal *about = tui_about(t);         /* it answers while the model works, too */
+        const char *key = j_as_str(j_obj_get(about, "key_from"), ""), *at = j_as_str(j_obj_get(about, "address"), "");
+        const char *model = j_as_str(j_obj_get(about, "model"), ""), *kind = j_as_bool(j_obj_get(about, "background"), 0)
+            ? "background job · attached" : "interactive";
+        Sb msg; sb_init(&msg);
+        sb_addf(&msg, "Version: %s\nSession kind: %s\n", j_as_str(j_obj_get(about, "version"), FDX_VERSION), kind);
+        if (about)
+            sb_addf(&msg, "Model: %s\nProvider: %s%s%s\nKey: %s\n", *model ? model : "(none)",
+                    j_as_str(j_obj_get(about, "provider"), ""), *at ? " · " : "", at, *key ? key : "none found");
+        j_free(about);
+        sb_addf(&msg,
+                 "session-%.8s · %s %s\nTask: %.300s\nCurrent: %.200s\nSession state: %.23s\nProject: %.300s\nMode: %s\nSettings files: %s",
                  t->id, agent_status_sym(t->status), agent_status_str(t->status),
                  t->task[0] ? t->task : "(none)",
                  t->op[0] ? t->op : "-",
                  t->state, t->project, ux_mode_label(ap->mode), files.s);
         sb_free(&files);
-        sys_msg(ap, msg);
+        show_text(ap, POPUP_STATUS, msg.s);
     } else if (!strcmp(cmd, "/permissions")) cmd_permissions(ap, arg);
     else if (!strcmp(cmd, "/hooks")) cmd_hooks(ap);
     else if (!strcmp(cmd, "/sandbox")) cmd_sandbox(ap, arg);
@@ -5892,11 +6503,11 @@ static void run_command(App *ap, const char *line) {
         else sys_msg(ap, clear ? "Status line removed." : "Status line updated.");
         ap->dirty = 1;
     }
-    else if (!strcmp(cmd, "/cost")) {
-        int bad = 0;
+    else if (!strcmp(cmd, "/usage")) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
-        char *text = cmdtext_cost(ap->cur, &bad);
-        say(ap, text, 0);
+        char *text = cmdtext_usage(ap->cur);
+        if (!strncmp(text, "Usage\n", 6)) memmove(text, text + 6, strlen(text + 6) + 1);     /* the title says it */
+        show_text(ap, POPUP_USAGE, text);
     }
     else if (!strcmp(cmd, "/bg")) send_to_background(ap);
     else if (!strcmp(cmd, "/recap")) {
@@ -5918,7 +6529,13 @@ static void run_command(App *ap, const char *line) {
     }
     else if (!strcmp(cmd, "/rename")) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
-        if (!arg[0]) { sys_msg_error(ap, CMDTEXT_NAME_USAGE); return; }
+        if (!arg[0]) {
+            char err[200], *said = NULL;
+            if (tui_make_name(ap->cur, err, sizeof err) == 0) sys_msg(ap, "Making a name from the conversation…");
+            else sys_msg_error(ap, said = xstrdupf("No name was made: %s", err));
+            free(said);
+            return;
+        }
         char *name = cmdtext_name(arg);
         if (!name) sys_msg_error(ap, CMDTEXT_NAME_EMPTY);
         else if (rename_session(ap, ap->cur, name) == 0) sys_msg_owned(ap, xstrdupf("Session renamed to: %s", name));
@@ -5930,27 +6547,7 @@ static void run_command(App *ap, const char *line) {
     } else if (!strcmp(cmd, "/rewind")) {
         app_open_rewind(ap);
     } else if (!strcmp(cmd, "/copy")) {
-        if (!ap->cur) { sys_msg_error(ap, "No session attached."); return; }
-        int which = 1;
-        if (arg[0]) {
-            char *end = NULL;
-            long value = strtol(arg, &end, 10);
-            while (end && (*end == ' ' || *end == '\t')) end++;
-            if (value < 1 || (end && *end)) {
-                sys_msg_error(ap, "Usage: /copy [N] (1 = latest reply)");
-                return;
-            }
-            which = (int)value;
-        }
-        Msg *reply = conv_nth_agent_reply(&ap->cur->conv, which);
-        if (!reply) { sys_msg_error(ap, xstrdupf("No reply #%d to copy.", which)); return; }
-        const char *kind = NULL;
-        char *text = conv_copy_block(reply, &kind);
-        if (!text || !text[0]) { free(text); sys_msg_error(ap, "That reply has no text to copy."); return; }
-        term_copy(text);
-        sys_msg(ap, xstrdupf("Copied reply %d (%s, %zu chars) to the clipboard.",
-                             which, kind ? kind : "text", strlen(text)));
-        free(text);
+        copy_reply(ap, arg);
     } else if (!strcmp(cmd, "/export")) cmd_export(ap, arg);
     else if (!strcmp(cmd, "/doctor")) cmd_doctor(ap);
     else if (!strcmp(cmd, "/bug")) cmd_bug(ap, arg);
@@ -6104,9 +6701,88 @@ static void submit_input(App *ap) {
     free(text);
 }
 
-/* ---- multi-row aware Up/Down (CC semantics: cursor rows first, then history) */
-static void key_up(Editor *e) {
-    if (!ed_line_up(e)) ed_history_prev(e);
+/* ---- Up and Down: the rows of the input first, then what is queued, then the history ---- */
+
+/* The attachment that a chip of a message names, as this terminal has it or as
+ * the session gave it back: another terminal may have sent it. */
+static Attachment *chip_attachment(App *ap, const char *chip, int image, int num, const JVal *files) {
+    char ref[160], id[16];
+    for (size_t i = 0; i < ap->natt && !j_arr_len(files); i++) {
+        att_ref(ref, sizeof ref, ap->atts[i]);
+        if (ap->atts[i]->image == image && !strncmp(chip, ref, strlen(ref))) return ap->atts[i];
+    }
+    snprintf(id, sizeof id, "%d", num);
+    for (size_t i = 0; i < j_arr_len(files); i++) {
+        JVal *f = j_arr_get(files, i);
+        if (strcmp(j_as_str(j_obj_get(f, "name"), ""), id) ||
+            image != !strcmp(j_as_str(j_obj_get(f, "kind"), ""), "image")) continue;
+        if (!image) return app_add_attachment(ap, j_as_str(j_obj_get(f, "content"), ""));
+        char *home = fs_home_dir(), *dir = path_join(home, ".local/state/fdx/images");
+        char *path = media_save_picture(dir, j_as_str(j_obj_get(f, "data"), ""));
+        Attachment *at = path ? app_add_image_attachment(ap, path) : NULL;
+        free(path);
+        free(dir);
+        free(home);
+        return at;
+    }
+    return NULL;
+}
+
+/* The text of a message that came back, its chips naming what this terminal has. */
+static char *with_own_chips(App *ap, const char *text, const JVal *files) {
+    Sb b; sb_init(&b);
+    while (*text) {
+        int image = !strncmp(text, "[Image #", 8);
+        const char *end = image || !strncmp(text, "[Pasted text #", 14) ? strchr(text, ']') : NULL;
+        Attachment *at = end ? chip_attachment(ap, text, image, atoi(text + (image ? 8 : 14)), files) : NULL;
+        if (!at) { sb_addch(&b, *text++); continue; }
+        char ref[160];
+        att_ref(ref, sizeof ref, at);
+        sb_add(&b, ref);
+        text = end + 1;
+    }
+    return b.s ? b.s : xstrdup("");
+}
+
+/* Up on the first line: what is queued comes back into the input, one message
+ * per line, ahead of what was typed. 0 = there is nothing to take. */
+static int take_queued(App *ap, TuiSession *t) {
+    Editor *e = &t->ed;
+    if (!t->take_id[0] && (t->queue_editable <= 0 || ed_send_kind(e->buf.s) != ED_SEND_AGENT || ed_shell_mode(e)))
+        return 0;
+    JVal *msgs = tui_take_queued(t, !e->buf.len);
+    if (!msgs) {
+        toast(ap, UX_TOAST_ERROR, "The session did not answer. Queued messages come back when it does.");
+        ap->dirty = 1;
+        return 1;
+    }
+    size_t n = j_arr_len(msgs), cur = e->cur;
+    Sb b; sb_init(&b);
+    for (size_t i = 0; i < n; i++) {
+        const JVal *m = j_arr_get(msgs, i);
+        char *text = with_own_chips(ap, j_as_str(j_obj_get(m, "text"), ""), j_obj_get(m, "attachments"));
+        ed_history_keep(e, text);
+        if (i) sb_addch(&b, '\n');
+        sb_add(&b, text);
+        free(text);
+    }
+    j_free(msgs);
+    if (n) {
+        if (e->buf.len) {
+            sb_addch(&b, '\n');
+            cur += b.len;
+            sb_add(&b, e->buf.s);
+        } else cur = b.len;
+        ed_set_text(e, b.s);
+        e->cur = cur;
+        ap->dirty = 1;
+    }
+    sb_free(&b);
+    return n > 0;
+}
+
+static void key_up(App *ap, Editor *e) {
+    if (!ed_line_up(e) && !take_queued(ap, ap->cur)) ed_history_prev(e);
 }
 
 static void key_down(Editor *e) {
@@ -6495,7 +7171,7 @@ static void dispatch_conversation(App *ap, Key *k) {
                 return;
             case K_PGUP: case K_PGDN: case K_HOME: case K_END: {
                 if (popup_over_prompt(&ap->popup)) break;       /* the text is what they move in */
-                int page = ap->popup.kind == POPUP_JOB_OUTPUT ? 15 : 8;
+                int page = popup_is_text(&ap->popup) ? 15 : 8;
                 popup_move(ap, k->code == K_PGUP ? -page : k->code == K_PGDN ? page
                              : k->code == K_HOME ? -(int)ap->popup.n : (int)ap->popup.n);
                 return;
@@ -6525,7 +7201,7 @@ static void dispatch_conversation(App *ap, Key *k) {
                 }
                 break;
             case K_ENTER:
-                if (ap->popup.kind == POPUP_JOB_OUTPUT) { app_popup_close(ap); return; }
+                if (popup_is_text(&ap->popup)) { app_popup_close(ap); return; }
                 if (ap->popup.kind == POPUP_THEME) {
                     if (ap->popup.theme_mode == 1) {
                         int role = ap->popup.theme_role;
@@ -6627,6 +7303,10 @@ static void dispatch_conversation(App *ap, Key *k) {
                 if (k->cp == 'y') { ed_yank_pop(e); popup_after_edit(ap); }
                 return;
             case K_CHAR: {
+                if (ap->popup.kind == POPUP_COPY || ap->popup.kind == POPUP_EXPORT) {
+                    if (k->cp == 'w') app_accept_text(ap, 1);
+                    return;
+                }
                 if (ap->popup.kind == POPUP_EFFORT) {
                     if (k->cp == 's') app_accept_effort(ap, 1);
                     return;
@@ -6972,9 +7652,9 @@ static void dispatch_conversation(App *ap, Key *k) {
             }
             return;
         case K_ENTER: if (ed_backslash_newline(e)) return; submit_input(ap); return;
-        case K_UP: key_up(e); return;
+        case K_UP: key_up(ap, e); return;
         case K_DOWN: key_down(e); return;
-        case CTRL_KEY('p'): key_up(e); return;
+        case CTRL_KEY('p'): key_up(ap, e); return;
         case CTRL_KEY('n'): key_down(e); return;
         case K_BSP:
             /* Backspace on the bare `!` prefix leaves shell mode */
@@ -7295,7 +7975,7 @@ static void finish_session_create(App *ap) {
                 free(ap->first_message);
                 ap->first_message = NULL;
             }
-            if (!was_resume)
+            if (!was_resume && !t->task[0])     /* it may have got a title already */
                 snprintf(t->task, sizeof t->task, "%.511s",
                          ap->create_task ? ap->create_task : "");
             if (was_resume) {
@@ -8511,6 +9191,7 @@ static unsigned key_contexts(const App *ap, int *typing) {
             return KC_GLOBAL | KC_AGENTS | (ap->rename_active || ap->hub_spawn_active || ap->hub_reply_active ||
                                             ap->hub_filter_active ? 0 : KC_EDITOR);
         case ST_NEW_AGENT: *typing = 1; return KC_GLOBAL | KC_EDITOR;
+        case ST_PANEL: *typing = 1; return KC_GLOBAL | KC_SELECT | KC_TABS;
         default: return 0;                                  /* the questions of trust: nothing changes there */
     }
 }
@@ -9176,6 +9857,7 @@ static void dispatch_key(App *ap, Key *k) {
         case ST_TRUST_MANAGER: dispatch_trust_manager(ap, k); break;
         case ST_PLUGINS: dispatch_plugins(ap, k); break;
         case ST_SKILLS: dispatch_skills(ap, k); break;
+        case ST_PANEL: dispatch_panel(ap, k); break;
         case ST_AGENTS_HUB: {
             size_t n = ap->nsess;
             if (ap->popup.kind != POPUP_NONE) {   /* hub model modal */
@@ -10821,6 +11503,7 @@ int app_run(App *ap) {
         shell_jobs_poll(ap);
         app_follow_tree(ap);
         app_follow_mode(ap);
+        panel_follow(ap);
         continue_from_command_line(ap);
         while (ev_poll(&e)) {
             if (e.type == EV_SESS_CREATED) finish_session_create(ap);
@@ -10893,6 +11576,7 @@ int app_run(App *ap) {
         /* pump IPC events for all attached sessions */
         for (size_t i = 0; i < ap->nsess; i++) {
             if (tui_pump(ap->sess[i], 0)) ap->dirty = 1;
+            if (ap->sess[i]->take_due) take_queued(ap, ap->sess[i]);
             note_session_toast(ap, ap->sess[i]);
             if (ap->sess[i]->turn_took) note_turn_time(ap, ap->sess[i]);
             notify_away(ap, ap->sess[i]);
@@ -11030,6 +11714,7 @@ int app_run(App *ap) {
     skills_free(&ap->skills);
     free(ap->skill_dirs);
     free(ap->skills_state);
+    panel_free(&ap->panel);
     ap->skill_dirs = NULL;
     ap->skills_state = NULL;
     app_popup_close(ap);

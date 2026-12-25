@@ -1,0 +1,20 @@
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Help   General   Commands   Custom commands
+
+  Browse the commands of fdx:
+  ⌕ Search…
+
+  ❯ /help            Show help and available commands
+    /keybindings     Open keybindings.json in the editor
+    /clear           Start a new conversation; /resume
+                     opens this one again (also /reset,
+                     /new)
+    /compact         Compact the model history and keep a
+                     summary
+    /context         Show what fills the context window
+    /model           Show or switch the AI model
+    /config          Show or change settings (also
+                     /settings)
+    ↓ 85 more
+
+  ←/→ to switch tabs · Type to search · Esc to close

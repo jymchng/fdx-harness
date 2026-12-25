@@ -282,7 +282,7 @@ A prompt that begins with `/name` runs a skill or a command, as in a session.
 | `/init` | the prompt of the command goes to the model |
 | `/code-review`, `/security-review` and the other [skills of fdx](skills-reference.md#skills-that-come-with-fdx) | like skills of your own; the run waits for the review, and a level is not remembered |
 | `/compact [focus]` | summarizes the conversation, useful with `--continue`; `stream-json` has a `compact_boundary` line |
-| `/context [all]`, `/cost` (`/usage`), `/mcp` | print their text |
+| `/context [all]`, `/usage` (`/cost`, `/stats`), `/mcp` | print their text |
 | `/model name`, `/effort level` (`auto`, `status`) | count for this session and are not saved |
 | `/config key=value ...`, `/output-style style`, `/rename name` | change it and save it; `/config --help` names the keys, `/output-style` alone the styles |
 | any other command of fdx | an error, exit code 1: it needs the window |

@@ -34,6 +34,8 @@ char *media_check_image(const char *base64, const char **type, char *err, size_t
 /* One content block with base64 data: "image" or "document". */
 JVal *media_block(const char *kind, const char *type, const char *data);
 
+/* A picture as a new private file in dir: its path (malloc'd), or NULL. */
+char *media_save_picture(const char *dir, const char *base64);
 /* A picture that a tool returned, `n` pictures after the first of its result:
  * it goes to the model, and its bytes into a file of `dir` (NULL: none).
  * (slot->images < 0: only that, the model is not there to see it).

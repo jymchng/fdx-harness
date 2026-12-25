@@ -547,7 +547,7 @@ int fdxs_ssh_spawn(const Config *cfg, const char *host, const char *project,
     int cl = snprintf(remote_cmd, sizeof remote_cmd,
         "umask 077; d=%s; mkdir -m 700 -p \"$d\"; p=; "
         "trap 'kill $p 2>/dev/null; rm -rf \"$d\"' EXIT HUP INT TERM; "
-        "fdx-session --id %s --project %s --task %s --runtime-dir \"$d\" & p=$!; wait $p",
+        "FDX_SESSION_ID=agent fdx-session --id %s --project %s --task %s --runtime-dir \"$d\" & p=$!; wait $p",
         rdir, id, qproj, qtask);
     if (cl < 0 || (size_t)cl >= sizeof remote_cmd) {
         snprintf(err, errn, "remote command is too long"); rm_tree(hdir); return -1;
@@ -758,6 +758,7 @@ int fdxs_send(int h, const char *text, char *err, size_t errn) {
     JVal *resp = NULL;
     JVal *pl = j_obj();
     j_obj_set(pl, "text", j_str(text));
+    j_obj_set(pl, "by_agent", j_bool(1));       /* auto mode there does not take it for the person's word */
     int rc = s->cl ? ipc_client_request(s->cl, "agent.send_message", pl, 5000, &ok, &resp) : -1;
     j_free(resp);
     pthread_mutex_unlock(&G_MX);

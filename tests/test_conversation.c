@@ -498,6 +498,32 @@ static void test_turn(void) {
     conv_free(&c);
 }
 
+/* messages that wait: what comes goes above them, and they leave one by one */
+static void test_queued(void) {
+    Conv c; conv_init(&c);
+    const char *texts[] = { "one", "two", "three" };
+    for (int i = 0; i < 3; i++) {
+        conv_add_user(&c, texts[i], NULL, 0);
+        if (i == 1) conv_add_system(&c, "Attached x");
+        conv_add_system(&c, FDX_QUEUED_NOTE);
+    }
+    CHECK(conv_queued(&c) == 3);
+    msg_append(conv_add_agent(&c), "said", 4);
+    conv_before_queued(&c);
+    CHECK(c.msgs[0]->type == MSG_AGENT && !strcmp(c.msgs[1]->text, "one"));
+    conv_unqueue(&c, 2, 0);                 /* the first has been read */
+    CHECK(conv_queued(&c) == 2 && !strcmp(c.msgs[1]->text, "one"));
+    msg_append(conv_add_agent(&c), "more", 4);
+    conv_before_queued(&c);
+    CHECK(!strcmp(c.msgs[1]->text, "one") && !strcmp(c.msgs[2]->text, "more") && !strcmp(c.msgs[3]->text, "two"));
+    conv_unqueue(&c, 1, 1);                 /* the second goes, with what was attached to it */
+    CHECK(conv_queued(&c) == 1 && c.n == 5 && !strcmp(c.msgs[3]->text, "three"));
+    conv_unqueue(&c, 7, 1);
+    conv_remove(&c, c.msgs[3]->id);
+    CHECK(c.n == 4 && conv_queued(&c) == 1);
+    conv_free(&c);
+}
+
 /* a blank line separates tool activity from the agent text after it */
 static void test_blank_after_activity(void) {
     Conv c; conv_init(&c);
@@ -672,6 +698,7 @@ int main(void) {
     test_command_row();
     test_reply_block();
     test_sender_text();
+    test_queued();
     test_blank_after_activity();
     test_turn();
     test_transcript_timestamps();

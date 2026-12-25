@@ -945,10 +945,11 @@ def render_mcp():
         assert wait_for(app, "Anything else becomes a plan", 20.0), "greet mcp run"
         assert wait_idle(app), "idle mcp run"
         settle(app)
-        send(app, "/mcp\r\r", 1.0)
+        send(app, "/mcp\r", 1.0)
         assert wait_for(app, "visual-mcp", 30.0), "mcp status lists the server"
         settle(app)
         goldens["41-mcp-status"] = frame(app)
+        send(app, "\x1b", 0.6)
         send(app, "/mcp disable visual-mcp\r\r", 1.0)
         assert wait_for(app, "MCP disable: disabled", 30.0), "mcp disabled"
         settle(app)

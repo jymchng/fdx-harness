@@ -550,8 +550,10 @@ static void test_dialect(int anthropic) {
     free(all); free(res); j_free(req);
 
     /* several calls in one turn: success, failures, bad arguments, unknown
-     * tool, paths outside the project; one result each, in call order */
+     * tool, paths outside the project (which nobody allows); one result each,
+     * in call order */
     char *lnk = path_join(proj, "out.txt");
+    put(proj, "../secret.txt", "OUTSIDE-SECRET\n");
     CHECK(symlink("../secret.txt", lnk) == 0);
     run_prompt(&r, "MOCK_STEPS=[[[\"Read\",{\"file_path\":\"notes.txt\",\"offset\":2,\"limit\":1}],"
                "[\"Read\",{\"file_path\":\"missing.txt\"}],[\"Read\",{\"file_path\":\"/etc/passwd\"}],"
@@ -559,12 +561,12 @@ static void test_dialect(int anthropic) {
                "[\"Edit\",{\"file_path\":\"notes.txt\"}],[\"Glob\",{\"pattern\":\"*\"}],"
                "[\"Write\",{\"file_path\":\"notes.txt\",\"content\":\"new\\n\"}],"
                "[\"Grep\",{\"pattern\":\"PROJECT-\"}],[\"Grep\",{\"pattern\":\"OUTSIDE\"}],"
-               "[\"LS\",{}]]]", 1, NULL);
+               "[\"LS\",{}]]]", 0, NULL);
     CHECK(r.a->status == AG_DONE);
     req = check_requests(&r, 2);
     res = results_of(&r, req);
     const char *want[] = { "_0|0|     2\tdelta\n\n(more lines follow: continue with offset 3)",
-        "_1|1|", "_2|1|invalid path", "_3|1|invalid path", "_4|1|the tool arguments",
+        "_1|1|", "_2|1|Operation denied", "_3|1|Operation denied", "_4|1|the tool arguments",
         "_5|1|Edit: missing required argument 'old_string'", "_6|0|",
         "_7|0|", "_8|0|CLAUDE.md", "_9|0|no matches", "_10|0|CLAUDE.md" };
     const char *at = res;
@@ -579,7 +581,16 @@ static void test_dialect(int anthropic) {
     f = get("notes.txt");
     CHECK(!strcmp(f, "new\n"));      /* Write replaces an existing file */
     free(f); free(res); j_free(req);
+    /* with a yes for the session: asked once for a file, by whatever name */
+    CHECK(run_prompt_allow_always(&r, "MOCK_STEPS=[[[\"Read\",{\"file_path\":\"out.txt\"}],[\"Read\",{\"file_path\":\"../secret.txt\"}]],"
+                                      "[[\"Grep\",{\"pattern\":\"OUTSIDE\",\"path\":\"out.txt\"}]]]") == 1);
+    req = check_requests(&r, 3);
+    res = results_of(&r, req);
+    CHECK(count(res, "     1\tOUTSIDE-SECRET") == 2);
+    free(res);
+    j_free(req);
     unlink(lnk);
+    del(proj, "../secret.txt");
     free(lnk);
     mgr_free(&r.mgr);
 
@@ -1740,6 +1751,7 @@ static void test_every_tool(int anthropic) {
     Run r;
     run_init(&r, anthropic);
     /* nothing leaves this machine */
+    snprintf(r.cfg.web_search_url, sizeof r.cfg.web_search_url, "http://127.0.0.1:%d/?q=", port);
     CHECK(config_perm_add(&r.cfg.perm_deny, "WebFetch", PERM_SRC_RUNTIME) == 0);
     CHECK(config_perm_add(&r.cfg.perm_deny, "WebSearch", PERM_SRC_RUNTIME) == 0);
     run_open(&r);
@@ -1923,6 +1935,7 @@ static void check_rule(Run *r, const char *rule, int ask, const char *steps) {
     /* nothing else asks */
     r->cfg.auto_approve_reads = r->cfg.auto_approve_writes = r->cfg.auto_approve_commands = 1;
     r->cfg.perm_network = 1;
+    snprintf(r->cfg.web_search_url, sizeof r->cfg.web_search_url, "http://127.0.0.1:%d/?q=", port);     /* so that WebSearch is offered */
     snprintf(r->cfg.provider, sizeof r->cfg.provider, "anthropic");
     snprintf(r->cfg.default_model, sizeof r->cfg.default_model, "mock-model");
     snprintf(r->cfg.provider_base_url, sizeof r->cfg.provider_base_url, "http://127.0.0.1:%d", port);
@@ -2004,6 +2017,22 @@ static void test_every_tool_heeds_rules(void) {
         j_free(in);
     }
     j_free(tools);
+}
+
+/* A model may call a tool that it was not offered, also in a conversation
+ * without an agent of its own: it gets an answer. */
+static void test_not_offered(void) {
+    Run r;
+    run_init(&r, 1);
+    run_open(&r);
+    drain_requests();
+    CHECK(run_prompt(&r, "MOCK_STEPS=[[[\"WebSearch\",{\"query\":\"words\"}]]]", 1, NULL) == 0);
+    JVal *req = check_requests(&r, 2);
+    char *res = results_of(&r, req);
+    CHECK(res && strstr(res, "WebSearch is not available in this session."));
+    free(res);
+    j_free(req);
+    mgr_free(&r.mgr);
 }
 
 /* The documented forms in a whole session: the rule sees the call's input. */
@@ -2206,6 +2235,7 @@ int main(int argc, char **argv) {
         test_edit_rules(1);
         test_edit_rules(0);
         test_every_tool_heeds_rules();
+        test_not_offered();
         test_rule_forms();
         test_message_between_steps(1);
         test_message_between_steps(0);

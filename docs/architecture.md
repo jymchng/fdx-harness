@@ -139,7 +139,8 @@ writes/commands require approval per the permission policy; commands run in your
 namespace (SQLite when available, otherwise an atomic flat file); restarts restore
 identity + history. Storage lives in `~/.local/share/fdx/`, engine state in
 `~/.local/share/fdx/engine/` (`engine.db`, or atomic JSON snapshots/JSONL streams
-without SQLite).
+without SQLite). v4.0.36 and later releases wrote those files with SQLite, too; a file
+that is newer than the database is taken over once and stays where it is.
 
 **Role mapping (MVC + Service):** fdx fits the classic roles, but not inside one process.
 

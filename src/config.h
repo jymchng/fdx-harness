@@ -9,6 +9,8 @@
 /* Claude-Code-style permission rules: "Tool" or "Tool(specifier)" with `*`
  * wildcards, stored per decision list (allow / deny / ask). */
 #define FDX_PERM_MAX_RULES 64
+#define FDX_AUTO_RULES_MAX 16384
+enum { AUTO_ENVIRONMENT, AUTO_ALLOW, AUTO_SOFT_DENY, AUTO_HARD_DENY, AUTO_LISTS };
 #define FDX_PERM_RULE_MAX  256
 
 /* User themes from settings.json ("themes": {"name": {"accent": "red"}}).
@@ -262,6 +264,10 @@ typedef struct Config {
     int  perm_disable_bypass;          /* permissions.disableBypassPermissionsMode */
     char perm_add_dirs[4096];          /* permissions.additionalDirectories, one a line */
     int  perm_disable_auto;            /* disableAutoMode, also under permissions */
+    char auto_rules[AUTO_LISTS][FDX_AUTO_RULES_MAX];   /* autoMode, for classifier.c: an entry a line */
+    unsigned auto_given, auto_defaults;   /* 1 << list: a file has it; one of them with "$defaults" */
+    int  auto_all_shell;               /* autoMode.classifyAllShell */
+    int  auto_too_long;                /* they do not fit: no auto mode, rather than with a rule missing */
     int  perm_deny_prompts;            /* permissions.denyInsteadOfPrompting */
     int  perm_block_reads;             /* permissions.blockReadsOutsideWorkingDirectories */
     int  perm_block_writes;            /* permissions.blockWritesOutsideWorkingDirectories */
@@ -307,6 +313,9 @@ typedef struct Config {
     char auto_memory_dir[1024];      /* autoMemoryDirectory of fdx's own files */
     char auto_memory_claude[1024];   /* and of those of Claude Code: read, never written */
     int project_level;
+    int  project_model;               /* a file of the project chose default_model; 2: in its "env" */
+    int  project_sonnet;              /* and ANTHROPIC_DEFAULT_SONNET_MODEL */
+    char project_address[64];         /* the key with which it chose where requests go, "" = it did not */
     char project_sends[900];       /* PROJECT_PRINT: its variables that say where requests go, with the address */
     int claude_covered;            /* the trust covers what .claude/ allows, too (trust_hooks()) */
     int print_mode;                /* the session of an `fdx -p`: nobody to ask. Set before config_load_settings() */
@@ -615,6 +624,11 @@ const char *config_perm_source_name(int source);
  * JSON object is preserved; the array is appended to. Returns 0 on success. */
 int  config_perm_settings_add(const char *path, const char *list,
                               const char *rule);
+/* Takes a rule out of such a file. 0 = done, 1 = it is not there, -1 = the file
+ * cannot be read or written. */
+int  config_perm_settings_remove(const char *path, const char *list, const char *rule);
+/* The last of the settings files that has this rule: 1 and `out`, or 0. */
+int  config_perm_file(const char *project, const char *list, const char *rule, SettingsFile *out);
 /* What /sandbox writes into a settings file; -1 leaves a key as it is. */
 int config_sandbox_set(const char *path, int on, int auto_allow, int strict);
 

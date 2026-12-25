@@ -96,7 +96,7 @@ in the session process (documented deviations from the minimal §9 list):
 - `agent.get_changes` / `agent.revert_change` — change review + undo in the
   TUI operate on session-side change records.
 - `agent.clear_history` — `/clear`.
-- `agent.send_message {text, attachments?, from?, reply_to?}`. A client that
+- `agent.send_message {text, typed?, attachments?, from?, reply_to?}`. A client that
   passes on a message of another session or program names it in `from` (one
   line, up to 256 bytes) and may give the address for answers in `reply_to`.
   The model then gets the text inside `<cross-session-message from="…"
@@ -105,6 +105,20 @@ in the session process (documented deviations from the minimal §9 list):
   both fields. Without `from` the message is the user's, as before, and only
   the controller may send it. One with `from` is taken from every client, so it
   arrives while a terminal has the session open; it gives no control.
+- `agent.take_queued {id, commands?}` — takes back the messages that the user
+  queued and the agent has not read: out of the queue, the conversation and the
+  storage at once, so a message is either edited or sent. The answer has
+  `messages`, the oldest first, each with its `text` as it was typed (`typed` of
+  `agent.send_message`, when `text` was an expanded form) and, for another client
+  than the sender, its `attachments`. With `commands` a queued `/command` may
+  come, alone, when nothing else waits. `id` is chosen by the client: the same one
+  again gives the same answer, for when the first was lost on the way. Messages
+  with `from` stay. Needs the controller role.
+- `agent.queue {waiting, editable}` and `agent.queue_taken {id, rows, waiting,
+  editable}` events — how many messages wait, and which rows left, counted from
+  the last one that waits (0); a short text comes with `messages` too, for a client
+  that has stopped waiting for the answer. `session.subscribe` with `history` answers with
+  the same numbers as `queue`; rows that wait are marked `queued` and come last.
 - `session.copy_terms` — saves the conversation and returns what a copy of the
   session goes on with (model, effort, thinking, mode, grants of this session, added
   folders, rules added while it ran) and `messages`. `session.adopt_terms`

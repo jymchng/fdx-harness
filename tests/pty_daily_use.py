@@ -9,6 +9,7 @@ terminal or left a process behind:
   dead_session        a killed session frees the screen and keeps the prompt
   marks_come_back     'Interrupted' and 'Compacted' are in their places after a
                       restart, the summary behind ctrl+o
+  turn_time           a question in the middle does not start the clock anew
   hanging_model       Esc ends a silent request; the queued message goes next
   interrupted_answer  the model knows what it had said when Esc came, also in the
                       middle of a call and after a restart
@@ -71,6 +72,37 @@ class Model(http.server.BaseHTTPRequestHandler):
     `half a call` stops in the arguments of one, `held` waits for Model.release first, the rest is echoed."""
     requests = []
     release = threading.Event()
+    checked = []            # what auto mode asked, and the answers: a text, (text, finish reason or None), {"tool", "input"} a status or "wait"; then "allow"
+    verdicts = []
+
+    def verdict(self, request):
+        Model.checked.append(request)
+        say = Model.verdicts.pop(0) if Model.verdicts else '{"decision": "allow"}'
+        if say == "wait":
+            Model.release.wait(2)
+            say = '{"decision": "allow"}'
+        if isinstance(say, int):
+            self.send_response(say)
+            self.send_header("Retry-After", "0")
+            self.send_header("Content-Length", "2")
+            self.end_headers()
+            self.wfile.write(b"{}")
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.end_headers()
+        if isinstance(say, dict):
+            self.chunk({"role": "assistant", "tool_calls": [{"index": 0, "id": "v", "type": "function", "function": {
+                "name": say["tool"], "arguments": json.dumps(say["input"])}}]}, "tool_calls")
+        else:
+            said, end = say if isinstance(say, tuple) else (say, "stop")
+            try:
+                self.chunk({"content": said}, end)
+            except OSError:             # the turn was stopped
+                return
+            if not end:
+                return
+        self.wfile.write(b"data: [DONE]\n\n")
 
     def log_message(self, *args):
         pass
@@ -82,7 +114,10 @@ class Model(http.server.BaseHTTPRequestHandler):
 
     def do_POST(self):
         size = int(self.headers["Content-Length"])
-        messages = json.loads(self.rfile.read(size))["messages"]
+        request = json.loads(self.rfile.read(size))
+        messages = request["messages"]
+        if str(messages[0].get("content")).startswith("You decide whether one action"):
+            return self.verdict(request)
         Model.requests.append(messages)
         last = messages[-1]
         text = last.get("content") or ""
@@ -176,6 +211,8 @@ class World:
             FDX_START_VIEW="agents", FDX_PROVIDER="openai", FDX_MODEL="stand-in", OPENAI_API_KEY="none",
             FDX_BASE_URL="http://127.0.0.1:%d/v1" % self.server.server_port,
             **extra)
+        # one more request beside the first prompt; tests/pty_status_usage.py is about it
+        self.env.setdefault("CLAUDE_CODE_DISABLE_TERMINAL_TITLE", "1")
         self.apps = []
 
     def app(self, *args):
@@ -611,6 +648,16 @@ def test_compact_row(w):
     b.see("⎿  Compacted (ctrl+o to see full summary)")
 
 
+def test_turn_time(w):
+    a = w.app()
+    a.new_session("run: touch made")
+    a.see(CARD)
+    time.sleep(4)
+    a.keys("\r")
+    a.until("the time of the turn", lambda: re.search(r"for \d+s", a.text()))
+    assert int(re.search(r"for (\d+)s", a.text()).group(1)) >= 4, a.text()
+
+
 def test_hanging_model(w):
     a = w.app()
     a.new_session("please hang")
@@ -656,7 +703,7 @@ def test_interrupted_answer(w):
                                           (before.decode(), new.decode())).rowcount
                 db.close()
             elif data.startswith(b"FDXSESSION1"):       # each text has its length before it
-                data, n = re.subn(rb"(M \d+ \d+ \d+ )%d( \d+\n)%s" % (len(new), re.escape(new)),
+                data, n = re.subn(rb"(M \d+ \d+ \d+ )%d( -?\d+\n)%s" % (len(new), re.escape(new)),
                                   lambda m: m[1] + b"%d" % len(before) + m[2] + before, data, count=1)
                 if n:
                     open(path, "wb").write(data)

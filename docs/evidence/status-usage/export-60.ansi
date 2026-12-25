@@ -1,0 +1,40 @@
+[1m[38;5;173m ▟██████▙  [39mfdx 4.0.181[0m
+[1m[38;5;173m █  ✻   █  [0m[90msession-fe24cce2 ✓ · stand-in[39m
+[1m[38;5;173m ▜██████▛  [0m[90m/tmp/demo/proj[39m
+
+[90m[48;5;237m❯ [39mblocks please, the login form is broken
+[49m
+● Look:
+
+  print(1)
+  print(2)
+
+  ▎ a quote
+  ▎ of two lines
+
+  Done.
+
+[90m  ⎿  Saved 17 characters in[39m
+[90m     /tmp/demo/proj/fdx-reply.txt[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[38;5;147m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+[39m  [1m[38;5;147mExport the conversation[0m
+
+  [38;5;147m❯ Copy to clipboard         196 characters[39m
+    Save to a file            fdx-session-fe24cce2.txt in
+                              the project
+
+  [90mEnter to select · /export <file> names it · Esc to cancel[39m

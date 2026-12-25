@@ -163,7 +163,7 @@ def run_session(steps, final_wait=1.5):
         "permplan":    "plan mode on",
         "planblocked": "(plan mode)",
         "permmanual":  "manual mode on",
-        "help":       "independent processes",
+        "help":       "understands your project",
         "list":       "README.md",
         "read":       "README.md",
         "approval":   "Do you want to proceed?",
@@ -240,6 +240,7 @@ def main():
         ("create planned.txt\r\r", 4.0, "planblocked"),
         ("/permissions mode manual\r\r", 1.5, "permmanual"),
         ("/help\r", 1.5, "help"),
+        ("\x1b", 0.8, "helpgone"),
         ("list the files\r", 4.5, "list"),
         ("read @README.md\r\r", 4.5, "read"),
         ("create notes.txt\r\r", 3.2, "approval"),    # approval screen (over IPC)
@@ -283,7 +284,7 @@ def main():
     expect("permplan", "plan mode on")
     expect("planblocked", "(plan mode)")
     expect("permmanual", "manual mode on")
-    expect("help", "Sessions are independent processes")
+    expect("help", "understands your project")
     expect("list", "README.md")
     expect("approval", "Create file")
     expect("created2", "Write(notes.txt)")
