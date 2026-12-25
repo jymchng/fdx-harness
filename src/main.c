@@ -15,6 +15,7 @@
 #include "term.h"
 #include "trust.h"
 #include "session/manager.h"
+#include "agent/boxnet.h"
 #include "agent/mcp.h"
 #include "agent/memory.h"
 #include "agent/provider_registry.h"
@@ -1671,6 +1672,8 @@ static int agent_option(const CliArgs *a) {
 }
 
 int main(int argc, char **argv) {
+    int step = boxnet_main(argc, argv);
+    if (step >= 0) return step;
     signal(SIGPIPE, SIG_IGN);
     log_level_from_env();
     if (getenv("FDX_LOG_LEVEL") == NULL)

@@ -102,11 +102,11 @@ void pm_free(ProcMgr *m) {
 int pm_start(ProcMgr *m, const char *cwd, const char *cmd, const char *agent,
              char *err, size_t errn) {
     const char *const av[] = { "/bin/sh", "-c", cmd, NULL };
-    return pm_start_argv(m, cwd, av, cmd, agent, NULL, NULL, err, errn);
+    return pm_start_argv(m, cwd, av, cmd, agent, -1, NULL, NULL, err, errn);
 }
 
 int pm_start_argv(ProcMgr *m, const char *cwd, const char *const *argv, const char *cmd, const char *agent,
-                  void (*ended)(void *), void *ud, char *err, size_t errn) {
+                  int pass_fd, void (*ended)(void *), void *ud, char *err, size_t errn) {
     pthread_mutex_lock(&m->mx);
     /* reap finished slots first */
     for (int i = 0; i < m->n; i++) {
@@ -158,7 +158,7 @@ int pm_start_argv(ProcMgr *m, const char *cwd, const char *const *argv, const ch
         close(outp[0]); close(outp[1]); close(inp[0]); close(inp[1]);
         if (chdir(cwd) != 0) _exit(127);
         setvbuf(stdout, NULL, _IONBF, 0);
-        if (ended) tools_close_fds();
+        if (ended) tools_close_fds(pass_fd);
         execv(argv[0], (char *const *)argv);
         _exit(127);
     }

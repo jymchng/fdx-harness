@@ -4,12 +4,16 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "../src/agent/boxnet.h"
 #include "../src/agent/sandbox.h"
 #include "../src/permissions.h"
 #include "../src/trust.h"
 
+#include "net_standin.h"
+
 #include <arpa/inet.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <netinet/in.h>
 #include <stdio.h>
@@ -46,7 +50,7 @@ static int there(const char *dir, const char *name) {
 static int in_box(const char *cmd) {
     const char *const av[] = { "/bin/bash", "-c", cmd, NULL };
     ExecSpec x = { .argv = av, .cwd = proj, .timeout_ms = 20000, .keep = 4000 };
-    SandboxUse u = { cfg, proj, NULL };
+    SandboxUse u = { cfg, proj, NULL, NULL };
     ToolResult t = sandbox_exec(&u, &x, NULL);
     free(said);
     said = xstrdupf("%s%s", t.out ? t.out : "", t.code < 0 && t.err ? t.err : "");
@@ -87,7 +91,7 @@ static void test_settings(void) {
         "\"allowRead\":[\".\"]}}}";
     char *p = xstrdupf("%s/out", proj), *w = xstrdupf("%s/w", home), *s = xstrdupf("%s/secret", proj);
     settings("{}", all, PROJECT_TRUSTED);
-    CHECK(cfg->sandbox_enabled && cfg->box.auto_allow && cfg->box.ncommands == 1 && cfg->box.domains && cfg->box.nvars == 1);
+    CHECK(cfg->sandbox_enabled && cfg->box.auto_allow && cfg->box.ncommands == 1 && cfg->box.nhosts == 1 && cfg->box.nvars == 1);
     CHECK(has(BOX_ALLOW_WRITE, p) && has(BOX_ALLOW_WRITE, w) && has(BOX_ALLOW_WRITE, "/etc/x"));
     CHECK(has(BOX_DENY_WRITE, "/a/b") && has(BOX_DENY_READ, s) && has(BOX_ALLOW_READ, proj));
     /* one that is not trusted only takes away */
@@ -229,6 +233,61 @@ static void test_reads(void) {
     CHECK(in_box("echo \"[$A_TOKEN]\"") == 0 && !strcmp(said, "[]\n"));
 }
 
+/* fdx dies while the command runs */
+static void *end_soon(void *net) { msleep(700); boxnet_end(net); return NULL; }
+
+static void test_network(void) {
+    if (system("command -v curl >/dev/null") != 0) { printf("test_sandbox: SKIPPED the network: no curl\n"); return; }
+    standin_start();
+    boxnet_name_test = standin_name;
+    char *user = xstrdupf("{\"sandbox\":{\"enabled\":true,%s\"network\":{\"allowedDomains\":[\"good.test\",\"127.0.0.1:%d\"]}}}",
+                          cfg->box.weak_proc ? "\"enableWeakerNestedSandbox\":true," : "", standin_port);
+    settings(user, "{}", PROJECT_TRUSTED);
+    free(user);
+    char cmd[1000];
+    snprintf(cmd, sizeof cmd, "curl -sSf http://good.test:%d/", standin_port);
+    CHECK(in_box(cmd) == 0 && strstr(said, "HELLO good.test"));
+    snprintf(cmd, sizeof cmd, "curl -sSfp http://good.test:%d/", standin_port);
+    CHECK(in_box(cmd) == 0 && strstr(said, "HELLO good.test"));
+    int hits = standin_hits;
+    /* around the proxy: by number, by another number, with no proxy at all */
+    static const char *const AROUND[] = {
+        "curl -sSf --noproxy '*' http://127.0.0.1:%d/", "curl -sSf --noproxy '*' http://2130706433:%d/",
+        "env -u http_proxy -u HTTP_PROXY -u ALL_PROXY -u all_proxy curl -sSf http://127.0.0.1:%d/",
+        "exec 5<>/dev/tcp/127.0.0.1/%d", "unset HTTPS_PROXY https_proxy; exec 5<>/dev/udp/192.0.2.1/%d && echo x >&5",
+        "curl -sSf http://evil.test:%d/" };
+    for (size_t i = 0; i < sizeof AROUND / sizeof *AROUND; i++) {
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wformat-nonliteral"
+        snprintf(cmd, sizeof cmd, AROUND[i], standin_port);
+#pragma GCC diagnostic pop
+        if (in_box(cmd) == 0) { fails++; printf("FAIL it got out: %s\n", cmd); }
+    }
+    CHECK(standin_hits == hits);
+    CHECK(in_box("[ ! -e /proc/self/fd/3 ]") == 0);         /* the way to fdx is not left open */
+    /* its own loopback works */
+    if (system("command -v python3 >/dev/null") == 0)
+        CHECK(in_box("python3 -m http.server 8123 --bind 127.0.0.1 >/dev/null 2>&1 & sleep 1.5; curl -sSf http://127.0.0.1:8123/ >/dev/null") == 0);
+
+    snprintf(cmd, sizeof cmd, "curl -sSf http://good.test:%d/one; sleep 1.5; curl -sSf http://good.test:%d/two || "
+             "curl -sSf --noproxy '*' http://127.0.0.1:%d/three || echo closed", standin_port, standin_port, standin_port);
+    const char *const av[] = { "/bin/bash", "-c", cmd, NULL };
+    BoxedCommand b;
+    char err[300];
+    pthread_t t;
+    CHECK(sandbox_wrap(cfg, proj, proj, av, NULL, NULL, &b, err, sizeof err) == 0 && b.net);
+    CHECK(pthread_create(&t, NULL, end_soon, b.net) == 0);
+    ExecSpec x = { .argv = (const char *const *)b.argv, .cwd = proj, .timeout_ms = 20000, .keep = 4000, .close_fds = 1, .pass_fd = b.pass_fd };
+    ToolResult r = tool_exec(&x);
+    CHECK(r.ok && strstr(r.out, "HELLO") && strstr(r.out, "closed") && standin_hits == hits + 1);
+    pthread_join(t, NULL);
+    b.net = NULL;
+    close(b.pass_fd);
+    sandbox_done(&b);
+    tr_free(&r);
+    boxnet_name_test = NULL;
+}
+
 static void test_ways_out(void) {
     /* the network, also that of this machine */
     int s = socket(AF_INET, SOCK_STREAM, 0);
@@ -263,7 +322,10 @@ static void test_ways_out(void) {
     sh("rm '%s/.claude' && mv '%s/real' '%s/.claude'", proj, proj, proj);
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    int step = boxnet_main(argc, argv);
+    if (step >= 0) return step;
+    signal(SIGPIPE, SIG_IGN);
     const char *tmp = getenv("TMPDIR");
     snprintf(base, sizeof base, "%.300s/fdxboxXXXXXX", tmp && *tmp ? tmp : "/tmp");
     if (!mkdtemp(base)) { perror("mkdtemp"); return 1; }
@@ -319,6 +381,7 @@ int main(void) {
         test_files();
         test_reads();
         test_ways_out();
+        test_network();
     }
     free(said);
     free(cfg);

@@ -572,6 +572,11 @@ int ux_hub_hints(int width, int details, char *out, size_t n) {
 int ux_perm_options(int exec, UxPermOption *out) {
     int n = 0;
     out[n++] = UX_PERM_YES;
+    if (exec == UX_PERM_FOR_HOST) {     /* its yes is one for the session */
+        out[n++] = UX_PERM_YES_PROJECT;
+        out[n++] = UX_PERM_NO;
+        return n;
+    }
     out[n++] = UX_PERM_YES_SESSION;
     if (exec) {
         out[n++] = UX_PERM_YES_PROJECT;

@@ -2687,9 +2687,9 @@ static void draw_approval(App *ap, int y0, int rows) {
     put_text(1, y, "Do you want to proceed?", FG_DEFAULT, 0, W - 2);
     y++;
 
-    int is_exec = t && ux_perm_is_exec(t->appr_tool, t->appr_title);
+    int is_exec = t && ux_perm_is_exec(t->appr_tool, t->appr_title), is_host = t && !strcmp(t->appr_kind, "network");
     UxPermOption opts[UX_PERM_OPTION_COUNT];
-    int nopts = ux_perm_options(is_exec && t->appr_no_auto ? 2 : is_exec, opts);
+    int nopts = ux_perm_options(is_host ? UX_PERM_FOR_HOST : is_exec && t->appr_no_auto ? 2 : is_exec, opts);
     for (int i = 0; i < 8; i++) ap->appr_opt_y[i] = -1;
     for (int i = 0; i < nopts && y < ymax - 2; i++) {
         ap->appr_opt_y[i] = y;
@@ -2703,7 +2703,8 @@ static void draw_approval(App *ap, int y0, int rows) {
             y++;
             continue;
         }
-        snprintf(opt, sizeof opt, "%s %d. %s", sel ? "❯" : " ", i + 1, ux_perm_label(opts[i]));
+        snprintf(opt, sizeof opt, "%s %d. %s", sel ? "❯" : " ", i + 1,
+                 is_host && opts[i] == UX_PERM_YES ? "Yes, for this session" : ux_perm_label(opts[i]));
         put_text(1, y, opt, sel ? FG_DEFAULT : FG_GRAY, sel ? AT_BOLD : 0, W - 2);
         y++;
     }

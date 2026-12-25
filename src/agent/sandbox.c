@@ -4,6 +4,7 @@
 #endif
 #include "sandbox.h"
 #include "bash.h"
+#include "boxnet.h"
 #include "tools.h"
 #include "../auth.h"
 #include "../permissions.h"
@@ -338,6 +339,15 @@ static char *box_tmp(char *err, size_t errn) {
     return NULL;
 }
 
+/* This program; after an update the new one in its place. */
+static char *own_program(void) {
+    char p[PATH_MAX];
+    if (self_exe_path(p, sizeof p) != 0) return NULL;
+    char *gone = strstr(p, " (deleted)");
+    if (gone && !gone[10]) *gone = 0;
+    return access(p, X_OK) == 0 ? xstrdup(p) : NULL;
+}
+
 /* 0, or -1: a wish that takes something away cannot be met. */
 static int box_items(const Config *c, const BoxSettings *b, const char *root, const char *tmp, const BoxFiles *files,
                      Items *out, char *err, size_t errn) {
@@ -362,6 +372,9 @@ static int box_items(const Config *c, const BoxSettings *b, const char *root, co
     add_real(&l, tmp, AT_WRITE, 0);
     if (files && files->write) add_real(&l, files->write, AT_WRITE, 0);
     if (files && files->read) add_real(&l, files->read, AT_OPEN, 0);
+    char *self = own_program();                 /* its step before the command, see boxnet.h */
+    if (self) add_real(&l, self, AT_OPEN, 0);
+    free(self);
     for (; from < l.n; from++) l.v[from].own = 1;
     char *place = hidden_place();
     if (place) add_real(&l, place, AT_HIDE, 0);
@@ -487,6 +500,8 @@ static void remove_empty(const char *path) {
 }
 
 void sandbox_done(BoxedCommand *b) {
+    boxnet_end(b->net);
+    if (b->net && b->pass_fd >= 0) close(b->pass_fd);
     if (b->never) {             /* a file that would lead git elsewhere */
         unlink(b->never);
         free(b->never);
@@ -677,10 +692,21 @@ static void sbpl_path(Sb *b, const char *kind, const char *path) {
 }
 
 /* The last rule that fits decides, so the deeper places come later. */
-static char *profile(const BoxSettings *set, const Items *l) {
+static char *profile(const BoxSettings *set, const Items *l, int proxy_port) {
     Sb b; sb_init(&b);
     sb_add(&b, "(version 1)(allow default)(deny network*)(deny appleevent-send)(deny mach-register)");
     if (set->unix_sockets) sb_add(&b, "(allow network* (remote unix-socket))");
+    for (int i = 0; i < set->npaths; i++)
+        if (set->paths[i].what == BOX_SOCKET) {
+            char real[PATH_MAX];
+            sb_add(&b, "(allow network-outbound (remote unix-socket");
+            sbpl_path(&b, "path-literal", realpath(set->paths[i].path, real) ? real : set->paths[i].path);
+            sb_add(&b, "))");
+        }
+    if (set->local_binding)
+        sb_add(&b, "(allow network-bind (local ip \"*:*\"))(allow network-inbound (local ip \"*:*\"))"
+                   "(allow network-outbound (remote ip \"localhost:*\"))");
+    if (proxy_port) sb_addf(&b, "(allow network-outbound (remote ip \"localhost:%d\"))", proxy_port);
     if (!set->open_files)
         sb_add(&b, "(deny file-write*)(allow file-write* (literal \"/dev/null\") (literal \"/dev/zero\")"
                    " (literal \"/dev/tty\") (literal \"/dev/dtracehelper\") (subpath \"/dev/fd\"))");
@@ -812,11 +838,20 @@ const char *sandbox_start_refused(const Config *c) {
     return why;
 }
 
+/* A port of a project does not get around what the person closed. */
+static void own_proxies(BoxSettings *b) {
+    int held = b->only_listed || b->strict_of_person || b->person_denies_hosts;
+    if (held && b->http_of_project) b->http_port = 0;
+    if (held && b->socks_of_project) b->socks_port = 0;
+}
+
 int sandbox_wrap(const Config *c, const char *root, const char *cwd, const char *const *argv, const BoxFiles *files,
-                 BoxedCommand *out, char *err, size_t errn) {
+                 void *who, BoxedCommand *out, char *err, size_t errn) {
     memset(out, 0, sizeof *out);
+    out->pass_fd = -1;
     Live *now = now_of(c);
-    const BoxSettings *b = &now->box;
+    BoxSettings *b = &now->box;
+    own_proxies(b);
     const char *no = problem_of(c, now);
     char *tmp = NULL;
     if (no) snprintf(err, errn, "%s", no);
@@ -835,8 +870,10 @@ int sandbox_wrap(const Config *c, const char *root, const char *cwd, const char 
     int rc = b->open_files ? 0 : box_items(c, b, root, tmp, files, &l, err, errn);
     pthread_mutex_lock(&probe_mx);
     char *bin = xstrdup(probe_bin ? probe_bin : "");
-    int limited_ns = probe_limited_ns;
+    int limited_ns = probe_limited_ns, port = 0;
     pthread_mutex_unlock(&probe_mx);
+    char *self = own_program();
+    if (!rc && self) out->net = boxnet_start(c, b, who, &out->pass_fd, &port);  /* without it there is no network */
 #ifdef __linux__
     if (!rc) rc = bwrap_begin(&a, b, bin, limited_ns, err, errn);
     if (!rc) {
@@ -856,15 +893,33 @@ int sandbox_wrap(const Config *c, const char *root, const char *cwd, const char 
         for (int i = 0; i < b->nvars; i++) { arg(&a, "--unsetenv"); arg(&a, b->vars[i]); }
         arg(&a, "--chdir"); arg(&a, cwd);
         arg(&a, "--");
+        if (out->net) { arg(&a, self); arg(&a, "--sandbox-net"); arg(&a, "--"); }
     }
 #elif defined(__APPLE__)
     (void)limited_ns; (void)cwd;
     if (!rc) {
-        char *p = profile(b, &l), *t = xstrdupf("TMPDIR=%s", tmp);
+        char *p = profile(b, &l, port), *t = xstrdupf("TMPDIR=%s", tmp);
         arg(&a, bin); arg(&a, "-p"); arg(&a, p);
         arg(&a, "/usr/bin/env");
         for (int i = 0; i < b->nvars; i++) { arg(&a, "-u"); arg(&a, b->vars[i]); }
         arg(&a, t);
+        if (port) {
+            for (int i = 0; BOXNET_TO_PROXY[i]; i++) {
+                char *v = xstrdupf("%s=http://127.0.0.1:%d", BOXNET_TO_PROXY[i], port);
+                arg(&a, v);
+                free(v);
+            }
+            char *v = xstrdupf("FDX_SANDBOX_PROXY=127.0.0.1:%d", port);
+            arg(&a, v);
+            free(v);
+            arg(&a, "NO_PROXY=" BOXNET_NO_PROXY);
+            arg(&a, "no_proxy=" BOXNET_NO_PROXY);
+            if (!getenv("GIT_SSH_COMMAND") && !getenv("GIT_SSH") && self && !strpbrk(self, "%'\"\\ ")) {
+                v = xstrdupf("GIT_SSH_COMMAND=ssh -o ProxyCommand='%s --sandbox-connect %%h %%p'", self);
+                arg(&a, v);
+                free(v);
+            }
+        }
         free(p);
         free(t);
     }
@@ -882,6 +937,7 @@ int sandbox_wrap(const Config *c, const char *root, const char *cwd, const char 
         sandbox_done(out);
     }
     items_free(&l);
+    free(self);
     free(tmp);
     free(bin);
     free(now);
@@ -893,7 +949,7 @@ ToolResult sandbox_exec(void *ud, ExecSpec *x, const char *file) {
     BoxFiles files = { .write = file, .read = u->env_file };
     BoxedCommand b;
     char err[500];
-    if (sandbox_wrap(u->c, u->root, x->cwd, x->argv, &files, &b, err, sizeof err) != 0) {
+    if (sandbox_wrap(u->c, u->root, x->cwd, x->argv, &files, u->who, &b, err, sizeof err) != 0) {
         ToolResult t = { 0, NULL, NULL, -1 };
         t.err = xstrdupf("The command was not started: the sandbox cannot be made for it: %s.%s", err,
                          sandbox_strict(u->c) ? "" : " With dangerouslyDisableSandbox the user is asked to run it outside.");
@@ -902,9 +958,18 @@ ToolResult sandbox_exec(void *ud, ExecSpec *x, const char *file) {
     ExecSpec in = *x;
     in.argv = (const char *const *)b.argv;
     in.close_fds = 1;
+    in.pass_fd = b.pass_fd;
+    in.hold = boxnet_asking(b.net);
     ToolResult t = tool_exec(&in);
     x->total = in.total;
     x->spilled = in.spilled;
+    char *refused = boxnet_refusals(b.net);
+    if (refused) {
+        char *all = xstrdupf("%s%s%s", t.out ? t.out : "", t.out && *t.out && t.out[strlen(t.out) - 1] != '\n' ? "\n" : "", refused);
+        free(t.out);
+        t.out = all;
+        free(refused);
+    }
     sandbox_done(&b);
     return t;
 }
@@ -920,16 +985,16 @@ int sandbox_covers(const char *name) {
 static void over(void *ud) { sandbox_done(ud); free(ud); }
 
 int sandbox_start(const Config *c, ProcMgr *pm, const char *root, const char *cwd, const char *cmd, const char *agent,
-                  char *err, size_t errn) {
+                  void *who, char *err, size_t errn) {
     const char *const av[] = { "/bin/sh", "-c", cmd, NULL };
     BoxedCommand *b = xcalloc(1, sizeof *b);
     char why[400];
-    if (sandbox_wrap(c, root, cwd, av, NULL, b, why, sizeof why) != 0) {
+    if (sandbox_wrap(c, root, cwd, av, NULL, who, b, why, sizeof why) != 0) {
         free(b);
         snprintf(err, errn, "not started: the sandbox cannot be made for it: %s", why);
         return -1;
     }
-    int id = pm_start_argv(pm, cwd, (const char *const *)b->argv, cmd, agent, over, b, err, errn);
+    int id = pm_start_argv(pm, cwd, (const char *const *)b->argv, cmd, agent, b->pass_fd, over, b, err, errn);
     if (id < 0) over(b);
     return id;
 }
@@ -974,12 +1039,19 @@ void sandbox_prompt(const Config *c, Sb *out) {
     Live *now = now_of(c);
     const BoxSettings *b = &now->box;
     if (now->enabled && !problem_of(c, now)) {
-        sb_addf(out, "\n# Sandbox\nBash commands run in a sandbox of the operating system. They have no network%s. "
+        sb_addf(out, "\n# Sandbox\nBash commands run in a sandbox of the operating system. Programs reach the network only through "
+                     "the proxy in $HTTPS_PROXY%s. "
                      "$TMPDIR is a folder for temporary files; use it, not /tmp. \"Read-only file system\", \"Operation not "
                      "permitted\", \"Permission denied\" and \"Could not resolve host\" can come from the sandbox. A program "
                      "started with & ends with its command: use run_in_background.\n",
-                b->open_files ? "" : " and write only to the working directory, the added directories and $TMPDIR; settings "
+                b->open_files ? "" : ", and write only to the working directory, the added directories and $TMPDIR; settings "
                                      "and git's hooks and config are read-only");
+        Sb hosts; sb_init(&hosts);
+        boxnet_allowed(c, b, &hosts, 20);
+        sb_addf(out, "Allowed hosts: %s. %s Programs that ignore the proxy (ssh without git, dig, most database clients) "
+                     "cannot connect; Node needs NODE_USE_ENV_PROXY=1.\n", hosts.len ? hosts.s : "none",
+                b->only_listed ? "All others are refused." : "The user is asked about others.");
+        sb_free(&hosts);
         if (b->strict) sb_add(out, "No command runs outside it. Tell the user what it blocked.\n");
         else sb_add(out, "When it is the sandbox that made a command fail and the command is needed, run it again with "
                          "dangerouslyDisableSandbox set to true; the user is asked. Try inside the sandbox first.\n");
@@ -989,15 +1061,21 @@ void sandbox_prompt(const Config *c, Sb *out) {
 
 void sandbox_report(const Config *c, Sb *out) {
     Live *now = now_of(c);
-    const BoxSettings *b = &now->box;
+    BoxSettings *b = &now->box;
     const char *no = problem_of(c, now);
+    own_proxies(b);
     if (!now->enabled) sb_add(out, "off");
     else if (no) sb_addf(out, "not running, commands run without it: %s", no);
     else {
         sb_addf(out, "on, %s", b->auto_allow ? "commands in it run without a question" : "with regular permissions");
         if (b->strict) sb_add(out, ", strict");
-        sb_add(out, "; no network");
-        if (b->domains) sb_add(out, " (allowedDomains and deniedDomains have no effect: fdx has no proxy for them yet)");
+        Sb s; sb_init(&s);
+        boxnet_allowed(c, b, &s, 5);
+        sb_addf(out, "; hosts: %s%s", s.len ? s.s : "none", b->only_listed ? ", no others" : ", asks about others");
+        sb_clear(&s);
+        if (boxnet_unusable(b, &s)) sb_addf(out, " (entries that match nothing: %s)", s.s);
+        sb_free(&s);
+        if (b->http_port || b->socks_port) sb_add(out, "; traffic goes to your own proxy, unchecked (httpProxyPort, socksProxyPort)");
         if (b->open_files) sb_add(out, "; files are not limited (filesystem.disabled)");
         if (b->masks) sb_add(out, "; \"mask\" for credentials is taken for \"deny\"");
         if (b->weak_proc) sb_add(out, "; weaker: commands see all processes (enableWeakerNestedSandbox)");
@@ -1010,9 +1088,6 @@ int sandbox_start_note(const Config *c, Sb *out) {
     const char *no = problem_of(c, now);
     int said = 1;
     if (no) sb_addf(out, "Sandbox not running, commands run without it: %s", no);
-    else if (now->enabled && now->box.domains)
-        sb_add(out, "The sandbox gives commands no network at all: fdx has no proxy yet, so sandbox.network.allowedDomains "
-                    "and deniedDomains have no effect");
     else said = 0;
     free(now);
     return said;

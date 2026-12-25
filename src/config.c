@@ -717,7 +717,7 @@ static void box_path(Config *c, const char *path, int what, int source, int clau
     if (len > 3 && !strcmp(full + len - 3, "/**")) full[len - 3] = 0;
     char *flat = path_normalize(full);
     free(full);
-    int allows = what == BOX_ALLOW_WRITE || what == BOX_ALLOW_READ;
+    int allows = what == BOX_ALLOW_WRITE || what == BOX_ALLOW_READ || what == BOX_SOCKET;
     if (b->npaths == FDX_BOX_PATHS || strlen(flat) >= sizeof b->paths[0].path) {
         if (!allows) b->overflow = 1;
     } else {
@@ -733,6 +733,25 @@ static void box_paths(Config *c, const JVal *list, int what, int source, int cla
         const char *s = j_as_str(j_arr_get(list, i), "");
         if (*s) box_path(c, s, what, source, claude);
     }
+}
+
+static void box_hosts(BoxSettings *b, const JVal *list, int denies, int from_project) {
+    for (size_t i = 0; i < j_arr_len(list); i++) {
+        const char *s = j_as_str(j_arr_get(list, i), "");
+        if (!*s) continue;
+        if (b->nhosts == FDX_BOX_HOSTS || strlen(s) >= sizeof b->hosts[0].name) { b->overflow |= denies; continue; }
+        snprintf(b->hosts[b->nhosts].name, sizeof b->hosts[0].name, "%s", s);
+        b->hosts[b->nhosts].denies = (unsigned char)denies;
+        b->hosts[b->nhosts++].of_project = (unsigned char)from_project;
+        if (denies && !from_project) b->person_denies_hosts = 1;
+    }
+}
+
+static void box_port(const JVal *v, int from_project, int *port, int *of_project) {
+    long p = j_as_long(v, 0);
+    if (p < 1 || p > 65535) return;
+    *port = (int)p;
+    *of_project = from_project;
 }
 
 /* What takes something away always counts; what gives something only from the
@@ -768,7 +787,12 @@ static void settings_apply_sandbox(Config *c, const JVal *o, int source, int cla
         int write = e->t == J_OBJ && !strcmp(j_as_str(j_obj_get(e, "access"), ""), "write");
         if (*path) box_path(c, path, write ? BOX_DENY_WRITE : BOX_DENY_READ, source, claude);
     }
-    b->domains |= j_arr_len(j_obj_get(net, "allowedDomains")) || j_arr_len(j_obj_get(net, "deniedDomains"));
+    box_hosts(b, j_obj_get(net, "deniedDomains"), 1, from_project);
+    if (!from_project) {
+        if ((v = j_obj_get(net, "strictAllowlist"))) b->only_listed = j_as_bool(v, 1);
+        /* fdx has no managed settings: in the person's own file it means the same as the other */
+        if (j_as_bool(j_obj_get(net, "allowManagedDomainsOnly"), 0)) b->only_listed = 1;
+    }
     if ((v = j_obj_get(box, "allowUnsandboxedCommands"))) {
         int strict = !j_as_bool(v, 1);
         if (strict) b->strict = 1;
@@ -786,6 +810,11 @@ static void settings_apply_sandbox(Config *c, const JVal *o, int source, int cla
         if (*s && strlen(s) < sizeof b->commands[0] && b->ncommands < FDX_BOX_COMMANDS)
             snprintf(b->commands[b->ncommands++], sizeof b->commands[0], "%s", s);
     }
+    box_hosts(b, j_obj_get(net, "allowedDomains"), 0, from_project);
+    box_port(j_obj_get(net, "httpProxyPort"), from_project, &b->http_port, &b->http_of_project);
+    box_port(j_obj_get(net, "socksProxyPort"), from_project, &b->socks_port, &b->socks_of_project);
+    box_paths(c, j_obj_get(net, "allowUnixSockets"), BOX_SOCKET, source, claude);
+    b->local_binding = j_as_bool(j_obj_get(net, "allowLocalBinding"), b->local_binding);
     b->weak_proc = j_as_bool(j_obj_get(box, "enableWeakerNestedSandbox"), b->weak_proc);
     b->nested_userns = j_as_bool(j_obj_get(box, "allowNestedUserNamespaces"), b->nested_userns);
     b->unix_sockets = j_as_bool(j_obj_get(net, "allowAllUnixSockets"), b->unix_sockets);

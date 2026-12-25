@@ -3,7 +3,8 @@
  *
  * Linux: bubblewrap, when it is installed. macOS: sandbox-exec. A command in it
  * writes to the project, the added folders and a temporary folder, reads what
- * the user can read except saved credentials, and has no network. */
+ * the user can read except saved credentials, and has no network but the proxy
+ * of boxnet.h. */
 #ifndef FDX_SANDBOX_H
 #define FDX_SANDBOX_H
 
@@ -40,16 +41,19 @@ typedef struct {
     size_t nmade;
     char *never;                /* removed afterwards when the command made it */
     int lock, locked;
+    struct BoxNet *net;
+    int pass_fd;                /* the command gets it as number 3, or -1 */
 } BoxedCommand;
 /* argv in the sandbox of this root. -1: it cannot be made; err says why, and
- * the command must not run. The child closes everything above stderr. */
+ * the command must not run. The child closes everything above stderr but
+ * pass_fd. who can be asked about a host (boxnet.h), or NULL. */
 int sandbox_wrap(const Config *c, const char *root, const char *cwd, const char *const *argv, const BoxFiles *files,
-                 BoxedCommand *out, char *err, size_t errn);
+                 void *who, BoxedCommand *out, char *err, size_t errn);
 /* After it ended. */
 void sandbox_done(BoxedCommand *b);
 
 /* tool_exec() in the sandbox; ud is a SandboxUse (a ToolRunner of tools.h). */
-typedef struct { const Config *c; const char *root, *env_file; } SandboxUse;
+typedef struct { const Config *c; const char *root, *env_file; void *who; } SandboxUse;
 ToolResult sandbox_exec(void *ud, ExecSpec *x, const char *file);
 
 /* 1 for the tools behind which a command of the project runs. */
@@ -57,7 +61,7 @@ int sandbox_covers(const char *tool);
 /* pm_start() in the sandbox. */
 struct ProcMgr;
 int sandbox_start(const Config *c, struct ProcMgr *pm, const char *root, const char *cwd, const char *cmd,
-                  const char *agent, char *err, size_t errn);
+                  const char *agent, void *who, char *err, size_t errn);
 
 /* For the model: what the sandbox means to it. Nothing when there is none. */
 void sandbox_prompt(const Config *c, Sb *out);

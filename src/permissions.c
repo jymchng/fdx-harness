@@ -714,6 +714,11 @@ int perm_allows(const Config *cfg, PermClass cls) {
     return 0;
 }
 
+char *perm_network_host(const char *target) {
+    const char *end = strrchr(target ? target : "", ':');
+    return end ? xstrndup(target, (size_t)(end - target)) : xstrdup(target ? target : "");
+}
+
 Approval *approval_new(const char *tool, const char *title, const char *target,
                        const char *reason, const char *preview, int destructive) {
     Approval *a = xcalloc(1, sizeof *a);

@@ -124,16 +124,21 @@ typedef struct {
 #define FDX_BOX_PATHS 96
 #define FDX_BOX_COMMANDS 48
 #define FDX_BOX_VARS 48
-enum { BOX_ALLOW_WRITE = 1, BOX_DENY_WRITE, BOX_DENY_READ, BOX_ALLOW_READ };
+#define FDX_BOX_HOSTS 160
+enum { BOX_ALLOW_WRITE = 1, BOX_DENY_WRITE, BOX_DENY_READ, BOX_ALLOW_READ, BOX_SOCKET /* macOS */ };
 typedef struct {
     int auto_allow, strict;        /* autoAllowBashIfSandboxed; allowUnsandboxedCommands is false */
     int strict_of_person;          /* no file of a project lifts that */
     int weak_proc, nested_userns, unix_sockets, open_files, show_credentials;
-    int domains;                   /* rules for hosts are there; fdx has no proxy for them */
+    int only_listed;               /* strictAllowlist, of the person: no question, and no host that a project adds */
+    int http_port, socks_port;     /* the person's own proxies on this computer, 0 = fdx's */
+    int http_of_project, socks_of_project, person_denies_hosts;
+    int local_binding;             /* macOS */
     int masks;                     /* "mask" entries: taken for "deny" */
     int overflow;                  /* a list was longer than fdx keeps: it does not start then */
-    int npaths, ncommands, nvars;
+    int npaths, ncommands, nvars, nhosts;
     struct { char path[400]; unsigned char what, of_project; } paths[FDX_BOX_PATHS];
+    struct { char name[200]; unsigned char denies, of_project; } hosts[FDX_BOX_HOSTS];   /* allowedDomains, deniedDomains */
     char commands[FDX_BOX_COMMANDS][200];   /* excludedCommands */
     char vars[FDX_BOX_VARS][64];            /* credentials.envVars */
 } BoxSettings;

@@ -754,12 +754,16 @@ static void cmd_sink(int fd) {
     }
 }
 
-void tools_close_fds(void) {
+void tools_close_fds(int pass_fd) {
+    int from = 3;
+    if (pass_fd == 3) fcntl(3, F_SETFD, 0);
+    else if (pass_fd > 3) dup2(pass_fd, 3);
+    if (pass_fd >= 3) from = 4;
 #if defined(__linux__) && defined(SYS_close_range)
-    if (syscall(SYS_close_range, 3u, ~0u, 0u) == 0) return;
+    if (syscall(SYS_close_range, (unsigned)from, ~0u, 0u) == 0) return;
 #endif
     long n = sysconf(_SC_OPEN_MAX);
-    for (int fd = 3; fd < (n < 0 || n > 65536 ? 65536 : n); fd++) close(fd);
+    for (int fd = from; fd < (n < 0 || n > 65536 ? 65536 : n); fd++) close(fd);
 }
 
 static _Thread_local ToolRunner runner;
@@ -784,7 +788,7 @@ ToolResult tool_exec(ExecSpec *x) {
         dup2(fds[1], 2);
         close(fds[0]); close(fds[1]);
         if (chdir(cwd) != 0) _exit(127);
-        if (x->close_fds) tools_close_fds();
+        if (x->close_fds) tools_close_fds(x->pass_fd);
         execv(x->argv[0], (char *const *)x->argv);
         _exit(127);
     }
@@ -795,13 +799,16 @@ ToolResult tool_exec(ExecSpec *x) {
     sb_init(&o.out);
     char *buf = xmalloc(CMD_READ_CHUNK);
     int status = 0, killed = 0, wait_ms = 1;
-    int64_t deadline = now_ms() + x->timeout_ms;
+    int64_t deadline = now_ms() + x->timeout_ms, looked = now_ms();
     for (;;) {
+        int64_t now = now_ms();
+        if (x->hold && __atomic_load_n(x->hold, __ATOMIC_ACQUIRE)) deadline += now - looked;
+        looked = now;
         if (cancel && *cancel) { killed = 1; cmd_kill(pid, &status); break; }
         pid_t w = waitpid(pid, &status, WNOHANG);
         if (w == pid) break;
         if (w < 0 && errno != EINTR) { status = -1; break; }
-        if (now_ms() > deadline) { killed = 2; cmd_kill(pid, &status); break; }
+        if (now > deadline) { killed = 2; cmd_kill(pid, &status); break; }
         if (o.total > CMD_TOTAL_MAX) { killed = 3; cmd_kill(pid, &status); break; }
         if (cmd_drain(fds[0], &o, buf) > 0) { wait_ms = 1; continue; }
         /* idle: wake on output or EOF, and re-check exit/cancel with backoff */

@@ -1035,7 +1035,7 @@ int engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
     const char *root = engine_agent_root(e, a);
     ToolResult tr;
     struct hide_ctx hide = { e->cfg, root };
-    SandboxUse use = { e->cfg, root, NULL };
+    SandboxUse use = { e->cfg, root, NULL, NULL };
     int boxed = sandbox_covers(tool) && sandbox_active(e->cfg) && !sandbox_excluded(e->cfg, p);
     if (boxed) tools_set_runner(sandbox_exec, &use);
     tools_set_hidden(e->cfg->perm_deny.n ? hide_denied : NULL, &hide);
@@ -1066,7 +1066,7 @@ int engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
         char perr[256] = "";
         if (!pm) tr = tr_err("terminal tools require the process manager");
         else if (!strcmp(tool, "terminal.start")) {
-            int id = boxed ? sandbox_start(e->cfg, pm, root, root, p ? p : "", a->name, perr, sizeof perr)
+            int id = boxed ? sandbox_start(e->cfg, pm, root, root, p ? p : "", a->name, NULL, perr, sizeof perr)
                            : pm_start(pm, root, p ? p : "", a->name, perr, sizeof perr);
             tr = id >= 0 ? tr_ok(xstrdupf("proc-%d", id)) : tr_err("%s", perr);
         } else if (!strcmp(tool, "terminal.read")) {

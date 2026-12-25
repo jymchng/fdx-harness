@@ -23,6 +23,7 @@
 #include "provider_http.h"
 #include "../runopts.h"
 #include "bash.h"
+#include "boxnet.h"
 #include "sandbox.h"
 #include "tools.h"
 #include "media.h"
@@ -122,6 +123,7 @@ typedef struct {
 typedef enum { BOX_NONE, BOX_IN, BOX_EXCLUDED, BOX_LEFT } BoxPlace;
 static BoxPlace box_place(EngCtx *c, const char *name, const char *line, const char *r);
 static char *box_note(void *ud);
+static void *box_asker(EngCtx *c);
 
 static void eng_lock(Agent *a) { pthread_mutex_lock(&a->mx); }
 static void eng_unlock(Agent *a) { pthread_mutex_unlock(&a->mx); }
@@ -618,6 +620,21 @@ static void settle_record(Agent *a, int allow) {
     if (a->mgr->eng) ac_settle(&a->mgr->eng->ac, a->id, allow ? AR_APPROVED : AR_REJECTED);
 }
 
+static void wait_a_little(Agent *a) {
+    struct timespec t;
+    clock_gettime(CLOCK_REALTIME, &t);
+    t.tv_nsec += 100 * 1000000L;
+    if (t.tv_nsec >= 1000000000L) { t.tv_sec++; t.tv_nsec -= 1000000000L; }
+    pthread_cond_timedwait(&a->cv, &a->mx, &t);
+}
+
+/* An agent has one open question at a time, and a command in the background can
+ * have asked one about a host. Under the lock of the agent. */
+static void question_set(Agent *a, Approval *ap) {
+    while (a->req && !a->cancel) wait_a_little(a);
+    a->req = ap;
+}
+
 static int request_approval(EngCtx *c, const char *tool, const char *title,
                             const char *target, const char *reason,
                             const char *preview, int destructive, int by_rule,
@@ -637,7 +654,7 @@ static int request_approval(EngCtx *c, const char *tool, const char *title,
     Approval *ap = approval_new(tool, title, target, reason, preview, destructive);
     ap->by_rule = by_rule;
     eng_lock(a);
-    a->req = ap;
+    question_set(a, ap);
     a->status = AG_WAITING;
     a->updated = time(NULL);
     eng_unlock(a);
@@ -762,7 +779,7 @@ static int eng_plan_tool(EngCtx *c, const char *p, char **out, size_t *outlen,
 
     Approval *ap = approval_new_plan(plan);
     eng_lock(a);
-    a->req = ap;
+    question_set(a, ap);
     a->status = AG_WAITING;
     a->updated = time(NULL);
     eng_unlock(a);
@@ -854,7 +871,7 @@ static int eng_question_tool(EngCtx *c, const char *p, char **out, size_t *outle
     snprintf(ap->kind, sizeof ap->kind, "question");
     ap->plan = text;                       /* owned by the approval now */
     eng_lock(a);
-    a->req = ap;
+    question_set(a, ap);
     a->status = AG_WAITING;
     a->updated = time(NULL);
     eng_unlock(a);
@@ -1444,7 +1461,7 @@ static char *skill_command(void *ud, const char *cmd, int run, char **err) {
     if (u->at < u->n && u->said[u->at++]) return xstrdupf("[not run: %s]", u->said[u->at - 1]);
     eng_op(c, "Running a command of the skill");
     int code = 0;
-    SandboxUse box = { c->cfg, a_root(c), NULL };
+    SandboxUse box = { c->cfg, a_root(c), NULL, box_asker(c) };
     if (sandbox_active(c->cfg) && !sandbox_excluded(c->cfg, cmd)) tools_set_runner(sandbox_exec, &box);
     ToolResult tr = tool_run_command(a_root(c), cmd, 120, &c->a->cancel, &code);
     tools_set_runner(NULL, NULL);
@@ -2356,7 +2373,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     tools_set_results(c->results);
     ProcMgr *pm = a->mgr->eng ? engine_procmgr(a->mgr->eng) : NULL;
     ToolResult tr = { 0 };
-    SandboxUse box = { c->cfg, root, NULL };
+    SandboxUse box = { c->cfg, root, NULL, box_asker(c) };
     if (place == BOX_IN) tools_set_runner(sandbox_exec, &box);
     tools_set_hidden(c->cfg->perm_deny.n || (c->rules && c->rules->deny.n) ? eng_hidden : NULL, c);
     if (!strcmp(name, "list")) tr = tool_list_dir(root, p);
@@ -2458,7 +2475,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         else {
             char err[256];
             const char *cwd = bash_cwd(c);
-            int id = place == BOX_IN ? sandbox_start(c->cfg, pm, root, cwd ? cwd : root, p ? p : "", a->name, err, sizeof err)
+            int id = place == BOX_IN ? sandbox_start(c->cfg, pm, root, cwd ? cwd : root, p ? p : "", a->name, box_asker(c), err, sizeof err)
                                      : pm_start(pm, cwd ? cwd : root, p ? p : "", a->name, err, sizeof err);
             if (id >= 0) {
                 char buf[32];
@@ -3047,6 +3064,9 @@ int agent_mode_answers(int mode, PermDecision pd, const char *root, const char *
     if (!strcmp(kind, "plan")) return UX_DECIDE_ASK;
     int declines = mode == UX_MODE_DONT_ASK;
     if (pd == PERM_DENY) return UX_DECIDE_DECLINE;
+    /* a host for a command in the sandbox: auto mode has nobody who would judge it */
+    if (!strcmp(kind, "network"))
+        return declines ? UX_DECIDE_DECLINE : mode == UX_MODE_BYPASS ? UX_DECIDE_APPROVE : UX_DECIDE_ASK;
     if (pd == PERM_ASK || by_rule)                      /* ask always prompts */
         return declines ? UX_DECIDE_DECLINE : UX_DECIDE_ASK;
     /* a question to the user has no answer but the user's */
@@ -3265,6 +3285,63 @@ static char *box_note(void *ud) {
     return NULL;
 }
 
+/* A BoxNetAsk: a command in the sandbox wants to reach a host. It comes from a
+ * thread of its own, while the agent waits for the command or, for one in the
+ * background, does something else. */
+static int ask_about_host(void *who, const char *host, int port, const char *note, const int *over) {
+    Agent *a = who;
+    char *key = xstrdupf("%s:%s", PERM_NETWORK_TOOL, host);
+    int allow = mgr_always_allows(a->mgr, key) || agent_mode_is(a, AGM_BYPASS);
+    if (allow || agent_mode_is(a, AGM_DONT_ASK)) { free(key); return allow; }
+    char *target = xstrdupf(strchr(host, ':') ? "[%s]:%d" : "%s:%d", host, port);
+    char *why = xstrdupf("A command in the sandbox wants to connect to this host, which no setting allows. It can send there "
+                         "whatever it can read.%s%s", note ? "\n" : "", note ? note : "");
+    Approval *ap = approval_new(PERM_NETWORK_TOOL, "Network request outside of sandbox", target, why, NULL, 0);
+    snprintf(ap->kind, sizeof ap->kind, "network");
+    eng_lock(a);
+    AgentStatus before = a->status;
+    int mine = 0;
+    while (!ap->resolved && !__atomic_load_n(over, __ATOMIC_ACQUIRE)) {
+        if (!mine && !a->req) {
+            mine = 1;
+            before = a->status;
+            a->req = ap;
+            a->status = AG_WAITING;
+            a->updated = time(NULL);
+            eng_unlock(a);
+            ev_post(EV_APPROVAL, a->id);
+            ev_post(EV_STATUS, a->id);
+            if (a->mgr->eng)
+                engine_approval_raise(a->mgr->eng, a, ap->title, target, why, perm_risk_level("run", target, 0));
+            eng_lock(a);
+            continue;
+        }
+        if (mine && a->req != ap) break;
+        wait_a_little(a);
+    }
+    allow = ap->resolved && ap->allow;
+    if (a->req == ap) a->req = NULL;
+    if (mine && a->status == AG_WAITING) a->status = before;
+    a->updated = time(NULL);
+    eng_unlock(a);
+    if (mine) {
+        ev_post(EV_STATUS, a->id);
+        settle_record(a, allow);
+    }
+    if (allow) mgr_always_add(a->mgr, key);
+    approval_free(ap);
+    free(target);
+    free(why);
+    free(key);
+    return allow;
+}
+
+/* The agent whose person can be asked about a host, or NULL. */
+static void *box_asker(EngCtx *c) {
+    boxnet_set_ask(ask_about_host);
+    return c->answer ? NULL : c->a;
+}
+
 static BoxPlace box_place(EngCtx *c, const char *name, const char *line, const char *r) {
     if (!sandbox_covers(name) || !sandbox_active(c->cfg)) return BOX_NONE;
     int typed = !strcmp(name, "run") || !strcmp(name, "terminal.start");
@@ -3279,7 +3356,7 @@ static ToolResult run_bash(EngCtx *c, const char *cmd, const char *ms, int boxed
     char *env = agent_hooks_env_file(c->mgr);       /* what the hooks wrote into $CLAUDE_ENV_FILE */
     BashCall b = { .root = root, .cwd = cwd ? cwd : root, .cmd = cmd, .env_file = env, .results = c->results,
                    .timeout_ms = ms ? atol(ms) : 0, .effort = effort_name(provider_effort_now(c->a->prov)), .cancel = &c->a->cancel };
-    SandboxUse use = { c->cfg, root, env };
+    SandboxUse use = { c->cfg, root, env, box_asker(c) };
     if (boxed) { b.run = sandbox_exec; b.run_ud = &use; }
     ToolResult t = tool_bash(&b);
     free(env);

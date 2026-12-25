@@ -171,6 +171,17 @@ static int approval_rule_decision(Run *r) {
     const char *tool = t->appr_tool ? t->appr_tool : "";
     const char *target = t->appr_target ? t->appr_target : "";
 
+    if (!strcmp(tool, PERM_NETWORK_TOOL)) {
+        /* as in the settings, only a rule with a domain opens the sandbox */
+        char *host = perm_network_host(target), *url = xstrdupf("http://%s/", host);
+        int says = perm_rules_hit((const char *const *)r->deny, r->ndeny, r->project, "web.fetch", url) ? 0 : 2;
+        for (size_t i = 0; i < r->nallow && says == 2; i++)
+            if (strstr(r->allow[i], "(domain:") &&
+                perm_rules_allow((const char *const *)&r->allow[i], 1, r->project, "web.fetch", url)) says = 1;
+        free(host);
+        free(url);
+        return says;
+    }
     /* an explicit deny always wins */
     if (perm_rules_hit((const char *const *)r->deny, r->ndeny, r->project, tool, target)) return 0;
     if (t->appr_by_rule && !t->appr_unsandboxed) return 2;            /* nobody is there to be asked */

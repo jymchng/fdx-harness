@@ -3869,8 +3869,11 @@ static void persist_approval_rule(App *ap, TuiSession *t) {
     if (!t || t->appr_destructive || !t->appr_tool) return;
     const char *what = t->appr_target ? t->appr_target : "";
     char rule[FDX_PERM_RULE_MAX];
-    int n = !strncmp(t->appr_tool, "mcp__", 5) ? snprintf(rule, sizeof rule, "%s", t->appr_tool)
+    char *host = !strcmp(t->appr_tool, PERM_NETWORK_TOOL) ? perm_network_host(what) : NULL;
+    int n = host ? snprintf(rule, sizeof rule, "WebFetch(domain:%s)", host)
+          : !strncmp(t->appr_tool, "mcp__", 5) ? snprintf(rule, sizeof rule, "%s", t->appr_tool)
                                                : snprintf(rule, sizeof rule, "Bash(%s)", what);
+    free(host);
     /* a `*` would make it a rule for other commands as well */
     if (n < 0 || (size_t)n >= sizeof rule || strpbrk(rule, "*\n") || !strcmp(rule, "Bash()") ||
         !config_perm_valid(rule) || !(ap->root && ap->root[0])) {
@@ -9571,9 +9574,9 @@ static void dispatch(App *ap, Key *k) {
             TuiSession *t = app_pending_approval_session(ap);
             int is_plan = t && !strcmp(t->appr_kind, "plan");
             int is_question = t && !strcmp(t->appr_kind, "question");
-            int is_exec = t && ux_perm_is_exec(t->appr_tool, t->appr_title);
+            int is_exec = t && ux_perm_is_exec(t->appr_tool, t->appr_title), is_host = t && !strcmp(t->appr_kind, "network");
             UxPermOption opts[UX_PERM_OPTION_COUNT];
-            int nopts = is_plan ? 3 : ux_perm_options(is_exec && t->appr_no_auto ? 2 : is_exec, opts);
+            int nopts = is_plan ? 3 : ux_perm_options(is_host ? UX_PERM_FOR_HOST : is_exec && t->appr_no_auto ? 2 : is_exec, opts);
             /* Tab opens/closes the comment field (Claude Code approval UX) */
             if (ap->appr_comment_open) {
                 switch (k->code) {
