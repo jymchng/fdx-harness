@@ -279,6 +279,9 @@ Every merge is a release of its own; the number in brackets is the pull request.
   tool search is off.
 
 ### Fixed
+- The database of the engine keeps at most about 4096 events for each conversation, as
+  it was meant to; it grew without end. A long conversation from before loses only the
+  oldest ones when it is opened, not its messages.
 - The question for an edit shows the change as the file will have it: with line
   numbers and the lines around it. A line that stays is no longer shown as removed
   and added.
