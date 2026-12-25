@@ -80,10 +80,8 @@ static const EventDef EVENTS[HOOK_EVENT_COUNT] = {
     [HOOK_CWD_CHANGED]             = { "CwdChanged", TELLS_USER, 0, 0, 0, 0, NULL },
     [HOOK_DIRECTORY_ADDED]         = { "DirectoryAdded", IGNORED, 1, 0, 0, 0, NULL },
     [HOOK_FILE_CHANGED]            = { "FileChanged", TELLS_USER, 1, 0, 0, 0, NULL },
-    [HOOK_WORKTREE_CREATE]         = { "WorktreeCreate", BLOCKS, 0, 0, 0, 0,
-                                       "fdx makes worktrees with git only" },
-    [HOOK_WORKTREE_REMOVE]         = { "WorktreeRemove", BLOCKS, 0, 0, 0, 0,
-                                       "fdx makes worktrees with git only" },
+    [HOOK_WORKTREE_CREATE]         = { "WorktreeCreate", BLOCKS, 0, 0, 0, 0, NULL },
+    [HOOK_WORKTREE_REMOVE]         = { "WorktreeRemove", BLOCKS, 0, 0, 0, 0, NULL },
     [HOOK_PRE_COMPACT]             = { "PreCompact", BLOCKS, 1, 0, 0, 0, NULL },
     [HOOK_POST_COMPACT]            = { "PostCompact", TELLS_USER, 1, 0, 0, 0, NULL },
     [HOOK_PRE_MODEL_SWITCH]        = { "PreModelSwitch", BLOCKS, 1, 0, 0, 30, NULL },
@@ -1555,6 +1553,33 @@ static void digest_verdict(HookOutcome *o, HookEvent ev, const HookHandler *h, c
     refuse(o, ev, why, NULL);
 }
 
+/* The last line that is not empty, without colours: what a WorktreeCreate
+ * command has made. */
+static void made_worktree(HookOutcome *o, const char *out) {
+    char *plain = xstrdup(out ? out : ""), *to = plain, *last = NULL, *save = NULL;
+    for (const char *p = plain; *p; ) {
+        if (*p == '\033' && p[1] == '[') {
+            p += 2;
+            while (*p && (*p < '@' || *p > '~')) p++;
+            if (*p) p++;
+        } else if (*p == '\033' && p[1] == ']') {
+            while (*p && *p != '\a' && !(*p == '\033' && p[1] == '\\')) p++;
+            p += *p == '\a' ? 1 : *p ? 2 : 0;
+        } else if (*p == '\033' && p[1]) p += 2;
+        else *to++ = *p++;
+    }
+    *to = 0;
+    for (char *l = strtok_r(plain, "\r\n", &save); l; l = strtok_r(NULL, "\r\n", &save))
+        if (l[strspn(l, " \t")]) last = l;
+    if (last) {
+        char *path = trimmed(last);
+        if (!o->specific) o->specific = j_obj();
+        if (!j_obj_get(o->specific, "worktreePath")) j_obj_set(o->specific, "worktreePath", j_str(path));
+        free(path);
+    }
+    free(plain);
+}
+
 static void digest(HookOutcome *o, const HookCall *call, const HookHandler *h, Ran *r) {
     HookEvent ev = call->event;
     if (r->cancelled) { o->ran++; return; }
@@ -1562,7 +1587,7 @@ static void digest(HookOutcome *o, const HookCall *call, const HookHandler *h, R
     char *label = hook_label(call), *cmd = hooks_text(h);
     char *err = trimmed(r->err), *bad = NULL;
     /* the path of the new worktree is no JSON, and may look like anything */
-    JVal *v = r->timed_out || r->start_error || ev == HOOK_WORKTREE_CREATE
+    JVal *v = r->timed_out || r->start_error || (ev == HOOK_WORKTREE_CREATE && strcmp(h->type, "http"))
             ? NULL : read_answer(r->out, ev, 0, &bad);
     int code = r->exit_code, two = !r->timed_out && !r->start_error && code == 2;
     int lenient = ev == HOOK_STOP || ev == HOOK_SUBAGENT_STOP || ev == HOOK_TASK_COMPLETED ||
@@ -1628,7 +1653,8 @@ static void digest(HookOutcome *o, const HookCall *call, const HookHandler *h, R
         }
         j_free(v);
     } else if (!two) {
-        append_capped(&o->output, r->out, call->spill_dir);
+        if (ev == HOOK_WORKTREE_CREATE && strcmp(h->type, "http")) made_worktree(o, r->out);
+        else append_capped(&o->output, r->out, call->spill_dir);
         if (EVENTS[ev].plain_context) {
             char *t = trimmed(r->out);
             append_capped(&o->context, t, call->spill_dir);

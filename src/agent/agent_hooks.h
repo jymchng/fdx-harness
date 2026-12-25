@@ -6,6 +6,7 @@
 
 #include "agent.h"
 #include "../engine/hooks.h"
+#include "../worktree.h"
 
 /* One event, from its input to its outcome:
  *     AgentHook h;
@@ -90,6 +91,17 @@ void agent_hooks_settle(void);
 char *agent_hooks_env_file(AgentMgr *m);
 /* The folder of this session's long tool results, malloc'd; NULL without a session. */
 char *agent_results_dir(const AgentMgr *m);
+
+/* WorktreeCreate and WorktreeRemove in place of git, of a session (m, a) or
+ * before there is one (m NULL: the hooks of cfg). `from` is where the session
+ * is. 0: nobody configured such a hook. 1: done. -1: err says why not. */
+int agent_hook_tree_make(AgentMgr *m, Agent *a, const Config *cfg, const char *from, const char *name,
+                         Worktree *w, char *err, size_t errn);
+int agent_hook_tree_remove(AgentMgr *m, Agent *a, const Config *cfg, const char *from, const Worktree *w,
+                           char *err, size_t errn);
+/* Open or make the worktree of that name: with the hook, else with git. */
+int agent_tree_open(AgentMgr *m, Agent *a, const char *from, const char *name, const WtOptions *o,
+                    Worktree *w, char *err, size_t errn);
 
 /* fdx itself has just written settings for this session, on the word of the
  * person: that is no change for ConfigChange. */

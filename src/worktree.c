@@ -45,6 +45,30 @@ int wt_name_ok(const char *name) {
     }
 }
 
+static int number(const char *s, const char **end) {
+    size_t n = strspn(s, "0123456789");
+    *end = s + n;
+    return n && n < 10 && *s != '0' ? atoi(s) : 0;
+}
+
+int wt_change(const char *text, WtChange *c) {
+    const char *end = "";
+    memset(c, 0, sizeof *c);
+    if (!text) return 0;
+    if (*text == '#') {
+        c->number = number(text + 1, &end);
+        return c->number && !*end;
+    }
+    if (strncmp(text, "https://", 8) && strncmp(text, "http://", 7)) return 0;
+    const char *at = strstr(text, "/-/merge_requests/");
+    c->kind = at ? WT_MERGE : WT_PULL;
+    if (at) at += 18;
+    else if ((at = strstr(text, "/pull/"))) at += 6;
+    if (!at) return 0;
+    c->number = number(at, &end);
+    return c->number && (!*end || strchr("/?#", *end));
+}
+
 void wt_random_name(char *out, size_t n) {
     static const char *const A[] = { "bright", "calm", "clever", "swift", "quiet", "brave", "gentle", "lucky",
                                      "merry", "proud", "sunny", "witty", "bold", "eager", "kind", "neat" };
@@ -285,6 +309,117 @@ static char *fresh_base(const char *main) {
     return base;
 }
 
+/* The host of a remote's address, "" for a folder */
+static void host_of(const char *url, char *out, size_t n) {
+    const char *at = strstr(url, "://"), *s = at ? at + 3 : url;
+    size_t len = strcspn(s, "/");
+    if (!at && !memchr(s, ':', len)) { *out = 0; return; }
+    const char *user = memchr(s, '@', len);
+    if (user) { len -= (size_t)(user + 1 - s); s = user + 1; }
+    size_t k = strcspn(s, ":/");
+    snprintf(out, n, "%.*s", (int)(k < len ? k : len), s);
+}
+
+/* The newest commit of a pull or merge request, brought from origin. git and
+ * ssh cannot ask for anything (git_run): then it fails. */
+static char *change_base(const char *main, const WtChange *c, char *err, size_t errn) {
+    if (g_careful) {
+        snprintf(err, errn, "PR/MR #%ld would be fetched as this folder's own git config says, and nobody trusts the "
+                            "folder: fdx trust grant, then try again", c->number);
+        return NULL;
+    }
+    char *url = git_line(main, 10000, "remote", "get-url", "origin", NULL);
+    if (!url) {
+        snprintf(err, errn, "Failed to fetch PR/MR #%ld: the repository has no remote called origin", c->number);
+        return NULL;
+    }
+    char host[256], ref[2][64];
+    host_of(url, host, sizeof host);
+    free(url);
+    snprintf(ref[0], sizeof ref[0], "refs/pull/%ld/head", c->number);
+    snprintf(ref[1], sizeof ref[1], "refs/merge-requests/%ld/head", c->number);
+    int kind = !strcasecmp(host, "github.com") ? WT_PULL : !strcasecmp(host, "gitlab.com") ? WT_MERGE : (int)c->kind;
+    Args a = { .n = 0 };
+    Sb out, said; sb_init(&out); sb_init(&said);
+    sb_add(&out, "");
+    arg(&a, "ls-remote"); arg(&a, "origin");
+    if (kind != WT_MERGE) arg(&a, ref[0]);
+    if (kind != WT_PULL) arg(&a, ref[1]);
+    int rc = git_run(main, &a, 60000, &out, &said);
+    char what[80], sha[2][72] = { "", "" }, *save = NULL, *base = NULL;
+    snprintf(what, sizeof what, "Failed to fetch PR/MR #%ld", c->number);
+    for (char *l = rc ? NULL : strtok_r(out.s, "\n", &save); l; l = strtok_r(NULL, "\n", &save)) {
+        char *tab = strchr(l, '\t');
+        if (!tab || tab - l < 40 || tab - l > 64) continue;
+        for (int i = 0; i < 2; i++)
+            if (!strcmp(tab + 1, ref[i])) snprintf(sha[i], sizeof sha[i], "%.*s", (int)(tab - l), l);
+    }
+    int which = *sha[0] ? 0 : 1;
+    if (rc) last_line(&said, err, errn, what);
+    else if (!*sha[0] && !*sha[1]) snprintf(err, errn, "%s: origin has none with this number", what);
+    else if (*sha[0] && *sha[1] && strcmp(sha[0], sha[1]))
+        snprintf(err, errn, "Cannot use PR/MR #%ld: origin has a pull request and a merge request with this number. Pass "
+                            "the address of the one you mean", c->number);
+    else {
+        Args f = { .n = 0 };
+        sb_clear(&said);
+        arg(&f, "fetch"); arg(&f, "-q"); arg(&f, "--no-tags"); arg(&f, "--no-recurse-submodules");
+        arg(&f, "origin"); arg(&f, ref[which]);
+        rc = git_run(main, &f, 300000, NULL, &said);
+        char *spec = xstrdupf("%s^{commit}", sha[which]);
+        if (rc == 0) base = git_line(main, 10000, "rev-parse", "--verify", "-q", spec, NULL);
+        free(spec);
+        if (rc) last_line(&said, err, errn, what);
+        else if (!base) snprintf(err, errn, "%s: it has just changed, try again", what);
+    }
+    sb_free(&out);
+    sb_free(&said);
+    return base;
+}
+
+/* ---- locks ---- */
+
+#define LOCK "fdx session "             /* and the process id: why git keeps it */
+
+/* Who holds the worktree: 0 nobody, 1 this process, 2 another one of fdx that
+ * lives, 3 one that is gone, 4 a person */
+static int locked_by(const char *gitdir) {
+    char *file = path_join(gitdir, "locked"), *text = NULL;
+    size_t len = 0;
+    int by = 0;
+    if (fs_exists(file)) {
+        by = 4;
+        if (fs_size(file) < 4096 && fs_read_file(file, &text, &len) == 0 && !strncmp(text, LOCK, strlen(LOCK))) {
+            char *end;
+            long pid = strtol(text + strlen(LOCK), &end, 10);
+            if (pid > 1 && (!*end || *end == '\n'))
+                by = pid == (long)getpid() ? 1 : kill((pid_t)pid, 0) == 0 || errno == EPERM ? 2 : 3;
+        }
+        free(text);
+    }
+    free(file);
+    return by;
+}
+
+static int lock_of(const Worktree *w) {
+    WtPlace p;
+    return wt_place(w->path, &p) == 0 && p.linked ? locked_by(p.gitdir) : 0;
+}
+
+void wt_unlock(const Worktree *w) {
+    int by = lock_of(w);
+    if (by == 1 || by == 3) free(git_line(w->main, 10000, "worktree", "unlock", w->path, NULL));
+}
+
+void wt_lock(const Worktree *w) {
+    int by = lock_of(w);
+    if (by == 3) wt_unlock(w);
+    if (by && by != 3) return;
+    char why[64];
+    snprintf(why, sizeof why, LOCK "%ld", (long)getpid());
+    free(git_line(w->main, 10000, "worktree", "lock", "--reason", why, w->path, NULL));
+}
+
 /* ---- what goes into a new one ---- */
 
 /* The folder of rel in the worktree, made when missing. It must really be in
@@ -496,6 +631,68 @@ int wt_load(Worktree *w, const char *path) {
     return ok && nl ? 0 : -1;
 }
 
+int wt_load_hooked(Worktree *w, const char *path) {
+    memset(w, 0, sizeof *w);
+    if (!wt_hook_main(path, w->main, sizeof w->main, w->base, sizeof w->base) || !realpath(path, w->path)) return -1;
+    snprintf(w->name, sizeof w->name, "%.79s", path_base(w->path));
+    w->hooked = 1;
+    return 0;
+}
+
+int wt_adopt(Worktree *w, const char *said, const char *cwd, const char *from, char *err, size_t errn) {
+    WtPlace p, at;
+    char main[PATH_MAX], real[PATH_MAX], full[PATH_MAX];
+    memset(w, 0, sizeof *w);
+    if (wt_place(from, &p) == 0) snprintf(main, sizeof main, "%s", p.main);
+    else if (!realpath(from, main)) { snprintf(err, errn, "%.300s is gone", from); return -1; }
+    if (*said == '/') {
+        for (const char *s = said; *s; s += strcspn(s, "/"), s += *s == '/') {
+            size_t n = strcspn(s, "/");
+            if ((n == 1 && *s == '.') || (n == 2 && !strncmp(s, "..", 2))) {
+                snprintf(err, errn, "the WorktreeCreate hook gave %.300s, a path with a '%.*s' in it", said, (int)n, s);
+                return -1;
+            }
+        }
+    }
+    char *join = *said == '/' ? xstrdup(said) : path_join(cwd, said), *norm = path_normalize(join);
+    int fits = snprintf(full, sizeof full, "%s", norm ? norm : join) < (int)sizeof full;
+    free(join);
+    free(norm);
+    if (!fits) { snprintf(err, errn, "the path that the WorktreeCreate hook gave is too long"); return -1; }
+    /* a link that is checked in could lead out of the repository */
+    size_t top = strlen(main);
+    if (!strncmp(full, main, top) && full[top] == '/')
+        for (char *s = full + top + 1; ; *s++ = '/') {
+            s = strchr(s, '/');
+            if (s) *s = 0;
+            int bad = is_link(full);
+            if (bad) snprintf(err, errn, "the WorktreeCreate hook gave a path through the symlink %.300s", full);
+            if (bad) return -1;
+            if (!s) break;
+        }
+    if (!realpath(full, real) || !fs_is_dir(real) || access(real, X_OK) != 0) {
+        snprintf(err, errn, "the WorktreeCreate hook gave %.300s, which is no folder that can be entered", full);
+        return -1;
+    }
+    const char *why = !strcmp(real, main) ? "it is the main checkout"
+                    : path_is_within(real, main) ? "it contains the protected checkout" : NULL;
+    int git = wt_place(real, &at) == 0;
+    if (!why && git && strcmp(at.top, real)) why = "git resolves its working tree to another checkout around it";
+    if (why) {
+        snprintf(err, errn, "Refusing to use %.300s as an isolation worktree: %s", real, why);
+        return -1;
+    }
+    char *base = git ? git_line(real, 10000, "rev-parse", "--verify", "-q", "HEAD^{commit}", NULL) : NULL;
+    int rc = wt_hook_note(real, main, base);
+    free(base);
+    if (rc != 0 || wt_load_hooked(w, real) != 0) {
+        snprintf(err, errn, "the worktree %.300s could not be noted", real);
+        return -1;
+    }
+    w->created = 1;
+    return 0;
+}
+
 /* Another worktree that has the branch checked out */
 static int branch_elsewhere(const char *main, const char *branch, const char *path) {
     Args a = { .n = 0 };
@@ -592,12 +789,14 @@ int wt_open(Worktree *w, const char *from, const char *name, const WtOptions *o,
         }
         if (wt_load(&old, w->path) == 0) {
             *w = old;
-            catch_up(w, o);
+            if (!o->change) catch_up(w, o);
+            if (o->lock) wt_lock(w);
         }
         return 0;
     }
 
-    char *base = o->from_head ? NULL : fresh_base(p.main);
+    char *base = o->change ? change_base(p.main, o->change, err, errn) : o->from_head ? NULL : fresh_base(p.main);
+    if (!base && o->change) return -1;
     if (!base) base = git_line(p.top, 10000, "rev-parse", "--verify", "-q", "HEAD^{commit}", NULL);
     Args a = { .n = 0 };
     Sb keep, said; sb_init(&keep); sb_init(&said);
@@ -625,6 +824,7 @@ int wt_open(Worktree *w, const char *from, const char *name, const WtOptions *o,
             if (fs_write_file(file, text, strlen(text)) != 0) log_msg(LOG_WARN, "worktree: cannot write %s", file);
             free(file);
             w->created = 1;
+            if (o->lock) wt_lock(w);
             link_folders(p.main, w->path, o->links);
             copy_included(p.main, w->path);
             log_msg(LOG_INFO, "worktree %s made at %s", w->path, w->base);
@@ -656,13 +856,13 @@ int wt_work(const Worktree *w, WtWork *k) {
     Args a = { .n = 0 };
     Sb keep; sb_init(&keep);
     char err[300];
-    if (g_careful && programs_off(w->main, &a, &keep, err, sizeof err) != 0) k->unknown = 1;
+    if (g_careful && (w->hooked || programs_off(w->main, &a, &keep, err, sizeof err) != 0)) k->unknown = 1;
     arg(&a, "status"); arg(&a, "--porcelain"); arg(&a, "-z"); arg(&a, "--untracked-files=all");
     arg(&a, "--ignore-submodules=none"); arg(&a, "--no-renames");
     Sb out; sb_init(&out);
     WtPlace p;
     /* asked in a folder that lost its .git, git would answer for the main checkout */
-    if (k->unknown || wt_place(w->path, &p) != 0 || !p.linked || strcmp(p.top, w->path) ||
+    if (k->unknown || wt_place(w->path, &p) != 0 || (!p.linked && !w->hooked) || strcmp(p.top, w->path) ||
         git_run(w->path, &a, 60000, &out, NULL) != 0) k->unknown = 1;
     for (size_t i = 0; !k->unknown && i < out.len; i += strlen(out.s + i) + 1) {
         const char *l = out.s + i;
@@ -670,6 +870,7 @@ int wt_work(const Worktree *w, WtWork *k) {
     }
     sb_free(&out);
     sb_free(&keep);
+    if (w->hooked && !w->base[0]) k->unknown = 1;
     if (k->unknown) return 1;
     char *range = xstrdupf("%s..HEAD", w->base);
     char *count = git_line(w->path, 20000, "rev-list", "--count", range, NULL);
@@ -678,7 +879,7 @@ int wt_work(const Worktree *w, WtWork *k) {
     if (!count || !branch) k->unknown = 1;
     if (branch && strcmp(branch, "HEAD")) snprintf(k->branch, sizeof k->branch, "%s", branch);
     /* commits that its own branch has while something else is checked out */
-    if (!k->unknown && strcmp(k->branch, w->branch)) {
+    if (!k->unknown && !w->hooked && strcmp(k->branch, w->branch)) {
         char *ref = xstrdupf("refs/heads/%s", w->branch);
         char *own = xstrdupf("%s..%s", w->base, ref);
         char *there = git_line(w->path, 10000, "rev-parse", "--verify", "-q", ref, NULL);
@@ -704,7 +905,30 @@ void wt_work_text(const WtWork *k, char *out, size_t n) {
     snprintf(out, n, "%s%s%s", f, *f && *c ? " and " : "", *f || *c ? c : "no changes");
 }
 
+/* As documented, when there is no WorktreeRemove hook: what git knows goes, and
+ * a branch stays, because fdx did not make it. */
+static int remove_hooked(const Worktree *w, char *err, size_t errn) {
+    WtPlace p;
+    if (wt_place(w->path, &p) != 0 || !p.linked || strcmp(p.top, w->path)) {
+        snprintf(err, errn, "git does not know this worktree, and there is no WorktreeRemove hook");
+        return -1;
+    }
+    Args a = { .n = 0 };
+    Sb said, keep; sb_init(&said); sb_init(&keep);
+    int rc = g_careful ? programs_off(p.main, &a, &keep, err, errn) : 0;
+    if (rc == 0) {
+        arg(&a, "worktree"); arg(&a, "remove"); arg(&a, "--force"); arg(&a, w->path);
+        rc = git_run(p.main, &a, 300000, NULL, &said);
+        if (rc != 0) last_line(&said, err, errn, "git worktree remove failed");
+    }
+    sb_free(&said);
+    sb_free(&keep);
+    if (rc == 0) wt_hook_forget(w->path);
+    return rc == 0 ? 0 : -1;
+}
+
 int wt_remove(const Worktree *w, char *err, size_t errn) {
+    if (w->hooked) return remove_hooked(w, err, errn);
     Worktree now;
     /* only what fdx made, and only where it says it is */
     if (wt_load(&now, w->path) != 0 || strcmp(now.main, w->main) || strcmp(now.branch, w->branch) ||
@@ -712,6 +936,12 @@ int wt_remove(const Worktree *w, char *err, size_t errn) {
         snprintf(err, errn, "%.300s is no worktree that fdx made", w->path);
         return -1;
     }
+    int by = lock_of(w);
+    if (by == 2 || by == 4) {
+        snprintf(err, errn, by == 2 ? "%.300s is locked by another session" : "%.300s is locked (git worktree unlock)", w->path);
+        return -1;
+    }
+    wt_unlock(w);
     Args a = { .n = 0 }, b;
     Sb said, keep; sb_init(&said); sb_init(&keep);
     int rc = g_careful ? programs_off(w->main, &a, &keep, err, errn) : 0;
@@ -730,6 +960,93 @@ int wt_remove(const Worktree *w, char *err, size_t errn) {
     if (rc != 0) return -1;
     log_msg(LOG_INFO, "worktree %s removed", w->path);
     return 0;
+}
+
+/* ---- old ones ---- */
+
+#define BACKGROUND "background\n"       /* a third line in the mark */
+
+static char *mark_text(const char *gitdir) {
+    char *file = path_join(gitdir, MARK), *text = NULL;
+    size_t len = 0;
+    if (!fs_exists(file) || fs_read_file(file, &text, &len) != 0) text = NULL;
+    free(file);
+    return text;
+}
+
+void wt_background(const Worktree *w) {
+    WtPlace p;
+    char *text = wt_place(w->path, &p) == 0 && p.linked ? mark_text(p.gitdir) : NULL;
+    if (text && !strstr(text, "\n" BACKGROUND)) {
+        char *file = path_join(p.gitdir, MARK), *all = xstrdupf("%s" BACKGROUND, text);
+        fs_write_file(file, all, strlen(all));
+        free(all);
+        free(file);
+    }
+    free(text);
+}
+
+/* The last sign of life of a worktree */
+static time_t last_used(const char *path, const char *gitdir) {
+    static const char *const IN[] = { "", "HEAD", "index", "logs/HEAD", MARK };
+    struct stat st;
+    time_t t = stat(path, &st) == 0 ? st.st_mtime : time(NULL);
+    for (size_t i = 0; i < sizeof IN / sizeof *IN; i++) {
+        char *p = path_join(gitdir, IN[i]);
+        if (stat(p, &st) == 0 && st.st_mtime > t) t = st.st_mtime;
+        free(p);
+    }
+    return t;
+}
+
+/* Would its removal lose a commit? One that is on no remote, or, when nothing
+ * was committed here, one that no other branch has. */
+static int commits_left(const Worktree *w, const WtWork *k) {
+    char *own = xstrdupf("refs/heads/%s", w->branch), *not = xstrdupf("--exclude=%s", own);
+    char *there = git_line(w->path, 10000, "rev-parse", "--verify", "-q", own, NULL);
+    const char *also = there ? own : "HEAD";
+    char *n = k->commits ? git_line(w->path, 20000, "rev-list", "--count", "HEAD", also, "--not", "--remotes", NULL)
+                         : git_line(w->path, 20000, "rev-list", "--count", "HEAD", also, "--not", not, "--branches",
+                                    "--remotes", NULL);
+    int left = !n || strcmp(n, "0");
+    free(n);
+    free(there);
+    free(not);
+    free(own);
+    return left;
+}
+
+int wt_sweep(const char *from, int days, int (*used)(void *ud, const char *path), void *ud) {
+    WtPlace at;
+    if (g_careful || days < 1 || wt_place(from, &at) != 0) return 0;
+    char *root = path_join(at.main, ".claude/worktrees");
+    size_t n = 0;
+    int gone = 0;
+    char **names = !is_link(root) && fs_is_dir(root) ? fs_list_dir(root, &n) : NULL;
+    for (size_t i = 0; i < n; i++) {
+        char *path = path_join(root, names[i]), err[400];
+        Worktree w;
+        WtWork k;
+        WtPlace p;
+        if (!is_link(path) && wt_load(&w, path) == 0 && !strcmp(w.main, at.main) && wt_ours(w.main, w.path) &&
+            wt_place(w.path, &p) == 0) {
+            int by = locked_by(p.gitdir);
+            time_t last = last_used(w.path, p.gitdir);          /* before the lock goes: that is no use of it */
+            if (by == 3) { wt_unlock(&w); by = 0; }
+            char *mark = mark_text(p.gitdir);
+            int swept = !strncmp(w.name, "agent-", 6) || (mark && strstr(mark, "\n" BACKGROUND));
+            free(mark);
+            if (!by && swept && time(NULL) - last > (time_t)days * 24 * 3600 && !(used && used(ud, w.path)) &&
+                (!wt_work(&w, &k) || (!k.unknown && !k.files)) && !commits_left(&w, &k)) {
+                if (wt_remove(&w, err, sizeof err) == 0) gone++;
+                else log_msg(LOG_WARN, "worktree: %s", err);
+            }
+        }
+        free(path);
+    }
+    fs_free_list(names, n);
+    free(root);
+    return gone;
 }
 
 /* ---- lines that leave it ---- */

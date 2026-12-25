@@ -2452,6 +2452,12 @@ static int kept_in_tree(EngCtx *c, WtPlace *p) {
     Agent *a = c->a;
     const char *root = a_root(c);
     Worktree w;
+    if (wt_load_hooked(&w, root) == 0) {        /* made by a hook: perhaps not git's */
+        memset(p, 0, sizeof *p);
+        snprintf(p->top, sizeof p->top, "%s", w.path);
+        snprintf(p->main, sizeof p->main, "%s", w.main);
+        return p->linked = 1;
+    }
     if (wt_place(root, p) != 0 || !p->linked) return 0;
     return (a->tree && !strcmp(a->tree, root)) || (a->root && a->def && a->def->worktree) || wt_load(&w, p->top) == 0;
 }
@@ -2514,19 +2520,26 @@ static int enter_worktree(EngCtx *c, const JVal *in, const char *args, PermDecis
     WtPlace here, there;
     char real[PATH_MAX], err[500] = "", made_up[40];
     const char *root = a_root(c);
-    int inside = kept_in_tree(c, &here);
+    int inside = kept_in_tree(c, &here), hook = agent_hooks_wanted(c->mgr, c->a, HOOK_WORKTREE_CREATE);
     if (name && path) snprintf(err, sizeof err, "Give either name or path, not both.");
     else if (inside && !path)
         snprintf(err, sizeof err, "This session is in the worktree %.300s already. Use path to go to another one, or "
                                   "ExitWorktree first.", here.top);
-    else if (wt_place(root, &here) != 0)
-        snprintf(err, sizeof err, "Can only use a worktree in a git repository.");
+    else if (!inside && wt_place(root, &here) != 0) {
+        if (!hook) snprintf(err, sizeof err, "Can only use a worktree in a git repository.");
+        memset(&here, 0, sizeof here);
+        snprintf(here.main, sizeof here.main, "%s", root);
+    }
 
     /* a rule is asked about before anything is answered */
-    int ask = pd == PERM_ASK, elsewhere = 0;
+    int ask = pd == PERM_ASK, elsewhere = 0, ours = 0;
+    Worktree w;
     if (path && !*err) {
         char *full = path[0] == '/' ? xstrdup(path) : path_join(root, path);
-        if (!realpath(full, real) || wt_place(real, &there) != 0 || strcmp(there.top, real) || !there.linked)
+        if (wt_load_hooked(&w, full) == 0 && !strcmp(w.main, here.main)) {      /* the hook made it for this checkout */
+            snprintf(real, sizeof real, "%s", w.path);
+            ours = 1;
+        } else if (!realpath(full, real) || wt_place(real, &there) != 0 || strcmp(there.top, real) || !there.linked)
             snprintf(err, sizeof err, "%.300s is not a git worktree.", path);
         else if (strcmp(there.main, here.main) && (inside || !path_is_within(here.main, there.main)))
             snprintf(err, sizeof err, "%.300s is a worktree of another repository.", path);
@@ -2534,7 +2547,7 @@ static int enter_worktree(EngCtx *c, const JVal *in, const char *args, PermDecis
             snprintf(err, sizeof err, "From a worktree only another one under %.250s/.claude/worktrees/ can be entered. "
                                       "Leave this one first (ExitWorktree).", here.main);
         free(full);
-        elsewhere = !*err && !wt_ours(here.main, real);
+        elsewhere = !*err && !ours && !wt_ours(here.main, real);
     }
     /* A folder elsewhere takes the right to write along. No rule and no "don't
      * ask again" answers that, only bypass mode. */
@@ -2550,11 +2563,10 @@ static int enter_worktree(EngCtx *c, const JVal *in, const char *args, PermDecis
         free(feedback);
     }
     if (*err) return tree_result(c, NAME, args, NULL, xstrdup(err), 0, out, outlen, fail);
-    Worktree w;
     if (!path) {
-        WtOptions o = { c->cfg->wt_from_head, c->cfg->wt_links };
+        WtOptions o = { .from_head = c->cfg->wt_from_head, .links = c->cfg->wt_links };
         if (!name) { wt_random_name(made_up, sizeof made_up); name = made_up; }
-        if (wt_open(&w, root, name, &o, err, sizeof err) != 0)
+        if (agent_tree_open(c->mgr, c->a, root, name, &o, &w, err, sizeof err) != 0)
             return tree_result(c, NAME, args, NULL, xstrdupf("No worktree was made: %s.", err), 0, out, outlen, fail);
         snprintf(real, sizeof real, "%s", w.path);
     }
@@ -2563,8 +2575,13 @@ static int enter_worktree(EngCtx *c, const JVal *in, const char *args, PermDecis
                                                path_base(real)),
                        xstrdupf("The session now works in the worktree %s%s%s. Relative paths and commands start there. "
                                 "Files of the main checkout %s are not to be changed from here.",
-                                real, path ? "" : " on the branch ", path ? "" : w.branch, here.main),
+                                real, path || !w.branch[0] ? "" : " on the branch ", path ? "" : w.branch, here.main),
                        1, out, outlen, fail);
+}
+
+static int remove_tree(EngCtx *c, const Worktree *w, char *err, size_t errn) {
+    int by_hook = w->hooked ? agent_hook_tree_remove(c->mgr, c->a, NULL, w->main, w, err, errn) : 0;
+    return by_hook ? (by_hook > 0 ? 0 : -1) : wt_remove(w, err, errn);
 }
 
 static int exit_worktree(EngCtx *c, const JVal *in, const char *args, PermDecision pd,
@@ -2579,7 +2596,10 @@ static int exit_worktree(EngCtx *c, const JVal *in, const char *args, PermDecisi
     char err[500] = "", what[120];
     if (!removes && strcmp(action, "keep")) snprintf(err, sizeof err, "action is \"keep\" or \"remove\".");
     else if (!kept_in_tree(c, &here)) snprintf(err, sizeof err, "This session is in no worktree: there is nothing to leave.");
-    else if (removes && (wt_load(&w, here.top) != 0 || !wt_ours(here.main, here.top)))
+    else if (removes && wt_load_hooked(&w, here.top) == 0) {
+        if (!force) snprintf(err, sizeof err, "A WorktreeCreate hook made %.250s, and fdx cannot be sure to see all work in it. "
+                                              "Leave it with action \"keep\", or pass discard_changes.", here.top);
+    } else if (removes && (wt_load(&w, here.top) != 0 || !wt_ours(here.main, here.top)))
         snprintf(err, sizeof err, "%.300s was not made by fdx, so fdx does not remove it. Leave it with action \"keep\".",
                  here.top);
     else if (removes && e && e->tree_used && e->tree_used(e->tree_ud, here.top))
@@ -2602,7 +2622,7 @@ static int exit_worktree(EngCtx *c, const JVal *in, const char *args, PermDecisi
      * and bypass modes. */
     if (pd == PERM_ASK || (work && pd != PERM_ALLOW && !agent_mode_is(c->a, AGM_AUTO) && !agent_mode_is(c->a, AGM_BYPASS))) {
         char *feedback = NULL;
-        char *why = work ? xstrdupf("Removing this worktree and its branch %s deletes %s.", w.branch, what)
+        char *why = work ? xstrdupf("Removing this worktree%s%s deletes %s.", w.hooked ? "" : " and its branch ", w.branch, what)
                          : xstrdup("A permission rule asks before this tool runs.");
         int ok = request_approval(c, NAME, removes ? "Remove worktree" : "Leave worktree", tree, why, NULL, 0,
                                   pd == PERM_ASK, NULL, &feedback);
@@ -2627,9 +2647,10 @@ static int exit_worktree(EngCtx *c, const JVal *in, const char *args, PermDecisi
     if (!removes) {
         said = xstrdupf("The session works in %s again. The worktree %s stays as it is.", a_root(c), tree);
         row = xstrdupf("Left worktree %s", path_base(tree));
-    } else if (wt_remove(&w, err, sizeof err) == 0) {
-        said = xstrdupf("The session works in %s again. The worktree %s and its branch %s are removed (%s).",
-                        a_root(c), tree, w.branch, what);
+    } else if (remove_tree(c, &w, err, sizeof err) == 0) {
+        said = w.hooked ? xstrdupf("The session works in %s again. The worktree %s is removed.", a_root(c), tree)
+                        : xstrdupf("The session works in %s again. The worktree %s and its branch %s are removed (%s).",
+                                   a_root(c), tree, w.branch, what);
         row = xstrdupf("Removed worktree %s", path_base(tree));
     } else {
         ok = 0;

@@ -323,6 +323,63 @@ void agent_hook_end(AgentHook *h) {
     memset(h, 0, sizeof *h);
 }
 
+/* ---- worktrees ---- */
+
+static int tree_begin(AgentHook *h, AgentMgr *m, Agent *a, const Config *cfg, const char *from, HookEvent ev) {
+    if (m) return agent_hook_begin(h, m, a, ev, NULL);
+    memset(h, 0, sizeof *h);
+    if (!hooks_wanted(&cfg->hooks, ev)) return 0;
+    HookCommon cm = { .cwd = from };
+    h->call = (HookCall){ .event = ev, .cwd = from, .project = from, .input = hooks_input(ev, &cm) };
+    return 1;
+}
+
+/* What the hook said, in one line */
+static void tree_failed(const HookOutcome *o, const char *otherwise, char *err, size_t errn) {
+    const char *why = o->reason ? o->reason : o->errors ? o->errors : otherwise;
+    size_t k = 0;
+    for (; *why && k + 1 < errn; why++) err[k++] = *why == '\n' ? ' ' : *why;
+    if (errn) err[k] = 0;
+}
+
+int agent_hook_tree_make(AgentMgr *m, Agent *a, const Config *cfg, const char *from, const char *name,
+                         Worktree *w, char *err, size_t errn) {
+    AgentHook h;
+    if (!tree_begin(&h, m, a, cfg, from, HOOK_WORKTREE_CREATE)) return 0;
+    agent_hook_str(&h, "name", name);
+    hooks_fire(m ? &m->cfg->hooks : &cfg->hooks, &h.call, &h.o);        /* as documented, only the path counts */
+    const char *path = j_as_str(j_obj_get(h.o.specific, "worktreePath"), "");
+    int rc = -1;
+    if (h.o.blocked || h.o.failed) tree_failed(&h.o, "the WorktreeCreate hook failed", err, errn);
+    else if (!*path) snprintf(err, errn, "the WorktreeCreate hook gave no path");
+    else rc = wt_adopt(w, path, h.call.cwd, from, err, errn) == 0 ? 1 : -1;
+    agent_hook_end(&h);
+    return rc;
+}
+
+int agent_hook_tree_remove(AgentMgr *m, Agent *a, const Config *cfg, const char *from, const Worktree *w,
+                           char *err, size_t errn) {
+    AgentHook h;
+    if (!tree_begin(&h, m, a, cfg, from, HOOK_WORKTREE_REMOVE)) return 0;
+    agent_hook_str(&h, "worktree_path", w->path);
+    hooks_fire(m ? &m->cfg->hooks : &cfg->hooks, &h.call, &h.o);
+    int there = fs_exists(w->path), rc = there ? -1 : 1;
+    if (there && (h.o.blocked || h.o.failed)) tree_failed(&h.o, "the WorktreeRemove hook failed", err, errn);
+    else if (there) snprintf(err, errn, "the WorktreeRemove hook left the folder there");
+    if (!there) wt_hook_forget(w->path);
+    agent_hook_end(&h);
+    return rc;
+}
+
+int agent_tree_open(AgentMgr *m, Agent *a, const char *from, const char *name, const WtOptions *o,
+                    Worktree *w, char *err, size_t errn) {
+    if (wt_name_ok(name)) {
+        int made = agent_hook_tree_make(m, a, NULL, from, name, w, err, errn);
+        if (made) return made > 0 ? 0 : -1;
+    }
+    return wt_open(w, from, name, o, err, errn);
+}
+
 /* Hooks that are not waited for finish on a thread of their own. The session
  * may be gone by then: stop() counts them down before it goes on. */
 static pthread_mutex_t g_mx = PTHREAD_MUTEX_INITIALIZER;
