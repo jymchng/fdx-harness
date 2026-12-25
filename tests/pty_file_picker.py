@@ -233,7 +233,7 @@ def behaviour():
         # The first window is now full of the many registered commands, so
         # assert that the 5-row menu filled up again instead of naming rows.
         check("Backspace widens the command menu",
-              app.wait(lambda t: t.count("command ·") >= 4, 3), app)
+              app.wait(lambda t: t.count("\n    /") >= 4, 3), app)
         # the window is 5 rows: keep scrolling until /help enters it (the
         # exact number depends on how many commands exist, so a fixed count
         # breaks every time a command is added)

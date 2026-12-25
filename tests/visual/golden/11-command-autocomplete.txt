@@ -16,7 +16,7 @@
 
 ● Plan decision: Plan rejected; keep planning.
   ❯ /add-dir                    Add a folder the tools may work in
-    /agents                     Open the Agents Hub
+    /agents                     Open the agents view: all sessions
     /autocompact                When to compact the context by itself
 ────────────────────────────────────────────────────────────────────────────────
 ❯ /
