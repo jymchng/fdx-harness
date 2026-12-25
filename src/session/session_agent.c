@@ -644,8 +644,13 @@ void sagent_monitors(FdxSession *s) {
     if (busy) return;                                  /* the turn takes them, or its end */
     if (!s->print_mode && !sess_attended(s)) return;   /* they wait for a window, as scheduled prompts do */
     char *shown = NULL, *context = NULL, *text = pm_watch_take(s->eng->pm, a->name, 1, &shown);
-    if (!text) return;
     engine_monitor_note(a, text, shown, &context);
+    if (s->print_mode) {
+        shown = NULL;
+        text = engine_agents_report(s->eng, &shown);
+        engine_report_note(a, text, shown, &context);
+    }
+    if (!context) return;
     pthread_mutex_lock(&a->mx);
     char *all = a->hook_context ? xstrdupf("%s\n\n%s", a->hook_context, context) : xstrdup(context);
     free(a->hook_context);
@@ -1262,8 +1267,9 @@ static void pump_worker_status(FdxSession *s) {
         AgentStatus st = a->status;
         int ended = st == AG_DONE || st == AG_FAILED || st == AG_STOPPED;
         int due = a->report_due;
+        if (due == REPORT_AT_END) due = 0;                  /* sagent_monitors() */
+        else if (ended) a->report_due = 0;
         char *report = ended && due ? side_report(a) : NULL;
-        if (ended) a->report_due = 0;
         pthread_mutex_unlock(&a->mx);
         const char *ev = NULL;
         if ((int)st != last_seen[i]) switch (st) {

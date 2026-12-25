@@ -2,10 +2,14 @@
 """The start of fdx: a conversation with its prompt, the question about an API
 key in the environment, the sign-in question, the agents view.
 usage: pty_start.py [test names]"""
+import base64
+import http.server
 import json
 import os
 import subprocess
+import socketserver
 import sys
+import threading
 
 import pty_daily_use as day
 
@@ -139,8 +143,50 @@ def test_sign_in(w):
     assert "stand-in" not in a.text(), a.text()
     a.keys("\r")
     a.see('Try "')
-    with open(os.path.join(w.env["HOME"], ".fdx/auth/credentials.json")) as f:
-        assert json.load(f)["providers"]["openai"]["api_key"] == KEY
+    with open(os.path.join(w.env["HOME"], ".fdx/auth.json")) as f:
+        assert json.load(f)["credentials"]["openai"]["key"] == KEY
+
+
+def test_sign_in_with_chatgpt(w):
+    """Where the question is asked: a refusal can be read, then a sign-in with a code."""
+    answers = {"refuse": True}
+    claims = base64.urlsafe_b64encode(json.dumps({"https://api.openai.com/auth": {"chatgpt_account_id": "acct-1"}}).encode()).decode()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self):
+            self.rfile.read(int(self.headers["Content-Length"]))
+            status, said = 200, {"access_token": "access-0", "refresh_token": "refresh-0", "id_token": "h.%s.s" % claims, "expires_in": 3600}
+            if self.path.endswith("/usercode"):
+                status = 503 if answers["refuse"] else 200
+                said = {"device_auth_id": "one", "user_code": "ABCD-1234", "interval": "1"}
+            elif self.path.endswith("/deviceauth/token"):
+                said = {"authorization_code": "code", "code_verifier": "verifier"}
+            body = json.dumps(said).encode()
+            self.send_response(status)
+            self.send_header("content-length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *args):
+            pass
+
+    with socketserver.ThreadingTCPServer(("127.0.0.1", 0), Handler) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        bare(w)
+        w.env.update(SSH_TTY="/dev/pts/9", FDX_AUTH_CHATGPT_ORIGIN="http://127.0.0.1:%d" % server.server_address[1])
+        a = w.app()
+        a.see("Select login method:")
+        a.keys("2")
+        a.see("Press Enter to go back.")
+        assert b"device code: HTTP 503" in a.raw, a.raw[-600:]       # below it, on the normal screen
+        answers["refuse"] = False
+        a.keys("\r")
+        a.see("Select login method:")
+        a.keys("2")
+        a.see('Try "')
+        server.shutdown()
+    with open(os.path.join(w.env["HOME"], ".fdx/auth.json")) as f:
+        assert json.load(f)["credentials"]["chatgpt"]["account_id"] == "acct-1"
 
 
 def test_no_simulated_answer(w):

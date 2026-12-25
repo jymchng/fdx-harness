@@ -38,6 +38,7 @@
 #include "diffutil.h"
 #include "shellstate.h"
 #include "agent/provider_registry.h"
+#include "account.h"
 #include "mcp_login.h"
 #include "form.h"
 #include "keymap.h"
@@ -1655,7 +1656,7 @@ static void app_build_model_popup_ex(App *ap, int with_default) {
      * goes wrong is reported and the static catalog is shown instead. */
     char **live = NULL;
     size_t nlive = 0;
-    if (ap->cfg.discover_models) {
+    if (ap->cfg.discover_models || provider_dialect_resolve(ap->cfg.provider, ap->cfg.default_model, ap->cfg.dialect) == PROV_DIALECT_CODEX) {
         char err[160];
         if (model_discovery_fetch(&ap->cfg, &live, &nlive, err, sizeof err) != 0) {
             if (ap->cur)
@@ -4428,8 +4429,11 @@ static void persist_approval_rule(App *ap, TuiSession *t) {
     config_perm_add(&ap->cfg.perm_allow, rule, PERM_SRC_RUNTIME);
     char path[1024];
     perm_scope_path(ap, "local", path, sizeof path);
-    if (config_perm_settings_add(path, "allow", rule) == 0)
-        sys_msg(ap, xstrdupf("Saved permission rule %s to %s", rule, path_tilde(path)));
+    if (config_perm_settings_add(path, "allow", rule) == 0) {
+        char *seen = plain_sight(rule, 1);
+        sys_msg(ap, xstrdupf("Saved permission rule %s to %s", seen, path_tilde(path)));
+        free(seen);
+    }
 }
 
 /* Resolve one approval with the chosen option. The scope matters: the
@@ -6210,6 +6214,16 @@ void app_do_command(App *ap, const char *line) {
                 }
             sys_msg_error(ap, "Unknown theme — try /theme for the list.");
         } else app_open_theme_popup(ap);
+    } else if (!strcmp(cmd, "/login") || !strcmp(cmd, "/logout")) {
+        char said[900] = "";
+        int bad;
+        if (!strcmp(cmd, "/login")) {
+            term_suspend();                 /* as an editor: the address must be easy to copy */
+            bad = account_login(said, sizeof said);
+            term_resume();
+        } else bad = account_logout(said, sizeof said);
+        if (bad) sys_msg_error(ap, said);
+        else sys_msg(ap, said);
     } else if (!strcmp(cmd, "/status")) {
         TuiSession *t = ap->cur;
         if (!t) { sys_msg(ap, "No session attached."); return; }
@@ -6231,6 +6245,7 @@ void app_do_command(App *ap, const char *line) {
         const char *key = j_as_str(j_obj_get(about, "key_from"), ""), *at = j_as_str(j_obj_get(about, "address"), "");
         const char *model = j_as_str(j_obj_get(about, "model"), ""), *kind = j_as_bool(j_obj_get(about, "background"), 0)
             ? "background job · attached" : "interactive";
+        char *account = account_status();
         Sb msg; sb_init(&msg);
         sb_addf(&msg, "Version: %s\nSession kind: %s\n", j_as_str(j_obj_get(about, "version"), FDX_VERSION), kind);
         if (about)
@@ -6238,12 +6253,13 @@ void app_do_command(App *ap, const char *line) {
                     j_as_str(j_obj_get(about, "provider"), ""), *at ? " · " : "", at, *key ? key : "none found");
         j_free(about);
         sb_addf(&msg,
-                 "session-%.8s · %s %s\nTask: %.300s\nCurrent: %.200s\nSession state: %.23s\nProject: %.300s\nMode: %s\nSettings files: %s",
-                 t->id, agent_status_sym(t->status), agent_status_str(t->status),
+                 "session-%.8s · %s %s\nAccount: %.300s\nTask: %.300s\nCurrent: %.200s\nSession state: %.23s\nProject: %.300s\nMode: %s\nSettings files: %s",
+                 t->id, agent_status_sym(t->status), agent_status_str(t->status), account,
                  t->task[0] ? t->task : "(none)",
                  t->op[0] ? t->op : "-",
                  t->state, t->project, ux_mode_label(ap->mode), files.s);
         sb_free(&files);
+        free(account);
         show_text(ap, POPUP_STATUS, msg.s);
     } else if (!strcmp(cmd, "/permissions")) cmd_permissions(ap, arg);
     else if (!strcmp(cmd, "/hooks")) cmd_hooks(ap);

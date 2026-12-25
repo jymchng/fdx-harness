@@ -17,6 +17,7 @@ enum { AT_BOLD = 1, AT_DIM = 2, AT_REV = 4, AT_ITALIC = 8,
 
 /* decode the next codepoint; advances *i; sets *w_out to display width (1 or 2, 0 for control) */
 uint32_t utf8_next(const char *s, size_t len, size_t *i, int *w_out);
+char *plain_sight(const char *text, int all);
 int utf8_cp_width(uint32_t cp);
 /* Next/previous extended-grapheme boundary (combining marks, ZWJ emoji,
  * flags). Used by the input editor so a cursor never lands inside one. */

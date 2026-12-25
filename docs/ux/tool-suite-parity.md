@@ -26,9 +26,9 @@ says how the ones that exist work. Code: `src/agent/tool_schema.c`
   With `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1` or `--bare` the limit ends it.
 - With `fdx -p` commands in the background have a time limit: 10 minutes, or 30
   with `--input-format stream-json`, or the `timeout` of a `run_in_background`, up
-  to 2 hours. The run waits for them, and up to 10 minutes for a Monitor
-  (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`); the model answers once more when one
-  ends. `json` output has the answers before that in `earlier_results`.
+  to 2 hours. The run waits for them, and up to 10 minutes for subagents
+  and Monitors (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`); the model answers once
+  more when one ends. `json` output has the answers before that in `earlier_results`.
 - A `cd` of the main agent holds for its next commands when the command ends
   with exit code 0 in the project or a folder added to it. Anywhere else the
   result says `Shell cwd was reset to <dir>`.
