@@ -1,8 +1,7 @@
-  a.c","subagent_type":"code-reviewer"}
 
 ● I look first.
 ⏺ Spawning subagent code-reviewer · review it  ✓
-  ⎿ not supported, without effect: effort
+  ⎿ not supported, without effect: memory
 
 ● answer to <spawned code-reviewer-2 (workspace shared) -
   running in the background; use wait_agent to collect its
@@ -13,11 +12,12 @@
   · model: stand-in-1 (provider: openai)
   · theme: dark · animation: on
   · config: (defaults) (none loaded)
+  · settings files: none
   · agents: code-reviewer (project)
   ✗ agents:
   /work/.claude/agents/
   broken.md: it has no description
-  code-reviewer: not supported, without effect: effort
+  code-reviewer: not supported, without effect: memory
 ────────────────────────────────────────────────────────────
 > Try "how does this project work?"
 ────────────────────────────────────────────────────────────
