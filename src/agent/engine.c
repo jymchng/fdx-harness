@@ -3934,7 +3934,7 @@ static char *open_prompt(EngCtx *c, char *prompt, int *blocked) {
         }
         j_free(in);
     }
-    if (is_lead(c) && !strcmp(prompt, AGENT_HOOK_WAKE)) {
+    if (!strcmp(prompt, AGENT_HOOK_WAKE)) {
         free(prompt);
         prompt = NULL;
     } else if (is_lead(c)) {

@@ -301,11 +301,12 @@ def waits_for_its_command(w):
     """A subagent whose command went to the background at its limit answers again at the end of it."""
     w.env["BASH_DEFAULT_TIMEOUT_MS"] = "1500"
     slow = {"command": "sleep 4; echo made-late", "timeout": 1500}
-    subs, r = child(w, "general-purpose", "JOB-1 call: Bash " + json.dumps(slow), *BYPASS, want=3)
+    subs, r = child(w, "general-purpose", "JOB-1 call: Bash " + json.dumps(slow), *BYPASS,
+                    "--settings", json.dumps({"permissions": {"allow": ["Bash"]}}), want=3)
     check(len(subs) == 3, "one more answer", len(subs), r)
     check(len(subs) > 1 and "background" in text(subs[1]) and "made-late" not in json.dumps(subs[1]["messages"][-1]),
           "told that it goes on", subs and text(subs[-1])[-900:])
-    check(len(subs) > 2 and "exit code 0" in text(subs[2]), "and of its end", subs and text(subs[-1])[-900:])
+    check(len(subs) > 2 and "exit code 0" in text(subs[2]) and "WAKE" not in text(subs[2]), "and of its end", subs and text(subs[-1])[-900:])
 
 
 base.TESTS = [of_a_file, built_in, not_more, taken_names, rules, no_tools, flag_agents, main_agent, project_setting, doctor, mentions,
