@@ -237,7 +237,11 @@ void doctor_problems(Sb *b, const Config *rules, const char *project) {
     n += group(b, "files", &l);
     perm_rules_report(rules, &l);
     n += group(b, "permission rules", &l);
-    check_hooks(&l, &rules->hooks, project);
+    Config *c = xcalloc(1, sizeof *c);          /* `rules` may be without them */
+    config_hooks_load(c, project);
+    check_hooks(&l, &c->hooks, project);
+    hooks_clear(&c->hooks);
+    free(c);
     n += group(b, "hooks", &l);
     check_servers(&l, project, rules->project_level == PROJECT_TRUSTED);
     n += group(b, "MCP servers", &l);
