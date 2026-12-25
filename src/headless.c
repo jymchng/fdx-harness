@@ -774,7 +774,7 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
     r->stopped_early = 0;
     if (prompt) t->status = AG_IDLE;             /* the end of an earlier turn is not the end of this one */
     int send_rc;
-    const char *goal = prompt && !strncmp(prompt, "/goal ", 6) ? prompt + 6 + strspn(prompt + 6, " ") : "";
+    const char *goal = prompt && !run_options()->no_commands && !strncmp(prompt, "/goal ", 6) ? prompt + 6 + strspn(prompt + 6, " ") : "";
     if (*goal && !ux_goal_clears(goal)) {       /* the turns toward it are one run */
         char why[256] = "";
         JVal *set = tui_goal(t, NULL, goal, why, sizeof why);
