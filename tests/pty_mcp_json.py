@@ -339,6 +339,7 @@ def test_link(w):
             f.write('#!/bin/sh\necho "$1" >> %s\n' % opened)
         os.chmod(os.path.join(tools, name), 0o755)
     w.env.pop("SSH_CONNECTION", None)
+    w.env.pop("BROWSER", None)
     url = "https://example.test/sign-in?state=1"
     a = asks(w, {"ask": {"mode": "url", "message": "Please sign in", "url": url, "elicitationId": "e1"}},
              PATH=tools + ":" + w.env["PATH"], DISPLAY=":99")
