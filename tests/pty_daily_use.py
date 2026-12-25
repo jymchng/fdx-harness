@@ -592,7 +592,7 @@ def claude_project(w):
     put(".claude/skills/tidy/SKILL.md", "---\ndescription: Tidies up\n---\nTidy.")
     put(".claude/settings.json", {"permissions": {"allow": ["Bash(touch *)"], "deny": ["Bash(mkdir *)", "Bash(ls) x"]},
                                   "env": {"FDX_BASE_URL": w.env["FDX_BASE_URL"] + "/theirs"},
-                                  "spinnerTipsEnabled": True,
+                                  "feedbackSurveyRate": 1,
                                   "statusLine": {"type": "command", "command": "echo"}})
 
 
@@ -614,8 +614,8 @@ def test_claude_project(w):
     a.gone("esc to interrupt")
     assert not os.path.exists(os.path.join(w.proj, "folder"))
     a.say("/doctor")
-    a.see("settings.json: spinnerTipsEnabled")   # without effect in fdx, and said so
-    line = [l for l in a.text().split("\n") if "spinnerTipsEnabled" in l]
+    a.see("settings.json: feedbackSurveyRate")   # without effect in fdx, and said so
+    line = [l for l in a.text().split("\n") if "feedbackSurveyRate" in l]
     assert not any("statusLine" in l for l in line), line
 
 

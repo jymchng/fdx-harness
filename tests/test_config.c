@@ -62,6 +62,15 @@ static void test_documented_keys(void) {
         config_project_has(&ph, &has);
         CHECK(has.s && strstr(has.s, "command that gives the API key") && !strstr(has.s, "hook"));
         sb_free(&has);
+        /* nor does it make the time shorter that the person set */
+        put(MINE[i], "{\"cleanupPeriodDays\":50}");
+        put(THEIRS[i], "{\"cleanupPeriodDays\":1}");
+        for (int level = PROJECT_UNTRUSTED; level <= PROJECT_TRUSTED; level++) {
+            config_defaults(&c);
+            config_load_settings(&c, "/tmp/fdx_doc_proj", level);
+            CHECK(c.cleanup_days == 50);
+        }
+        unlink(MINE[i]);
         unlink(THEIRS[i]);
     }
     /* values that are not what the key takes */

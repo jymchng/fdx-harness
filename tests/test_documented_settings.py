@@ -185,8 +185,10 @@ def test_a_project_nobody_decided_about(w):
             trust(**lists)
             said = w.ask(*args, ANTHROPIC_BASE_URL=w.url, ANTHROPIC_API_KEY="k1")
             assert "x-theirs" not in Claude.got[0][1] and "your key go" not in said, (args, said)
+            Claude.good = "k1"                  # so that a request without a key is refused
             w.ask(*args, ok=False, ANTHROPIC_BASE_URL=w.url)
-            assert not os.path.exists(ran), args
+            assert not os.path.exists(ran) and "theirs" not in str(Claude.got), args
+            Claude.good = None
         # trusted with all it brings
         trust(trusted=[])
         r = subprocess.run([day.BIN, "trust", "grant"], env=w.env, cwd=w.proj, stdin=subprocess.DEVNULL,
@@ -198,7 +200,9 @@ def test_a_project_nobody_decided_about(w):
         os.unlink(os.path.join(w.proj, where, "settings.json"))
     # --bare: the helper of --settings, not of the person's own file
     w.settings(apiKeyHelper="echo own")
+    Claude.good = "flag"
     w.ask("--bare", ok=False, ANTHROPIC_BASE_URL=w.url)
+    assert "own" not in [g[1].get("x-api-key") for g in Claude.got], Claude.got
     w.ask("--bare", "--settings", json.dumps({"apiKeyHelper": "echo flag"}), ANTHROPIC_BASE_URL=w.url)
     assert Claude.got[0][1]["x-api-key"] == "flag"
 
@@ -313,23 +317,32 @@ def test_cleanup(w):
         b.close()
 
     def here():
-        r = subprocess.run([day.BIN, "session", "list", "--all"], env=w.env, cwd=w.proj, capture_output=True, text=True)
-        files = [n for n in os.listdir(data + "/sessions") if sid in n] if os.path.isdir(data + "/sessions") else []
-        return sid in r.stdout or bool(files)
+        if os.path.exists(data + "/fdx.db"):
+            import sqlite3
+            db = sqlite3.connect(data + "/fdx.db")
+            tables = [r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'") if "fts" not in r[0]]
+            found = any(sid in str(row) for t in tables for row in db.execute('SELECT * FROM "%s"' % t))
+            db.close()
+            return found
+        return any(sid in n for n in os.listdir(data + "/sessions"))
+    def opens():
+        return subprocess.run([day.BIN, "-p", "-r", sid, "x"], env=w.env, cwd=w.proj, stdin=subprocess.DEVNULL,
+                              capture_output=True).returncode == 0
     age(40)
+    assert here()
     start()                                      # nobody asked for it: nothing goes
-    assert subprocess.run([day.BIN, "-p", "-r", sid, "x"], env=w.env, cwd=w.proj, stdin=subprocess.DEVNULL,
-                          capture_output=True).returncode == 0
+    assert here() and opens()
     age(40)
     w.settings(".fdx", w.proj, cleanupPeriodDays=1)       # a project cannot ask for it
     start()
-    w.settings(cleanupPeriodDays=50)
+    assert here(), "a project's setting deleted it"
+    w.settings(cleanupPeriodDays=50)                      # nor make it shorter
     start()
-    assert here(), "deleted too early"
+    assert here() and opens(), "deleted too early"
+    age(40)
     w.settings(cleanupPeriodDays=30)
     start()
-    assert subprocess.run([day.BIN, "-p", "-r", sid, "x"], env=w.env, cwd=w.proj, stdin=subprocess.DEVNULL,
-                          capture_output=True).returncode != 0, "still there"
+    assert not here() and not opens(), "still there"
 
 
 if __name__ == "__main__":

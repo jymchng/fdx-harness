@@ -85,6 +85,72 @@ static int capture_contains(const char *needle, int timeout_ms) {
     return 0;
 }
 
+/* ---- cleanupPeriodDays: what goes, and what never does ---- */
+
+#define OLDPROJ TMP "/fdx-test-resume-old"
+
+/* A saved conversation: its agent was written so many days ago, its last
+ * message so many. */
+static void save_old(const Config *cfg, const char *project, const char *id, int agent_days, int message_days) {
+    AgentMgr m;
+    Config own = *cfg;
+    mgr_init(&m, project, &own);
+    storage_set_namespace(id);
+    CHECK(storage_open(project) == 0);
+    Agent *a = mgr_create_idle(&m, id);
+    pthread_mutex_lock(&a->mx);
+    Msg *u = conv_add_user(&a->conv, "kept words", NULL, 0);
+    Msg *act = conv_add_activity(&a->conv, "Read 1 file", NULL, ACT_DONE);
+    u->ts = act->ts = message_days < 0 ? 0 : time(NULL) - message_days * 86400L;
+    a->created = a->updated = agent_days < 0 ? 0 : time(NULL) - agent_days * 86400L;
+    storage_note_activity(a, act);
+    storage_save_agent(a);
+    storage_save_message(a, u);
+    pthread_mutex_unlock(&a->mx);
+    storage_flush();
+    storage_close();
+    mgr_free(&m);
+}
+
+static void saved_ids(const char *project, char *out, size_t n) {
+    StoredSession *v = NULL;
+    size_t k = 0;
+    out[0] = 0;
+    CHECK(smgr_list_persisted_ex(NULL, project, 1, &v, &k) >= 0);
+    for (const char *p = "abcdefg"; *p; p++)
+        for (size_t i = 0; i < k; i++)
+            if (v[i].id[0] == *p) snprintf(out + strlen(out), n - strlen(out), "%c", *p);
+    free(v);
+}
+
+static void test_cleanup(SessionManager *mgr, const Config *cfg) {
+    char ids[32];
+    system("mkdir -p " OLDPROJ " " OLDPROJ "2");
+    save_old(cfg, OLDPROJ, "aaaaaaaa", 40, 40);
+    save_old(cfg, OLDPROJ, "bbbbbbbb", 40, 10);     /* an old one that was gone on with */
+    save_old(cfg, OLDPROJ, "cccccccc", 10, 40);
+    save_old(cfg, OLDPROJ, "dddddddd", -1, -1);     /* nothing says when */
+    save_old(cfg, OLDPROJ, "eeeeeeee", 40, 40);     /* the one that is being opened */
+    save_old(cfg, OLDPROJ, "ffffffff", 40, 40);     /* one that runs */
+    save_old(cfg, OLDPROJ "2", "abababab", 90, 90); /* another project's */
+    int lock = session_lock_acquire(&mgr->rt, "ffffffff");
+    CHECK(lock >= 0);
+    saved_ids(OLDPROJ, ids, sizeof ids);
+    CHECK(!strcmp(ids, "abcdef"));
+    CHECK(smgr_cleanup(&mgr->rt, OLDPROJ, 0, "eeeeeeee", NULL) == 0);       /* not asked for */
+    CHECK(smgr_cleanup(&mgr->rt, OLDPROJ, 41, "eeeeeeee", NULL) == 0);
+    saved_ids(OLDPROJ, ids, sizeof ids);
+    CHECK(!strcmp(ids, "abcdef"));
+    CHECK(smgr_cleanup(&mgr->rt, OLDPROJ, 39, "eeeeeeee", NULL) == 1);
+    saved_ids(OLDPROJ, ids, sizeof ids);
+    if (strcmp(ids, "bcdef")) { fprintf(stderr, "FAIL cleanup left %s\n", ids); fails++; }
+    session_lock_release(lock);
+    saved_ids(OLDPROJ "2", ids, sizeof ids);
+    CHECK(!strcmp(ids, "a"));
+    storage_set_namespace("");
+    system("rm -rf " OLDPROJ " " OLDPROJ "2");
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
     setenv("HOME", HOMEDIR, 1);
@@ -105,6 +171,8 @@ int main(void) {
     cfg.startup_timeout_seconds = 10;
     SessionManager mgr;
     CHECK(smgr_init(&mgr, &cfg) == 0);
+
+    test_cleanup(&mgr, &cfg);
 
     char id[9] = "";
     CHECK(smgr_create(&mgr, PROJ, "remember-marker-alpha", id) == 0);
