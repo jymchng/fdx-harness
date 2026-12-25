@@ -46,6 +46,7 @@
 #include "prompt_cache.h"
 #include "provider_registry.h"
 #include "tool_schema.h"
+#include "tool_search.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -1138,6 +1139,10 @@ static void skill_row(EngCtx *c, const char *summary, const char *detail, ActSta
     eng_unlock(c->a);
     storage_note_activity(c->a, m);
     ev_post(EV_ACT, c->a->id);
+}
+
+static void eng_say(void *ud, const char *line, const char *detail, int bad) {
+    skill_row(ud, line, detail, bad ? ACT_FAIL : ACT_DONE);
 }
 
 static SkillVars skill_vars(EngCtx *c) {
@@ -3755,6 +3760,19 @@ static JVal *eng_mcp_tools(void *ud) {
     return arr;
 }
 
+static JVal *eng_mcp_notes(void *ud, int wait_ms) {
+    EngCtx *c = ud;
+    Engine *e = c->mgr ? c->mgr->eng : NULL;
+    return e && e->mcp_notes ? e->mcp_notes(e->mcp_ud, wait_ms, &c->a->cancel) : NULL;
+}
+
+/* A subagent begins anew each time: only the main conversation is kept. */
+static char *eng_mcp_loaded(void *ud, const char *names) {
+    EngCtx *c = ud;
+    Engine *e = c->mgr ? c->mgr->eng : NULL;
+    return e && e->mcp_loaded && is_lead(c) ? e->mcp_loaded(e->mcp_ud, names) : NULL;
+}
+
 /* ---- a model that answers a hook ---- */
 
 static void side_text(void *ud, const char *s, size_t n) { sb_addn(((EngCtx *)ud)->answer, s, n); }
@@ -3952,6 +3970,9 @@ static void *engine_main(void *arg) {
     c.ops.tool_json = eng_tool_json;
     c.ops.media = &c.media;
     c.ops.mcp_tools = eng_mcp_tools;
+    c.ops.mcp_notes = eng_mcp_notes;
+    c.ops.mcp_loaded = eng_mcp_loaded;
+    c.ops.say = eng_say;
     c.ops.before_tool = eng_before_tool;
     c.ops.changed_input = eng_changed_input;
     c.ops.after_tool = eng_after_tool;
@@ -4045,6 +4066,7 @@ next_prompt:
             continue;
         }
         c.ops.model = c.model ? c.model : c.a->model;
+        c.ops.no_tool_search = perm_evaluate(c.cfg, TOOL_SEARCH, "") == PERM_DENY;
         c.ops.effort = c.effort ? c.effort : c.a->def ? c.a->def->effort : 0;
         c.ops.ultrathink = ultra > 1 && c.cfg->print_mode ? 1 : ultra;
         int stop_active = 0;

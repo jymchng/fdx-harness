@@ -132,7 +132,7 @@ class World:
     def run(self, *flags, calls=(), stdin=""):
         self.calls, self.requests = list(calls), []
         env = {"PATH": os.environ["PATH"], "HOME": self.home, "XDG_RUNTIME_DIR": self.top + "/run",
-               "FDX_RUNTIME_DIR": self.top + "/run", "FDX_PROVIDER": "anthropic", "FDX_MODEL": "x",
+               "FDX_RUNTIME_DIR": self.top + "/run", "FDX_PROVIDER": "anthropic", "FDX_MODEL": "x", "ENABLE_TOOL_SEARCH": "false",
                "ANTHROPIC_API_KEY": "none", "FDX_BASE_URL": "http://127.0.0.1:%d" % self.srv.server_port,
                "TMPDIR": self.top, "FDX_PRINT_TIMEOUT_MS": "40000"}
         for k in ("ASAN_OPTIONS", "UBSAN_OPTIONS"):

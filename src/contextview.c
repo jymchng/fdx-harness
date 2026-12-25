@@ -143,6 +143,7 @@ char *context_view(const JVal *st, int width, int all) {
     if (all) {
         long real = num(st, "input_tokens"), read = num(st, "cache_read_tokens"), written = num(st, "cache_write_tokens");
         list(&b, "Tools", j_obj_get(st, "tools"));
+        list(&b, "Not loaded: ToolSearch loads them when they are needed", j_obj_get(st, "deferred"));
         list(&b, "Instruction files", j_obj_get(st, "files"));
         list(&b, "Returned by tools", j_obj_get(st, "results"));
         if (real > 0) {

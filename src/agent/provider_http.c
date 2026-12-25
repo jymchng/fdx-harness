@@ -31,6 +31,7 @@
 #include "media.h"
 #include "sysprompt.h"
 #include "tool_schema.h"
+#include "tool_search.h"
 #include "json_schema.h"
 #include "effort.h"
 #include "../runopts.h"
@@ -70,6 +71,7 @@
  * jitter, capped so a hostile Retry-After cannot park the agent for minutes.
  * 429 and the retryable 5xx statuses mean "try again"; 4xx means "stop". */
 #define HTTP_MAX_ATTEMPTS      3
+#define TOOL_SEARCH_WAIT_MS 30000            /* for a server that still connects */
 #define HTTP_RETRY_BASE_MS     250
 #define HTTP_RETRY_MAX_MS      30000
 #define HTTP_RETRY_SLICE_MS    50
@@ -109,6 +111,12 @@ typedef struct {
     UsageSum used;           /* of all requests of this agent */
     long system_tokens;
     long tools_tokens;
+    JVal *deferred;          /* MCP tools the model knows by name (tool_search.h), or NULL */
+    JVal *loaded;            /* the names it has loaded, the oldest first, or NULL */
+    char *mcp_told;          /* what this history says of MCP tools and servers, or NULL */
+    int mcp_waits;           /* a server was still connecting */
+    int searches;            /* tool search was on in this conversation */
+    char *left_told;         /* tools the person was told that they are left out */
     int compactions;
     size_t last_dropped;
     int last_shortened;
@@ -777,6 +785,9 @@ static char *filter_lines(const char *text, const char *needle) {
     return b.s;
 }
 
+static char *search_tools(AgentOps *ops, const JVal *in, int *fail);
+static int not_loaded(const HttpCtx *h, const char *name);
+
 /* Execute one model-requested call. Everything goes through ops->tool(), so
  * the engine's capability and approval gates decide. *out is always set and
  * *fail is 1 when the call failed or was denied. Returns -2 on cancel. */
@@ -789,6 +800,10 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
         *fail = 1;
         *out = xstrdup("the tool arguments are not a valid JSON object (the reply "
                        "may have been cut off); nothing was executed");
+        return 0;
+    }
+    if (!strcmp(name, TOOL_SEARCH)) {
+        *out = search_tools(ops, in, fail);
         return 0;
     }
     if (!run_tool_offered(name)) {        /* it was not declared either */
@@ -949,6 +964,13 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
                        NULL, NULL, out, &outlen, fail);
     } else if (!strncmp(name, "mcp__", 5) || !strcmp(name, "ListMcpResourcesTool") ||
                !strcmp(name, "ReadMcpResourceTool")) {
+        if (not_loaded(ops->prov_ctx, name)) {
+            free(path);
+            *fail = 1;
+            *out = xstrdupf("%.200s is not loaded. Load it with ToolSearch (query \"select:%.200s\"), then call it.",
+                            name, name);
+            return 0;
+        }
         char *args = j_dump(in);
         rc = ops->tool(ops->ud, name, args, NULL, NULL, out, &outlen, fail);
         free(args);
@@ -1341,6 +1363,31 @@ static void add_note(HttpCtx *h, const char *text, int start) {
 static void tell_ultra(HttpCtx *h, AgentOps *ops) {
     if (ops->ultrathink) add_note(h, "The user asks for deeper reasoning on this turn: think it through carefully "
                                      "before you answer.\n", 1);
+}
+
+/* What the model knows of the MCP servers and of the tools it can load: with
+ * the first prompt, and again when it is another text. */
+static void tell_mcp(HttpCtx *h, AgentOps *ops, int start) {
+    JVal *servers = ops->mcp_notes ? ops->mcp_notes(ops->ud, 0) : NULL;
+    char *now = tool_search_note(h->deferred, h->searches ? servers : NULL);
+    if (!h->searches) {     /* the instructions of a server count in any case */
+        for (size_t i = 0; i < j_arr_len(servers); i++) {
+            j_obj_set(j_arr_get(servers, i), "problem", j_str(""));
+            j_obj_set(j_arr_get(servers, i), "connecting", j_bool(0));
+        }
+        free(now);
+        now = tool_search_note(NULL, servers);
+    }
+    j_free(servers);
+    if (!strcmp(now, h->mcp_told ? h->mcp_told : "")) { free(now); return; }
+    char *text = !*now ? xstrdup("No MCP server is connected any more; the earlier list is out of date.\n")
+        : xstrdupf("%s%s", h->mcp_told ? "The MCP servers changed; this replaces the earlier list.\n" : "", now);
+    add_note(h, text, start);
+    free(text);
+    pthread_mutex_lock(&h->hx);
+    free(h->mcp_told);
+    h->mcp_told = now;
+    pthread_mutex_unlock(&h->hx);
 }
 
 /* Tell the model which skills there are: with the first prompt, and again when
@@ -2113,6 +2160,8 @@ static int compact_with_summary(HttpCtx *h, const char *focus, int at, int later
             if (!h->subagent) run_prompt_renew();
             free(h->skills_told);      /* it may have been in what is gone */
             h->skills_told = NULL;
+            free(h->mcp_told);
+            h->mcp_told = NULL;
             if (h->plan_told != PLAN_OFF) h->plan_told = -1;     /* the summary may name it */
             h->last_dropped = later ? last - cut : cut;
             h->last_shortened = 0;
@@ -2189,21 +2238,202 @@ static void maybe_autocompact(HttpCtx *h, AgentOps *ops) {
     j_free(stats);
 }
 
+static void refresh_tools(HttpCtx *h, AgentOps *ops, int within);
+
+static int servers_wait(AgentOps *ops) {
+    JVal *servers = ops->mcp_notes ? ops->mcp_notes(ops->ud, 0) : NULL;
+    int waits = 0;
+    for (size_t i = 0; i < j_arr_len(servers); i++)
+        waits |= j_as_bool(j_obj_get(j_arr_get(servers, i), "connecting"), 0);
+    j_free(servers);
+    return waits;
+}
+
+static int has_name(const JVal *names, const char *name) {
+    for (size_t i = 0; i < j_arr_len(names); i++)
+        if (!strcmp(j_as_str(j_arr_get(names, i), ""), name)) return 1;
+    return 0;
+}
+
+/* a copy of an MCP tool as it is declared: its description cut */
+static JVal *cut_tool(const JVal *tool, int loaded) {
+    JVal *o = prompt_cache_clone(tool);
+    char *text = tool_search_cut(j_as_str(j_obj_get(tool, "description"), ""), tool_search_limit(loaded));
+    j_obj_set(o, "description", j_str(text));
+    free(text);
+    return o;
+}
+
+/* Tools that a request cannot have: never without a word to the person. */
+static void tell_left(HttpCtx *h, AgentOps *ops, const JVal *left) {
+    char *names = j_dump(left);
+    if (j_arr_len(left) && strcmp(names, h->left_told ? h->left_told : "") && ops->say) {
+        char *line = xstrdupf("%zu MCP tool%s left out: too many or with too long a name for this provider",
+                              j_arr_len(left), j_arr_len(left) == 1 ? " is" : "s are");
+        Sb b;
+        sb_init(&b);
+        for (size_t i = 0; i < j_arr_len(left); i++)
+            sb_addf(&b, "%s%s", i ? "\n" : "", j_as_str(j_arr_get(left, i), ""));
+        ops->say(ops->ud, line, b.s, 1);
+        sb_free(&b);
+        free(line);
+    }
+    free(h->left_told);
+    h->left_told = names;
+}
+
+/* The MCP tools of a request: those that are there from the start, ToolSearch,
+ * then what the model has loaded, in that order, so that a tool that is loaded
+ * changes the request only at the end of the declarations. */
+static void declare_mcp(HttpCtx *h, AgentOps *ops, JVal *arr, const JVal *mcp) {
+    int anthropic = h->dialect == PROV_DIALECT_ANTHROPIC;
+    int can = !ops->no_tool_search && run_tool_offered(TOOL_SEARCH) &&
+              (!ops->offered || ops->offered(ops->ud, TOOL_SEARCH));
+    JVal *up = j_arr(), *later = j_arr(), *left = j_arr();
+    long tokens = 0;
+    for (size_t i = 0; i < j_arr_len(mcp); i++) {
+        const JVal *t = j_arr_get(mcp, i);
+        int mine = strncmp(j_as_str(j_obj_get(t, "name"), ""), "mcp__", 5) || j_as_bool(j_obj_get(t, "upfront"), 0);
+        j_arr_add(mine ? up : later, prompt_cache_clone(t));
+        if (!mine) tokens += compact_estimate_value(t);
+    }
+    h->searches = can && tool_search_wanted(tokens, h->cfg.context_window, h->searches);
+    if (!h->loaded) {
+        char *kept = ops->mcp_loaded ? ops->mcp_loaded(ops->ud, NULL) : NULL;
+        h->loaded = kept ? j_parse(kept, strlen(kept)) : NULL;
+        if (!h->loaded || h->loaded->t != J_ARR) { j_free(h->loaded); h->loaded = j_arr(); }
+        free(kept);
+    }
+    JVal *now = j_arr();
+    for (size_t i = 0; i < up->n; i++) j_arr_add(now, cut_tool(up->items[i], 0));
+    for (size_t i = 0; !h->searches && i < later->n; i++) j_arr_add(now, cut_tool(later->items[i], 0));
+    tool_schema_add_mcp(arr, now, anthropic, left);
+    j_free(now);
+    if (h->searches && (later->n || h->mcp_waits)) {
+        now = j_arr();
+        j_arr_add(now, tool_search_decl());
+        tool_schema_add_mcp(arr, now, anthropic, left);
+        j_free(now);
+        size_t used = j_arr_len(arr), room = tool_schema_room(anthropic), there = 0;
+        room = room > used ? room - used : 0;
+        for (size_t i = 0; i < h->loaded->n; i++)
+            for (size_t k = 0; k < later->n; k++)
+                there += !strcmp(jstr(later->items[k], "name", ""), j_as_str(h->loaded->items[i], ""));
+        now = j_arr();
+        for (size_t i = 0; i < h->loaded->n; ) {
+            const JVal *t = NULL;
+            for (size_t k = 0; k < later->n && !t; k++)
+                if (!strcmp(jstr(later->items[k], "name", ""), j_as_str(h->loaded->items[i], ""))) t = later->items[k];
+            if (t && there > room) {        /* the one loaded first makes room; it can be loaded again */
+                there--;
+                j_free(h->loaded->items[i]);
+                memmove(h->loaded->items + i, h->loaded->items + i + 1, (--h->loaded->n - i) * sizeof *h->loaded->items);
+                continue;
+            }
+            if (t) j_arr_add(now, cut_tool(t, 1));      /* else its server is away */
+            i++;
+        }
+        tool_schema_add_mcp(arr, now, anthropic, left);
+        j_free(now);
+    }
+    pthread_mutex_lock(&h->hx);
+    j_free(h->deferred);
+    h->deferred = h->searches ? later : NULL;
+    pthread_mutex_unlock(&h->hx);
+    if (!h->searches) j_free(later);
+    j_free(up);
+    tell_left(h, ops, left);
+    j_free(left);
+}
+
+static int not_loaded(const HttpCtx *h, const char *name) {
+    if (!h || has_name(h->loaded, name)) return 0;
+    for (size_t i = 0; i < j_arr_len(h->deferred); i++)
+        if (!strcmp(j_as_str(j_obj_get(j_arr_get(h->deferred, i), "name"), ""), name)) return 1;
+    return 0;
+}
+
+/* The tool ToolSearch: its tools are in the next request. */
+static char *search_tools(AgentOps *ops, const JVal *in, int *fail) {
+    HttpCtx *h = ops->prov_ctx;
+    const char *query = j_as_str(j_obj_get(in, "query"), "");
+    long max = j_as_long(j_obj_get(in, "max_results"), 5);
+    if (!has_text(query)) { *fail = 1; return xstrdup("ToolSearch: missing required argument 'query'"); }
+    JVal *missing = j_arr(), *found = tool_search_find(h->deferred, query, max < 1 ? 1 : max > 50 ? 50 : (int)max, missing);
+    JVal *servers = NULL;
+    if ((!found->n || missing->n) && h->mcp_waits && ops->mcp_notes) {      /* a server that is on its way */
+        ops->op(ops->ud, "Waiting for an MCP server");
+        servers = ops->mcp_notes(ops->ud, TOOL_SEARCH_WAIT_MS);
+        refresh_tools(h, ops, 1);
+        j_free(found);
+        j_free(missing);
+        missing = j_arr();
+        found = tool_search_find(h->deferred, query, max < 1 ? 1 : max > 50 ? 50 : (int)max, missing);
+    }
+    Sb b, row;
+    sb_init(&b);
+    sb_init(&row);
+    for (size_t i = 0; i < found->n; i++) {
+        const char *name = j_as_str(found->items[i], "");
+        if (!has_name(h->loaded, name)) j_arr_add(h->loaded, j_str(name));
+        sb_addf(&b, "%s%s", i ? ", " : "Loaded; they can be called from now on: ", name);
+        sb_addf(&row, "%s%s", i ? "\n" : "", name);
+    }
+    if (found->n) {
+        char *names = j_dump(h->loaded), *line;
+        if (ops->mcp_loaded) free(ops->mcp_loaded(ops->ud, names));
+        free(names);
+        refresh_tools(h, ops, 1);
+        line = found->n == 1 ? xstrdupf("Loaded the tool %.100s", j_as_str(found->items[0], ""))
+                             : xstrdupf("Loaded %zu tools", found->n);
+        if (ops->say) ops->say(ops->ud, line, found->n > 1 ? row.s : NULL, 0);
+        free(line);
+    } else {
+        sb_add(&b, "No tool matches.");
+    }
+    for (size_t i = 0; i < missing->n; i++)
+        sb_addf(&b, "%s%.200s", i ? ", " : "\nNo tool has this name: ", j_as_str(missing->items[i], ""));
+    if (!found->n || missing->n) {
+        if (!servers && ops->mcp_notes) servers = ops->mcp_notes(ops->ud, 0);
+        for (size_t i = 0; i < j_arr_len(servers); i++) {
+            const JVal *s = j_arr_get(servers, i);
+            const char *why = j_as_str(j_obj_get(s, "problem"), "");
+            if (*why) sb_addf(&b, "\nThe MCP server %s is not available: %.200s",
+                              j_as_str(j_obj_get(s, "name"), ""), why);
+        }
+    }
+    j_free(servers);
+    j_free(found);
+    j_free(missing);
+    sb_free(&row);
+    return b.s;
+}
+
 /* fdx's own tools, then the MCP tools the session has right now: a server can
  * be reconnected, disabled or enabled between prompts. The declarations are
  * replaced only when they really changed, because any change to them makes the
- * provider's prompt cache useless. Never called in the middle of a prompt. */
-static void refresh_tools(HttpCtx *h, AgentOps *ops) {
+ * provider's prompt cache useless. within: in the middle of a prompt, only
+ * after ToolSearch or when a server has connected; the thinking of a turn that
+ * goes on has to stay. */
+static void refresh_tools(HttpCtx *h, AgentOps *ops, int within) {
     int anthropic = h->dialect == PROV_DIALECT_ANTHROPIC;
     JVal *ntools = tool_schema_build_only(anthropic, h->cfg.print_mode || h->cfg.perm_deny_prompts,
                                           ops->only_tools);
+    h->mcp_waits = servers_wait(ops);       /* before its tools: none is missed */
     JVal *mcp = ops->mcp_tools ? ops->mcp_tools(ops->ud) : NULL;
-    if (mcp) tool_schema_add_mcp(ntools, mcp, anthropic);
-    if (ops->offered) tool_schema_keep(ntools, anthropic, ops->offered, ops->ud);
+    if (ops->offered) {
+        tool_schema_keep(ntools, anthropic, ops->offered, ops->ud);
+        for (size_t i = mcp ? mcp->n : 0; i-- > 0; )
+            if (!ops->offered(ops->ud, jstr(mcp->items[i], "name", ""))) {
+                j_free(mcp->items[i]);
+                memmove(mcp->items + i, mcp->items + i + 1, (--mcp->n - i) * sizeof *mcp->items);
+            }
+    }
     JVal *kinds = ops->agent_kinds ? ops->agent_kinds(ops->ud) : NULL;
     if (kinds) tool_schema_set_agents(ntools, kinds, anthropic);
     j_free(kinds);
     if (!h->subagent) tool_schema_add_output(ntools, run_options()->schema, anthropic);
+    declare_mcp(h, ops, ntools, mcp);       /* last: what is loaded later goes behind it */
     j_free(mcp);
     char *now = j_dump(ntools);
     pthread_mutex_lock(&h->hx);
@@ -2214,7 +2444,7 @@ static void refresh_tools(HttpCtx *h, AgentOps *ops) {
         j_free(h->tools);
         h->tools = ntools;
         h->tools_tokens = compact_estimate_value(ntools);
-        if (before) thinking_strip(h->msgs);        /* see forget_thinking() */
+        if (before && !within) thinking_strip(h->msgs);     /* see forget_thinking() */
     }
     pthread_mutex_unlock(&h->hx);
     free(before);
@@ -2408,7 +2638,7 @@ static int http_run(AgentOps *ops, const char *prompt) {
     h->structured = NULL;
     pthread_mutex_unlock(&h->hx);
     refresh_system(h, ops, root);
-    refresh_tools(h, ops);
+    refresh_tools(h, ops, 0);
     int id = ops->prompt_msg ? ops->prompt_msg(ops->ud) : 0;
     pthread_mutex_lock(&h->hx);
     mark_next(h, h->msgs->n, id);
@@ -2419,6 +2649,7 @@ static int http_run(AgentOps *ops, const char *prompt) {
     tell_ultra(h, ops);
     refresh_system(h, ops, root);
     tell_skills(h, ops, 1);
+    tell_mcp(h, ops, 1);
     tell_style(h);
     tell_plan(h, ops, 1, 0);
 
@@ -2626,6 +2857,10 @@ static int http_run(AgentOps *ops, const char *prompt) {
         /* at the limit a waiting message begins a turn of its own */
         if (!ops->max_turns || ops->turns < ops->max_turns) take_messages(h, ops);
         tell_skills(h, ops, 0);
+        if (h->mcp_waits) {         /* a server may have connected meanwhile */
+            refresh_tools(h, ops, 1);
+            tell_mcp(h, ops, 0);
+        }
         tell_plan(h, ops, 0, exited);
         ops->brk(ops->ud);
     }
@@ -2749,6 +2984,11 @@ void provider_context_detail(Provider *p, JVal *out) {
                       compact_estimate_value(j_obj_get(c, "content")));
         }
     }
+    JVal *names = j_arr();
+    for (size_t i = 0; i < j_arr_len(h->deferred); i++)
+        if (not_loaded(h, jstr(h->deferred->items[i], "name", "")))
+            add_named(names, jstr(h->deferred->items[i], "name", ""), compact_estimate_value(h->deferred->items[i]));
+    j_obj_set(out, "deferred", names);
     j_obj_set(out, "mcp_tokens", j_num((double)mcp));
     j_obj_set(out, "skills_tokens", j_num((double)(h->skills_told ? compact_estimate_text(h->skills_told, strlen(h->skills_told)) : 0)));
     pthread_mutex_unlock(&h->hx);
@@ -2828,6 +3068,8 @@ int provider_reset(Provider *p) {
     h->hist_gen++;
     free(h->skills_told);
     h->skills_told = NULL;
+    free(h->mcp_told);
+    h->mcp_told = NULL;
     h->plan_told = PLAN_OFF;
     h->nmarks = 0;
     h->compactions = 0;
@@ -2870,6 +3112,10 @@ static void http_free(Provider *p) {
         free(h->system);
         free(h->system_root);
         free(h->skills_told);
+        free(h->mcp_told);
+        free(h->left_told);
+        j_free(h->deferred);
+        j_free(h->loaded);
         free(h->structured);
         free(h->marks);
         auth_headers_free(&h->auth);

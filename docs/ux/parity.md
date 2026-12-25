@@ -221,7 +221,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `Skill` | same | the list, the body on use, the rules (`test_agent_loop`, [captures](../evidence/card-367/README.md)) |
 | `EnterWorktree`, `ExitWorktree` | partly | the settings stay those of the folder the session was started in; the conversation stays listed there; only the main conversation has them; `test_print_mode.py` worktree_tools, worktree_rules |
 | `CronCreate`, `CronList`, `CronDelete`, `ScheduleWakeup`, `Monitor` | missing | card 381 |
-| `ToolSearch`, `WaitForMcpServers` | missing | card 384 |
+| `ToolSearch`, `WaitForMcpServers` | partly | `ToolSearch` also waits for a server that still connects; no `WaitForMcpServers` for when it is off (`test_tool_search.py`) |
 | `ListMcpResourcesTool`, `ReadMcpResourceTool` | partly | text only: an image or other data is named, not shown; `test_mcp_resources` |
 | `LSP`, `Workflow`, `REPL`, `PushNotification` | missing | |
 | `ReportFindings` | missing | fdx keeps findings of its own reviews: `/findings` |
@@ -285,7 +285,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | Changed lists of tools, prompts and resources (`list_changed`) | same | fetched before the next request to the model, with `-p` only the tools; `test_changed_lists` |
 | Elicitation | missing | |
 | Limits: `MCP_TIMEOUT`, `MCP_TOOL_TIMEOUT`, `MAX_MCP_OUTPUT_TOKENS` | partly | a longer result is cut, not saved to a file: at 50,000 characters, or at `MAX_MCP_OUTPUT_TOKENS` times four |
-| Tool search | missing | tools over 128 are left out for OpenAI-compatible providers; card 384 |
+| Tool search | same | done by fdx, for every provider; loading a tool costs the prompt cache once, as the request changes (`test_tool_search.py`) |
 | MCP tasks, channels, skills from servers, the program itself as a server | missing | |
 | Connectors of claude.ai | not for fdx | |
 
@@ -458,7 +458,7 @@ is likely to set.
 | `DISABLE_AUTO_COMPACT`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | same | `test_config` |
 | `HTTPS_PROXY`, `NO_PROXY` | same | `curl` reads them; `test_documented_settings.py` proxy |
 | `API_TIMEOUT_MS` | missing | no card; a silent connection ends after a fixed time |
-| `ENABLE_TOOL_SEARCH` | missing | card 384 |
+| `ENABLE_TOOL_SEARCH` | same | |
 | `NO_COLOR`, `EDITOR`, `VISUAL` | same | `src/app.c:2617` |
 
 ## Everything else
@@ -505,7 +505,7 @@ Each line is one pull request.
 | 381 | Scheduled prompts and `Monitor` |
 | 382 | Task tools and `EnterPlanMode` |
 | 383 | Output styles (done) |
-| 384 | Tool search |
+| 384 | Tool search (done) |
 | 385 | Sandbox for commands |
 | 386 | MCP login |
 | 387 | Keys as documented, `keybindings.json` |

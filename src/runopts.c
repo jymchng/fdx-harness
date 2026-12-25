@@ -117,12 +117,16 @@ static struct {
     unsigned version;
 } P;
 
-void run_prompt_path(const char *project, const char *id, char *out, size_t n) {
+static void beside(const char *project, const char *id, const char *what, char *out, size_t n) {
     char *home = fs_home_dir();
-    snprintf(out, n, "%s/.local/share/fdx/sessions/%016llx-%s.prompt", home,
-             (unsigned long long)hash_str(project), id);
+    snprintf(out, n, "%s/.local/share/fdx/sessions/%016llx-%s.%s", home,
+             (unsigned long long)hash_str(project), id, what);
     free(home);
 }
+
+void run_prompt_path(const char *project, const char *id, char *out, size_t n) { beside(project, id, "prompt", out, n); }
+
+void run_tools_path(const char *project, const char *id, char *out, size_t n) { beside(project, id, "tools", out, n); }
 
 static JVal *record_read(const char *path) {
     char why[200];

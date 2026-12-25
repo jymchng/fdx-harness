@@ -13,8 +13,9 @@
 #include "../ipc/json.h"
 
 #define FDX_MCP_MAX_SERVERS          16
-#define FDX_MCP_MAX_TOOLS           256
-#define FDX_MCP_MAX_TOOLS_PER_SERVER 64
+#define FDX_MCP_MAX_TOOLS          4096
+#define FDX_MCP_MAX_TOOLS_PER_SERVER 1024
+#define FDX_MCP_MAX_INSTRUCTIONS   16384     /* bytes kept of what a server says of itself */
 #define FDX_MCP_MAX_ARGS             32
 #define FDX_MCP_MAX_MSG              (1024 * 1024)
 #define FDX_MCP_MAX_NAME            128
@@ -46,6 +47,8 @@ typedef struct McpServerCfg {
     char command[512];
     char *args[FDX_MCP_MAX_ARGS]; int nargs;
     char *env[FDX_MCP_MAX_ARGS];  int nenv;
+    int  always_load;             /* alwaysLoad: 1 true, -1 false, 0 not given */
+    int  by_run;                  /* 1: from --mcp-config */
     int  disabled;
     int  by_user;                 /* 1: the person disabled it, no project file enables it */
     int  blocked;                 /* by allowedMcpServers or deniedMcpServers */
@@ -68,6 +71,7 @@ typedef struct McpTool {
     char full[FDX_MCP_MAX_NAME + 1]; /* mcp__<server>__<tool> */
     char *description;            /* owned, never NULL */
     char *schema_json;            /* owned inputSchema JSON, may be NULL */
+    int  always_load;             /* _meta "anthropic/alwaysLoad": 1, -1, 0 = not given */
 } McpTool;
 
 /* One MCP resource (a "topic" in the @ picker). */
@@ -100,6 +104,7 @@ typedef struct McpServer {
     char err[256];                /* why the last connection or call failed */
     int  too_long;                /* dropped: a message above FDX_MCP_MAX_MSG */
     int  initialized;
+    char *instructions;           /* owned: what the server says of its use, or NULL */
     int  changed;                 /* MCP_TOOLS ..: the server said that this list is another now */
     long next_id;
     int  ntools;
@@ -186,8 +191,12 @@ int mcp_discover(McpSet *m, int timeout_ms);
 int  mcp_start_timeout(int otherwise);
 
 int  mcp_tool_count(const McpSet *m);
-/* [{name, server, tool, description, input_schema}, ...] (owned array). */
+/* [{name, server, tool, description, input_schema, upfront}, ...] (owned
+ * array). upfront: it is not for ToolSearch, but declared from the start. */
 JVal *mcp_tools_json(McpSet *m);
+/* [{name, instructions, connecting, problem}, ...] of the enabled servers
+ * (owned array), after at most wait_ms for those that still connect. */
+JVal *mcp_notes_json(McpSet *m, int wait_ms, volatile int *cancel);
 const McpTool *mcp_find_tool(const McpSet *m, const char *full_name);
 
 int  mcp_resource_count(const McpSet *m);

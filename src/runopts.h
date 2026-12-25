@@ -54,6 +54,8 @@ char *run_read_file(const char *path, size_t max, char *why, size_t whyn);
  * began with, also after --resume, until it is compacted. They are recorded
  * beside the conversation; no record means that it began without flags. */
 void run_prompt_path(const char *project, const char *id, char *out, size_t n);
+/* The names of the MCP tools it has loaded (agent/tool_search.h), beside it too. */
+void run_tools_path(const char *project, const char *id, char *out, size_t n);
 /* A session process opens its conversation: begun = it already has messages. */
 void run_prompt_open(const char *project, const char *id, int begun);
 /* Compacted or cleared: from now on the texts given to this run count. */

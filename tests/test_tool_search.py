@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+"""Tool search from outside: a server with 300 tools, `fdx -p` and a stand-in
+model on 127.0.0.1. No network, no key.
+
+  python3 tests/test_tool_search.py [name...]      FDX=path of another fdx
+"""
+import http.server, json, os, re, shutil, subprocess, sys, tempfile, threading
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+FDX = os.path.abspath(os.environ.get("FDX", os.path.join(ROOT, "fdx")))
+fails, seen = [], []
+
+SERVER = r'''
+import json, sys, time
+opts = json.loads(sys.argv[1])
+time.sleep(opts.get("sleep", 0))
+if opts.get("dead"): sys.exit(3)
+for line in sys.stdin:
+    q = json.loads(line)
+    if "id" not in q: continue
+    m, r = q["method"], {}
+    if m == "initialize":
+        r = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": "t"},
+             "instructions": opts.get("say", "")}
+    elif m == "tools/list":
+        r = {"tools": [{"name": "tool_%d" % i, "description": "Does thing number %d. " % i + "word " * opts.get("words", 30),
+                        "_meta": {"anthropic/alwaysLoad": True} if i in opts.get("always", []) else {},
+                        "inputSchema": {"type": "object", "properties": {"what": {"type": "string", "description":
+                                        "What the thing is to be done with"}}}} for i in range(opts["n"])]}
+    elif m == "tools/call":
+        r = {"content": [{"type": "text", "text": "did %s" % q["params"]["name"]}]}
+    print(json.dumps({"jsonrpc": "2.0", "id": q["id"], "result": r}), flush=True)
+'''
+
+
+class Model(http.server.BaseHTTPRequestHandler):
+    """A prompt "do: [[tool, input], ...]" is a list of calls, one a step."""
+    def log_message(self, *a): pass
+
+    def do_GET(self):
+        self.reply("application/json", b'{"data":[]}')
+
+    def reply(self, kind, body):
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_POST(self):
+        raw = self.rfile.read(int(self.headers["Content-Length"]))
+        req = json.loads(raw)
+        req["size"] = len(raw)
+        seen.append(req)
+        steps, done, text = [], 0, "all done"
+        for m in req["messages"]:
+            c = m.get("content") or ""
+            c = c if isinstance(c, str) else json.dumps(c)
+            found = re.search(r"do: (\[\[.*\]\])", c) if m["role"] == "user" else None
+            if found: steps, done = json.loads(found[1]), 0
+            elif m["role"] == "tool": done += 1
+        d, end = {"role": "assistant", "content": text}, "stop"
+        if done < len(steps) and req.get("tools"):
+            end = "tool_calls"
+            d = {"role": "assistant", "tool_calls": [{"index": 0, "id": "c%d" % len(req["messages"]), "type": "function",
+                 "function": {"name": steps[done][0], "arguments": json.dumps(steps[done][1])}}]}
+        out = b""
+        for delta, fin in ((d, None), ({}, end)):
+            out += b"data: " + json.dumps({"id": "x", "object": "chat.completion.chunk", "model": req["model"],
+                "choices": [{"index": 0, "delta": delta, "finish_reason": fin}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 2}}).encode() + b"\n\n"
+        self.reply("text/event-stream", out + b"data: [DONE]\n\n")
+
+
+def check(ok, what, *more):
+    if not ok:
+        fails.append(what)
+        print("FAIL", what, *[repr(m)[:900] for m in more], flush=True)
+    return ok
+
+
+class World:
+    def __init__(self):
+        self.d = tempfile.mkdtemp(prefix="fdx_search_", dir="/tmp")
+        for n in ("home", "rt", "proj"):
+            os.mkdir(os.path.join(self.d, n), 0o700)
+        with open(self.d + "/server.py", "w") as f:
+            f.write(SERVER)
+        self.http = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Model)
+        self.http.daemon_threads = True
+        threading.Thread(target=self.http.serve_forever, daemon=True).start()
+
+    def servers(self, **servers):
+        """name=(options of the server, fields of its entry)"""
+        path = self.d + "/mcp.json"
+        with open(path, "w") as f:
+            json.dump({"mcpServers": {n: dict({"command": sys.executable, "args": [self.d + "/server.py", json.dumps(o)]}, **e)
+                                      for n, (o, e) in servers.items()}}, f)
+        return ("--mcp-config", path)
+
+    def run(self, steps, *args, config="/dev/null", **env):
+        del seen[:]
+        keep = {k: v for k, v in os.environ.items() if k in ("PATH", "TMPDIR", "LANG", "ASAN_OPTIONS")}
+        return subprocess.run([FDX, "-p", "do: " + json.dumps(steps) if isinstance(steps, list) else steps,
+                               "--allowed-tools", "mcp__big,mcp__small,mcp__slow", *args],
+                              env=dict(keep, HOME=self.d + "/home", FDX_RUNTIME_DIR=self.d + "/rt", FDX_CONFIG=config,
+                                       FDX_SESSION_BIN=FDX + "-session", FDX_PROVIDER="openai", FDX_MODEL="stand-in",
+                                       OPENAI_API_KEY="none", FDX_BASE_URL="http://127.0.0.1:%d/v1" % self.http.server_port,
+                                       **env),
+                              cwd=self.d + "/proj", stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=90)
+
+    def close(self):
+        self.http.shutdown()
+        self.http.server_close()
+        shutil.rmtree(self.d, ignore_errors=True)
+
+
+def names(req): return [t["function"]["name"] for t in req.get("tools", [])]
+
+
+def told(req): return json.dumps(req["messages"])
+
+
+BIG = ({"n": 300, "say": "Things are done here."}, {})
+
+
+def load_and_call(w):
+    """300 tools: names only, one is loaded, called, and stays after --continue"""
+    conf = w.servers(big=BIG)
+    r = w.run([["mcp__big__tool_207", {"what": "x"}], ["ToolSearch", {"query": "select:mcp__big__tool_207"}],
+               ["mcp__big__tool_207", {"what": "x"}]], *conf)
+    check(r.returncode == 0 and len(seen) == 4, "four requests", len(seen), r.stdout, r.stderr)
+    first, last = seen[0], seen[-1]
+    check("ToolSearch" in names(first) and not [n for n in names(first) if n.startswith("mcp__")], "names only", names(first))
+    check("mcp__big__tool_299" in told(first) and "Things are done here." in told(first), "the names and the instructions")
+    check("Does thing number 299" not in json.dumps(first), "no descriptions")
+    check("is not loaded" in told(seen[1]) and "did tool_207" not in told(seen[2]), "a call before it is loaded")
+    check(names(last)[-1] == "mcp__big__tool_207" and "did tool_207" in told(last), "loaded and called", names(last))
+    check(names(last)[:-1] == names(first), "what is loaded goes to the end", names(last))
+    r = w.run("and now", "--continue", *conf)
+    check("mcp__big__tool_207" in names(seen[0]), "still loaded with --continue", names(seen[0]), r.stderr)
+    print("     request with 300 tools: %d bytes" % first["size"], flush=True)
+
+
+def compaction(w):
+    with open(w.d + "/small.ini", "w") as f:
+        f.write("[agent]\ncontext_window = 24000\nautocompact = 70\n")
+    conf = w.servers(big=({"n": 40}, {}))
+    w.run([["ToolSearch", {"query": "select:mcp__big__tool_7"}]], *conf, config=w.d + "/small.ini")
+    w.run("remember " + "and this " * 4000, "--continue", *conf, config=w.d + "/small.ini")
+    r = w.run("more " + "and that " * 4000, "--continue", *conf, config=w.d + "/small.ini")
+    last = seen[-1]
+    check(len(seen) > 1 and "remember and this" not in told(last), "it was compacted", len(seen), r.stderr)
+    check("mcp__big__tool_7" in names(last), "still loaded after a compaction", names(last))
+    check("mcp__big__tool_39" in told(last), "the names are told again")
+
+
+def words(w):
+    conf = w.servers(big=BIG)
+    w.run([["ToolSearch", {"query": "number 123", "max_results": 1}], ["ToolSearch", {"query": "tool_1", "max_results": 50}],
+           ["ToolSearch", {"query": "tool_2", "max_results": 50}], ["ToolSearch", {"query": "tool_3 tool_9", "max_results": 50}]], *conf)
+    check(names(seen[1])[-1] == "mcp__big__tool_123", "the one that fits best", names(seen[1])[-3:])
+    n = names(seen[-1])
+    check(len(n) <= 128 and "mcp__big__tool_3" in n, "never more than the 128 of this dialect", len(n))
+    check("mcp__big__tool_123" not in n, "the one loaded first makes room")
+
+
+def upfront(w):
+    """alwaysLoad, for a tool and for a server"""
+    small = {"n": 3, "always": [1]}
+    for entry, want in (({}, [1]), ({"alwaysLoad": True}, [0, 1, 2]), ({"alwaysLoad": False}, [])):
+        w.run("hello", *w.servers(small=(small, entry), big=BIG))
+        got = [n for n in names(seen[0]) if n.startswith("mcp__")]
+        check(got == ["mcp__small__tool_%d" % i for i in want], "alwaysLoad %s" % entry, got)
+
+
+def switched_off(w):
+    conf = w.servers(small=({"n": 3, "words": 5000}, {}))
+    for env, args in (({"ENABLE_TOOL_SEARCH": "false"}, ()), ({}, ("--disallowed-tools", "ToolSearch")),
+                      ({"ENABLE_TOOL_SEARCH": "auto:100"}, ())):
+        w.run("hello", *args, *conf, **env)
+        n = names(seen[0])
+        check("ToolSearch" not in n and "mcp__small__tool_2" in n, "off: %s %s" % (env, args), n)
+    text = seen[0]["tools"][-1]["function"]["description"]
+    check(len(text) == 4096, "a description from the start is cut", len(text))
+    w.run([["ToolSearch", {"query": "select:mcp__small__tool_2"}]], *conf)
+    text = seen[-1]["tools"][-1]["function"]["description"]
+    check(len(text) == 16384, "a loaded one has more", len(text))
+
+
+def too_many(w):
+    """without tool search this dialect takes 128: the person hears of the rest"""
+    r = w.run("hello", *w.servers(big=BIG), "--output-format", "stream-json", "--verbose", ENABLE_TOOL_SEARCH="false")
+    check(len(names(seen[0])) == 128, "128 tools", len(names(seen[0])))
+    check("MCP tools are left out" in r.stdout + r.stderr, "a word to the person", r.stdout[-900:], r.stderr)
+
+
+def failed(w):
+    w.run([["ToolSearch", {"query": "zebra"}]], *w.servers(small=({"n": 2}, {}), slow=({"n": 1, "dead": 1}, {})))
+    check("No tool matches." in told(seen[-1]) and "server slow is not available" in told(seen[-1]), "a server that failed",
+          told(seen[-1])[-600:])
+
+
+TESTS = [load_and_call, compaction, words, upfront, switched_off, too_many, failed]
+
+if __name__ == "__main__":
+    for t in TESTS:
+        if sys.argv[1:] and t.__name__ not in sys.argv[1:]: continue
+        before = len(fails)
+        w = World()
+        try: t(w)
+        finally: w.close()
+        print("ok  " if len(fails) == before else "BAD ", t.__name__, flush=True)
+    print("test_tool_search.py: %s" % ("%d FAILURES" % len(fails) if fails else "OK"))
+    sys.exit(1 if fails else 0)

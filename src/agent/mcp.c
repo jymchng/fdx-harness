@@ -186,6 +186,8 @@ static void cfg_apply_remote(McpServerCfg *c, JVal *v, int who) {
     }
 }
 
+static int tri(const JVal *v) { return v && v->t == J_BOOL ? j_as_bool(v, 0) ? 1 : -1 : 0; }
+
 static void cfg_apply(McpServerCfg *c, JVal *v, const char *scope, int who) {
     snprintf(c->scope, sizeof c->scope, "%s", scope ? scope : "");
     char *js = j_dump(v);
@@ -193,6 +195,8 @@ static void cfg_apply(McpServerCfg *c, JVal *v, const char *scope, int who) {
     free(js);
     c->disabled = j_as_bool(j_obj_get(v, "disabled"), 0) ||
                   !j_as_bool(j_obj_get(v, "enabled"), 1);
+    c->always_load = tri(j_obj_get(v, "alwaysLoad"));
+    c->by_run = scope && !strcmp(scope, "--mcp-config");
 
     const char *type = j_as_str(j_obj_get(v, "type"), "");
     const char *cmd = j_as_str(j_obj_get(v, "command"), "");
@@ -1115,6 +1119,9 @@ static int mcp_initialize(McpServer *s, int timeout_ms) {
     log_msg(LOG_INFO, "mcp: '%s': connected to %s (protocol %s)",
             s->cfg.name, name[0] ? name : "?", pv[0] ? pv : "?");
     if (s->http && pv[0]) mcp_http_set_version(s->http, pv);
+    const char *say = j_as_str(j_obj_get(res, "instructions"), "");
+    free(s->instructions);
+    s->instructions = *say ? utf8_sanitize(say, strnlen(say, FDX_MCP_MAX_INSTRUCTIONS)) : NULL;
     j_free(res);
 
     JVal *note = j_obj();
@@ -1157,6 +1164,7 @@ static int mcp_add_tool(McpSet *m, McpServer *s, JVal *t) {
     mt->description = xstrdup(j_as_str(j_obj_get(t, "description"), ""));
     JVal *schema = j_obj_get(t, "inputSchema");
     if (schema) mt->schema_json = j_dump(schema);
+    mt->always_load = tri(j_obj_get(j_obj_get(t, "_meta"), "anthropic/alwaysLoad"));
     m->ntool++;
     return 1;
 }
@@ -1991,6 +1999,42 @@ char *mcp_preview_args(const char *args, size_t max) {
     return xstrdupf("%.*s… (%zu bytes)", (int)keep, args, n);
 }
 
+/* As documented: the person's word for the server counts before that of its
+ * author, whose "false" still holds for a server of --mcp-config. */
+static int loads_upfront(const McpServerCfg *c, const McpTool *t) {
+    if (c->always_load < 0) return 0;
+    if (c->always_load > 0) return !(t->always_load < 0 && c->by_run);
+    return t->always_load > 0;
+}
+
+JVal *mcp_notes_json(McpSet *m, int wait_ms, volatile int *cancel) {
+    JVal *arr = j_arr();
+    if (!m) return arr;
+    int64_t end = now_ms() + wait_ms;
+    for (;; usleep(50 * 1000)) {
+        int busy = 0;
+        pthread_mutex_lock(&m->mx);
+        for (int i = 0; i < m->n; i++) busy |= m->srv[i].connecting;
+        if (!busy || now_ms() >= end || (cancel && *cancel)) break;
+        pthread_mutex_unlock(&m->mx);
+    }
+    for (int i = 0; i < m->n; i++) {
+        const McpServer *s = &m->srv[i];
+        const McpServerCfg *c = &s->cfg;
+        if (c->disabled || c->blocked || c->pending || c->rejected) continue;
+        char name[64];
+        mcp_sanitize_name(c->name, name, sizeof name);
+        JVal *o = j_obj();
+        j_obj_set(o, "name", j_str(name));
+        j_obj_set(o, "connecting", j_bool(s->connecting));
+        j_obj_set(o, "instructions", j_str(s->alive && s->instructions ? s->instructions : ""));
+        j_obj_set(o, "problem", j_str(s->alive || s->connecting ? "" : s->err[0] ? s->err : c->problem));
+        j_arr_add(arr, o);
+    }
+    pthread_mutex_unlock(&m->mx);
+    return arr;
+}
+
 JVal *mcp_tools_json(McpSet *m) {
     JVal *arr = j_arr();
     if (!m) return arr;
@@ -2002,6 +2046,7 @@ JVal *mcp_tools_json(McpSet *m) {
             j_obj_set(o, "name", j_str(t->full));
             j_obj_set(o, "server", j_str(t->server));
             j_obj_set(o, "tool", j_str(t->remote));
+            j_obj_set(o, "upfront", j_bool(loads_upfront(&m->srv[i].cfg, t)));
             j_obj_set(o, "description", j_str(t->description ? t->description : ""));
             if (t->schema_json) {
                 JVal *sc = j_parse(t->schema_json, strlen(t->schema_json));
@@ -2267,6 +2312,7 @@ void mcp_set_free(McpSet *m) {
         mcp_server_stop(s);
         cfg_clear(&s->cfg);
         mcp_server_clear_catalog(s);
+        free(s->instructions);
         sb_free(&s->rbuf);
     }
     for (int i = 0; i < FDX_MCP_MAX_SERVERS; i++) pthread_mutex_destroy(&m->srv[i].io);

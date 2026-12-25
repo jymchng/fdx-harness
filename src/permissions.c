@@ -859,6 +859,7 @@ static const struct { const char *tool, *name, *field, *params; } TOOL_NAMES[] =
     { "notebook.edit",  "NotebookEdit",    "notebook_path", "cell_id cell_index new_source cell_type edit_mode" },
     { "web.fetch",      "WebFetch",        "url",           "prompt" },
     { "web.search",     "WebSearch",       "",              "query" },
+    { "tool.search",    "ToolSearch",      "",              "" },
     { "ListMcpResourcesTool", "ListMcpResourcesTool", "",   "server" },
     { "ReadMcpResourceTool",  "ReadMcpResourceTool",  "",   "server uri" },
     { "spawn_agent",    "Agent",           "",              "description prompt subagent_type" },
