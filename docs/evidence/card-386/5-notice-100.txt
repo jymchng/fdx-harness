@@ -1,0 +1,34 @@
+ ▟██████▙  fdx 4.0.164
+ █  ✻   █  session-56ee7f52 ✓ · standin-1
+ ▜██████▛  ~/shop
+
+> hello
+
+● Hello from the stand-in. You said: hello
+· These MCP servers need you to sign in: docs. /mcp login <server> does it.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

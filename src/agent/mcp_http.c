@@ -51,6 +51,9 @@ struct McpHttp {
     char **queue; size_t nqueue;   /* messages nobody has taken yet */
     int status, lost;
     int endpoint;                  /* older transport: url is the server's inbox */
+    int raw;                       /* one request, its answer as it comes */
+    const char *ctype;             /* .. and the type of its body */
+    char *challenge;               /* WWW-Authenticate of a refusal */
     int deaf;                      /* no stream for what the server says by itself */
     int64_t listened;              /* when that stream was opened */
     char err[256];
@@ -150,8 +153,9 @@ static int stream_open(McpHttp *h, Stream *s, const char *method, const char *ur
     }
     for (int i = 0; i < h->nheaders; i++) config_line(&cfg, "header", "", h->headers[i]);
     config_line(&cfg, "header", "Accept: ",
-                !strcmp(method, "GET") ? "text/event-stream" : "application/json, text/event-stream");
-    if (body) config_line(&cfg, "header", "", "Content-Type: application/json");
+                h->raw && (h->ctype || !body) ? "application/json" : !strcmp(method, "GET") ? "text/event-stream"
+                : "application/json, text/event-stream");
+    if (body) config_line(&cfg, "header", "Content-Type: ", h->ctype ? h->ctype : "application/json");
     config_line(&cfg, "header", "", "Expect:");
     if (h->session[0]) config_line(&cfg, "header", "Mcp-Session-Id: ", h->session);
     if (h->version[0]) config_line(&cfg, "header", "MCP-Protocol-Version: ", h->version);
@@ -272,7 +276,14 @@ static void head_line(McpHttp *h, Stream *s, const char *line, size_t n) {
     while (vn && (*v == ' ' || *v == '\t')) { v++; vn--; }
     while (vn && isspace((unsigned char)v[vn - 1])) vn--;
     if (kn == 12 && !strncasecmp(line, "content-type", kn))
-        s->events = vn >= 17 && !strncasecmp(v, "text/event-stream", 17);
+        s->events = !h->raw && vn >= 17 && !strncasecmp(v, "text/event-stream", 17);
+    else if (kn == 16 && !strncasecmp(line, "www-authenticate", kn) && (s->status == 401 || s->status == 403)) {
+        /* one answer may have several: the one for tokens counts */
+        if (!h->challenge || !strncasecmp(v, "bearer", 6)) {
+            free(h->challenge);
+            h->challenge = xstrndup(v, vn);
+        }
+    }
     else if (kn == 8 && !strncasecmp(line, "location", kn)) {
         free(s->location);
         s->location = xstrndup(v, vn);
@@ -350,6 +361,7 @@ static int pump(McpHttp *h, int timeout_ms) {
         int st = 0;
         while (waitpid(s->pid, &st, 0) < 0 && errno == EINTR) {}
         s->rc = WIFEXITED(st) ? WEXITSTATUS(st) : -1;
+        if (h->raw) continue;
         if (s != &h->get && s->body && !s->events && s->in.len && s->status / 100 == 2 && s->rc == 0)
             queue_add(h, s->in.s, s->in.len);
         sb_clear(&s->in);
@@ -399,6 +411,8 @@ static int request(McpHttp *h, Stream *s, const char *method, char **url,
                    const char *body, int64_t deadline, volatile int *cancel) {
     h->err[0] = 0;
     h->status = 0;
+    free(h->challenge);
+    h->challenge = NULL;
     for (int hop = 0; ; hop++) {
         char *again = NULL;
         if (stream_open(h, s, method, *url, body, deadline, cancel) != 0) return -1;
@@ -440,6 +454,7 @@ void mcp_http_free(McpHttp *h) {
     stream_close(&h->post);
     for (size_t i = 0; i < h->nqueue; i++) free(h->queue[i]);
     for (int i = 0; i < h->nheaders; i++) free(h->headers[i]);
+    free(h->challenge);
     free(h->queue);
     free(h->headers);
     free(h->url);
@@ -534,4 +549,57 @@ int mcp_http_poll(McpHttp *h, char **msg) {
 void mcp_http_set_version(McpHttp *h, const char *version) {
     size_t n = strspn(version, "0123456789-.abcdefghijklmnopqrstuvwxyz");
     if (!version[n] && n < sizeof h->version) snprintf(h->version, sizeof h->version, "%s", version);
+}
+
+/* ---- one plain request ---- */
+
+const char *mcp_http_challenge(const McpHttp *h) { return h ? h->challenge : NULL; }
+
+void mcp_reply_free(McpReply *r) {
+    free(r->body);
+    free(r->challenge);
+    memset(r, 0, sizeof *r);
+}
+
+int mcp_http_fetch(const char *method, const char *url, char *const *headers, int nheaders,
+                   const char *ctype, const char *body, int public_only, int timeout_ms,
+                   volatile int *stop, McpReply *r, char *err, size_t errn) {
+    memset(r, 0, sizeof *r);
+    McpHttp *h = mcp_http_new(url, headers, nheaders, 0, public_only, FDX_MCP_MAX_MSG, stop);
+    int64_t deadline = now_ms() + timeout_ms;
+    int rc = -1;
+    h->raw = 1;
+    h->ctype = ctype;
+    for (int hop = 0; ; hop++) {
+        Stream *s = &h->post;
+        if (stream_open(h, s, method, h->url, body, deadline, NULL) != 0) break;
+        while (!s->eof && !given_up(h, deadline, NULL) && pump(h, 100) == 0) {}
+        if (!s->eof) break;
+        if (!s->body || s->rc != 0) { snprintf(h->err, sizeof h->err, "%s", curl_text(s->rc)); break; }
+        if (s->status / 100 != 3 || !s->location || s->status == 304) {
+            r->status = s->status;
+            r->body = xstrndup(s->in.s ? s->in.s : "", s->in.len);
+            r->challenge = h->challenge;
+            h->challenge = NULL;
+            rc = 0;
+            break;
+        }
+        /* a request with a body can hold a secret, and so can a header: neither
+         * goes to another place, and what holds none does not leave https */
+        char other[300], *from = mcp_http_origin(h->url), *next = same_origin(h->url, s->location, other, sizeof other);
+        if (!next && !body && !h->nheaders && !strncmp(s->location, "https://", 8)) next = xstrdup(s->location);
+        if (!next)
+            snprintf(h->err, sizeof h->err, "Stopped an OAuth request, which can hold secrets: %.70s redirected it to %.70s",
+                     from, other);
+        else if (hop == 5 || (body && s->status < 307))
+            snprintf(h->err, sizeof h->err, hop == 5 ? "Stopped an OAuth request: %.120s redirected it more than 5 times"
+                     : "Stopped an OAuth request: %.120s redirected it as if it were no POST", from);
+        free(from);
+        if (h->err[0]) { free(next); break; }
+        free(h->url);
+        h->url = next;
+    }
+    if (rc != 0) snprintf(err, errn, "%s", h->err[0] ? h->err : "there was no answer");
+    mcp_http_free(h);
+    return rc;
 }
