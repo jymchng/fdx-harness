@@ -4610,7 +4610,6 @@ static void skills_close(App *ap) {
     char path[1100];
     perm_scope_path(ap, "local", path, sizeof path);
     int saved = config_skill_states_save(path, now.s) == 0;
-    config_skill_states_add(ap->cfg.skill_states, sizeof ap->cfg.skill_states, now.s);
     int told = tui_set_skills(ap->cur, now.s) == 0;
     char *text = xstrdupf("%d skill%s changed%s%s", n, n == 1 ? "" : "s",
                           told ? "" : " · this session keeps its list until it is restarted",
@@ -10512,7 +10511,9 @@ static void skills_load(App *ap) {
     if (ap->state == ST_SKILLS) ap->state = ap->cur ? ST_CONVERSATION : ST_AGENTS_HUB;     /* its rows are gone */
     skills_free(&ap->skills);
     skills_init(&ap->skills);
-    size_t n = skills_for(&ap->skills, ap->root, &ap->cfg);
+    Config *c = app_rules_of(ap, ap->root);         /* skillOverrides, of the project too */
+    size_t n = skills_for(&ap->skills, ap->root, c);
+    free(c);
     for (size_t i = 0; i < n; i++) {
         const Skill *sk = &ap->skills.v[i];
         if (!skills_menu_visible(sk)) continue;

@@ -712,6 +712,10 @@ static void test_skill_overrides(void) {
         CHECK(config_skill_state(c.skill_states, "b") == 3 && config_skill_state(c.skill_states, "c") == -1);
         CHECK(config_skill_state(c.skill_states, "kept") == 3 && config_skill_state(c.skill_states, "apps/web:x") == 2);
         CHECK(!strcmp(c.default_model, "m") && c.nunread == 0);
+        config_defaults(&c);
+        c.permissions_only = 1;             /* as the terminal reads it for its menu */
+        config_load_settings(&c, proj, trusted ? PROJECT_TRUSTED : PROJECT_UNTRUSTED);
+        CHECK(config_skill_state(c.skill_states, "a") == (trusted ? 0 : 3) && config_skill_state(c.skill_states, "kept") == 3);
     }
     unlink(local);
     unlink(file);

@@ -1339,6 +1339,7 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     }
     if (c->permissions_only || c->restrict_only) {
         settings_apply_permissions(c, o, source, 0);
+        if (!c->restrict_only) settings_apply_skills(c, o, source);
         if (c->restrict_only) {
             settings_apply_hooks(c, o, source, hook_src);
             settings_apply_effort(c, o, source);
@@ -1477,7 +1478,8 @@ static void settings_load_file(Config *c, const SettingsFile *file) {
         else if (c->restrict_only) {
             settings_apply_hooks(c, root, file->source, file->scope);
             settings_apply_effort(c, root, file->source);
-        } else if (!c->permissions_only) settings_apply_claude(c, root, file);
+        } else if (c->permissions_only) settings_apply_skills(c, root, file->source);
+        else settings_apply_claude(c, root, file);
         c->project_level = level;
     }
     if (root && root->t == J_OBJ && !c->restrict_only) note_unused(c, root, file);

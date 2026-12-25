@@ -89,6 +89,7 @@ def test_hooks_of_a_skill(w):
     a.see("done")
     say(w, a, "one", run)
     assert ran() == 0
+    w.api.calls = []
     a.say("/guard")
     a.see("Loaded skill guard")
     a.gone("esc to interrupt")
