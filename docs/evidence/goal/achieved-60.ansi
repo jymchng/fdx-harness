@@ -1,0 +1,36 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.171[0m
+[1m[36m █  ✻   █  [0m[90msession-539b578b ✓ · stand-in[39m
+[1m[36m ▜██████▛  [0;2m[90m/tmp/demo[0m
+
+[1m> [0mhello
+
+[1m[36m● [0mANSWER to hello
+[1m> [0m/goal the tests pass, shown by run: echo 12 passed, 0
+  failed
+[1m[36m⏺ [39mRan `echo 12 passed, 0 failed`[0;2m[32m  ✓[0m
+
+[1m[36m● [0mANSWER to 12 passed, 0 failed
+[1m[36m⏺ [39mGoal not met yet[0;2m[32m  ✓[0m
+[2m[90m  ⎿ the tests have not run yet[0m
+[1m[36m⏺ [39mRan `echo 12 passed, 0 failed`[0;2m[32m  ✓[0m
+
+[1m[36m● [0mANSWER to 12 passed, 0 failed
+[1m[36m⏺ [39mGoal achieved[0;2m[32m  ✓[0m
+[2m[90m  ⎿ the output shows 12 tests, none failed[0m
+
+
+
+
+
+
+
+
+
+
+
+
+
+[90m────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────
+[2m  ⏵⏵⏵ bypass permissions on (shift+tab to cycle)[0m
