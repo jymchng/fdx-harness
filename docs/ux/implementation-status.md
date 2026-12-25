@@ -111,8 +111,8 @@ evidence: unit suites (`make test`, 68 suites), headless PTY smoke
       the attached session
 - [x] HTTP provider runtime + JSON settings — Anthropic Messages and
       OpenAI-compatible dialects; layered `settings.json` (user, project,
-      local, `$FDX_SETTINGS`). Real provider endpoints are **UNVERIFIED**
-      (no API keys in this sandbox) — see `provider-reference.md`
+      local, `$FDX_SETTINGS`). The services themselves are not
+      verified in CI — see `provider-reference.md`
 - [x] Agent interactions connect to the execution engine — engine suites
 - [x] Session state correct — persistence/recovery suites
 - [x] IPC functional — IPC/framing/events/stress suites; **hardened this
@@ -149,12 +149,9 @@ evidence: unit suites (`make test`, 68 suites), headless PTY smoke
   wheel/touch scrolling, pointer clicks, press-drag selection and hover
   highlighting; there is no fullscreen alternate-screen renderer (fdx owns
   the screen with diff flips instead); `[`/`v` transcript export is implemented in the transcript overlay (`[` dumps to scrollback, `v` opens `$EDITOR`).
-- Custom keybindings are configurable for the global actions (`hub`,
-  `transcript`, `search`, `model`, `tasks`, `paste_yank`) through the
-  settings.json `keybindings` table; the design sketch is in
-  `docs/research/fdx-implementation-roadmap.md`. Vim mode,
-  `/rewind` checkpointing, emoji shortcodes and `[`/`v` transcript export
-  are implemented.
+- Keys are configurable in `~/.claude/keybindings.json`
+  ([keyboard-shortcuts.md](keyboard-shortcuts.md#keybindingsjson)). Vim mode,
+  `/rewind`, emoji shortcodes and `[`/`v` transcript export are implemented.
 
 ## Verification commands
 

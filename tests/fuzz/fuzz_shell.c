@@ -61,6 +61,9 @@ static void fuzz_one(const char *data, size_t n) {
     }
     for (size_t i = 0; i < l.nr; i++)
         REQUIRE(!unasked || !l.r[i].write || !strncmp(l.r[i].s, "/dev/", 5));
+    size_t before = l.n;
+    shell_expand(&l);
+    REQUIRE(l.n >= before);
     shell_line_free(&l);
     (void)perm_evaluate_in(&c, root, "run", cmd);
     (void)perm_risk_level("run", cmd, 0);

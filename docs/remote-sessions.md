@@ -1,9 +1,10 @@
 # Remote FDX sessions over SSH
 
-FDXSession supports an SSH-only remote transport. The model asks for
-`spawn_ssh` with a host and project; FDX starts an `fdx-session` on the remote
-host in a private temporary runtime directory and forwards that session's Unix
-socket back to the local machine.
+The agent can start a session on another machine: ask it for one, with the host and
+the project. It uses the action `spawn_ssh` of its tool `LocalFDXSession`. fdx starts an
+`fdx-session` there in a private temporary runtime directory and forwards that
+session's Unix socket back over SSH. `fdx` and `fdx-session` have to be installed
+on the host. The other actions: [fdx-session-tools.md](ux/fdx-session-tools.md).
 
 ```json
 {"action":"spawn_ssh","host":"build-box","project":"/srv/app","task":"optional task"}

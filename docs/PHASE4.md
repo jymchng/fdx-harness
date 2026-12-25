@@ -1,5 +1,7 @@
 # fdx Phase 4 — Claude Code Interaction-Model Parity
 
+> History: the record of a finished phase (December 2026). What fdx does today: [ux/parity.md](ux/parity.md).
+
 ## Mission
 
 Reverse-engineer Anthropic's Claude Code CLI (installed: official npm package

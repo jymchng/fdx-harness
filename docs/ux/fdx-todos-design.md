@@ -1,5 +1,7 @@
 # fdx todos - reference findings and implementation design
 
+> History: a note of a finished stage (December 2026). What fdx does today: [parity.md](parity.md).
+
 ## Reference finding (OBSERVED, Claude Code v2.1.336)
 
 Sending a `TodoWrite` tool call through the local mock endpoint produced:
