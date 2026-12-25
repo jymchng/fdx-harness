@@ -10,6 +10,8 @@
 #include "../ipc/json.h"
 
 #define TOOL_SEARCH "ToolSearch"
+/* the end of the row about tools that a request cannot have; fdx -p says it on stderr */
+#define TOOLS_LEFT_OUT " left out: too many or with too long a name for this provider"
 
 /* ENABLE_TOOL_SEARCH: 1 = the tools are to be deferred. `tokens` is what their
  * definitions take of the `window`; `was`: it was on in this conversation. */

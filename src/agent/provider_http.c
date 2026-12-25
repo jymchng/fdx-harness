@@ -2268,7 +2268,7 @@ static JVal *cut_tool(const JVal *tool, int loaded) {
 static void tell_left(HttpCtx *h, AgentOps *ops, const JVal *left) {
     char *names = j_dump(left);
     if (j_arr_len(left) && strcmp(names, h->left_told ? h->left_told : "") && ops->say) {
-        char *line = xstrdupf("%zu MCP tool%s left out: too many or with too long a name for this provider",
+        char *line = xstrdupf("%zu MCP tool%s" TOOLS_LEFT_OUT,
                               j_arr_len(left), j_arr_len(left) == 1 ? " is" : "s are");
         Sb b;
         sb_init(&b);

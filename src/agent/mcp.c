@@ -2028,7 +2028,8 @@ JVal *mcp_notes_json(McpSet *m, int wait_ms, volatile int *cancel) {
         j_obj_set(o, "name", j_str(name));
         j_obj_set(o, "connecting", j_bool(s->connecting));
         j_obj_set(o, "instructions", j_str(s->alive && s->instructions ? s->instructions : ""));
-        j_obj_set(o, "problem", j_str(s->alive || s->connecting ? "" : s->err[0] ? s->err : c->problem));
+        const char *why = s->err[0] ? s->err : c->problem[0] ? c->problem : "it did not start, or it has ended";
+        j_obj_set(o, "problem", j_str(s->alive || s->connecting ? "" : why));
         j_arr_add(arr, o);
     }
     pthread_mutex_unlock(&m->mx);

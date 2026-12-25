@@ -192,6 +192,7 @@ def too_many(w):
     """without tool search this dialect takes 128: the person hears of the rest"""
     r = w.run("hello", *w.servers(big=BIG), "--output-format", "stream-json", "--verbose", ENABLE_TOOL_SEARCH="false")
     check(len(names(seen[0])) == 128, "128 tools", len(names(seen[0])))
+    print("     request with 128 of them declared: %d bytes" % seen[0]["size"], flush=True)
     check("MCP tools are left out" in r.stdout + r.stderr, "a word to the person", r.stdout[-900:], r.stderr)
 
 
