@@ -590,7 +590,7 @@ def test_interrupted_answer(w):
                                           (before.decode(), new.decode())).rowcount
                 db.close()
             elif data.startswith(b"FDXSESSION1"):       # each text has its length before it
-                data, n = re.subn(rb"(M \d+ \d+ \d+ )%d( \d+\n)%s" % (len(new), re.escape(new)),
+                data, n = re.subn(rb"(M \d+ \d+ \d+ )%d( -?\d+\n)%s" % (len(new), re.escape(new)),
                                   lambda m: m[1] + b"%d" % len(before) + m[2] + before, data, count=1)
                 if n:
                     open(path, "wb").write(data)
