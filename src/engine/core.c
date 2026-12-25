@@ -8,6 +8,7 @@
 #endif
 #include "engine.h"
 #include "goal.h"
+#include "../agent/classifier.h"
 #include "../agent/sandbox.h"
 #include "../util.h"
 #include "../worktree.h"
@@ -43,6 +44,7 @@ int engine_init(Engine *e, AgentMgr *mgr, const Config *cfg,
     e->pm = pm_new();
     e->sched = sched_new();
     e->goal = goal_new();
+    e->autolog = autolog_new();
     pthread_mutex_init(&e->mx, NULL);
     pthread_mutex_init(&e->spawn_mx, NULL);
     pthread_cond_init(&e->cv, NULL);
@@ -75,6 +77,8 @@ void engine_free(Engine *e) {
     e->sched = NULL;
     goal_free(e->goal);
     e->goal = NULL;
+    autolog_free(e->autolog);
+    e->autolog = NULL;
     agent_trees_end(e);
     tb_free(&e->board);
     wsm_free(&e->wsm);

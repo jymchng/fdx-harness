@@ -9,6 +9,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "../agent/classifier.h"
 #include "session.h"
 #include "../engine/goal.h"
 #include "../agent/sysprompt.h"
@@ -708,8 +709,9 @@ int sagent_goal_set(FdxSession *s, const char *text, int *queued, char *err, siz
         return -1;
     }
     if (goal_set(s->eng->goal, text, engine_goal_tokens(), now_ms(), err, errn) != 0) return -1;
-    engine_terms_save(s->eng);
     char *shown = xstrdupf("/goal %s", text), *prompt = engine_goal_prompt(text);
+    autolog_said(s->eng->autolog, SAID_PERSON, shown, NULL);
+    engine_terms_save(s->eng);
     accept_prompt(s, shown, prompt, NULL, shown, NULL, NULL, queued);
     free(shown);
     free(prompt);
@@ -1199,7 +1201,8 @@ static JVal *approval_payload(const Agent *a, const Approval *req) {
     j_obj_set(pl, "reason", j_str(req->reason));
     if (req->preview) j_obj_set(pl, "preview", j_str(req->preview));
     j_obj_set(pl, "destructive", j_bool(req->destructive));
-    if (req->by_rule) j_obj_set(pl, "by_rule", j_bool(1));
+    if (req->by_rule == APPROVAL_JUDGED) j_obj_set(pl, "judged", j_bool(1));
+    else if (req->by_rule) j_obj_set(pl, "by_rule", j_bool(1));
     if (req->by_rule == APPROVAL_LEAVES_BOX) j_obj_set(pl, "unsandboxed", j_bool(1));
     if (a->mgr->cfg && a->mgr->cfg->perm_disable_bypass) j_obj_set(pl, "no_bypass", j_bool(1));
     if (a->mgr->cfg && a->mgr->cfg->perm_disable_auto) j_obj_set(pl, "no_auto", j_bool(1));

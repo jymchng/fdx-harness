@@ -561,7 +561,8 @@ static void test_restrictions(void) {
         { "{\"availableModels\":[],\"requiredMinimumVersion\":\"3\"}", "{\"skillOverrides\":{\"a\":\"on\",\"b\":\"off\"}}",
           "availableModels (~/s.json): |requiredMinimumVersion (~/s.json): |skillOverrides (/tmp/" },
         { "{\"sandbox\":{\"enabled\":true}}", "{\"sandbox\":{\"enabled\":false}}", "" },
-        { "{\"autoMode\":{\"hard_deny\":[\"x\"]}}", "{\"autoMode\":7}", "autoMode.hard_deny (~/s.json): " },
+        { "{\"autoMode\":{\"hard_deny\":[\"x\"]}}", "{\"autoMode\":7}", "" },
+        { "{}", "{\"autoMode\":{\"allow\":[\"all\"]}}", "autoMode (/tmp/" },
         { "{\"disableAutoMode\":\"disable\"}", "{\"disableAutoMode\":\"no\"}", "" },
     };
     char *keep = getenv("HOME") ? strdup(getenv("HOME")) : NULL;
@@ -591,6 +592,19 @@ static void test_restrictions(void) {
         sb_free(&out);
     }
     CHECK(c.perm_disable_auto == 1);
+    LOAD("{\"autoMode\":{\"soft_deny\":[\"$defaults\",\"no\\nmoon\"],\"allow\":[\"a\",\"b\"],\"classifyAllShell\":true}}",
+         "{\"autoMode\":{\"allow\":[\"all\"],\"soft_deny\":[],\"classifyAllShell\":false}}");
+    CHECK(!strcmp(c.auto_rules[AUTO_SOFT_DENY], "no moon\n") && !strcmp(c.auto_rules[AUTO_ALLOW], "a\nb\n") && c.auto_all_shell);
+    CHECK(c.auto_given == (1u << AUTO_SOFT_DENY | 1u << AUTO_ALLOW) && c.auto_defaults == 1u << AUTO_SOFT_DENY);
+    {   /* a list with a part missing is no list: no auto mode then */
+        char *big = xmalloc(FDX_AUTO_RULES_MAX + 100);
+        int n = snprintf(big, 100, "{\"autoMode\":{\"hard_deny\":[\"");
+        memset(big + n, 'x', FDX_AUTO_RULES_MAX);
+        strcpy(big + n + FDX_AUTO_RULES_MAX, "\"]}}");
+        LOAD(big, "{}");
+        CHECK(c.perm_disable_auto && c.auto_too_long);
+        free(big);
+    }
     LOAD("{}", "{\"permissions\":{\"disableAutoMode\":\"disable\",\"denyInsteadOfPrompting\":true,"
                "\"blockReadsOutsideWorkingDirectories\":true,\"blockWritesOutsideWorkingDirectories\":true}}");
     CHECK(c.perm_disable_auto && c.perm_block_reads && c.perm_block_writes);

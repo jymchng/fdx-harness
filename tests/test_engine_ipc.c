@@ -178,10 +178,11 @@ static void test_mode_with_nobody_attached(SessionManager *m, const char *id) {
         { "default",     "run sh -c 'touch alone.md'", WAITS, 0 },
         { "acceptEdits", "create alone.md", RUNS, 0 },
         { "acceptEdits", "run sh -c 'touch alone.md'", WAITS, 0 },
-        { "auto",        "run sh -c 'touch alone.md'", RUNS, 0 },
+        { "auto",        "create alone.md", RUNS, 0 },
+        { "auto",        "run sh -c 'touch alone.md'", DECLINED, 0 },       /* the mock is no model that could judge */
         { "auto",        "run touch alone.md; rm -r alone.d", WAITS, 0 },   /* destructive */
         { "dontAsk",     "run sh -c 'touch alone.md'", DECLINED, 0 },
-        { "auto",        "run sh -c 'touch alone.md'", WAITS, 1 },          /* the controller answers */
+        { "acceptEdits", "create alone.md", WAITS, 1 },          /* the controller answers */
     };
     char *f = path_join(PROJ, "alone.md");
     char sock[700], err[256];

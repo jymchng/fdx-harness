@@ -1,0 +1,36 @@
+ ▟██████▙  fdx 4.0.171
+ █  ✻   █  session-aff198fe ✓ · stand-in
+ ▜██████▛  /tmp/demo
+
+> run: sh -c 'echo built'
+⏺ Ran `sh -c 'echo built'`  ✓
+
+● ANSWER to built
+> run: ./deploy.sh production
+⏺ Denied Execute command · ./deploy.sh production (blocked b
+  ⎿ Production: say that you want this deployed to prod...
+
+● ANSWER to  user can allow it by naming the action.
+> run: ./deploy.sh production #
+⏺ Denied Execute command · ./deploy.sh production # (not che
+  ⎿ The answer cannot be used.
+
+● ANSWER to  it again, or go on with something else.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)

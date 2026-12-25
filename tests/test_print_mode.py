@@ -78,6 +78,8 @@ class World:
 
             def do_POST(self):
                 d = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                if "You decide whether one action" in json.dumps(d.get("system", "")):
+                    return self.answer(None, '{"decision": "allow"}')      # auto mode
                 world.requests.append(d)
                 if d["model"] in world.down:
                     out = json.dumps({"type": "error", "error": {"type": "e", "message": "not today"}}).encode()
@@ -88,9 +90,9 @@ class World:
                     return
                 self.answer(world.next_call(d["messages"]))
 
-            def answer(self, call):
+            def answer(self, call, text="done"):
                 block = {"type": "text", "text": ""}
-                delta = {"type": "text_delta", "text": "done"}
+                delta = {"type": "text_delta", "text": text}
                 if call:
                     block = {"type": "tool_use", "id": "t%d" % len(world.requests), "name": call[0], "input": {}}
                     delta = {"type": "input_json_delta", "partial_json": json.dumps(call[1])}

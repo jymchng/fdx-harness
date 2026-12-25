@@ -1970,3 +1970,58 @@ const char *perm_decision_name(PermDecision d) {
         default:         return "none";
     }
 }
+
+/* ---- allow rules that auto mode does not go by ---- */
+
+/* The next word of a rule; 0 at its end. */
+static int rule_word(const char **at, char *w, size_t n) {
+    *at += strspn(*at, " \t");
+    size_t len = strcspn(*at, " \t");
+    snprintf(w, n, "%.*s", (int)len, *at);
+    *at += len;
+    return len > 0;
+}
+
+/* The program a word names: "/usr/bin/python3.12" -> "python" */
+static void program_of(const char *word, char *out, size_t n) {
+    const char *base = strrchr(word, '/');
+    snprintf(out, n, "%s", base ? base + 1 : word);
+    size_t len = strlen(out);
+    while (len > 1 && strchr("0123456789.", out[len - 1])) out[--len] = 0;
+}
+
+int perm_rule_broad(const char *rule, int all_shell) {
+    static const char *const WRAPPERS[] = { "timeout", "env", "nice", "nohup", "xargs", "sudo", "doas", "time", "stdbuf",
+                                            "command", "exec", "ionice", "setsid", "watch", "builtin", NULL };
+    static const char *const RUNS[] = { "python", "pypy", "node", "deno", "bun", "ruby", "perl", "php", "lua", "sh", "bash",
+                                        "zsh", "dash", "ksh", "fish", "pwsh", "powershell", "eval", "source", "tsx", "ts-node",
+                                        "npx", "bunx", "uvx", "pipx", "ssh", "osascript", "awk", "gawk", "npm", "pnpm",
+                                        "yarn", "uv", "poetry", "cargo", "go", "docker", "podman", "kubectl", NULL };
+    /* what stands between such a program and the code */
+    static const char *const VERBS[] = { "run", "run-script", "exec", "x", "dlx", "eval", "start", "tool", NULL };
+    char pat[FDX_PERM_RULE_MAX], spec[FDX_PERM_RULE_MAX], w[FDX_PERM_RULE_MAX], prog[64];
+    if (!rule || config_perm_split(rule, pat, sizeof pat, spec, sizeof spec) != 0) return 0;
+    if (!strcasecmp(pat, "Agent") || !strcasecmp(pat, "Task") || !strcasecmp(pat, "spawn_agent") ||
+        !strcasecmp(pat, "Monitor")) return 1;
+    if (!is_command_tool(pat) && !perm_tool_matches(pat, "run") && !perm_tool_matches(pat, "terminal.start")) return 0;
+    if (all_shell || spec_is_any(spec)) return 1;
+    if (!strchr(spec, '*')) return 0;                   /* one line, as it stands */
+    size_t n = strlen(spec);
+    if (n > 1 && !strcmp(spec + n - 2, ":*")) spec[n - 2] = ' ';
+    const char *at = spec;
+    int wrapped = 0;
+    while (rule_word(&at, w, sizeof w)) {
+        if (strchr(w, '*')) return 1;                   /* any program: "*", "python*", "$HOME/bin/ *" */
+        if (wrapped && (*w == '-' || strchr(w, '=') || (*w >= '0' && *w <= '9'))) continue;
+        program_of(w, prog, sizeof prog);
+        if (word_is(prog, WRAPPERS)) { wrapped = 1; continue; }
+        if (!word_is(prog, RUNS)) return 0;
+        while (rule_word(&at, w, sizeof w)) {
+            if (*w == '*') return 1;
+            if (*w != '-' && !word_is(w, VERBS)) return 0;
+            if (strchr(w, '*')) return 1;
+        }
+        return 0;
+    }
+    return 0;
+}

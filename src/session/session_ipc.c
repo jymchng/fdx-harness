@@ -7,6 +7,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "../agent/classifier.h"
 #include "../agent/sandbox.h"
 #include "session.h"
 #include "../engine/goal.h"
@@ -624,7 +625,10 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             if (a && (max_turns > 0 || (a->status != AG_WORKING && a->status != AG_WAITING)))
                 a->max_turns = max_turns > 0 ? max_turns : 0;
             if (a) pthread_mutex_unlock(&a->mx);
+            int other = from || j_as_bool(j_obj_get(pl, "by_agent"), 0) || (sess_by_agent && s->print_mode);
+            if (s->eng) autolog_said(s->eng->autolog, other ? SAID_ELSEWHERE : SAID_PERSON, text, NULL);
             sagent_send_message(s, text, j_obj_get(pl, "attachments"), from, reply_to, &queued);
+            if (s->eng) engine_terms_save(s->eng);
             j_obj_set(resp, "queued", j_bool(queued));
         }
 
@@ -633,6 +637,9 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         char why[256] = "";
         int queued = 0;
         if (s->eng && s->eng->goal) goal_person(s->eng->goal);
+        char *typed = xstrdupf("/%s %s", j_as_str(j_obj_get(pl, "name"), ""), j_as_str(j_obj_get(pl, "args"), ""));
+        if (s->eng) autolog_said(s->eng->autolog, SAID_PERSON, typed, NULL);
+        free(typed);
         if (sagent_run_skill(s, j_as_str(j_obj_get(pl, "name"), ""), j_as_str(j_obj_get(pl, "args"), ""), why, sizeof why, &queued) != 0) {
             ok = 0;
             j_free(resp);

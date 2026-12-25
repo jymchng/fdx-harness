@@ -188,7 +188,7 @@ static int approval_rule_decision(Run *r) {
     }
     /* an explicit deny always wins */
     if (perm_rules_hit((const char *const *)r->deny, r->ndeny, r->project, tool, target)) return 0;
-    if (t->appr_by_rule && !t->appr_unsandboxed) return 2;            /* nobody is there to be asked */
+    if (t->appr_by_rule == 1 && !t->appr_unsandboxed) return 2;            /* nobody is there to be asked */
     if (perm_writes_protected(tool, target, r->project)) return t->appr_unsandboxed ? 2 : -1;    /* only bypass mode */
     if (perm_rules_allow((const char *const *)r->allow, r->nallow, r->project, tool, target))
         return 1;
@@ -788,7 +788,8 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
                     int is_edit = perm_accept_edits(t->appr_tool, t->appr_target, r->project);
                     int guarded = pm != UX_MODE_BYPASS && pm != UX_MODE_DONT_ASK &&
                                   perm_writes_protected(t->appr_tool, t->appr_target, r->project);
-                    int dec = guarded ? UX_DECIDE_ASK
+                    int unjudged = pm == UX_MODE_AUTO && t->appr_by_rule != APPROVAL_JUDGED;
+                    int dec = guarded || unjudged ? UX_DECIDE_ASK
                                       : ux_mode_decide(pm, is_edit, t->appr_destructive);
                     if (dec == UX_DECIDE_APPROVE) {
                         tui_approve(t, 0);

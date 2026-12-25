@@ -120,6 +120,8 @@ int main(int argc, char **argv) {
     /* MCP servers, hooks and commands started by this session can tell which
      * session they serve. Always replaced: this process may itself have been
      * started from inside another session. */
+    const char *within = getenv("FDX_SESSION_ID");
+    sess_by_agent = within && *within;
     setenv("FDX_SESSION_ID", id, 1);
 
     /* detached process behaviour (PRD 5.4) */

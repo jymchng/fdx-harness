@@ -46,6 +46,12 @@ Every merge is a release of its own; the number in brackets is the pull request.
   not look into TLS.
 
 ### Changed
+- Auto mode asks another model before a call runs that no rule covers and that
+  does more than read or change a file of the project. It sees your messages and
+  the calls, not what they returned; without an answer the call does not run.
+  `autoMode` in your settings adds rules, `CLAUDE_CODE_AUTO_MODE_MODEL` names the
+  model. Broad `allow` rules such as `Bash(*)` do not count in this mode. Before,
+  everything ran that was not destructive.
 - `/goal` works on until its condition is met: after each turn another model
   judges by the conversation, and "not yet" starts the next turn with what is
   missing. Also with `fdx -p "/goal ..."`. Before, the text only went along with

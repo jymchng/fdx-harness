@@ -146,7 +146,7 @@ These are accepted and listed, and never happen in fdx:
 | :- | :- |
 | `Setup` | there are no `--init` and `--maintenance` options |
 | `MessageDisplay` | not done: a hook cannot replace text on the screen |
-| `PermissionDenied` | there is no classifier that refuses calls in auto mode |
+| `PermissionDenied` | not done: hooks are not told what auto mode refuses |
 | `TeammateIdle` | there are no agent teams |
 | `ConfigChange` | a session reads its settings files only when it starts |
 | `CwdChanged` | every command starts in the project directory |

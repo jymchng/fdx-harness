@@ -69,7 +69,7 @@ static const EventDef EVENTS[HOOK_EVENT_COUNT] = {
     [HOOK_POST_TOOL_USE_FAILURE]   = { "PostToolUseFailure", TELLS_MODEL, 1, 1, 0, 0, NULL },
     [HOOK_POST_TOOL_BATCH]         = { "PostToolBatch", BLOCKS, 0, 0, 0, 0, NULL },
     [HOOK_PERMISSION_DENIED]       = { "PermissionDenied", IGNORED, 1, 1, 0, 0,
-                                       "fdx has no classifier that refuses calls in auto mode" },
+                                       "fdx does not tell hooks what auto mode refuses" },
     [HOOK_NOTIFICATION]            = { "Notification", IGNORED, 1, 0, 0, 0, NULL },
     [HOOK_SUBAGENT_START]          = { "SubagentStart", TELLS_USER, 1, 0, 0, 0, NULL },
     [HOOK_SUBAGENT_STOP]           = { "SubagentStop", BLOCKS, 1, 0, 0, 0, NULL },

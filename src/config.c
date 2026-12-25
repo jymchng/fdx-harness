@@ -605,7 +605,9 @@ static int env_key_reserved(const char *k, const char *v) {
         "OTEL_EXPORTER_PROMETHEUS_PORT", "OTEL_RESOURCE_INCLUDE_HOST", "CLAUDE_CODE_PROCESS_WRAPPER",
         "CLAUDE_CODE_SYNC_SKILLS", "CLAUDE_CODE_SYNC_PLUGINS", "CLAUDE_CODE_PLUGIN_CACHE_DIR",
         "CLAUDE_CODE_PLUGIN_SEED_DIR", "CLAUDE_CODE_PLUGIN_DIRS", "CLAUDE_CODE_USER_DIALOG_TIMEOUT_MS", "CLAUDE_CODE_DISABLE_ATTACHMENTS",
-        "CLAUDE_CODE_DISABLE_FILE_MENTIONS", NULL
+        "CLAUDE_CODE_DISABLE_FILE_MENTIONS",
+        "CLAUDE_CODE_AUTO_MODE_MODEL",          /* who watches over the project is not the project's choice */
+        NULL
     };
     static const char *const BEGIN[] = { "XDG_", "ProgramFiles", "CLAUDE_CODE_OAUTH_", "CLAUDE_AX_", NULL };
     static const char *const OTLP_END[] = { "_ENDPOINT", "_HEADERS", "_PROTOCOL", "_CERTIFICATE", "_CLIENT_KEY",
@@ -848,9 +850,6 @@ static const struct { const char *name, *off, *instead; } UNREAD[] = {
     { "crossSessionInbound", "accept", "messages of other sessions are delivered" },
     { "isolatePeerMachines", NULL, "use an ask rule for RemoteFDXSession" },
     { "disableAgentView", NULL, "the hub and background sessions stay available" },
-    { "autoMode.soft_deny", "[]", "auto mode of fdx has no classifier; use ask rules, or disableAutoMode" },
-    { "autoMode.hard_deny", "[]", "auto mode of fdx has no classifier; use deny rules, or disableAutoMode" },
-    { "autoMode.classifyAllShell", NULL, "auto mode of fdx has no classifier; use ask rules, or disableAutoMode" },
 };
 
 static int restricts(const JVal *v, const char *off) {
@@ -863,8 +862,16 @@ static int restricts(const JVal *v, const char *off) {
     return 0;
 }
 
-static void settings_note_unread(Config *c, const JVal *o, const char *path) {
+static void settings_note_unread(Config *c, const JVal *o, int source, const char *path) {
     if (!o || o->t != J_OBJ) return;
+    const JVal *am = j_obj_get(o, "autoMode");
+    if ((source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL) && am && am->t == J_OBJ && am->n &&
+        c->nunread++ < FDX_MAX_UNREAD) {
+        UnreadSetting *u = &c->unread[c->nunread - 1];
+        u->name = "autoMode";
+        u->instead = "not read from a project's file, as in Claude Code; it belongs into your own settings";
+        snprintf(u->file, sizeof u->file, "%s", path);
+    }
     for (size_t i = 0; i < sizeof UNREAD / sizeof *UNREAD; i++) {
         const char *key = UNREAD[i].name, *dot = strchr(key, '.');
         char first[32];
@@ -888,6 +895,10 @@ int config_unread_report(const Config *c, Sb *out) {
         free(file);
         n++;
     }
+    if (c->auto_too_long) {
+        sb_add(out, "autoMode: a list is longer than fdx can keep, so there is no auto mode\n");
+        n++;
+    }
     if (c->nunread > FDX_MAX_UNREAD) {
         sb_addf(out, "%d more\n", c->nunread - FDX_MAX_UNREAD);
         n += c->nunread - FDX_MAX_UNREAD;
@@ -895,11 +906,42 @@ int config_unread_report(const Config *c, Sb *out) {
     return n;
 }
 
+/* "autoMode": the lists of all files count together. As documented not from a
+ * project's own files, the local one either: the agent and the repository can
+ * write them. */
+static void settings_apply_auto_mode(Config *c, const JVal *o, int source) {
+    static const char *const KEY[AUTO_LISTS] = { "environment", "allow", "soft_deny", "hard_deny" };
+    const JVal *am = j_obj_get(o, "autoMode");
+    if (!am || am->t != J_OBJ) return;
+    if (source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL) return;
+    for (int k = 0; k < AUTO_LISTS; k++) {
+        const JVal *list = j_obj_get(am, KEY[k]);
+        if (!list || list->t != J_ARR) continue;
+        /* a file that is left out can only forbid */
+        if (c->restrict_only && k != AUTO_SOFT_DENY && k != AUTO_HARD_DENY) continue;
+        if (c->restrict_only && !(c->auto_given & 1u << k)) c->auto_defaults |= 1u << k;
+        c->auto_given |= 1u << k;
+        for (size_t i = 0; i < list->n; i++) {
+            const char *s = j_as_str(list->items[i], "");
+            if (!strcmp(s, "$defaults")) { c->auto_defaults |= 1u << k; continue; }
+            char *to = c->auto_rules[k];
+            size_t at = strlen(to);
+            if (!*s) continue;
+            if (strlen(s) + 2 > sizeof c->auto_rules[k] - at) { c->auto_too_long = c->perm_disable_auto = 1; continue; }
+            snprintf(to + at, sizeof c->auto_rules[k] - at, "%s\n", s);
+            for (char *p = to + at; p[1]; p++) if ((unsigned char)*p < ' ') *p = ' ';
+        }
+    }
+    const JVal *v = j_obj_get(am, "classifyAllShell");
+    if (v && (!c->restrict_only || j_as_bool(v, 0))) c->auto_all_shell |= j_as_bool(v, 0);
+}
+
 static void settings_apply_permissions(Config *c, JVal *o, int source, int claude) {
     int from_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
     JVal *v;
     settings_apply_restrictions(c, o, source);
     settings_apply_sandbox(c, o, source, claude);
+    settings_apply_auto_mode(c, o, source);
     /* Claude Code permission rules. Lists merge across scopes; evaluation
      * (deny -> ask -> allow) lives in permissions.c. */
     JVal *perms = j_obj_get(o, "permissions");
@@ -1445,7 +1487,7 @@ static void settings_load_file(Config *c, const SettingsFile *file) {
         c->project_level = level;
     }
     if (root && root->t == J_OBJ && !c->restrict_only) note_unused(c, root, file);
-    settings_note_unread(c, root, file->path);
+    settings_note_unread(c, root, file->source, file->path);
     j_free(root);
 }
 
@@ -1735,6 +1777,9 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     c->agent[0] = 0;
     c->output_style[0] = 0;
     c->perm_add_dirs[0] = 0;
+    memset(c->auto_rules, 0, sizeof c->auto_rules);
+    c->auto_given = c->auto_defaults = 0;
+    c->auto_all_shell = c->auto_too_long = 0;
     c->perm_disable_auto = c->perm_deny_prompts = c->perm_block_reads = c->perm_block_writes = 0;
     c->sandbox_enabled = c->sandbox_required = 0;
     memset(&c->box, 0, sizeof c->box);
@@ -1769,7 +1814,7 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     }
     c->restrict_only = 0;
     settings_apply_obj(c, (JVal *)run->settings, PERM_SRC_FLAG, HOOK_SRC_EXPLICIT);
-    settings_note_unread(c, run->settings, "--settings");
+    settings_note_unread(c, run->settings, PERM_SRC_FLAG, "--settings");
     settings_apply_fallback(c, run->fallback);
     if (run->bare) hooks_clear(&c->hooks);
     if (c->permissions_only || c->ui_only) return;

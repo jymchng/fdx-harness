@@ -115,6 +115,9 @@ void sagent_pump(FdxSession *s);
 /* Longest accepted `from` / `reply_to` of agent.send_message, in bytes. */
 #define FDX_SENDER_MAX 256
 /* 1 when s may name a sender: at most FDX_SENDER_MAX bytes on one line. */
+/* This process was started from inside another session, so by an agent: what it
+ * gets to do is not the word of a person (auto mode). */
+extern int sess_by_agent;
 int  sagent_sender_valid(const char *s);
 /* from: NULL or "" for the session's own user. Otherwise the message comes from
  * another session or program: the model is told so, and that it carries no

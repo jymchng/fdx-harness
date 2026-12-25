@@ -21,6 +21,7 @@
 #endif
 #include "engine.h"
 #include "goal.h"
+#include "../agent/classifier.h"
 #include "../util.h"
 #include "../log.h"
 
@@ -372,6 +373,7 @@ static char *terms_dump(Engine *e) {
     char *goal = e->goal ? goal_text(e->goal) : NULL;
     if (goal) j_obj_set(doc, "goal", j_str(goal));
     free(goal);
+    if (e->autolog) j_obj_set(doc, "said", autolog_json(e->autolog));
     char *json = j_dump(doc);
     j_free(doc);
     return json;
@@ -402,6 +404,7 @@ static void terms_apply(Engine *e, const char *json, size_t len) {
         pthread_mutex_unlock(&e->todos_mx);
     }
     if (e->sched) sched_restore(e->sched, j_obj_get(doc, "crons"), time(NULL));
+    autolog_restore(e->autolog, j_obj_get(doc, "said"));
     const char *goal = j_as_str(j_obj_get(doc, "goal"), "");
     if (*goal && e->goal) goal_restore(e->goal, goal, now_ms());
     const char *agent = j_as_str(j_obj_get(doc, "agent"), "");

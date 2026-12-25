@@ -9,6 +9,8 @@
 /* Claude-Code-style permission rules: "Tool" or "Tool(specifier)" with `*`
  * wildcards, stored per decision list (allow / deny / ask). */
 #define FDX_PERM_MAX_RULES 64
+#define FDX_AUTO_RULES_MAX 16384
+enum { AUTO_ENVIRONMENT, AUTO_ALLOW, AUTO_SOFT_DENY, AUTO_HARD_DENY, AUTO_LISTS };
 #define FDX_PERM_RULE_MAX  256
 
 /* User themes from settings.json ("themes": {"name": {"accent": "red"}}).
@@ -249,6 +251,10 @@ typedef struct Config {
     int  perm_disable_bypass;          /* permissions.disableBypassPermissionsMode */
     char perm_add_dirs[4096];          /* permissions.additionalDirectories, one a line */
     int  perm_disable_auto;            /* disableAutoMode, also under permissions */
+    char auto_rules[AUTO_LISTS][FDX_AUTO_RULES_MAX];   /* autoMode, for classifier.c: an entry a line */
+    unsigned auto_given, auto_defaults;   /* 1 << list: a file has it; one of them with "$defaults" */
+    int  auto_all_shell;               /* autoMode.classifyAllShell */
+    int  auto_too_long;                /* they do not fit: no auto mode, rather than with a rule missing */
     int  perm_deny_prompts;            /* permissions.denyInsteadOfPrompting */
     int  perm_block_reads;             /* permissions.blockReadsOutsideWorkingDirectories */
     int  perm_block_writes;            /* permissions.blockWritesOutsideWorkingDirectories */

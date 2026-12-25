@@ -110,7 +110,7 @@ static void approval_show(TuiSession *t, JVal *pl) {
     t->appr_plan_diff = NULL;
     t->plan_diff = 0;
     t->appr_destructive = j_as_bool(j_obj_get(pl, "destructive"), 0);
-    t->appr_by_rule = j_as_bool(j_obj_get(pl, "by_rule"), 0);
+    t->appr_by_rule = j_as_bool(j_obj_get(pl, "judged"), 0) ? APPROVAL_JUDGED : j_as_bool(j_obj_get(pl, "by_rule"), 0);
     t->appr_unsandboxed = j_as_bool(j_obj_get(pl, "unsandboxed"), 0);
     t->appr_no_bypass = j_as_bool(j_obj_get(pl, "no_bypass"), 0);
     t->appr_no_auto = j_as_bool(j_obj_get(pl, "no_auto"), 0);
