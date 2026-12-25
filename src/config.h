@@ -197,6 +197,7 @@ typedef struct Config {
     int  autocompact_pct;             /* [agent] autocompact, percent; 0 = off */
 
     int  autocompact_off;             /* autoCompactEnabled: false */
+    long bash_output_chars;           /* bashOutputMaxChars, 0 = not set */
     long autocompact_window;          /* autoCompactWindow, tokens; 0 = the model's */
     long autocompact_fixed;           /* of the environment or --autocompact: before any setting */
     int  autocompact_env;             /* it is of the environment */

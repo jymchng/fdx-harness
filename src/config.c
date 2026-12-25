@@ -1070,6 +1070,11 @@ static void settings_apply_documented(Config *c, const JVal *o, int source) {
         if (n >= COMPACT_WINDOW_MIN) c->autocompact_window = n;
         else if (!c->ui_only) fprintf(stderr, "fdx: ignoring autoCompactWindow: not a number of tokens from 100000 on\n");
     }
+    if ((v = j_obj_get(o, "bashOutputMaxChars"))) {
+        long n = j_as_long(v, 0);
+        if (n > 0) c->bash_output_chars = n < 4000 ? 4000 : n > 128000 ? 128000 : n;
+        else if (!c->ui_only) fprintf(stderr, "fdx: ignoring bashOutputMaxChars: not a number of characters\n");
+    }
     /* it deletes conversations of the person: no project decides that */
     if (!from_project && (v = j_obj_get(o, "cleanupPeriodDays"))) {
         long n = j_as_long(v, 0);
@@ -1173,7 +1178,7 @@ static const char *const CLAUDE_KEYS[] = {
     "skillListingBudgetFraction", "disableAutoMode", "allowedMcpServers", "deniedMcpServers",
     "enabledMcpjsonServers", "disabledMcpjsonServers", "enableAllProjectMcpServers",
     "effortLevel", "maxEffortLevel", "modelSettings", "alwaysThinkingEnabled", "showThinkingSummaries",
-    "autoCompactEnabled", "autoCompactWindow", "cleanupPeriodDays", "attribution", "includeCoAuthoredBy",
+    "autoCompactEnabled", "autoCompactWindow", "bashOutputMaxChars", "cleanupPeriodDays", "attribution", "includeCoAuthoredBy",
     "language", "editorMode", "apiKeyHelper", "showTurnDuration", "spinnerVerbs", "prefersReducedMotion",
     "terminalProgressBarEnabled", "verbose",
     "spinnerTipsEnabled",           /* fdx shows no tips */
@@ -1845,6 +1850,7 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     c->rate_multiplier = 0;
     c->autocompact_off = c->cleanup_days = c->attribution_given = c->attribution_old_off = 0;
     c->autocompact_window = c->autocompact_fixed = 0;
+    c->bash_output_chars = 0;
     c->autocompact_env = 0;
     c->language[0] = c->api_key_helper[0] = c->attribution_commit[0] = c->attribution_pr[0] = 0;
     c->vim = c->reduced_motion = c->hide_turn_time = c->hide_progress = c->verbose = 0;

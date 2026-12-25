@@ -980,11 +980,23 @@ static void note_fail(EngCtx *c, const char *tool, const char *target) {
     ev_post(EV_STATUS, a->id);
 }
 
+#define SUBAGENT_MOVES_MS 180000        /* its command goes to the background */
+#define SUBAGENT_WAITS_MS 600000        /* and it waits at most so long for the end */
+
 /* ---- what a person can send to the background (Ctrl+B) ---- */
 
-static int moving_allowed(EngCtx *c) {
+static int background_allowed(void) {
     const char *off = getenv("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS");
-    return !(off && !strcmp(off, "1")) && !run_options()->bare && !c->cfg->print_mode;
+    return !(off && !strcmp(off, "1")) && !run_options()->bare;
+}
+
+static int moving_allowed(EngCtx *c) { return background_allowed() && !c->cfg->print_mode; }
+
+/* How long a command may be in the background: only a run that nobody watches
+ * has a limit, 0 in the others. */
+static long background_ms(EngCtx *c, long asked, int moved) {
+    if (!c->cfg->print_mode) return 0;
+    return bash_background_ms(asked, moved, !j_as_bool(j_obj_get(run_options()->doc, "streamInput"), 0));
 }
 
 static void can_move(EngCtx *c, int on) {
@@ -2705,9 +2717,12 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
             int id = place == BOX_IN ? sandbox_start(c->cfg, pm, root, cwd ? cwd : root, p ? p : "", a->name, NULL, 0, box_asker(c), err, sizeof err)
                                      : pm_start(pm, cwd ? cwd : root, p ? p : "", a->name, err, sizeof err);
             if (id >= 0) {
+                long ms = background_ms(c, q ? atol(q) : 0, 0);
                 pm_tell_end(pm, id, 1);
-                tr = tr_ok(xstrdupf("proc-%d%s", id, a->mgr->eng->print_mode ? "" :
-                                    "\nYou are told when it ends, also after your turn: do not wait or poll."));
+                if (ms) pm_limit(pm, id, ms);
+                char limit[80] = "";
+                if (ms) snprintf(limit, sizeof limit, "\nIt is stopped after %ld minutes.", (ms + 59999) / 60000);
+                tr = tr_ok(xstrdupf("proc-%d%s\nYou are told when it ends, also after your turn: do not wait or poll.", id, limit));
             } else tr = tr_err("%s", err);
         }
     }
@@ -3612,11 +3627,40 @@ static BoxPlace box_place(EngCtx *c, const char *name, const char *line, const c
     return BOX_IN;
 }
 
-typedef struct { EngCtx *c; const char *cmd; } Moving;
+typedef struct { EngCtx *c; const char *cmd; long ms; } Moving;
 
-static int adopt_command(void *ud, pid_t pid, int fd, const char *out, size_t n) {
+static int adopt_command(void *ud, pid_t pid, int fd, const char *out, size_t n, const char *file) {
     Moving *v = ud;
-    return pm_adopt(v->c->mgr->eng->pm, v->cmd, v->c->a->name, pid, fd, out, n);
+    ProcMgr *pm = v->c->mgr->eng->pm;
+    int id = pm_adopt(pm, v->cmd, v->c->a->name, pid, fd, out, n, file);
+    if (id >= 0 && v->ms) pm_limit(pm, id, v->ms);
+    return id;
+}
+
+/* A subagent whose command moved to the background by itself has not said its
+ * last word: it waits for the end, and answers once more. 1: go on. */
+static int commands_ended(EngCtx *c) {
+    ProcMgr *pm = c->mgr->eng->pm;
+    int moved = 0;
+    for (int64_t end = now_ms() + SUBAGENT_WAITS_MS; now_ms() < end; msleep(50)) {
+        eng_lock(c->a);
+        int called = c->a->nq || c->a->cancel;
+        eng_unlock(c->a);
+        pm_owes(pm, c->a->name, &moved, NULL);
+        if (called || !moved) return called;
+        char *shown = NULL, *context = NULL, *text = pm_watch_take(pm, c->a->name, 1, &shown);
+        if (!text) continue;
+        engine_monitor_note(c->a, text, shown, &context);
+        eng_lock(c->a);
+        char *all = c->a->hook_context ? xstrdupf("%s\n\n%s", c->a->hook_context, context) : xstrdup(context);
+        free(c->a->hook_context);
+        c->a->hook_context = all;
+        agent_push_queue(c->a, AGENT_HOOK_WAKE);
+        eng_unlock(c->a);
+        free(context);
+        return 1;
+    }
+    return 0;
 }
 
 static ToolResult run_bash(EngCtx *c, const char *cmd, const char *ms, int boxed) {
@@ -3627,12 +3671,19 @@ static ToolResult run_bash(EngCtx *c, const char *cmd, const char *ms, int boxed
                    .timeout_ms = ms ? atol(ms) : 0, .effort = effort_name(provider_effort_now(c->a->prov)), .cancel = &c->a->cancel };
     SandboxUse use = { c->cfg, root, env, c->mgr->eng ? c->mgr->eng->pm : NULL, box_asker(c) };
     if (boxed) { b.run = sandbox_exec; b.run_ud = &use; }
-    Moving v = { c, c->typed ? c->typed : cmd };
-    if (!c->answer && c->mgr->eng && c->mgr->eng->pm && moving_allowed(c)) {
-        b.move = &c->a->move;
+    /* of what it asked for, the part that is not used up at the limit */
+    b.goes_on_ms = background_ms(c, b.timeout_ms - bash_timeout_ms(b.timeout_ms), 1);
+    Moving v = { c, c->typed ? c->typed : cmd, b.goes_on_ms };
+    if (!c->answer && c->mgr->eng && c->mgr->eng->pm && background_allowed()) {
+        if (moving_allowed(c)) b.move = &c->a->move;
+        b.move_at_limit = 1;
+        long early = env_number("CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS", 0);
+        if (!is_lead(c)) b.move_after_ms = c->cfg->print_mode ? 0 : SUBAGENT_MOVES_MS;
+        else if (early) b.move_after_ms = early < 2000 ? 2000 : early;
         b.adopt = adopt_command;
         b.adopt_ud = &v;
     }
+    bash_output_setting(c->cfg->bash_output_chars);
     if (b.move) can_move(c, 1);
     ToolResult t = tool_bash(&b);
     if (b.move) can_move(c, 0);
@@ -4535,6 +4586,7 @@ next_prompt:
     }
     if (!is_lead(&c) && c.mgr->eng && c.mgr->eng->pm) {      /* nobody would read their lines */
         eng_unlock(c.a);
+        if (run_rc == 0 && commands_ended(&c)) goto next_prompt;
         pm_stop_watches(c.mgr->eng->pm, c.a->name);
         eng_lock(c.a);
         if (c.a->nq && !c.a->cancel) { eng_unlock(c.a); goto next_prompt; }

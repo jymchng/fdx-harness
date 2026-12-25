@@ -52,6 +52,13 @@ Every merge is a release of its own; the number in brackets is the pull request.
   `strictKnownMarketplaces`. Only files that nobody but root can change count, and
   one that cannot be read ends the start with its name. `/status` shows that they
   are in force.
+- A command that reaches its time limit goes on in the background instead of being
+  stopped; the model gets the file with its output and hears of its end. A
+  subagent's command moves after 3 minutes. `fdx -p` waits for commands in the
+  background, 10 minutes each unless the model asks for more, and prints what the
+  model says about their end; `json` output has the earlier answers in
+  `earlier_results`.
+- `bashOutputMaxChars`: how much of a good command's output the model gets.
 
 ### Changed
 - Ctrl+T shows the task list. The board of agents is `/tasks`. (#356)

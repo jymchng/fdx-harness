@@ -56,8 +56,8 @@ static const ToolDecl TOOLS[] = {
     { "Bash",
       "Run a command with the user's shell and return its combined output. A cd "
       "stays for later commands while it ends in the project or a folder added to "
-      "it; variables do not stay. Commands are stopped after the timeout (default "
-      "2 minutes). The whole of a long output goes to a file that is named. "
+      "it; variables do not stay. A command that reaches its timeout (default "
+      "2 minutes) goes on in the background. The whole of a long output goes to a file that is named. "
       "Set run_in_background to keep a long command running while you do other "
       "work; read it with BashOutput and stop it with KillShell.",
       "{\"type\":\"object\",\"properties\":{"

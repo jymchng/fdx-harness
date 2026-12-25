@@ -84,6 +84,12 @@ typedef struct {
     size_t calls_out;        /* tool calls of this turn that have been given out */
     char *stopped;           /* what a hook said that ended this turn, or NULL */
     int stopped_early;       /* and it was not at its end */
+    int by_itself;           /* this turn began because a command in the background ended, */
+    unsigned begun;          /* after so many turns */
+    size_t seen;             /* items of the history that have been given out */
+    int one_result;          /* --output-format json: */
+    JVal *held;              /* the last result, while another may follow, or NULL */
+    JVal *earlier;           /* and what the ones before said */
     int out_lost;            /* nobody can read the output any more */
     char session_id[FDX_SESSION_ID_LEN + 1];
     char *allow[HEADLESS_MAX_RULES]; size_t nallow;
@@ -493,7 +499,8 @@ static void add_usage(Run *r, JVal *o) {
         double n = j_as_num(j_obj_get(now, KEYS[i]), 0) - j_as_num(j_obj_get(r->used, KEYS[i]), 0);
         j_obj_set(usage, KEYS[i], known && n >= 0 ? j_num(n) : j_null());
     }
-    if (now) { j_free(r->used); r->used = now; }
+    if (now && !r->one_result) { j_free(r->used); r->used = now; }     /* one result has it all */
+    else j_free(now);
     j_free(stats);
     JVal *cost = j_obj_take(total, "total_cost_usd"), *ms = j_obj_take(total, "api_ms");
     JVal *models = j_obj_take(total, "models");
@@ -550,7 +557,25 @@ static void emit_result(Run *r, const char *subtype, const char *text,
     char u[48];
     uuid_for(r, u, sizeof u);
     j_obj_set(o, "uuid", j_str(u));
-    out_line(r, o);
+    if (!r->one_result) { out_line(r, o); return; }
+    /* json has one result: it waits for what the background still brings */
+    if (r->held) {
+        const char *before = j_as_str(j_obj_get(r->held, "result"), "");
+        if (!r->earlier) r->earlier = j_arr();
+        if (*before) j_arr_add(r->earlier, j_str(before));
+        JVal *fits = j_obj_take(r->held, "structured_output");
+        if (fits && !j_obj_get(o, "structured_output")) j_obj_set(o, "structured_output", fits);
+        else j_free(fits);
+        j_free(r->held);
+    }
+    r->held = o;
+}
+
+static void emit_held(Run *r) {
+    if (!r->held) return;
+    if (j_arr_len(r->earlier)) { j_obj_set(r->held, "earlier_results", r->earlier); r->earlier = NULL; }
+    out_line(r, r->held);
+    r->held = NULL;
 }
 
 /* ------------------------------------------------------------------ */
@@ -680,6 +705,8 @@ static char *collect_answer(Run *r, size_t base) {
             JVal *m = j_arr_get(hist, i);
             if (!strcmp(j_as_str(j_obj_get(m, "type"), ""), "user")) start = i + 1;
         }
+        if (r->by_itself && r->seen <= n && r->seen > start) start = r->seen;    /* no prompt began it */
+        r->seen = n;
         /* as documented, the result is the final text: what was said between
          * the tool calls is in the assistant events */
         Sb last;
@@ -728,21 +755,24 @@ static char *prompt_blocked(TuiSession *t) {
     return why;
 }
 
+/* prompt NULL: the turn began by itself (wait_background) */
 static int run_turn(Run *r, const char *prompt, int turn_no) {
     TuiSession *t = r->t;
     size_t base = t->conv.n;
     int queued = 0;
-    unsigned begun = t->turns_begun;
+    unsigned begun = prompt ? t->turns_begun : r->begun;
     r->part = r->part_open = 0;
     r->error = NULL;
-    j_free(t->run_calls);
-    t->run_calls = j_arr();
-    r->calls_out = 0;
+    if (prompt) {
+        j_free(t->run_calls);
+        t->run_calls = j_arr();
+        r->calls_out = 0;
+    }
     free(r->stopped);
     r->stopped = NULL;
     r->stopped_early = 0;
-    t->status = AG_IDLE;             /* the end of an earlier turn is not the end of this one */
-    int send_rc = tui_send(t, prompt, NULL, &queued);
+    if (prompt) t->status = AG_IDLE; /* the end of an earlier turn is not the end of this one */
+    int send_rc = prompt ? tui_send(t, prompt, NULL, &queued) : 0;
 
     int done = 0, failed = 0, interrupted = 0, timed_out = 0, lost = 0;
     if (send_rc != 0) {
@@ -819,7 +849,7 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
 
     if (g_interrupted == SIGTERM || g_interrupted == SIGHUP) return 128 + g_interrupted;
     char *answer = collect_answer(r, base);
-    const char *why = send_rc != 0 ? (strlen(prompt) > 4000000 ? "the prompt is too long to send" :
+    const char *why = send_rc != 0 ? (prompt && strlen(prompt) > 4000000 ? "the prompt is too long to send" :
                                       t->is_controller ? "could not send the prompt" :
                                       "this conversation is open in another terminal")
                     : timed_out   ? "timed out waiting for the agent"
@@ -879,6 +909,51 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
     free(answer);
     if (g_interrupted) return 130;
     return done && !r->out_lost ? 0 : 1;
+}
+
+/* As documented, the run stays while commands of the main agent are in the
+ * background, each until its time limit, and up to 10 minutes for a Monitor.
+ * The model answers once more when one ends. */
+static int wait_background(Run *r, int rc) {
+    TuiSession *t = r->t;
+    const char *given = getenv("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS");
+    long ceiling = given && !strcmp(given, "0") ? 0 : env_number("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS", 600000);
+    int64_t since = now_ms(), told = 0;
+    while (t->cl && t->responds && !r->out_lost) {
+        JVal *owed = NULL;
+        int ok = 0;
+        r->begun = t->turns_begun;
+        t->status = AG_IDLE;
+        if (g_interrupted || ipc_client_request(t->cl, "agent.await_background", j_obj(), 3000, &ok, &owed) != 0 || !ok) {
+            j_free(owed);
+            break;
+        }
+        long commands = j_as_long(j_obj_get(owed, "commands"), 0), watches = j_as_long(j_obj_get(owed, "watches"), 0);
+        int working = j_as_bool(j_obj_get(owed, "working"), 0);
+        j_free(owed);
+        for (int i = 0; i < 5 && t->turns_begun == r->begun && !g_interrupted; i++) tui_pump(t, HEADLESS_PUMP_MS);
+        if (t->turns_begun != r->begun) {
+            r->by_itself = 1;
+            rc = run_turn(r, NULL, ++r->turns);
+            if (rc != 0) return rc;         /* also a limit such as --max-budget-usd */
+            since = now_ms();
+            told = 0;
+            continue;
+        }
+        if (working) continue;                  /* it is about to say so */
+        if (!commands && (!watches || (ceiling && now_ms() - since > ceiling))) break;
+        if (!told && now_ms() - since > 5000 && isatty(STDERR_FILENO) && (!strcmp(r->o->format, "text") || !isatty(STDOUT_FILENO))) {
+            told = 1;
+            fprintf(stderr, "Waiting for background work to finish: %ld command%s, %ld Monitor%s\n", commands,
+                    commands == 1 ? "" : "s", watches, watches == 1 ? "" : "s");
+        }
+        struct pollfd out = { .fd = STDOUT_FILENO, .events = POLLOUT };
+        if (poll(&out, 1, 0) > 0 && (out.revents & (POLLERR | POLLHUP))) {
+            fprintf(stderr, "fdx: nothing reads the output any more\n");
+            r->out_lost = 1;
+        }
+    }
+    return g_interrupted ? 128 + g_interrupted : rc;
 }
 
 /* ------------------------------------------------------------------ */
@@ -1399,7 +1474,10 @@ int headless_main(const char *project, const char *prompt_arg,
         rc = 128 + g_interrupted;
     } else if (!stream_in) {
         r.turns = 1;
+        r.one_result = !strcmp(opts->format, "json");
         rc = run_turn(&r, prompt, 1);
+        if (rc == 0) rc = wait_background(&r, rc);
+        emit_held(&r);
     } else {
         rc = 0;
         int turns = 0, limited = 0;
@@ -1428,6 +1506,7 @@ int headless_main(const char *project, const char *prompt_arg,
             limited |= r.limited;
         }
         free(line);
+        if (rc == 0 && turns && !g_interrupted && !r.out_lost) rc = wait_background(&r, rc);
         if (rc == 0 && turns == 0) {
             fprintf(stderr, "fdx: empty prompt\n");
             rc = 2;
@@ -1441,6 +1520,8 @@ int headless_main(const char *project, const char *prompt_arg,
     smgr_free(&mgr);
     free(prompt);
     j_free(r.used);
+    j_free(r.held);
+    j_free(r.earlier);
     free(r.stopped);
     rules_free(r.allow, r.nallow);
     rules_free(r.deny, r.ndeny);

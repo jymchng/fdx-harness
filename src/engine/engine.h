@@ -175,9 +175,15 @@ int  pm_start(ProcMgr *m, const char *cwd, const char *cmd, const char *agent,
 int  pm_start_argv(ProcMgr *m, const char *cwd, const char *const *argv, const char *cmd, const char *agent,
                    const char *watch, long ms, int pass_fd, void (*ended)(void *), void *ud, char *err, size_t errn);
 /* take over a command that runs already: pid leads its process group, fd is the
- * non-blocking pipe with its output, of which out was read. -1: no room. */
+ * non-blocking pipe with its output, of which out was read. What comes later is
+ * added to `file`, too (or NULL). -1: no room. */
 int  pm_adopt(ProcMgr *m, const char *cmd, const char *agent, pid_t pid, int fd,
-              const char *out, size_t n);
+              const char *out, size_t n, const char *file);
+/* It is stopped after `ms` from now, and its agent is told why. */
+void pm_limit(ProcMgr *m, int id, long ms);
+/* How many commands there are whose end the agent will be told, those of
+ * pm_adopt() among them, and how many Monitors. The last two may be NULL. */
+int  pm_owes(ProcMgr *m, const char *agent, int *moved, int *watches);
 /* ended(ud) once when it is over: at once when it is already. */
 void pm_on_end(ProcMgr *m, int id, void (*ended)(void *), void *ud);
 /* pump output + reap exits; call periodically from the owning thread */

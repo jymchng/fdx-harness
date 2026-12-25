@@ -1101,13 +1101,14 @@ ToolResult sandbox_exec(void *ud, ExecSpec *x, const char *file) {
     ExecSpec in = *x;
     in.argv = (const char *const *)b->argv;
     in.close_fds = 1;
-    if (!u->pm) in.move = NULL;
+    if (!u->pm) in.adopt = NULL;
     in.pass_fd = b->pass_fd;
     in.hold = boxnet_asking(b->net);
     ToolResult t = tool_exec(&in);
     x->total = in.total;
     x->spilled = in.spilled;
     x->moved = in.moved;
+    x->moved_why = in.moved_why;
     if (in.moved) {         /* it goes on, and so does its sandbox */
         pm_on_end(u->pm, in.moved - 1, over, b);
         return t;

@@ -732,6 +732,16 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         j_obj_set(resp, "text", j_str(text));
         free(text);
 
+    } else if (!strcmp(method, "agent.await_background")) {
+        /* fdx -p has nothing more to say: what ends from now on begins a turn */
+        int watches = 0, commands = a && s->eng && s->eng->pm ? pm_owes(s->eng->pm, a->name, NULL, &watches) : 0;
+        s->print_waits = s->print_mode;
+        j_obj_set(resp, "commands", j_num(commands));
+        j_obj_set(resp, "watches", j_num(watches));
+        if (a) pthread_mutex_lock(&a->mx);
+        j_obj_set(resp, "working", j_bool(a && (a->status == AG_WORKING || a->status == AG_WAITING || a->nq)));
+        if (a) pthread_mutex_unlock(&a->mx);
+
     } else if (!strcmp(method, "agent.context_stats")) {
         if (a && a->prov) {
             provider_context_stats(a->prov, resp);

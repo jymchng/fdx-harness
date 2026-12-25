@@ -394,7 +394,7 @@ static void test_started_outside(void) {
     CHECK(in_box("echo y > tools/lint.sh") == 0 && in_box("echo y > srv/server.js") != 0);
 }
 
-static int adopt(void *pm, pid_t pid, int fd, const char *out, size_t n) { return pm_adopt(pm, "it", "lead", pid, fd, out, n); }
+static int adopt(void *pm, pid_t pid, int fd, const char *out, size_t n, const char *file) { return pm_adopt(pm, "it", "lead", pid, fd, out, n, file); }
 
 /* All that an agent is told until `last` and shortly after it. */
 static char *told(ProcMgr *pm, const char *last) {
