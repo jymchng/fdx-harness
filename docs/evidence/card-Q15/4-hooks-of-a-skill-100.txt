@@ -1,0 +1,30 @@
+· 2 skills changed · saved in .fdx/settings.local.json
+> look at the start page
+
+∴ Thinking
+
+● I look.
+⏺ Read apps/web/index.html  ✓
+
+● done
+> /review
+⏺ Loaded skill review  ✓
+  ⎿ Skill: review
+
+    Review it.
+
+● I look.
+⏺ Read apps/web/index.html  ✓
+
+● done
+· No hooks configured.
+  Add a "hooks" block to ~/.config/fdx/settings.json, <project>/.fdx/settings.json or
+  .fdx/settings.local.json, or to Claude Code's settings files (see docs/ux/hooks-reference.md).
+  Hooks of the skill review, while it is in use:
+  PreToolUse, matcher "Bash"
+  command: ./check-command.sh (once)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

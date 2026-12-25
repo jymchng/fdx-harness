@@ -4701,12 +4701,15 @@ static void cmd_hooks(App *ap) {
     Sb b; sb_init(&b);
     HookSet all = ap->cfg.hooks;
     plugins_hooks(&all, ap->root);
-    hooks_describe(&all, &b);
     int ok = 0;                     /* those of skills are in the session alone */
     JVal *resp = NULL;
+    const char *used = "";
     if (ap->cur && ap->cur->cl && ap->cur->attached &&
         ipc_client_request(ap->cur->cl, "session.skill_hooks", j_obj(), 1500, &ok, &resp) == 0 && ok)
-        sb_add(&b, j_as_str(j_obj_get(resp, "text"), ""));
+        used = j_as_str(j_obj_get(resp, "text"), "");
+    hooks_describe(&all, &b);
+    if (*used && !strncmp(b.s, NO_HOOKS, strlen(NO_HOOKS))) sb_clear(&b);
+    sb_add(&b, used);
     j_free(resp);
     sys_msg(ap, b.s);
     sb_free(&b);

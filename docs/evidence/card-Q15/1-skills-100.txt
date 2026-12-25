@@ -1,0 +1,30 @@
+✻ fdx · session-2e34ff73 ✓                                /work
+
+  Skills (4)
+
+    name-only  /deploy · Deploys the whole service
+  ❯ off        /notes · Keeps the notes of the week
+    on         /release · Tags a release and writes its notes
+    on         /review · Reviews a change before it is merged
+
+    /work/.claude/skills/notes/SKILL.md
+    Hidden from the model and from the / menu.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ↑↓ select · space change · esc save and close

@@ -1920,7 +1920,7 @@ void hooks_describe_scopes(const HookSet *hs, HookScope *list, Sb *out) {
 
 void hooks_describe(const HookSet *hs, Sb *out) {
     if (!hs || (hs->n == 0 && hs->nwarnings == 0)) {
-        sb_add(out, "No hooks configured.\n");
+        sb_add(out, NO_HOOKS "\n");
         sb_add(out, "Add a \"hooks\" block to ~/.config/fdx/settings.json, "
                     "<project>/.fdx/settings.json or .fdx/settings.local.json, or to "
                     "Claude Code's settings files (see docs/ux/hooks-reference.md).\n");

@@ -97,6 +97,7 @@ def test_hooks_of_a_skill(w):
     assert ran() == 1, ran()
     a.say("/hooks")
     a.see("Hooks of the skill guard, while it is in use")
+    assert "No hooks configured" not in a.text(), a.text()
     a.say("/clear")
     a.gone("Loaded skill")
     say(w, a, "three", run)
