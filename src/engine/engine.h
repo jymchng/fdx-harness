@@ -184,6 +184,11 @@ void pm_limit(ProcMgr *m, int id, long ms);
 /* How many commands there are whose end the agent will be told, those of
  * pm_adopt() among them, and how many Monitors. The last two may be NULL. */
 int  pm_owes(ProcMgr *m, const char *agent, int *moved, int *watches);
+/* A call of an MCP tool that goes on in the background, told and listed like a
+ * command. pm_stop() sets *cancel, which stays valid until pm_call_end(). */
+int  pm_call(ProcMgr *m, const char *label, const char *agent, volatile int *cancel);
+void pm_call_end(ProcMgr *m, int id, int ok, const char *text);
+void pm_end_calls(ProcMgr *m);       /* cancels them and waits until they have ended */
 /* ended(ud) once when it is over: at once when it is already. */
 void pm_on_end(ProcMgr *m, int id, void (*ended)(void *), void *ud);
 /* pump output + reap exits; call periodically from the owning thread */

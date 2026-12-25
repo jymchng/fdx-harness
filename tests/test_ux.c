@@ -1571,6 +1571,41 @@ static void test_hyperlinks(void) {
     free(term);
 }
 
+static void test_notifications(void) {
+    static const char *const NAMES[] = { "TERM", "TERM_PROGRAM", "LC_TERMINAL", "KITTY_WINDOW_ID", "GHOSTTY_RESOURCES_DIR", "TMUX" };
+    char *kept[6];
+    for (int i = 0; i < 6; i++) {
+        kept[i] = getenv(NAMES[i]) ? strdup(getenv(NAMES[i])) : NULL;
+        unsetenv(NAMES[i]);
+    }
+    CHECK(ux_notif_find("iterm2_with_bell") == NOTIF_ITERM2_BELL && ux_notif_find("Bell") < 0 && !strcmp(ux_notif_name(0), "auto"));
+    CHECK(!ux_notif_sequence(NOTIF_AUTO, "x") && !ux_notif_sequence(NOTIF_OFF, "x"));
+    static const struct { int channel; const char *name, *value, *want; } T[] = {
+        { NOTIF_BELL, "TERM", "xterm", "\a" },
+        { NOTIF_ITERM2_BELL, "TERM", "xterm", "\033]9;fdx: a b\a\a" },
+        { NOTIF_AUTO, "LC_TERMINAL", "iTerm2", "\033]9;fdx: a b\a" },
+        { NOTIF_AUTO, "TERM", "xterm-kitty", "\033]99;i=fdx:d=0;fdx\033\\\033]99;i=fdx:p=body;a b\033\\" },
+        { NOTIF_AUTO, "TERM", "xterm-ghostty", "\033]777;notify;fdx;a b\a" },
+        { NOTIF_AUTO, "TERM_PROGRAM", "vscode", NULL },
+        { NOTIF_GHOSTTY, "TMUX", "/tmp/x", "\033Ptmux;\033\033]777;notify;fdx;a b\a\033\\" },
+        { NOTIF_BELL, "TMUX", "/tmp/x", "\a" },
+    };
+    for (size_t i = 0; i < sizeof T / sizeof *T; i++) {
+        setenv(T[i].name, T[i].value, 1);
+        char *got = ux_notif_sequence(T[i].channel, "a b");
+        CHECK(T[i].want ? got && !strcmp(got, T[i].want) : !got);
+        free(got);
+        unsetenv(T[i].name);
+    }
+    char *got = ux_notif_sequence(NOTIF_GHOSTTY, "a\033]0;b\a\xc2\x9b" "c\xc3\xa9");      /* no sequence from inside */
+    CHECK(got && !strcmp(got, "\033]777;notify;fdx;a ]0 b  c\xc3\xa9\a"));
+    free(got);
+    for (int i = 0; i < 6; i++) {
+        if (kept[i]) setenv(NAMES[i], kept[i], 1);
+        free(kept[i]);
+    }
+}
+
 static void test_image_paths(void) {
     char out[256];
     CHECK(ux_image_path(" shot.PNG ", out, sizeof out) && !strcmp(out, "shot.PNG"));
@@ -1929,6 +1964,7 @@ int main(void) {
     test_hyperlinks();
     test_transient_activity();
     test_image_paths();
+    test_notifications();
     test_review_text();
     test_statusline_format();
     test_toast_list_text();

@@ -50,7 +50,7 @@ typedef enum {
     ST_EXIT
 } AppState;
 
-enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS, POPUP_PROFILES, POPUP_SHELL, POPUP_JOB_OUTPUT, POPUP_EMOJI, POPUP_AUTOCOMPACT, POPUP_EFFORT, POPUP_STYLE, POPUP_SANDBOX };
+enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS, POPUP_PROFILES, POPUP_SHELL, POPUP_JOB_OUTPUT, POPUP_EMOJI, POPUP_AUTOCOMPACT, POPUP_EFFORT, POPUP_STYLE, POPUP_SANDBOX, POPUP_MEMORY };
 
 /* one rewind checkpoint (a user message); the label is a one-line excerpt */
 typedef struct {
@@ -516,6 +516,7 @@ typedef struct {
     int start_resumed;               /* the options are for a resumed session */
     int start_prompt_kept;           /* the resumed conversation keeps its own system prompt */
     int verbose_asked;               /* --verbose */
+    int64_t last_input;              /* ms of the last key or click */
     int progress_on;                 /* the terminal shows that something runs */
     int start_model;                 /* --model was given; cfg already has it */
 } App;

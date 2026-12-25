@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #endif
 #include "tui_client.h"
+#include "form.h"
 #include "agent/effort.h"
 #include "runtime/runtime.h"
 #include "util.h"
@@ -80,6 +81,8 @@ void tui_detach(TuiSession *t) {
 }
 
 static void approval_clear(TuiSession *t) {
+    form_free(t->form);
+    t->form = NULL;
     free(t->appr_tool); free(t->appr_title); free(t->appr_target); free(t->appr_reason);
     free(t->appr_preview);
     free(t->appr_plan);
@@ -101,10 +104,14 @@ static void approval_show(TuiSession *t, JVal *pl) {
     t->appr_target = xstrdup(j_as_str(j_obj_get(pl, "target"), ""));
     t->appr_reason = xstrdup(j_as_str(j_obj_get(pl, "reason"), ""));
     t->appr_preview = xstrdup(j_as_str(j_obj_get(pl, "preview"), ""));
+    t->asked_at = 0;
     snprintf(t->appr_kind, sizeof t->appr_kind, "%s",
              j_as_str(j_obj_get(pl, "kind"), "tool"));
     const char *plan = j_as_str(j_obj_get(pl, "plan"), NULL);
-    if (plan) ux_plan_history_push(&t->plan_hist, plan);
+    form_free(t->form);
+    t->form = NULL;
+    if (plan && (!strcmp(t->appr_kind, "form") || !strcmp(t->appr_kind, "link"))) t->form = form_new(plan);
+    else if (plan) ux_plan_history_push(&t->plan_hist, plan);
     const char *current = ux_plan_history_current(&t->plan_hist);
     t->appr_plan = current ? xstrdup(current) : NULL;
     free(t->appr_plan_diff);
@@ -580,6 +587,9 @@ int tui_pump(TuiSession *t, int timeout_ms) {
                 t->terminal_sequence = xstrdup(j_as_str(j_obj_get(pl, "sequence"), ""));
                 changed = 1;
             }
+        } else if (!strcmp(ev, "session.idle")) {
+            /* like hook.terminal: only while it is news */
+            t->idle_long = time(NULL) - (time_t)j_as_num(j_obj_get(pl, "at"), 0) < 10;
         } else if (!strcmp(ev, "session.theme_changed")) {
             int override = j_as_bool(j_obj_get(pl, "override"), 0);
             /* A session-level override is not clobbered by a global change. */
@@ -1113,6 +1123,17 @@ static int effort_request(TuiSession *t, const char *level, int turn_thinking, T
     }
     j_free(resp);
     return rc == 0 && ok ? 0 : -1;
+}
+
+JVal *tui_memory(TuiSession *t, int on) {
+    if (!t || !t->cl || !t->attached) return NULL;
+    JVal *pl = j_obj(), *resp = NULL;
+    if (on >= 0) j_obj_set(pl, "on", j_bool(on));
+    int ok = 0;
+    if (ipc_client_request(t->cl, on >= 0 ? "session.set_automemory" : "agent.memory", pl, 3000, &ok, &resp) == 0 && ok)
+        return resp;
+    j_free(resp);
+    return NULL;
 }
 
 int tui_style(TuiSession *t, const char *style, char *now, size_t n) {

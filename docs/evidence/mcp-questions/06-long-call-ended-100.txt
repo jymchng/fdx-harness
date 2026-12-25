@@ -1,0 +1,34 @@
+ ▟██████▙  fdx 4.0.171
+ █  ✻   █  session-661aa2f2 ✓ · standin-1
+ ▜██████▛  /data/workspace/wt/tmp-fdx-387/capq/p
+
+· New conversation · /resume 19a8a3c5 goes back to the earlier one
+> Tidy up all notes
+· Auto-approved by bypass permissions mode.
+⏺ Called notes · tool_0  ✓ 2s
+
+● The command said: This call takes long and goes on in the background as proc-1. You are told its
+  result when it ends, also after your turn: do not wait, poll or call it again. TaskStop ends it.
+· Worked for 2s · done 06:48
+⏺ MCP notes__tool_0 ended  ✓
+  ⎿ proc-1, `MCP notes__tool_0`: the call has ended. Its result:
+    called tool_0 {"sleep": 14, "x": "slow"}
+    … +1 lines (ctrl+o to expand)
+
+● Hello from the stand-in. You said:
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵⏵ bypass permissions on (shift+tab to cycle)

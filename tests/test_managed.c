@@ -2,6 +2,7 @@
  * below it gets around it. The reader is built into this suite, with a folder
  * of the test in place of /etc/claude-code. */
 #define FDX_MANAGED_TEST
+#include "../src/agent/automem.h"
 #include "../src/managed.c"
 
 #include "../src/agent/boxnet.h"
@@ -716,6 +717,29 @@ static void test_memory(void) {
     sb_free(&t);
 }
 
+/* Nobody turns the auto memory on again, neither a file nor a variable nor
+ * /memory; and nobody shows a skill that the organization hides. */
+static void test_memory_and_skills(void) {
+    clean_slate();
+    org("{\"autoMemoryEnabled\":false,\"skillOverrides\":{\"hidden\":\"off\"}}");
+    all_say("{\"autoMemoryEnabled\":true,\"skillOverrides\":{\"hidden\":\"on\",\"own\":\"name-only\"}}");
+    setenv("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "0", 1);
+    load_all();
+    AutoMem m;
+    char why[200];
+    CHECK(!automem_place(&c, PROJ, &m, why, sizeof why) && strstr(why, "managed"));
+    automem_turn(1);
+    CHECK(!automem_place(&c, PROJ, &m, why, sizeof why));
+    CHECK(config_skill_state(c.skill_states, "hidden") == 3 && config_skill_state(c.skill_states, "own") == 1);
+    CHECK(config_skill_states_add(&c, "on hidden\non own\n") == 0);
+    CHECK(config_skill_state(c.skill_states, "hidden") == 3 && config_skill_state(c.skill_states, "own") == 0);
+    org("{\"autoMemoryEnabled\":true}");
+    load_all();
+    CHECK(automem_place(&c, PROJ, &m, why, sizeof why));
+    unsetenv("CLAUDE_CODE_DISABLE_AUTO_MEMORY");
+    clean_slate();
+}
+
 int main(void) {
     snprintf(TOP, sizeof TOP, "/tmp/fdx_managed_XXXXXX");
     CHECK(mkdtemp(TOP) != NULL);
@@ -747,6 +771,7 @@ int main(void) {
     test_invalid();
     test_precedence();
     test_full_lists();
+    test_memory_and_skills();
     test_rules_only();
     test_hooks();
     test_sandbox();

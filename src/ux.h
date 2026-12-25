@@ -88,6 +88,8 @@ char *ux_bug_report_text(const char *desc, const char *version, const char *syst
 /* Prompt sent to the agent by /code-review and /security-review; focus may be
  * NULL. Caller frees. */
 char *ux_review_prompt(int security, const char *focus);
+/* /init: what the model is asked, for the files that `project` has. */
+char *ux_init_prompt(const char *project, const char *more);
 /* How to make Shift+Enter send a newline in `term` (TERM_PROGRAM or TERM).
  * NULL or an unknown name gives generic advice. Caller frees. */
 char *ux_terminal_setup_text(const char *term);
@@ -627,6 +629,13 @@ int ux_image_path(const char *s, char *out, size_t n);
 int ux_hyperlinks_supported(void);
 /* ConEmu, Ghostty from 1.2.0 and iTerm2 from 3.6.6 on show OSC 9;4. */
 int ux_progress_supported(void);
+
+/* How a person who is away hears that fdx waits (preferredNotifChannel). */
+typedef enum { NOTIF_AUTO, NOTIF_BELL, NOTIF_ITERM2, NOTIF_ITERM2_BELL, NOTIF_KITTY, NOTIF_GHOSTTY, NOTIF_OFF, NOTIF_N } NotifChannel;
+const char *ux_notif_name(int channel);     /* "" when there is none */
+int  ux_notif_find(const char *name);       /* -1 when there is none */
+/* What to write to this terminal for `text` (malloc'd), or NULL for nothing. */
+char *ux_notif_sequence(int channel, const char *text);
 
 /* Request-status text that must not survive as a completed tool row detail. */
 int ux_transient_activity(const char *s);

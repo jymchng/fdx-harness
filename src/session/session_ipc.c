@@ -10,6 +10,7 @@
 #include "../skills.h"
 #include "../agent/sandbox.h"
 #include "session.h"
+#include "../agent/automem.h"
 #include "../engine/goal.h"
 #include "../agent/memory.h"
 #include "../agent/provider_http.h"
@@ -74,7 +75,7 @@ static int role_allows(ClientRole role, const char *method) {
         "session.set_mode",
         "session.add_rule", "session.reload_sandbox",
         "session.add_dir", "session.remove_dir",
-        "session.set_autocompact", "session.set_effort", "session.set_style", "session.set_skills",
+        "session.set_autocompact", "session.set_effort", "session.set_style", "session.set_skills", "session.set_automemory",
         "session.set_theme",
         "terminal.stop",
         "session.detach", "context.add_file", "context.add_attachment",
@@ -423,8 +424,53 @@ static JVal *memory_sizes(FdxSession *s) {
         free(shown);
     }
     memory_free(m);
+    sb_clear(&text);
+    automem_prompt(&s->cfg, s->agent && s->agent->root ? s->agent->root : s->mgr.root, &text);
+    if (text.len) {
+        JVal *o = j_obj();
+        j_obj_set(o, "name", j_str("auto memory"));
+        j_obj_set(o, "tokens", j_num((double)(text.len / 4)));
+        j_arr_add(arr, o);
+    }
     sb_free(&text);
     return arr;
+}
+
+/* For /memory: {files: [paths that are loaded], auto: {on, why, warning, dir,
+ * notes: [paths]}}. */
+static void memory_places(FdxSession *s, JVal *out) {
+    const char *root = s->agent && s->agent->root ? s->agent->root : s->mgr.root;
+    JVal *files = j_arr(), *notes = j_arr(), *o = j_obj();
+    Sb text;
+    sb_init(&text);
+    Memory *m = memory_open(&s->cfg, root, &text);
+    for (size_t i = 0; i < m->n; i++) if (!m->v[i].why) j_arr_add(files, j_str(m->v[i].path));
+    memory_free(m);
+    sb_free(&text);
+    AutoMem am;
+    char why[200];
+    int on = automem_place(&s->cfg, root, &am, why, sizeof why);
+    const char *dirs[2] = { am.dir, am.other };
+    for (int d = 0; on && d < 2; d++) {
+        size_t n = 0;
+        char **names = dirs[d][0] ? fs_list_dir(dirs[d], &n) : NULL;
+        for (size_t i = 0; names && i < n && i < 200; i++) {
+            char *path = path_join(dirs[d], names[i]), *note = automem_file(&am, path, 0);
+            if (note) j_arr_add(notes, j_str(path));
+            free(note);
+            free(path);
+        }
+        if (names) fs_free_list(names, n);
+    }
+    char *warning = on ? automem_warning(&am) : NULL;
+    j_obj_set(o, "on", j_bool(on));
+    j_obj_set(o, "why", j_str(why));
+    j_obj_set(o, "warning", j_str(warning ? warning : ""));
+    j_obj_set(o, "dir", j_str(am.dir));
+    j_obj_set(o, "notes", notes);
+    free(warning);
+    j_obj_set(out, "files", files);
+    j_obj_set(out, "auto", o);
 }
 
 void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
@@ -737,6 +783,11 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         }
         j_obj_set(resp, "text", j_str(text));
         free(text);
+        memory_places(s, resp);
+
+    } else if (!strcmp(method, "session.set_automemory")) {
+        automem_turn(j_as_bool(j_obj_get(pl, "on"), 0));
+        memory_places(s, resp);
 
     } else if (!strcmp(method, "agent.await_background")) {
         /* fdx -p has nothing more to say: what ends from now on begins a turn */

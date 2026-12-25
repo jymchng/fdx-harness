@@ -15,6 +15,15 @@ Every merge is a release of its own; the number in brackets is the pull request.
   maintenance prompt.
 - `Monitor`: the model watches a background command, whose lines reach it as they
   come, for 5 minutes by default and 30 at most. The rules for `Bash` apply.
+- Auto memory: in a trusted folder the model keeps notes about the project for
+  later conversations, in `~/.local/state/fdx/memory/`, and reads those that
+  Claude Code kept. The first 200 lines or 25 KB of `MEMORY.md` are sent with
+  every conversation, as notes and not as instructions. `/memory`,
+  `autoMemoryEnabled: false` or `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` turns it off.
+- `/memory` opens an instruction file or a note in your editor.
+- Output styles: `/output-style` lists and switches them. Five are built in, and
+  your own Markdown files in `.claude/output-styles/` or `.fdx/output-styles/`
+  work. A project's own styles wait for your trust. (#351)
 - `/rewind` restores code and conversation, only one of them, or summarizes from
   or up to the prompt you choose. It names the files that would go back first.
   (#357)

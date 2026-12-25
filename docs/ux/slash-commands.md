@@ -57,7 +57,7 @@ Visible commands (menu order):
 /tasks       Show the agent task board
 /files       List project files
 /diff        Review working-tree changes
-/memory      Show memory files and session notes
+/memory      Memory files and notes: list, open, auto memory on or off
 /rename <name>           Rename this session
 /resume [id|name]        Open an earlier conversation, or the picker
 /rewind      Go back to a prompt: code, conversation, or a summary
@@ -121,7 +121,7 @@ filtering (`/res` finds `/clear (reset)`) `[OBSERVED]`; `/help` appends
 | `/install-github-app` `/ide` `/mcp` `/chrome` | integrations fdx does not have | N/A |
 | `/code-review` `/security-review` `/review` | fdx executes an adversarial review in its engine (`/diff` + review surface); not a bundled-skill clone | Adapted |
 | `/focus` `/recap` `/insights` `/export`-class reporting | `/export` implemented; reporting extras P3 | Partial |
-| `/todos` `/keybindings` `/fork` `/branch` `/notifications` `/bug` `/init` `/import` `/reload-*` | not implemented; tracked in roadmap with notes (`/list-agents`, `/peers` and other CC aliases resolve to their fdx target) | Unsupported |
+| `/todos` `/keybindings` `/fork` `/branch` `/notifications` `/bug` `/import` `/reload-*` | not implemented; tracked in roadmap with notes (`/list-agents`, `/peers` and other CC aliases resolve to their fdx target) | Unsupported |
 
 `[FDX]` fdx additionally registers session-runtime commands the reference
 gains from its background-session CLI: `/files` —

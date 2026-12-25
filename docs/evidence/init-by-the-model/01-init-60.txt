@@ -1,0 +1,34 @@
+ ▟██████▙  fdx 4.0.171
+ █  ✻   █  session-264e5da1 ✓ · standin-1
+ ▜██████▛  /data/workspace/wt/tmp-fdx-387/capq/p
+
+· New conversation · /resume c5651703 goes back to the
+  earlier one
+> Look at this project and write a CLAUDE.md in its top
+  folder: the notes that you read at the start of every
+  session here.
+
+  First read what tells you how it works: the README, the
+  build files, the CI configuration, and enough of the
+  source to see how the parts fit together. Then the file
+  has:
+  - the commands that people use here to build, lint and
+  test, and to run a single test
+  - the architecture that one only sees after reading
+  several files
+  - conventions of this project that differ from what is
+  usual
+
+  Keep it short. Leave out what any developer knows, lists
+  of files that a look at the folder gives, and whatever you
+  did not find in the project: nothing invented, and no
+  secrets.
+
+● Hello from the stand-in. You said: d not find in the
+  project: nothing invented, and no secrets.
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏵⏵⏵ bypass permissions on (shift+tab to cycle)

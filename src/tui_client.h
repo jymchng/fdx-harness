@@ -53,6 +53,7 @@ typedef struct TuiSession {
     int appr_no_auto;          /* and auto mode */
     int appr_pending;
     char appr_kind[16];        /* "tool" or "plan" */
+    struct Form *form;        /* the question of an MCP server, kinds "form" and "link" */
     char *appr_plan;          /* plan text for plan approvals */
     UxPlanHistory plan_hist;  /* every revision of the current plan */
     int plan_diff;            /* showing the diff against the previous revision */
@@ -76,6 +77,8 @@ typedef struct TuiSession {
     int max_turns;             /* sent with every message; 0 = no limit */
     int turns, turn_limit;     /* how the last turn ended: answers of the model, TurnLimit */
     int64_t turn_took;         /* ms of a turn that has just ended, 0 = told */
+    int64_t asked_at;          /* ms when the open question came, -1 = the person was told, 0 = none */
+    int idle_long;             /* session.idle: a minute has passed since */
     int64_t turn_started;      /* ms timestamp of the current run, 0 = idle */
     char *goal;                 /* the active /goal of the session, NULL = none */
     int64_t goal_since;         /* ms */
@@ -95,6 +98,9 @@ typedef struct TuiSession {
 
 /* Make `style` the output style of the attached session, from its next message
  * on (NULL: only ask), and fill in the one that counts. -1: no answer. */
+/* What /memory shows (session_ipc.c: memory_places()); on >= 0 turns auto
+ * memory on or off for the session. NULL: no answer. */
+JVal *tui_memory(TuiSession *t, int on);
 int tui_style(TuiSession *t, const char *style, char *now, size_t n);
 
 /* what session.set_effort answers */

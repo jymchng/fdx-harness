@@ -1,0 +1,34 @@
+ ▟██████▙  fdx 4.0.171
+ █  ✻   █  session-bcb94280 ✓ · stand-in
+ ▜██████▛  /tmp/demo/proj
+
+> hello
+⏺ MEMORY.md is over its limit: 200 of 215 lines are loaded
+
+● ANSWER to hello
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
