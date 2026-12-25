@@ -383,7 +383,7 @@ A project you trust can set all of this, also switch the sandbox off, as with Cl
 
 **What runs inside and what does not.** Inside is every command that the model starts, also in a subagent, from a scheduled prompt or `/loop`, with `Monitor`, in the background or moved there with Ctrl+B, and the `!` commands of skills. Outside, as with Claude Code, is what you or the settings set up: hooks (also those for worktrees), MCP servers, the status line, `apiKeyHelper` and `headersHelper`, all of these also when a plugin brings them, what you type after `!`, your editor, and fdx's own steps: the file and web tools, `git` for worktrees and marketplaces, the programs that read PDF files, and your shell's start file, which is read once for aliases.
 
-A command inside can still write files of the project that something outside runs later: a script that a hook, a server or `make` starts. List such files under `filesystem.denyWrite`. The folders of the plugins in use cannot be written.
+So a command inside cannot write the files of the project that these name, such as `scripts/lint.sh` in a hook or `server.js` of a server; the agent's file tools still can, with your leave. That covers what is there when the command starts and is named itself, not what such a script reads or starts in turn, and not a link in the top folder of the project. Other things you run later, `make` or `npm run` for example, can be changed inside too. List such files under `filesystem.denyWrite`. When a program that a hook names has to be replaced, as by `npm install`, run that command outside.
 
 `/sandbox` writes `.fdx/settings.local.json`, and the running sessions of the project follow at once.
 

@@ -606,6 +606,7 @@ int sess_run(FdxSession *s) {
     s->mcp->print_mode = s->print_mode;
     /* a server is a command to start: not from a directory nobody trusted */
     mcp_config_load(s->mcp, s->cfg.project_level >= PROJECT_PRINT ? s->project : NULL);
+    mcp_keep_files(s->mcp, s->project);
     {
         /* as documented: a run without a person waits longer for a slow server,
          * and starts one that has exited again when it is needed */
@@ -800,6 +801,7 @@ JVal *sess_reload_plugins(FdxSession *s, int force) {
     if (changed.len) {
         sb_clear(&changed);
         servers = mcp_reload_plugins(s->mcp, 1, &changed, err, sizeof err);
+        mcp_keep_files(s->mcp, project);
     }
     sb_free(&changed);
     if (servers < 0) {

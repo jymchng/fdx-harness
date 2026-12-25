@@ -163,6 +163,8 @@ void mcp_set_free(McpSet *m);
  * $FDX_SETTINGS. Later files replace a whole entry of the same name.
  * Returns the number of configured entries. */
 int mcp_config_load(McpSet *m, const char *project_root);
+/* The files that its commands name cannot be written in the sandbox from now on. */
+void mcp_keep_files(const McpSet *m, const char *project_root);
 
 /* ---- the person's yes to a server that a project brings ----
  * Needed by every server of <project>/.mcp.json and by a remote one (type http

@@ -24,6 +24,10 @@ void sandbox_reload(const Config *c);
 unsigned sandbox_version(void);                 /* another number after that */
 /* No command may look into this folder: the one with fdx's own sockets. */
 void sandbox_hide(const char *path);
+/* fdx starts this outside of the sandbox (a server): commands cannot write the
+ * files of the project that it names. For good; the hooks, the status line and
+ * apiKeyHelper of the settings count without this. */
+void sandbox_keep(const char *dir, const char *command);
 /* Why fdx must not start with these settings, or NULL: they demand a sandbox. */
 const char *sandbox_start_refused(const Config *c);
 /* 1 when excludedCommands takes the whole of this line out of it. */

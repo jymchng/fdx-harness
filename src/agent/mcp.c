@@ -11,6 +11,7 @@
 #include "mcp.h"
 #include "mcp_http.h"
 #include "mcp_oauth.h"
+#include "sandbox.h"
 #include "weburl.h"
 #include "../pluginset.h"
 #include "../runopts.h"
@@ -787,6 +788,16 @@ int mcp_config_load(McpSet *m, const char *project_root) {
     }
     for (int i = 0; i < nfiles; i++) j_free(files[i].read);
     return m->n;
+}
+
+void mcp_keep_files(const McpSet *m, const char *project_root) {
+    for (int i = 0; i < m->n; i++) {
+        const McpServerCfg *c = &m->srv[i].cfg;
+        if (c->helper) sandbox_keep(c->helper_dir ? c->helper_dir : project_root, c->helper);
+        if (strcmp(c->type, "stdio")) continue;
+        sandbox_keep(project_root, c->command);
+        for (int k = 0; k < c->nargs; k++) sandbox_keep(project_root, c->args[k]);
+    }
 }
 
 /* ---- process + transport -------------------------------------------- */

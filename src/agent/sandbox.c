@@ -10,6 +10,7 @@
 #include "../permissions.h"
 #include "../engine/engine.h"
 #include "../shellwords.h"
+#include "../runopts.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -312,6 +313,140 @@ static void add_denied(Items *l, const char *path) {
     for (; from < l->n; from++) l->v[from].firm = 1;
 }
 
+/* ---- what fdx starts outside ----
+ *
+ * A script that a hook or a server names is code that runs without the sandbox,
+ * so a command in it must not write that script. */
+#define KEEP_FILES 200
+
+/* 1: the file is there, or a link to one. A link is as good as what it leads
+ * to, so the folder with the link is closed too, unless that is dir itself. */
+static int keep_file(Items *l, const char *dir, const char *word) {
+    char *home = !strncmp(word, "~/", 2) ? fs_home_dir() : NULL;
+    char *p = *word == '/' ? xstrdup(word) : path_join(home ? home : dir, home ? word + 2 : word), real[PATH_MAX];
+    struct stat st;
+    free(home);
+    int is = realpath(p, real) && stat(real, &st) == 0 && S_ISREG(st.st_mode);
+    if (is) add(l, real, AT_READ, 0, 0);
+    size_t top = strlen(dir);
+    for (char *s = p + 1; is && *s; s++) {
+        s += strcspn(s, "/");
+        char was = *s;
+        *s = 0;
+        if (lstat(p, &st) == 0 && S_ISLNK(st.st_mode)) {
+            char *at = strrchr(p, '/');
+            *at = 0;
+            if (*p && !(path_is_within(p, dir) && strlen(p) <= top)) add_real(l, p, AT_READ, 0);
+            *at = '/';
+        }
+        *s = was;
+        if (!was) break;
+    }
+    free(p);
+    return is;
+}
+
+/* The words of a shell line, roughly: a word too many closes a file too many. */
+static void keep_words(Items *l, const char *dir, const char *text, int depth) {
+    Sb w; sb_init(&w);
+    char quote = 0;
+    int blank = 0;
+    size_t from = l->n;
+    if (strchr(text, ' ')) keep_file(l, dir, text);         /* one argument, not a line */
+    for (const char *p = text; l->n - from < KEEP_FILES; p++) {
+        if (quote ? *p == quote : *p == '"' || *p == '\'') { quote = quote ? 0 : *p; continue; }
+        if (*p && (quote || !strchr(" \t\n;|&()<>`", *p))) {
+            if (*p == '\\' && p[1]) p++;
+            blank |= quote && strchr(" \t\n;", *p);
+            sb_addch(&w, *p);
+            continue;
+        }
+        if (w.len && !keep_file(l, dir, w.s)) {
+            const char *eq = strchr(w.s, '=');
+            if (eq && eq[1]) keep_file(l, dir, eq + 1);
+            if (blank && depth < 3) keep_words(l, dir, w.s, depth + 1);     /* sh -c '...' */
+        }
+        sb_clear(&w);
+        blank = 0;
+        if (!*p) break;
+    }
+    sb_free(&w);
+}
+
+static void keep_command(Items *l, const char *dir, const char *root, const char *text) {
+    static const char *const VAR[] = { "${CLAUDE_PROJECT_DIR}", "$CLAUDE_PROJECT_DIR" };
+    if (!text || !*text) return;
+    Sb b; sb_init(&b);
+    for (const char *p = text; *p; ) {
+        size_t n = !strncmp(p, VAR[0], strlen(VAR[0])) ? strlen(VAR[0]) : !strncmp(p, VAR[1], strlen(VAR[1])) ? strlen(VAR[1]) : 0;
+        if (!n) { sb_addch(&b, *p++); continue; }
+        for (const char *r = root; *r; r++) {       /* a blank in it is no end of the word */
+            if (strchr(" \t\n;|&()<>`\"'\\", *r)) sb_addch(&b, '\\');
+            sb_addch(&b, *r);
+        }
+        p += n;
+    }
+    keep_words(l, dir, b.s, 0);
+    sb_free(&b);
+}
+
+static pthread_mutex_t kept_mx = PTHREAD_MUTEX_INITIALIZER;
+static char *kept_dir[KEEP_FILES], *kept_text[KEEP_FILES];
+static size_t kept_n;
+
+void sandbox_keep(const char *dir, const char *command) {
+    pthread_mutex_lock(&kept_mx);
+    size_t i = 0;
+    while (i < kept_n && (strcmp(kept_dir[i], dir) || strcmp(kept_text[i], command))) i++;
+    if (i == kept_n && i < KEEP_FILES) {
+        kept_dir[i] = xstrdup(dir);
+        kept_text[kept_n++] = xstrdup(command);
+    }
+    pthread_mutex_unlock(&kept_mx);
+}
+
+/* The folder of --plugin-dir in the project: its hooks run outside. One that is
+ * the project, or around it, only in the parts that count. */
+static void keep_plugin(Items *l, const char *root, const char *dir) {
+    static const char *const PART[] = { ".claude-plugin", "hooks", "bin", "skills", "commands", "agents", "scripts", ".mcp.json", "SKILL.md" };
+    char real[PATH_MAX];
+    if (!*dir || !realpath(dir, real)) return;
+    if (!path_is_within(real, root)) { add_real(l, real, AT_READ, 0); return; }
+    for (size_t i = 0; i < sizeof PART / sizeof *PART; i++) {
+        char *p = path_join(real, PART[i]);
+        add_real(l, p, AT_READ, 0);
+        free(p);
+    }
+}
+
+static void keep_plugins(Items *l, const char *root) {
+    const RunOptions *run = run_options();
+    for (size_t i = 0; i < j_arr_len(run->plugin_dirs); i++) keep_plugin(l, root, j_as_str(j_arr_get(run->plugin_dirs, i), ""));
+    for (const char *p = getenv("CLAUDE_CODE_PLUGIN_DIRS"); p && *p; p += *p == ':') {
+        char *one = xstrndup(p, strcspn(p, ":"));
+        keep_plugin(l, root, one);
+        free(one);
+        p += strcspn(p, ":");
+    }
+}
+
+static void keep_started(Items *l, const Config *c, const char *root) {
+    keep_plugins(l, root);
+    for (size_t i = 0; i < c->hooks.n; i++) {
+        const HookHandler *h = c->hooks.h[i];
+        keep_command(l, root, root, h->command);
+        for (int k = 0; h->args && h->args[k]; k++) keep_command(l, root, root, h->args[k]);
+    }
+    keep_command(l, root, root, c->api_key_helper);
+    StatusCommand *line = xcalloc(1, sizeof *line);
+    config_status_load(line, root);
+    keep_command(l, root, root, line->command);
+    free(line);
+    pthread_mutex_lock(&kept_mx);
+    for (size_t i = 0; i < kept_n; i++) keep_command(l, kept_dir[i], root, kept_text[i]);
+    pthread_mutex_unlock(&kept_mx);
+}
+
 static pthread_mutex_t live_mx = PTHREAD_MUTEX_INITIALIZER;
 static char *live_place;
 
@@ -368,6 +503,7 @@ static int box_items(const Config *c, const BoxSettings *b, const char *root, co
     copy = workdirs_list(WORKDIR_SESSION | WORKDIR_SETTINGS);
     for (char *p = strtok_r(copy, "\n", &save); p; p = strtok_r(NULL, "\n", &save)) add_workdir(&l, p);
     free(copy);
+    keep_started(&l, c, root);
     size_t from = l.n;
     add_real(&l, tmp, AT_WRITE, 0);
     if (files && files->write) add_real(&l, files->write, AT_WRITE, 0);
