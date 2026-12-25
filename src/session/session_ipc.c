@@ -62,7 +62,7 @@ static int role_allows(ClientRole role, const char *method) {
         "agent.revert_change", "agent.rewind", "agent.clear_history", "agent.compact", "session.cancel",
         "session.rename", "session.copy_terms", "session.adopt_terms",
         "session.set_model",
-        "agent.run_skill",
+        "agent.run_skill", "agent.background", "agent.send_now",
         "session.set_mode",
         "session.add_rule",
         "session.add_dir", "session.remove_dir",
@@ -512,6 +512,14 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
     } else if (!strcmp(method, "session.cancel") || !strcmp(method, "agent.interrupt")) {
         sagent_interrupt(s);
         j_obj_set(resp, "interrupted", j_bool(1));
+
+    } else if (!strcmp(method, "agent.background")) {
+        j_obj_set(resp, "moved", j_bool(sagent_background(s)));
+
+    } else if (!strcmp(method, "agent.send_now")) {
+        int moved = 0;
+        j_obj_set(resp, "sent", j_num(sagent_send_now(s, &moved)));
+        j_obj_set(resp, "moved", j_bool(moved));
 
     } else if (!strcmp(method, "agent.send_message")) {
         const char *text = j_as_str(j_obj_get(pl, "text"), "");

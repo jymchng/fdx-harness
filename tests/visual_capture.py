@@ -655,7 +655,7 @@ def render_main():
         goldens["34-edit-diff"] = frame(app)
 
         # 25 Agents Hub details pane (Tab) for the selected session
-        send(app, "\x07", 0.8)                          # Ctrl+G hub
+        send(app, "\x1b[D", 0.8)                        # ← hub
         send(app, "\x13", 0.5)                          # Ctrl+S compact view
         shot(app, goldens, "35-hub-compact", "Agents Hub", "DONE · hello")
         send(app, "\x13", 0.1)                          # Ctrl+S back to sections
@@ -788,7 +788,7 @@ def render_narrow():
         settle(app)
         goldens["22-narrow-terminal"] = frame(app)
         # 26 hub details pane at 60x20: stacked below the list, full labels
-        send(app, "\x07", 0.8)
+        send(app, "\x1b[D", 0.8)
         send(app, "\t", 0.8)
         shot(app, goldens, "26-hub-details-narrow", "❯ lead-1")
     finally:
@@ -912,7 +912,7 @@ def render_tiny():
         assert wait_idle(app), "idle tiny after plan"
         send(app, "\x1b[Z", 0.3)
         send(app, "\x1b[Z", 0.3)
-        send(app, "\x07", 0.8)
+        send(app, "\x1b[D", 0.8)
         send(app, "\t", 0.8)
         settle(app)
         invs["27-hub-details-tiny"] = invariant_all(
@@ -981,12 +981,12 @@ def render_subagent():
         assert wait_for(app, "Delegating to a subagent", 20.0), "subagent delegated"
         assert wait_idle(app), "delegation done"
         send(app, "\x0c", 0.3)                          # Ctrl+L: full redraw, clears stale cells
-        send(app, "\x07", 0.8)                          # Ctrl+G hub
+        send(app, "\x1b[D", 0.8)                        # ← hub
         send(app, "\t", 0.8)                            # Tab details
         shot(app, goldens, "46-hub-subagent-nested", "agents · 2")
         send(app, "\x1b", 0.1)                          # close details
         gone(app, "agents · 2")
-        send(app, "\x07", 0.1)                          # back to conversation
+        send(app, "\x1b", 0.1)                          # back to conversation
         gone(app, "Agents Hub")
         send(app, "\x14", 0.6)                          # Ctrl+T team panel
         assert wait_for(app, "coder-2", 30.0), "team panel lists the subagent"

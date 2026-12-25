@@ -82,7 +82,7 @@ read) — the UI never fakes success.
   URI, and an agent row quoted with its label (`@"lead (agent)" `), as the
   reference does.
 - Cross-session mentions (reference v2.1.232+ suggests live sessions
-  after `@`+letter): fdx's equivalent is the Agents Hub (Ctrl+G) —
+  after `@`+letter): fdx's equivalent is the Agents Hub (`←` on an empty prompt) —
   different surface, same capability class `[DEVIATION]`.
 
 ## Paste chip behavior `[DOCS]`+`[FDX]`

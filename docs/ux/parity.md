@@ -61,7 +61,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/import` | missing | |
 | `/init` | partly | writes a starter `AGENTS.md` from a template, without the model (`src/app.c:3458`) |
 | `/insights` | same | HTML report of the sessions on this machine (`src/app.c:4118`) |
-| `/keybindings` | partly | prints the keys; there is no keybindings file; card 387 |
+| `/keybindings` | same | makes `keybindings.json` when it is not there and opens it; `tests/pty_keys.py` keybindings_command |
 | `/list-agents` | partly | alias of `/agents` |
 | `/loop` | partly | interval and prompt; not self-paced, no built-in prompt, no `loop.md` (`src/app.c:4265`); card 381 |
 | `/mcp` | partly | list, sign in and out, reconnect, enable, disable, as commands: no menu for one server; `mcp_login_in_session`, goldens 41 and 42 |
@@ -346,16 +346,17 @@ A `#` at the start of a message is fdx's own: a note for the session.
 | --- | --- | --- |
 | Ctrl+C, Ctrl+D | partly | interrupt, clear, leave; the last Ctrl+C ends the session, Ctrl+D twice leaves it running (`src/app.c:5236`) |
 | Ctrl+L, Ctrl+O, Ctrl+R, Ctrl+S, Ctrl+Z | same | `src/app.c:5200`, `tests/pty_suspend.py` |
-| Ctrl+G | partly | opens the Agents Hub; the editor is on Ctrl+X Ctrl+E; card 387 makes it the editor |
-| Ctrl+B | partly | goes to the hub; does not send a running command to the background (`src/app.c:5270`); card 387 |
+| Ctrl+G | same | the prompt in the editor, in the hub too; `tests/pty_keys.py` editor |
+| Ctrl+B | same | the running command, or the wait for an agent, goes to the background and the turn goes on; `tests/pty_keys.py` background_command, background_wait. A command that ends there is not announced to the model |
 | Ctrl+T | partly | opens the board of agents; the checklist is `/todos` |
 | Ctrl+V for an image | partly | with `wl-paste`, `xclip` or `osascript`, else it names the package; in a session, not yet in the Agents Hub; `docs/evidence/card-375` (macOS and Wayland not run) |
-| Ctrl+X Ctrl+E | same | `src/app.c`, `ctrl_x_armed` |
-| Ctrl+X Ctrl+K, Ctrl+X Ctrl+S, Ctrl+Enter | missing | card 387 |
+| Ctrl+X Ctrl+E | same | `src/keymap.c`, `test_keymap` |
+| Ctrl+X Ctrl+K, Ctrl+X Ctrl+S, Ctrl+Enter, Ctrl+X Enter | same | `tests/pty_keys.py` kill_agents, send_now; Ctrl+Enter needs a terminal that reports it, fdx asks for that (`src/term.c`) |
+| ← on an empty prompt | partly | opens the Agents Hub, with a second press after a deletion or a walk through the history; → does the same; no count of waiting sessions in the footer |
 | Esc, Esc Esc | same | `test_rewind` |
 | Shift+Tab | same | manual, accept edits, plan, auto (`src/ux.c:2139`) |
 | Alt+P | same | model picker |
-| Alt+T, Shift+Up, Shift+Down, Ctrl+X `=` and `-` (thinking, effort) | same | `tests/pty_thinking.py` keys; they cannot be bound to other keys |
+| Alt+T, Shift+Up, Shift+Down, Ctrl+X `=` and `-` (thinking, effort) | same | `tests/pty_thinking.py` keys |
 | Alt+O (fast mode) | not for fdx | |
 | Tab, arrows, Ctrl+P, Ctrl+N | same | `src/app.c:5318` |
 | Ctrl+A, Ctrl+E, Ctrl+K, Ctrl+U, Ctrl+W, Ctrl+Y, Alt+Y, Alt+B, Alt+F, Alt+D, Ctrl+_ | same | `src/app.c:5262`, `test_input` |
@@ -363,7 +364,7 @@ A `#` at the start of a message is fdx's own: a note for the session.
 | `/`, `!`, `@`, `:`, `?` at the start | same | goldens 11, 12, 14, 30 |
 | Transcript: `?`, `{`, `}`, `[`, `v`, `q` | same | `src/app.c` |
 | Vim mode | partly | motions, counts, `d`, `c`, `y`, text objects, registers, `.`, visual mode; not compared key by key (`src/input.c:818`, `test_input`) |
-| `keybindings.json` | missing | six actions in `settings.json`; card 387 |
+| `keybindings.json` | partly | contexts, chords, `null`, `command:<name>`, read again when it changes, warnings in the log; `test_keymap`, `tests/pty_keys.py` file. Actions for things fdx does not have (fast mode, voice, panes, the footer, plugins, text selection) are named in the log and leave the key as it is |
 | Voice | not for fdx | |
 
 ## Settings
@@ -476,7 +477,7 @@ is likely to set.
 | Worktrees for sessions | partly | only for fdx's own workers (`src/engine/workspace.c:207`); card 380 |
 | Many sessions at once | same | the Agents Hub, goldens 25, 26 and 35 to 40 |
 | Images in a prompt | partly | Ctrl+V, the pasted path of the file, or `@picture.png` for one in the project; a PDF file is not attached by `@`, the model reads it; `test_agent_loop`, `docs/evidence/card-375` |
-| Messages typed while the model works | partly | read after the current step; no key to send them at once; card 387 |
+| Messages typed while the model works | same | read after the current step, or at once with Ctrl+Enter or Ctrl+X Ctrl+S; `tests/pty_keys.py` send_now |
 | Plugins and marketplaces | missing | |
 | Connection to an editor (IDE) | missing | |
 | OpenTelemetry | missing | |

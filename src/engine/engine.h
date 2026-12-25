@@ -166,6 +166,10 @@ void pm_free(ProcMgr *m);
 /* start /bin/sh -c cmd in cwd (own process group). Returns proc id >= 0. */
 int  pm_start(ProcMgr *m, const char *cwd, const char *cmd, const char *agent,
               char *err, size_t errn);
+/* take over a command that runs already: pid leads its process group, fd is the
+ * non-blocking pipe with its output, of which out was read. -1: no room. */
+int  pm_adopt(ProcMgr *m, const char *cmd, const char *agent, pid_t pid, int fd,
+              const char *out, size_t n);
 /* pump output + reap exits; call periodically from the owning thread */
 void pm_pump(ProcMgr *m);
 /* copy the last n bytes of output; returns number of bytes written */

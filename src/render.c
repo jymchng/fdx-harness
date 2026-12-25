@@ -938,7 +938,7 @@ int ui_input_rows(App *ap) {
     return rows;
 }
 
-/* ---- help overlay ("?" / Ctrl+G?) ---- */
+/* ---- help overlay ("?") ---- */
 static void draw_help(App *ap, int y0, int rows) {
     int W = term_w();
     sb_clear(&ap->pane_copy);
@@ -953,7 +953,11 @@ static void draw_help(App *ap, int y0, int rows) {
         { "Ctrl+O",          "transcript viewer (full detail)" },
         { "Ctrl+R",          "search prompt history" },
         { "Ctrl+T",          "task board" },
-        { "Ctrl+G",          "Agents Hub" },
+        { "Ctrl+G",          "write the prompt in your editor" },
+        { "←",               "Agents Hub (empty prompt)" },
+        { "Ctrl+B",          "send what runs to the background" },
+        { "Ctrl+Enter",      "send queued messages now (Ctrl+X Ctrl+S)" },
+        { "Ctrl+X Ctrl+K",   "stop the subagents (press twice)" },
         { "Ctrl+L",          "redraw screen" },
         { "Ctrl+S",          "stash / restore the prompt" },
         { "Ctrl+U/K/W",      "kill to start / end / whitespace" },
@@ -990,7 +994,8 @@ static void draw_help(App *ap, int y0, int rows) {
         { "Alt+T",       "trusted directories (also /trust)" },
         { "Alt+D",       "detach (the session keeps running)" },
         { "Ctrl+C",      "quit the TUI (press twice)" },
-        { "Esc/Ctrl+G",  "back to the conversation" },
+        { "Ctrl+G",      "write the task in your editor" },
+        { "Esc",         "back to the conversation" },
         { "?",           "this help" },
     };
     int hub = ap->state == ST_AGENTS_HUB || ap->help_return == ST_AGENTS_HUB;

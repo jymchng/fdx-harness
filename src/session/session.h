@@ -135,6 +135,8 @@ int  sagent_rename(FdxSession *s, const char *name);
 /* What a status line shows and the provider does not know, into out. */
 void sagent_status_facts(FdxSession *s, JVal *out);
 void sagent_interrupt(FdxSession *s);
+int  sagent_background(FdxSession *s);
+int  sagent_send_now(FdxSession *s, int *moved);
 #define FDX_INTERRUPTED_NOTE "Interrupted — completed work is kept."
 #define FDX_COMPACTED_NOTE   "Compacted (ctrl+o to see full summary)."
 void sagent_notice(FdxSession *s, const char *text, const char *detail);
