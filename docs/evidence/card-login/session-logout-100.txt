@@ -4,7 +4,7 @@
  ▜██████▛  /work
 
   ⎿  Login successful. Signed in as Ada (ada@example.com) with your GitHub account.
-  ⎿  session-4047c865 · ○ Idle
+  ⎿  session-6f5c231b · ○ Idle
      Account: Ada (ada@example.com), GitHub account, until 24 January 2027
      Task: (none)
      Current: -

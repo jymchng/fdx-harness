@@ -932,7 +932,7 @@ def test_account(w):
         p = Login(w, "login")
         good = s.code(p.url)
         rc, out = p.end("nonsense\nhttp://127.0.0.1:1/callback?code=x&state=y\n" + good + "\n")
-        assert rc == 0 and "refused: The code has expired, was used or belongs to another sign-in.\nPaste code" in out and "\x1b" not in out, out
+        assert rc == 0 and "refused: The code has expired<001B>[31m.\nPaste code" in out and "\x1b" not in out, out
         assert "This address is not of this sign-in" in out and account_of(w), out
         before = account_of(w)
         # what the browser could not open can be pasted, and a no ends it without a change
