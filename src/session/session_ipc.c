@@ -61,7 +61,7 @@ static int role_allows(ClientRole role, const char *method) {
     static const char *controller_ok[] = {
         "agent.send_message", "agent.interrupt", "agent.approve", "agent.reject",
         "agent.revert_change", "agent.rewind", "agent.clear_history", "agent.compact", "session.cancel",
-        "session.rename", "session.copy_terms", "session.adopt_terms",
+        "session.rename", "session.copy_terms", "session.adopt_terms", "session.leave",
         "session.set_model",
         "agent.run_skill",
         "session.set_mode",
@@ -407,6 +407,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         pthread_mutex_lock(&s->mx);
         if (!strcmp(want, "controller") && s->controller_cid < 0) {
             s->controller_cid = sc->cid;
+            s->leaving = 0;                 /* somebody is back */
             sc->role = ROLE_CONTROLLER;
             j_obj_set(resp, "role", j_str("controller"));
             log_msg(LOG_INFO, "client %d acquired controller lease", sc->cid);
@@ -517,6 +518,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         j_obj_set(resp, "interrupted", j_bool(1));
 
     } else if (!strcmp(method, "agent.send_message")) {
+        s->leaving = 0;
         const char *text = j_as_str(j_obj_get(pl, "text"), "");
         /* A sender that cannot be used must fail: without one the message
          * would count as the user's own words. */
@@ -885,13 +887,20 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         } else {
             terms_fill(s, resp);
             j_obj_set(resp, "messages", j_num((double)messages));
+            if (s->eng && s->eng->named) j_obj_set(resp, "name", j_str(s->task));
         }
     } else if (!strcmp(method, "session.adopt_terms")) {
         const char *why = terms_adopt(s, pl);
         if (why) {
             ok = 0; j_free(resp); resp = NULL;
             respond_error(cl, rid, "bad_request", why);
+        } else if (s->eng && s->eng->start_source && !strcmp(j_as_str(j_obj_get(pl, "source"), ""), "clear")) {
+            s->eng->start_source = "clear";     /* for the SessionStart hooks */
         }
+    } else if (!strcmp(method, "session.leave")) {
+        /* the person went on in a new conversation: running work is finished,
+         * then the process stops. A message or somebody who attaches keeps it. */
+        s->leaving = 1;
     } else if (!strcmp(method, "session.rename")) {
         const char *name = j_as_str(j_obj_get(pl, "name"), "");
         if (sagent_rename(s, name) != 0) {

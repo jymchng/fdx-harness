@@ -1,0 +1,36 @@
+ ▟██████▙  fdx 4.0.167
+ █  ✻   █  session-bff7b0a9 ○ · standin-1
+ ▜██████▛  /tmp/demo
+
+· New conversation · /resume f2dd5bf0 goes back to the earlier one
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

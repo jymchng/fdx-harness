@@ -1,0 +1,36 @@
+ ▟██████▙  fdx 4.0.167
+ █  ✻   █  session-a299cac1 ✓ · standin-1
+ ▜██████▛  /tmp/demo
+
+> fix the login
+
+● Hello from the stand-in. You said: fix the login
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

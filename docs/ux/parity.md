@@ -37,7 +37,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/bug`, `/feedback` | partly | writes a report to a local file, sends nothing (`src/app.c:2765`); meant so |
 | `/cd` | partly | moves the terminal program; the open session keeps its project (`src/app.c:4177`) |
 | `/changelog` | partly | shows the project's `CHANGELOG.md`, not the release notes of fdx (`src/app.c:4202`) |
-| `/clear` | partly | empties this conversation; does not start a new one, takes no name (`src/app.c:3588`) |
+| `/clear` | same | a new session; `pty_new_conversation`, `docs/evidence/card-425` |
 | `/code-review`, `/review` | partly | a prompt about the working tree with a focus text; no effort level, `--fix`, `--comment` or pull request; `/review` is missing (`src/app.c:4057`) |
 | `/color` | partly | alias of `/theme`; documented is the colour of the prompt bar (`src/ux.c`, alias table) |
 | `/compact` | same | with focus text (`src/app.c:3590`) |
@@ -77,7 +77,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/reload-skills` | same | `src/app.c:4362` |
 | `/rename` | partly | needs a name, makes none up (`src/app.c:4373`) |
 | `/restart` | missing | after an update; `fdx session restart` exists |
-| `/resume` | partly | picker; takes no id or name (`src/app.c:4386`) |
+| `/resume` | partly | picker, or an id or name (`pty_new_conversation`); the mode is the one of the conversation, not of the session you come from; a folder that is not trusted has to be opened from the shell |
 | `/rewind` | partly | conversation and files; no "summarize from here"; `/undo` takes back the last file change instead of being its alias (`test_rewind`) |
 | `/run`, `/verify`, `/run-skill-generator` | missing | |
 | `/sandbox` | partly | one list with the modes, strict mode and the status, no tabs; writes `.fdx/settings.local.json`; `tests/test_sandbox_run.py` |
@@ -101,7 +101,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/dataviz`, `/claude-api` | missing | reference skills that come with Claude Code |
 | `/ship`, `/steward` | missing | |
 
-Commands of fdx alone: `/files`, `/findings`, `/new`, `/todos`, `/trust`, `/undo`.
+Commands of fdx alone: `/files`, `/findings`, `/todos`, `/trust`, `/undo`.
 
 Not for fdx: `/access`, `/advisor`, `/artifact-capabilities`,
 `/artifact-diagramming`, `/artifacts`, `/auto-mode-setup`, `/autofix-pr`,
