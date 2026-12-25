@@ -1,5 +1,5 @@
  ▟██████▙  fdx 4.0.164
- █  ✻   █  session-164bab96 ✓ · stand-in
+ █  ✻   █  session-c1e5deb3 ✓ · stand-in
  ▜██████▛  /home/user/proj
 
 > hello
@@ -18,7 +18,7 @@
 ⏺ Denied Execute command unsandboxed · touch ~/x  ✗
 
 ● ANSWER to Error: Operation denied by the user.
-· session-164bab96 · ✓ Completed
+· session-c1e5deb3 · ✓ Completed
   Task: hello
   Current: -
   Session state: READY

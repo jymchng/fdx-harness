@@ -2295,7 +2295,8 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
             int ok = permission_hook(c, destructive, name, target, pd, &feedback);
             int by_hook = ok >= 0;
             if (ok < 0) ok = request_approval(c, name, title, target, reason.s, preview,
-                                              destructive, pd == PERM_ASK || leaves_box, remember_key, &feedback);
+                                              destructive, pd == PERM_ASK ? 1 : leaves_box ? APPROVAL_LEAVES_BOX : 0,
+                                              remember_key, &feedback);
             c->ran_from = now_ms();
             free(preview);
             free(remember_key);

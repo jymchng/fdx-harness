@@ -119,7 +119,8 @@ typedef struct Approval {
     char *reason;   /* human explanation */
     char *preview;  /* optional content/diff of the pending write */
     int destructive;
-    int by_rule;    /* an ask rule wants the person's answer, in every mode */
+    int by_rule;    /* an ask rule wants the person's answer, in every mode; or: */
+#define APPROVAL_LEAVES_BOX 2   /* the command leaves the sandbox: an allow rule may answer, a mode not */
     /* resolution (guarded by the owning agent's mutex) */
     int resolved;
     int allow;

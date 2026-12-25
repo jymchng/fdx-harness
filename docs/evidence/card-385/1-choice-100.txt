@@ -1,5 +1,5 @@
  ▟██████▙  fdx 4.0.164
- █  ✻   █  session-164bab96 ✓ · stand-in
+ █  ✻   █  session-c1e5deb3 ✓ · stand-in
  ▜██████▛  /home/user/proj
 
 > hello

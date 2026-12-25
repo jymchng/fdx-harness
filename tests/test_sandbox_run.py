@@ -13,9 +13,9 @@ import traceback
 
 import pty_daily_use as day
 from pty_trust import time_limit
-import test_print_mode
+import test_print_mode as printing
 
-test_print_mode.FDX = day.BIN              # the module takes it from its own command line
+printing.FDX = day.BIN              # the module takes it from its own command line
 BOX = {"enabled": True}
 WHERE = 'echo "BOX=[$FAKE_BOX]"'            # says where it runs
 IN, OUT = "BOX=[yes]", "BOX=[]"
@@ -33,7 +33,7 @@ def fake_bwrap(base, name="bwrap-dir"):
 
 
 def world(box=BOX, works=True, **settings):
-    w = test_print_mode.World(dict(settings, sandbox=box))
+    w = printing.World(dict(settings, sandbox=box))
     w.path = (fake_bwrap if works else day.no_sandbox)(w.top) + ":" + w.path
     return w
 

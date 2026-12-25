@@ -173,10 +173,11 @@ static int approval_rule_decision(Run *r) {
 
     /* an explicit deny always wins */
     if (perm_rules_hit((const char *const *)r->deny, r->ndeny, r->project, tool, target)) return 0;
-    if (t->appr_by_rule) return 2;            /* nobody is there to be asked */
-    if (perm_writes_protected(tool, target, r->project)) return -1;    /* only bypass mode */
+    if (t->appr_by_rule && !t->appr_unsandboxed) return 2;            /* nobody is there to be asked */
+    if (perm_writes_protected(tool, target, r->project)) return t->appr_unsandboxed ? 2 : -1;    /* only bypass mode */
     if (perm_rules_allow((const char *const *)r->allow, r->nallow, r->project, tool, target))
         return 1;
+    if (t->appr_unsandboxed) return 2;        /* no mode answers that */
     return -1;   /* no explicit rule: fall back to the permission mode */
 }
 
