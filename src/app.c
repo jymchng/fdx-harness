@@ -1201,8 +1201,6 @@ static int run_mcp_prompt(App *ap, const char *cmd, const char *arg) {
     return found;
 }
 
-#define IMAGES_MESSAGE_MAX 7000000
-
 /* What goes to the model for text and its attachments: prompt gets the pasted
  * texts (PRD 14.1), the result is the list of the attachments. *images: the
  * pictures that are only named. */
@@ -10521,7 +10519,7 @@ static void dispatch_key(App *ap, Key *k) {
             int is_question = t && !strcmp(t->appr_kind, "question");
             int is_exec = t && ux_perm_is_exec(t->appr_tool, t->appr_title), is_host = t && !strcmp(t->appr_kind, "network");
             UxPermOption opts[UX_PERM_OPTION_COUNT];
-            int nopts = is_plan ? 3 : ux_perm_options(ap->cfg.managed_rules_only || (t && t->appr_tool && !strcmp(t->appr_tool, "EnterPlanMode"))
+            int nopts = is_plan ? 3 : ux_perm_options(ap->cfg.managed_rules_only || (t && t->appr_once) || (t && t->appr_tool && !strcmp(t->appr_tool, "EnterPlanMode"))
                                                           ? UX_PERM_ONLY_ONCE : is_host ? UX_PERM_FOR_HOST
                                                           : is_exec && t->appr_no_auto ? 2 : is_exec, opts);
             /* Tab opens/closes the comment field (Claude Code approval UX) */

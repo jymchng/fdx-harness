@@ -374,6 +374,13 @@ enum { PROJECT_UNTRUSTED = 0, PROJECT_PRINT, PROJECT_TRUSTED };
 /* The level of a folder. With print (`fdx -p`) one that is not trusted is open,
  * unless the user said no to it or the run is --bare. */
 int project_trust_level(const char *project, int print);
+/* Can this session put a question to somebody? */
+typedef enum {
+    ASKS_PERSON = 0,
+    ASKS_NOBODY,        /* fdx -p, or permissions.denyInsteadOfPrompting */
+    ASKS_HOST           /* fdx -p with --permission-prompt-tool */
+} AsksWhom;
+AsksWhom config_asks(const Config *c);
 
 /* The folders .fdx/KIND and .claude/KIND ("agents", "output-styles") from the
  * project up to the root of its repository, the nearest first, each with what

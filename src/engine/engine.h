@@ -486,6 +486,8 @@ typedef struct Engine {
     int (*mcp_call)(void *ud, const char *tool, const char *args_json,
                     volatile int *cancel, char **out, char *err, size_t errn);
     JVal *(*mcp_tools)(void *ud);
+    /* as mcp_needs_person(); may be NULL */
+    int (*mcp_person)(void *ud, const char *tool);
     /* as mcp_notes_json(); may be NULL */
     JVal *(*mcp_notes)(void *ud, int wait_ms, volatile int *cancel);
     /* the names of the tools that the conversation has loaded: write them, or

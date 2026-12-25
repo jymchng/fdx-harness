@@ -1,0 +1,34 @@
+$ /data/workspace/wt/fdx-r3/fdx -p 'call: Bash {"command": "
+touch a"}' --permission-prompt-tool mcp__perm__ask
+answer to <Error: Not on a Friday>
+$ /data/workspace/wt/fdx-r3/fdx -p 'call: Bash {"command": "
+touch a"}' --permission-prompts none
+answer to <Error: Operation denied: nobody can approve anyth
+ing in this run (headless mode: approval not available). Do
+not try it again; find another way or go on without it.>
+$
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

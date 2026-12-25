@@ -1179,6 +1179,7 @@ static JVal *approval_payload(const Agent *a, const Approval *req) {
     if (req->preview) j_obj_set(pl, "preview", j_str(req->preview));
     j_obj_set(pl, "destructive", j_bool(req->destructive));
     if (req->by_rule) j_obj_set(pl, "by_rule", j_bool(1));
+    if (req->by_rule == APPROVAL_PERSON) j_obj_set(pl, "once", j_bool(1));
     if (req->by_rule == APPROVAL_LEAVES_BOX) j_obj_set(pl, "unsandboxed", j_bool(1));
     if (a->mgr->cfg && a->mgr->cfg->perm_disable_bypass) j_obj_set(pl, "no_bypass", j_bool(1));
     if (a->mgr->cfg && a->mgr->cfg->perm_disable_auto) j_obj_set(pl, "no_auto", j_bool(1));

@@ -1,0 +1,24 @@
+$ fdx -p --output-format stream-json --dangerously-skip-permissions --forward-subagent-text 'call: Agent {"description": "d", "prompt": "call: Bash {\"command\":\"echo inner\"}"}'
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "I look first."}]}, "parent_tool_use_id": null}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "c2", "name": "Agent", "input": {"description": "d", "prompt": "call: Bash {\"command\":\"echo inner\"}"}}]}, "parent_tool_use_id": null}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c2", "content": "spawned general-purpose-2 (workspace shared) - running in the background; use TaskOutput to collect its result. Agent id: general-purpose-2. SendMessage to that id goes on with this agent, also after it has finished.", "is_error": false}]}, "parent_tool_use_id": null}
+{"type": "user", "message": {"role": "user", "content": [{"type": "text", "text": "call: Bash {\"command\":\"echo inner\"}"}]}, "parent_tool_use_id": "c2"}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "I look first."}]}, "parent_tool_use_id": "c2"}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "c2", "name": "Bash", "input": {"command": "echo inner"}}]}, "parent_tool_use_id": "c2"}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "answer to <spawned general-purpose-2 (workspace shared) - running in the background; use TaskOutput to collect its result. Agent id: general-purpose-2. SendMessage to that id goes on with this agent, also after it has finished.>"}]}, "parent_tool_use_id": null}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c2", "content": "inner\n", "is_error": false}]}, "parent_tool_use_id": "c2"}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "answer to <inner>"}]}, "parent_tool_use_id": "c2"}
+
+$ fdx -p --output-format stream-json --dangerously-skip-permissions --settings .../h.json --include-hook-events 'call: Bash {"command":"true"}'
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "I look first."}]}, "parent_tool_use_id": null}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "c2", "name": "Bash", "input": {"command": "true"}}]}, "parent_tool_use_id": null}
+{"type": "system", "subtype": "hook_started", "hook_id": "hook_b8f64f8_1", "hook_name": "PreToolUse:Bash", "hook_event": "PreToolUse"}
+{"type": "system", "subtype": "hook_response", "hook_id": "hook_b8f64f8_1", "hook_name": "PreToolUse:Bash", "hook_event": "PreToolUse", "output": "checked\n", "stdout": "checked\n", "stderr": "", "exit_code": 0, "outcome": "success"}
+{"type": "user", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c2", "content": "Done (no output).", "is_error": false}]}, "parent_tool_use_id": null}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "answer to <Done (no output).>"}]}, "parent_tool_use_id": null}
+
+$ fdx -p --output-format stream-json --input-format stream-json --replay-user-messages
+< {"type": "user", "uuid": "11111111-2222-4333-8444-555555555555", "message": {"role": "user", "content": "hello"}}
+{"type": "user", "message": {"role": "user", "content": "hello"}, "isReplay": true, "parent_tool_use_id": null}
+{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "text", "text": "answer to <hello>"}]}, "parent_tool_use_id": null}
+

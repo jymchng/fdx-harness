@@ -66,6 +66,8 @@ static int session_mcp_call(void *ud, const char *tool, const char *args_json,
     return rc;
 }
 
+static int session_mcp_person(void *ud, const char *tool) { return mcp_needs_person(((FdxSession *)ud)->mcp, tool); }
+
 static JVal *session_mcp_tools(void *ud) {
     FdxSession *s = ud;
     if (!s || !s->mcp) return NULL;
@@ -656,6 +658,7 @@ int sess_run(FdxSession *s) {
     }
     engine_set_mcp(s->eng, session_mcp_call, session_mcp_tools, s);
     s->eng->mcp_notes = session_mcp_notes;
+    s->eng->mcp_person = session_mcp_person;
     s->eng->mcp_loaded = session_mcp_loaded;
 
     /* metadata (PRD 21.3 atomic write) */

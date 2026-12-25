@@ -51,6 +51,12 @@ const char *media_peek_image(const char *abs, char *head, size_t n) {
     return peek(abs, head, n, &got, &size) == 0 ? image_type_of(head, got) : NULL;
 }
 
+static int fits(double size, char *err, size_t errn) {
+    if (size <= MEDIA_IMAGE_MAX) return 1;
+    snprintf(err, errn, "the picture is too large (%.2f MB, at most %.2f MB). " SMALLER, size / 1e6, MEDIA_IMAGE_MAX / 1e6);
+    return 0;
+}
+
 char *media_load_image(const char *abs, const char **type, char *err, size_t errn) {
     char head[16];
     size_t got = 0;
@@ -64,11 +70,7 @@ char *media_load_image(const char *abs, const char **type, char *err, size_t err
         snprintf(err, errn, "it is not a PNG, JPEG, GIF or WebP picture");
         return NULL;
     }
-    if (size > MEDIA_IMAGE_MAX) {
-        snprintf(err, errn, "the picture is too large (%.2f MB, at most %.2f MB). " SMALLER,
-                 (double)size / 1e6, MEDIA_IMAGE_MAX / 1e6);
-        return NULL;
-    }
+    if (!fits((double)size, err, errn)) return NULL;
     char *data = NULL;
     size_t len = 0;
     if (fs_read_file(abs, &data, &len) != 0 || len > MEDIA_IMAGE_MAX) {
@@ -77,6 +79,16 @@ char *media_load_image(const char *abs, const char **type, char *err, size_t err
         return NULL;
     }
     char *b64 = base64_encode((unsigned char *)data, len);
+    free(data);
+    return b64;
+}
+
+char *media_check_image(const char *base64, const char **type, char *err, size_t errn) {
+    size_t len = 0;
+    unsigned char *data = base64_decode(base64, &len);
+    *type = data ? image_type_of((const char *)data, len) : NULL;
+    if (!*type) snprintf(err, errn, "it is not a PNG, JPEG, GIF or WebP picture");
+    char *b64 = *type && fits((double)len, err, errn) ? base64_encode(data, len) : NULL;
     free(data);
     return b64;
 }

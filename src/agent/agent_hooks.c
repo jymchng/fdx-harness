@@ -877,7 +877,41 @@ static void conf_tick(AgentMgr *m) {
 
 /* ---- the session as a whole ---- */
 
+#define TELL_MAX (64 * 1024)
+JVal *agent_told_text(const char *s) {
+    size_t n = strlen(s), cut = TELL_MAX;
+    if (n <= cut) return j_str(s);
+    while (cut && ((unsigned char)s[cut] & 0xc0) == 0x80) cut--;
+    char *t = xstrdupf("%.*s\n(truncated: first %zu of %zu bytes shown)", (int)cut, s, cut, n);
+    JVal *v = j_str(t);
+    free(t);
+    return v;
+}
+
+/* The lines of `fdx -p` about hooks: those of SessionStart and Setup always, as
+ * documented, the others with --include-hook-events. */
+static void told_of_hook(void *ud, const HookTold *t) {
+    AgentMgr *m = ud;
+    if (t->event != HOOK_SESSION_START && t->event != HOOK_SETUP && !run_options()->hook_events) return;
+    JVal *pl = j_obj();
+    j_obj_set(pl, "what", j_str(t->what));
+    j_obj_set(pl, "hook_id", j_str(t->id));
+    j_obj_set(pl, "hook_name", j_str(t->name));
+    j_obj_set(pl, "hook_event", j_str(hook_event_name(t->event)));
+    if (strcmp(t->what, "started")) {
+        char *all = xstrdupf("%s%s", t->out, t->err);
+        j_obj_set(pl, "output", agent_told_text(all));
+        j_obj_set(pl, "stdout", agent_told_text(t->out));
+        j_obj_set(pl, "stderr", agent_told_text(t->err));
+        free(all);
+    }
+    if (t->exit_code >= 0) j_obj_set(pl, "exit_code", j_num(t->exit_code));
+    if (t->outcome) j_obj_set(pl, "outcome", j_str(t->outcome));
+    engev_post(m->eng, "agent.hook_told", pl);
+}
+
 void agent_hooks_start(AgentMgr *m) {
+    hooks_tell(m->eng && m->eng->print_mode ? told_of_hook : NULL, m);
     pthread_mutex_lock(&g_mx);
     g_stopping = 0;
     watch_drop(1);
@@ -904,6 +938,7 @@ void agent_hooks_stop(AgentMgr *m, const char *reason) {
     g_stopping = 1;
     pthread_mutex_unlock(&g_mx);
     hooks_kill_all();
+    hooks_tell(NULL, NULL);
     for (int i = 0; i < 200; i++) {
         pthread_mutex_lock(&g_mx);
         int left = g_sent;
