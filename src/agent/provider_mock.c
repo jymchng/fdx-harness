@@ -373,6 +373,7 @@ static void scenario_terminal_long(AgentOps *o) {
     for (size_t i = 0; i < sizeof cmds / sizeof cmds[0]; i++) {
         o->op(o->ud, "Starting long background command");
         char *out = call_tool(o, "terminal.start", cmds[i], NULL, NULL);
+        if (out) out[strcspn(out, "\n")] = 0;     /* the number, without the hint for a model */
         emit(o, "Started ");
         emit(o, out && *out ? out : "nothing");
         emit(o, ".\n");
@@ -387,7 +388,7 @@ static void scenario_terminal(AgentOps *o) {
     o->op(o->ud, "Starting background command");
     char *out = call_tool(o, "terminal.start", "echo hello from background; sleep 30", NULL, NULL);
     char id[32] = "";
-    if (out) snprintf(id, sizeof id, "%s", out);
+    if (out) snprintf(id, sizeof id, "%.*s", (int)strcspn(out, "\n"), out);
     free(out);
     emit(o, "Started ");
     emit(o, id[0] ? id : "nothing");

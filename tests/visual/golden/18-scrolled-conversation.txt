@@ -1,23 +1,23 @@
+  notes.txt
+  src/
 
-  - (no obvious top-level definitions found)
+  Here is the plan I would like to run:
 
-  Tell me what to do with it — e.g. 'search usage of it' or 'add a comment to
-  README.md'.
-> create notes.txt
+  Plan for: plan write a demo file
 
-● I'll create notes.txt with a starter template. This will ask for your approval
-  first.
-⏺ Created notes.txt  ✓
-  ⎿ 1 created by fdx agent on <TIMESTAMP>
-    2 task: create notes.txt
-    … +1 lines (ctrl+o to expand)
+  1. Inspect the project structure and the relevant files.
+  2. Create plan-demo.txt with a short summary.
+  3. Report what changed.
+⏺ Rejected the plan  ✓
+  ╭──────────────────────────────────────────────────────────╮
+  │ ## Plan for: plan write a demo file                      │
+  │                                                          │
+  │ 1. Inspect the project structure and the relevant files. │
+  │ 2. Create plan-demo.txt with a short summary.            │
+  │ 3. Report what changed.                                  │
+  ╰──────────────────────────────────────────────────────────╯
 
-● Created notes.txt.
-
-  Type /diff to review the change, or ask me to edit it further.
-> plan write a demo file
-
-                                                 ↑ 71 lines above · End = latest
+                                                 ↑ 95 lines above · End = latest
 ────────────────────────────────────────────────────────────────────────────────
 > Try "how does this project work?"
 ────────────────────────────────────────────────────────────────────────────────
