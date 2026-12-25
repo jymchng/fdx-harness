@@ -286,7 +286,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | Resources, `@server:resource` | same | `mcp_in_the_prompt`, `test_read_resource`; plain text with `-p` |
 | Reconnecting by itself | partly | three more tries at the start, and the next call connects anew; no tries in the background (`test_http_session_lost`) |
 | Changed lists of tools, prompts and resources (`list_changed`) | same | fetched before the next request to the model, with `-p` only the tools; `test_changed_lists` |
-| Elicitation (questions of a server) | partly | a form with the fields of the server, or a link that opens after a yes; only `http://` and `https://` links, others are declined; cancelled with `-p` unless a hook answers; `pty_mcp_json.py` form, form_no, link, `test_form` |
+| Elicitation (questions of a server) | partly | a form with the fields of the server, or a link that opens after a yes; only `http://` and `https://` links are opened and others declined, because any other kind lets a server start another program on your machine; cancelled with `-p` unless a hook answers; `pty_mcp_json.py` form, form_no, link, `test_form` |
 | A call of more than two minutes goes on in the background (`CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS`) | same | listed by `/tasks`; not with `-p`, not in subagents; `pty_mcp_json.py` long_call |
 | `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT`, `timeout` in the entry of a server | same | `test_tool_search.py` idle |
 | The row of a call: server and tool, calls in a row as `Called <server> N times`, each with its input under `Ctrl+O` | same | `test_tool_search.py rows` |
