@@ -1,10 +1,10 @@
 fdx vX.Y.Z
-
-
-
-
   Completed
 ❯ ∙ hello              Anything else becomes a plan y…  Ns
+
+
+
+
 
 
 

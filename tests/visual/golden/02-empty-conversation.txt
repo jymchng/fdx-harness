@@ -19,6 +19,6 @@
 
 
 ────────────────────────────────────────────────────────────────────────────────
-❯ Try "how does this project work?"
+❯ Try "how does src/main.c work?"
 ────────────────────────────────────────────────────────────────────────────────
   ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts · ← for agents
