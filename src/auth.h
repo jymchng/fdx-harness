@@ -1,7 +1,9 @@
 /* fdx - auth.h: provider credential store and `fdx auth` CLI.
  *
- * Credentials live in ~/.fdx/auth/credentials.json (directory 0700, file
- * 0600, written atomically). The store is keyed by a free-form provider id
+ * Credentials live in ~/.fdx/auth.json (0600, written atomically), in the form
+ * of OnlyBash's. What an earlier fdx kept in ~/.fdx/auth/credentials.json is
+ * taken over once; that file stays as it is. A file that cannot be read is
+ * never written over. The store is keyed by a free-form provider id
  * (a slug); the model catalog is advisory and never restricts what can be
  * stored. Secrets are never printed: every display goes through auth_mask(),
  * and the interactive prompt echoes a fixed `****` placeholder.
@@ -16,7 +18,7 @@
 #include "ipc/json.h"
 
 #define AUTH_PROVIDER_MAX 64
-#define AUTH_SECRET_MAX   2048
+#define AUTH_SECRET_MAX   8192      /* the token of a ChatGPT sign-in has more than 2000 */
 #define AUTH_TIME_MAX     40
 
 typedef struct {
@@ -27,38 +29,59 @@ typedef struct {
     char refresh_token[AUTH_SECRET_MAX];
     char expires_at[AUTH_TIME_MAX];    /* ISO-8601 UTC, empty when unknown */
     char updated_at[AUTH_TIME_MAX];
-} AuthCredential;
+    char id_token[AUTH_SECRET_MAX];    /* these four: of a ChatGPT sign-in */
+    char account_id[128];
+    char email[256];
+    char plan[64];
+} AuthCredential;                      /* about 34 KB */
 
 /* ---- store ---- */
 
-/* Resolve the store path: $FDX_AUTH_FILE, else ~/.fdx/auth/credentials.json.
+/* Resolve the store path: $FDX_AUTH_FILE, else ~/.fdx/auth.json.
  * Returns 0 on success. */
 int auth_store_path(char *out, size_t n);
+/* 1: a file of credentials is there and cannot be read; out says which and why,
+ * never what is in it. It must not look like "no key". */
+int auth_problem(char *out, size_t n);
+
+/* Names in the store: a ChatGPT sign-in is "chatgpt" (also asked for as
+ * "codex"), google is "gemini". An API key stored for codex keeps that name and
+ * is found only without a sign-in. */
 
 /* Load one provider's credential. 0 = found, -1 = absent/unreadable. */
 int auth_load(const char *provider, AuthCredential *out);
 /* Upsert a credential with an atomic temp-file + rename write. 0 = ok. */
 int auth_store(const AuthCredential *cred);
-/* Delete one provider. 0 = removed, -1 = absent. */
+/* Delete one provider. 0 = removed, -1 = absent, -2 = could not be saved. */
 int auth_remove(const char *provider);
 /* Provider ids present in the store, sorted. Caller frees with auth_free_list. */
 int auth_list(char ***providers, size_t *n);
 void auth_free_list(char **providers, size_t n);
 
+/* What a request sends: the stored key, or the access token, renewed first when
+ * less than two minutes are left. Malloc'd, or NULL. */
+char *auth_stored_key(const char *provider);
+/* The token of the ChatGPT sign-in and its account, both malloc'd, renewed when
+ * it ends soon. renew: the server refused *token (yours to free), get another.
+ * 0 = there; else msg says what to do. One renewal at a time over all processes. */
+int auth_chatgpt_token(char **token, char **account_id, int renew, char *msg, size_t n);
+
 /* An object of its own in the same file, beside the providers: what mcp_oauth.c
- * keeps for a server. Every writer of the file holds a lock, so that sessions
+ * keeps for a server. "credentials" is the providers' own. Every writer of the file holds a lock, so that sessions
  * do not lose each other's entries. */
 JVal *auth_section_get(const char *section, const char *key);           /* owned, or NULL */
 /* value NULL removes it; value is not taken. 0 = ok, also when there was none. */
 int auth_section_set(const char *section, const char *key, const JVal *value);
+/* The same, only while its access_token is still was_token: 1 = it is not. */
+int auth_section_change(const char *section, const char *key, const char *was_token, const JVal *value);
 /* Holds other processes off from one key while it is renewed: a descriptor for
  * close(), -1 when another one kept it for longer than timeout_ms. */
 int auth_section_lock(const char *key, int timeout_ms);
 
 /* ---- helpers ---- */
 
-/* Mask a secret for display: `****`, or a short scheme prefix plus the last
- * four characters (`sk-****abcd`). Never returns the full value. */
+/* Mask a secret for display, as OnlyBash does: its first letters and the last
+ * four characters (`sk-ant-…abcd`), dots for a short one. */
 void auth_mask(const char *secret, char *out, size_t n);
 
 /* 1 when expires_at is set, parseable and in the past. */
@@ -113,9 +136,8 @@ void auth_headers_free(AuthHeaders *h);
 /* <PROVIDER>_API_KEY, uppercased with non-alphanumerics replaced by '_'. */
 void auth_key_env(const char *provider, char *out, size_t n);
 
-/* Read a secret from stdin with echo disabled on a TTY (plain read when
- * piped). Always renders the input as `****`; the raw value is never
- * echoed. 0 = ok, -1 = empty/EOF. */
+/* Read a secret from a terminal, showing nothing of it, or a line of piped
+ * stdin. 0 = ok, -1 = empty, -2 = Ctrl+C, -3 = it does not fit (never cut). */
 int auth_prompt_secret(const char *prompt, char *out, size_t n);
 
 /* ---- OAuth-style login ---- */
@@ -189,5 +211,7 @@ int auth_pkce_login(const char *provider, FILE *notice,
 
 /* `fdx auth ...` entry point (argv[0] == "auth"). 0 = ok. */
 int auth_cli(int argc, char **argv);
+/* Reads the configuration as it is now, for the caller to free; before auth_cli(). */
+void auth_cli_config(Config *(*load)(void));
 
 #endif

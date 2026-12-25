@@ -214,7 +214,7 @@ static int edit(const char *path, const char *key, const char *value, char **why
 
 /* ---- the configuration ---- */
 
-static Config *load(void) {
+Config *config_cli_load(void) {
     Config *c = xcalloc(1, sizeof *c);
     char *dir = here();
     config_load(c, NULL);
@@ -250,7 +250,7 @@ static char *readiness(const Config *c, const ProviderDef *d) {
 }
 
 static int providers(void) {
-    Config *c = load();
+    Config *c = config_cli_load();
     enum { COLS = 6 };
     static const char *const HEAD[COLS] = { "", "PROVIDER", "API", "READY", "DEFAULT MODEL", "TITLE" };
     size_t n = 0, rows = 1;
@@ -347,7 +347,7 @@ static int add_provider(int argc, char **argv) {
     }
     /* Ask its /models, so a wrong address or key shows now, not at the first prompt. */
     fflush(stdout);
-    Config *c = load();
+    Config *c = config_cli_load();
     char **ids = NULL, err[200] = "";
     size_t n = 0;
     if (!provider_def(c, name)) { free(c); return 0; }           /* its file does not count here */
@@ -460,7 +460,7 @@ static int check(void) {
     if (!read) puts("No settings files (built-in defaults).");
     if (bad) puts("Correct the file.");
     fflush(stdout);
-    Config *c = load();
+    Config *c = config_cli_load();
     const ProviderDef *d = provider_def(c, c->provider);
     char *problem = provider_problem(c, c->provider);
     if (problem) printf("! %s\n", problem);

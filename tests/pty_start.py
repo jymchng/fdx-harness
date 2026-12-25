@@ -139,8 +139,8 @@ def test_sign_in(w):
     assert "stand-in" not in a.text(), a.text()
     a.keys("\r")
     a.see('Try "')
-    with open(os.path.join(w.env["HOME"], ".fdx/auth/credentials.json")) as f:
-        assert json.load(f)["providers"]["openai"]["api_key"] == KEY
+    with open(os.path.join(w.env["HOME"], ".fdx/auth.json")) as f:
+        assert json.load(f)["credentials"]["openai"]["key"] == KEY
 
 
 def test_no_simulated_answer(w):

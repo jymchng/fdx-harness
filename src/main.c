@@ -146,9 +146,9 @@ static void usage(void) {
         "  fdx session attach <id>      open the TUI attached to a session\n"
         "  fdx session stop|kill|restart|inspect|logs <id> [-f] [-n N]\n"
         "  fdx runtime info             show runtime directory + discovery\n"
-        "  fdx auth set|login <provider> store a provider credential (hidden input)\n"
-        "  fdx auth list|status         show stored credentials (masked)\n"
-        "  fdx auth remove <provider>   delete a stored credential\n"
+        "  fdx auth                     show the credentials of every provider (masked)\n"
+        "  fdx auth login <provider>    store an API key (hidden input); codex: sign in with ChatGPT\n"
+        "  fdx auth logout <provider>   remove a stored credential\n"
         "  fdx config providers         the model providers and what each still needs\n"
         "  fdx config add-provider <name> --api openai|anthropic --base-url <url> [--use]\n"
         "  fdx config get|set|unset <key> [value] | check | path   (fdx config help)\n"
@@ -1886,7 +1886,10 @@ static int run_command(int argc, char **argv) {
     if (managed_start() != 0) return 1;         /* doctor says it, update may mend it */
     if (!strcmp(cmd, "plugin") || !strcmp(cmd, "plugins")) return plugin_cli(argc - 1, argv + 1);
     if (!strcmp(cmd, "mcp")) return mcp_cli(argc - 1, argv + 1);
-    if (!strcmp(cmd, "auth")) return auth_cli(argc, argv);     /* no session runtime needed */
+    if (!strcmp(cmd, "auth")) {                 /* no session runtime needed */
+        auth_cli_config(config_cli_load);
+        return auth_cli(argc, argv);
+    }
     if (!strcmp(cmd, "config")) return config_cli(argc, argv);
     if (!strcmp(cmd, "trust")) return trust_cli(argc, argv);
 

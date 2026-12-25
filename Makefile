@@ -153,23 +153,23 @@ MEMORY_NEEDS = src/config.c src/providers.c src/managed.c src/engine/hooks.c src
 tests/test_provider_retry: tests/test_provider_retry.c src/agent/provider_http.c src/agent/model_discovery.c src/agent/http_retry.c \
 		src/agent/provider_registry.c src/agent/prompt_cache.c \
 		src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/effort.c src/agent/sysprompt.c src/agent/memory.c src/agent/automem.c src/agent/tasks.c src/agent/tool_schema.c src/agent/tool_search.c \
-		src/agent/media.c src/agent/tools.c src/agent/grep.c src/agent/weburl.c src/diffutil.c src/auth.c src/ipc/json.c src/util.c src/runopts.c src/log.c $(MEMORY_NEEDS)
+		src/agent/media.c src/agent/tools.c src/agent/grep.c src/agent/weburl.c src/diffutil.c src/auth.c src/sha256.c src/ipc/json.c src/util.c src/runopts.c src/log.c $(MEMORY_NEEDS)
 	$(CC) $(CFLAGS) -o $@ tests/test_provider_retry.c src/agent/provider_http.c src/agent/model_discovery.c src/agent/http_retry.c \
 		src/agent/provider_registry.c src/agent/prompt_cache.c \
 		src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/effort.c src/agent/sysprompt.c src/agent/memory.c src/agent/automem.c src/agent/tasks.c src/agent/tool_schema.c src/agent/tool_search.c \
-		src/agent/media.c src/agent/tools.c src/agent/grep.c src/agent/weburl.c src/diffutil.c src/auth.c src/ipc/json.c src/util.c src/runopts.c src/log.c $(MEMORY_NEEDS) $(LDLIBS)
+		src/agent/media.c src/agent/tools.c src/agent/grep.c src/agent/weburl.c src/diffutil.c src/auth.c src/sha256.c src/ipc/json.c src/util.c src/runopts.c src/log.c $(MEMORY_NEEDS) $(LDLIBS)
 tests/test_memory: tests/test_memory.c src/agent/memory.c src/util.c src/runopts.c src/ipc/json.c $(MEMORY_NEEDS)
 	$(CC) $(CFLAGS) -o $@ tests/test_memory.c src/agent/memory.c src/util.c src/runopts.c src/ipc/json.c $(MEMORY_NEEDS) $(LDLIBS)
-tests/test_auth: tests/test_auth.c src/auth.c src/providers.c src/agent/provider_registry.c \
+tests/test_auth: tests/test_auth.c src/auth.c src/sha256.c src/providers.c src/agent/provider_registry.c \
 		src/ipc/json.c src/util.c
-	$(CC) $(CFLAGS) -o $@ tests/test_auth.c src/auth.c src/providers.c \
+	$(CC) $(CFLAGS) -o $@ tests/test_auth.c src/auth.c src/sha256.c src/providers.c \
 		src/agent/provider_registry.c src/ipc/json.c src/util.c $(LDLIBS)
 tests/test_model_discovery: tests/test_model_discovery.c src/agent/model_discovery.c src/agent/effort.c \
 		src/agent/provider_registry.c src/config.c src/providers.c src/managed.c src/engine/hooks.c src/trust.c src/ux.c src/text.c \
-		src/auth.c src/ipc/json.c src/util.c src/runopts.c src/log.c
+		src/auth.c src/sha256.c src/ipc/json.c src/util.c src/runopts.c src/log.c
 	$(CC) $(CFLAGS) -o $@ tests/test_model_discovery.c src/agent/model_discovery.c src/agent/effort.c \
 		src/agent/provider_registry.c src/config.c src/providers.c src/managed.c src/engine/hooks.c src/trust.c src/ux.c src/text.c \
-		src/auth.c src/ipc/json.c src/util.c src/runopts.c src/log.c $(LDLIBS)
+		src/auth.c src/sha256.c src/ipc/json.c src/util.c src/runopts.c src/log.c $(LDLIBS)
 tests/test_fileindex: tests/test_fileindex.c src/fileindex.c src/mention.c src/util.c
 	$(CC) $(CFLAGS) -o $@ tests/test_fileindex.c src/fileindex.c src/mention.c src/util.c $(LDLIBS)
 tests/test_storage: tests/test_storage.c $(CORE) src/ipc/json.c
@@ -358,6 +358,7 @@ mock-check: $(BIN) $(BIN_SESSION) managed-test
 	python3 tests/test_managed_run.py
 	python3 tests/test_resume_compacted.py
 	python3 tests/test_codex_oauth_e2e.py
+	python3 tests/test_chatgpt_login.py
 
 # install.sh and `fdx update` against a stand-in for the release page: no network
 install-check: $(BIN)
@@ -419,7 +420,7 @@ FUZZ_SEED    ?= 1
 FUZZ_FMT  = src/ipc/json.c src/util.c src/runopts.c src/log.c
 FUZZ_CONF = src/config.c src/providers.c src/managed.c src/trust.c src/engine/hooks.c src/ux.c src/text.c src/permissions.c src/shellwords.c
 FUZZ_HTTP = src/agent/http_retry.c src/agent/model_discovery.c src/agent/provider_registry.c src/agent/prompt_cache.c src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/effort.c \
-	src/agent/sysprompt.c src/agent/memory.c src/agent/automem.c src/agent/tasks.c src/agent/tool_schema.c src/agent/tool_search.c src/agent/media.c src/agent/tools.c src/agent/grep.c src/agent/weburl.c src/diffutil.c src/auth.c
+	src/agent/sysprompt.c src/agent/memory.c src/agent/automem.c src/agent/tasks.c src/agent/tool_schema.c src/agent/tool_search.c src/agent/media.c src/agent/tools.c src/agent/grep.c src/agent/weburl.c src/diffutil.c src/auth.c src/sha256.c
 FUZZ = json sse ipc mcp config keys shell yaml
 
 fuzz_src_json   = $(FUZZ_FMT)

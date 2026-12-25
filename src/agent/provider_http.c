@@ -2063,6 +2063,11 @@ static void report_failure(AgentOps *ops, Stream *s, const CurlResult *cr) {
             h->cfg.provider, h->cfg.provider, env);
         ops->text(ops->ud, hint, strlen(hint));
         free(hint);
+        char store[1200];
+        if (!h->auth.has_key && auth_problem(store, sizeof store)) {
+            ops->text(ops->ud, "\n", 1);
+            ops->text(ops->ud, store, strlen(store));
+        }
         if (h->auth.problem[0]) {
             ops->text(ops->ud, "\n", 1);
             ops->text(ops->ud, h->auth.problem, strlen(h->auth.problem));

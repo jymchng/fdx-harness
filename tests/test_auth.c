@@ -102,7 +102,7 @@ static void test_store_path(void) {
     setenv("HOME", sandbox, 1);
     CHECK(auth_store_path(p, sizeof p) == 0);
     char want[700];
-    snprintf(want, sizeof want, "%s/.fdx/auth/credentials.json", sandbox);
+    snprintf(want, sizeof want, "%s/.fdx/auth.json", sandbox);
     CHECK(!strcmp(p, want));
     if (old_home) { setenv("HOME", old_home, 1); free(old_home); }
     setenv("FDX_AUTH_FILE", store, 1);
@@ -154,17 +154,18 @@ static void test_validation_and_masking(void) {
 
     char m[64];
     auth_mask("sk-ant-1234567890abcd", m, sizeof m);
-    CHECK(strstr(m, "1234567890") == NULL);
-    CHECK(strstr(m, "****") != NULL);
-    CHECK(strncmp(m, "sk-", 3) == 0);
-    auth_mask("supersecretvalue", m, sizeof m);
-    CHECK(strstr(m, "supersecret") == NULL);
+    CHECK(!strcmp(m, "sk-ant-…abcd"));
+    auth_mask("AIzaSyA1234567890", m, sizeof m);
+    CHECK(!strcmp(m, "AIza…7890"));
+    /* of a short one nothing: OnlyBash's rule would show 8 of these 9 */
+    auth_mask("abcdefghi", m, sizeof m);
+    CHECK(!strcmp(m, "••••••••"));
     auth_mask("abc", m, sizeof m);
-    CHECK(!strcmp(m, "****"));
+    CHECK(!strcmp(m, "•••"));
     auth_mask("", m, sizeof m);
-    CHECK(!strcmp(m, "****"));
+    CHECK(!strcmp(m, ""));
     auth_mask(NULL, m, sizeof m);
-    CHECK(!strcmp(m, "****"));
+    CHECK(!strcmp(m, ""));
 }
 
 static void test_multiple_list_remove(void) {
@@ -295,6 +296,7 @@ static void test_precedence(void) {
 
     k = key_of("google", "GOOGLE_API_KEY");
     CHECK(k == NULL);
+    free(k);
 
     /* A name that is in no table: apiKeyEnv > <PROVIDER>_API_KEY >
      * credentials.json[provider]. */
@@ -339,9 +341,32 @@ static void test_malformed_and_expired(void) {
     write_raw(store, "{\"version\":2,\"providers\":{\"anthropic\":{\"api_key\":\"x\"}}}");
     CHECK(auth_load("anthropic", &l) == -1);
 
-    /* storing over a corrupt file recovers it */
+    /* a file that cannot be read is said and never written over */
+    static const char *const BAD[] = { "{ this is not json", "{\"credentials\":{\"openai\":{\"type\":\"api_key\",\"key\":\"half", "[1]",
+        "{\"credentials\":[]}", "{\"version\":2,\"providers\":{\"anthropic\":{\"api_key\":\"x\"}}}" };
     AuthCredential c;
     fill(&c, "anthropic", "api_key", "sk-ant-recovered-1234");
+    for (size_t i = 0; i < sizeof BAD / sizeof *BAD; i++) {
+        char why[1200], *now = NULL;
+        size_t len = 0;
+        JVal *o = j_obj();
+        write_raw(store, BAD[i]);
+        CHECK(auth_problem(why, sizeof why) == 1 && strstr(why, store) && !strstr(why, "half"));
+        CHECK(auth_store(&c) == -1 && auth_remove("openai") == -2);
+        CHECK(auth_section_set("mcp", "s", o) == -1 && auth_section_change("credentials", "a:b", "", o) == -1);
+        j_free(o);
+        CHECK(fs_read_file(store, &now, &len) == 0 && !strcmp(now, BAD[i]));
+        free(now);
+    }
+    if (geteuid() != 0) {
+        char why[1200];
+        write_raw(store, "{}");
+        chmod(store, 0);
+        CHECK(auth_problem(why, sizeof why) == 1 && auth_store(&c) == -1);
+        chmod(store, 0600);
+    }
+    unlink(store);
+    CHECK(auth_problem(NULL, 0) == 0);
     CHECK(auth_store(&c) == 0);
     CHECK(auth_load("anthropic", &l) == 0);
 
@@ -410,7 +435,7 @@ static void test_login(void) {
     CHECK(!strcmp(seen_token_url, "https://auth.example/token"));
     CHECK(!strcmp(out.kind, "oauth"));
     CHECK(strstr(msg, "oauth-access-98765432") == NULL);
-    CHECK(strstr(msg, "****") != NULL);
+    CHECK(strstr(msg, "…") != NULL);
     CHECK(auth_load("anthropic", &l) == 0);
     CHECK(!strcmp(l.access_token, "oauth-access-98765432"));
     CHECK(!strcmp(l.refresh_token, "oauth-refresh-12345678"));
@@ -607,77 +632,291 @@ static int capture_cli(CliRun *run, char *out, size_t outn) {
     return rc;
 }
 
-static void test_cli_masking(void) {
+static int cli(char *out, size_t n, const char *in, const char *a, const char *b, const char *c, const char *d) {
+    char *av[] = { "auth", (char *)a, (char *)b, (char *)c, (char *)d, NULL };
+    int argc = 1;
+    while (av[argc]) argc++;
+    CliRun r = { argc, av, in };
+    return capture_cli(&r, out, n);
+}
+
+/* the settings of these commands */
+static char chosen[40];
+static Config *settings_now(void) {
+    Config *c = xcalloc(1, sizeof *c);
+    config_defaults(c);
+    snprintf(c->provider, sizeof c->provider, "%s", chosen);
+    snprintf(c->active_provider, sizeof c->active_provider, "%s", chosen);
+    return c;
+}
+
+static void test_cli(void) {
     remove_store();
     clear_env();
     const char *secret = "sk-ant-cli-secret-1234567890abcd";
-    char out[8192];
-
-    /* set through piped stdin: prompt placeholder is ****, no secret echoed */
-    char *av[] = { "auth", "set", "anthropic", NULL };
-    CliRun r1 = { 3, av, secret };
-    CHECK(capture_cli(&r1, out, sizeof out) == 0);
-    CHECK(strstr(out, secret) == NULL);
-    CHECK(strstr(out, "****") != NULL);
-
-    /* list / status are masked */
-    char *avl[] = { "auth", "list", NULL };
-    CliRun r2 = { 2, avl, NULL };
-    CHECK(capture_cli(&r2, out, sizeof out) == 0);
-    CHECK(strstr(out, secret) == NULL);
-    CHECK(strstr(out, "****") != NULL);
-
-    char *avs[] = { "auth", "status", NULL };
-    CliRun r3 = { 2, avs, NULL };
-    CHECK(capture_cli(&r3, out, sizeof out) == 0);
-    CHECK(strstr(out, secret) == NULL);
-    CHECK(strstr(out, "****") != NULL);
-
-    /* login token paste is masked too */
-    const char *token = "pasted-token-cli-abcdef";
-    char *avlo[] = { "auth", "login", "anthropic", NULL };
-    CliRun r4 = { 3, avlo, token };
-    CHECK(capture_cli(&r4, out, sizeof out) == 0);
-    CHECK(strstr(out, token) == NULL);
-    CHECK(strstr(out, "****") != NULL);
-
-    /* empty input is an error, still no secret */
-    char *ave[] = { "auth", "set", "anthropic", NULL };
-    CliRun r5 = { 3, ave, "" };
-    CHECK(capture_cli(&r5, out, sizeof out) == 1);
-    CHECK(strstr(out, secret) == NULL);
-
-    /* --key is accepted but warns about argv exposure; output is masked */
-    char *avk[] = { "auth", "set", "openai", "--key", (char *)secret, NULL };
-    CliRun r6 = { 5, avk, NULL };
-    CHECK(capture_cli(&r6, out, sizeof out) == 0);
-    CHECK(strstr(out, "process list") != NULL);
-    CHECK(strstr(out, secret) == NULL);
-    CHECK(strstr(out, "****") != NULL);
-
-    /* any provider id works: normalized, stored, and only a warning when it
-     * is not in the catalog */
-    char *avg[] = { "auth", "set", "  GW  ", NULL };
-    CliRun r7 = { 3, avg, (char *)secret };
-    CHECK(capture_cli(&r7, out, sizeof out) == 0);
-    CHECK(strstr(out, "not in the model catalog") != NULL);
-    CHECK(strstr(out, secret) == NULL);
+    char out[8192], want[1500];
     AuthCredential l;
+
+    CHECK(cli(out, sizeof out, NULL, NULL, NULL, NULL, NULL) == 0);
+    CHECK(!strcmp(out, "  PROVIDER  CREDENTIAL  SOURCE\n\nNo credentials yet. Try: fdx auth login codex   or   fdx auth login anthropic\n"));
+
+    CHECK(cli(out, sizeof out, "  sk-ant-cli-secret-1234567890abcd \n", "login", "anthropic", NULL, NULL) == 0);
+    snprintf(want, sizeof want, "✓ Stored key sk-ant-cli-…abcd for anthropic in %s\nStart with: fdx\n", store);
+    CHECK(!strcmp(out, want));
+    CHECK(auth_load("anthropic", &l) == 0 && !strcmp(l.api_key, secret) && !strcmp(l.kind, "api_key"));
+
+    setenv("OPENAI_API_KEY", "sk-from-the-environment-9876", 1);
+    auth_cli_config(settings_now);
+    snprintf(chosen, sizeof chosen, "anthropic");
+    CHECK(cli(out, sizeof out, NULL, "status", NULL, NULL, NULL) == 0);
+    CHECK(strstr(out, "*  anthropic  key sk-ant-cli-…abcd   ") && strstr(out, "   openai     key sk-from-the-…9876  $OPENAI_API_KEY\n"));
+    CHECK(!strstr(out, secret) && !strstr(out, "environment-9876"));
+
+    /* with --key, before or after the name; the value is never taken for the name */
+    CHECK(cli(out, sizeof out, NULL, "login", "openai", "--key", secret) == 0);
+    CHECK(!strstr(out, secret) && strstr(out, "FDX uses anthropic now. To use openai: fdx config set provider openai\n"));
+    snprintf(chosen, sizeof chosen, "openai");
+    CHECK(cli(out, sizeof out, NULL, "login", "--key", secret, "openai") == 0);
+    CHECK(strstr(out, "! The key from $OPENAI_API_KEY comes first."));
+    /* a name that no provider has; one of a variable's is in the settings */
+    CHECK(cli(out, sizeof out, secret, "login", "opnai", NULL, NULL) == 1);
+    CHECK(!strcmp(out, "fdx: There is no provider \"opnai\". To see them: fdx config providers · Did you mean: fdx auth login openai\n"));
+    CHECK(auth_load("opnai", &l) == -1);
+    auth_cli_config(NULL);
+    unsetenv("OPENAI_API_KEY");
+    CHECK(auth_load("openai", &l) == 0 && !strcmp(l.api_key, secret));
+
+    /* nothing given, or too much */
+    CHECK(cli(out, sizeof out, "", "login", "anthropic", NULL, NULL) == 2 && strstr(out, "no key given"));
+    CHECK(cli(out, sizeof out, "", "login", NULL, NULL, NULL) == 2 && cli(out, sizeof out, "", "logout", NULL, NULL, NULL) == 2);
+    CHECK(cli(out, sizeof out, NULL, "login", "openai", "--key", NULL) == 2 && cli(out, sizeof out, "k", "login", "openai", "--nope", NULL) == 2);
+    CHECK(cli(out, sizeof out, NULL, "lgoin", NULL, NULL, NULL) == 2 && strstr(out, "unknown subcommand \"lgoin\""));
+    char *huge = xmalloc(AUTH_SECRET_MAX + 2);
+    memset(huge, 'x', AUTH_SECRET_MAX + 1);
+    huge[AUTH_SECRET_MAX + 1] = 0;
+    CHECK(cli(out, sizeof out, huge, "login", "openai", NULL, NULL) == 1 && strstr(out, "nothing was stored"));
+    CHECK(cli(out, sizeof out, NULL, "login", "openai", "--key", huge) == 1);
+    CHECK(auth_load("openai", &l) == 0 && !strcmp(l.api_key, secret));
+    huge[AUTH_SECRET_MAX - 1] = 0;              /* the longest one is kept whole */
+    CHECK(cli(out, sizeof out, huge, "login", "openai", NULL, NULL) == 0);
+    CHECK(auth_load("openai", &l) == 0 && !strcmp(l.api_key, huge));
+    free(huge);
+
+    /* set, remove, list: as before */
+    CHECK(cli(out, sizeof out, secret, "set", "  GW  ", NULL, NULL) == 0);
+    CHECK(strstr(out, "there is no provider 'gw'") && !strstr(out, secret));
     CHECK(auth_load("gw", &l) == 0 && !strcmp(l.api_key, secret));
-    memset(&l, 0, sizeof l);
-
-    /* an invalid slug is rejected before anything is stored */
-    char *avbad[] = { "auth", "set", "gw/key", NULL };
-    CliRun r8 = { 3, avbad, (char *)secret };
-    CHECK(capture_cli(&r8, out, sizeof out) == 1);
-    CHECK(strstr(out, "invalid provider id") != NULL);
-    CHECK(strstr(out, secret) == NULL);
-
-    char *avrm[] = { "auth", "remove", "GW", NULL };
-    CliRun r9 = { 3, avrm, NULL };
-    CHECK(capture_cli(&r9, out, sizeof out) == 0);
-    CHECK(strstr(out, "removed credential for gw") != NULL);
+    CHECK(cli(out, sizeof out, secret, "set", "gw/key", NULL, NULL) == 1);
+    CHECK(strstr(out, "invalid provider id") && !strstr(out, secret));
+    CHECK(cli(out, sizeof out, NULL, "remove", "GW", NULL, NULL) == 0 && !strcmp(out, "logged out of gw\n"));
     CHECK(auth_load("gw", &l) == -1);
+    CHECK(cli(out, sizeof out, NULL, "logout", "GW", NULL, NULL) == 0 && !strcmp(out, "no stored credential for gw\n"));
+
+    /* a key for codex is no ChatGPT sign-in and does not hide one */
+    CHECK(cli(out, sizeof out, "codex-key-of-an-older-script", "set", "codex", NULL, NULL) == 0);
+    fill(&l, "codex", "oauth", "the-sign-in");
+    CHECK(auth_load("codex", &l) == 0 && !strcmp(l.api_key, "codex-key-of-an-older-script") && auth_load("chatgpt", &l) == -1);
+    fill(&l, "codex", "oauth", "the-sign-in");
+    CHECK(auth_store(&l) == 0);
+    CHECK(auth_load("codex", &l) == 0 && !strcmp(l.access_token, "the-sign-in"));
+    CHECK(cli(out, sizeof out, NULL, "list", NULL, NULL, NULL) == 0);
+    CHECK(strstr(out, "chatgpt    ChatGPT session") && strstr(out, "codex      key codex-key-…ript"));
+
+    /* an account beside the providers is none of them */
+    JVal *o = j_obj();
+    j_obj_set(o, "type", j_str("account"));
+    j_obj_set(o, "access_token", j_str("token-of-the-account"));
+    j_obj_set(o, "seen", j_num(3));
+    CHECK(auth_section_set("credentials", "account:onlybash", o) == 0);
+    CHECK(auth_load("account:onlybash", &l) == -1 && !auth_stored_key("account:onlybash"));
+    CHECK(cli(out, sizeof out, NULL, "list", NULL, NULL, NULL) == 0 && !strstr(out, "account"));
+    CHECK(cli(out, sizeof out, secret, "login", "xai", NULL, NULL) == 0);
+    JVal *kept = auth_section_get("credentials", "account:onlybash");
+    CHECK(j_as_long(j_obj_get(kept, "seen"), 0) == 3);
+    j_free(kept);
+    CHECK(auth_section_change("credentials", "account:onlybash", "another", o) == 1);
+    CHECK(auth_section_change("credentials", "account:onlybash", "token-of-the-account", NULL) == 0);
+    CHECK(auth_section_change("credentials", "account:onlybash", "token-of-the-account", o) == 1);
+    CHECK(!auth_section_get("credentials", "account:onlybash"));
+    j_free(o);
+}
+
+/* ---- the file of an earlier fdx ---- */
+
+static const char OLD[] =
+    "{\"version\":1,\"providers\":{"
+    "\"anthropic\":{\"kind\":\"api_key\",\"api_key\":\"old-anthropic\",\"updated_at\":\"2026-03-01T00:00:00Z\"},"
+    "\"openai\":{\"api_key\":\"old-openai\",\"updated_at\":\"2026-03-01T00:00:00Z\"},"
+    "\"google\":{\"kind\":\"api_key\",\"api_key\":\"old-google\",\"note\":\"kept\"},"
+    "\"codex\":{\"kind\":\"oauth\",\"access_token\":\"old-access\",\"refresh_token\":\"old-refresh\",\"expires_at\":\"2999-01-01T00:00:00Z\"},"
+    "\"my-gw\":{\"kind\":\"api_key\",\"api_key\":\"old-gw\"}},"
+    "\"mcp\":{\"srv|1\":{\"access_token\":\"old-mcp\"},\"srv|2\":{\"access_token\":\"old-mcp-2\"}}}";
+
+typedef struct { char dir[700], old[800], new[800]; } Home;
+
+static Home new_home(int number, const char *old, const char *new) {
+    Home h;
+    snprintf(h.dir, sizeof h.dir, "%s/home%d", sandbox, number);
+    snprintf(h.old, sizeof h.old, "%s/.fdx/auth", h.dir);
+    fs_mkdir_p(h.old);
+    snprintf(h.old, sizeof h.old, "%s/.fdx/auth/credentials.json", h.dir);
+    snprintf(h.new, sizeof h.new, "%s/.fdx/auth.json", h.dir);
+    if (old) write_raw(h.old, old);
+    if (new) write_raw(h.new, new);
+    unsetenv("FDX_AUTH_FILE");
+    setenv("HOME", h.dir, 1);
+    return h;
+}
+
+static int same_file(const char *path, const char *text) {
+    char *now = NULL;
+    size_t len = 0;
+    int same = fs_read_file(path, &now, &len) == 0 && !strcmp(now, text);
+    free(now);
+    return same;
+}
+
+static int key_is(const char *provider, const char *want) {
+    char *k = auth_stored_key(provider);
+    int same = k && want ? !strcmp(k, want) : !k && !want;
+    free(k);
+    return same;
+}
+
+static int mcp_is(const char *key, const char *want) {
+    JVal *v = auth_section_get("mcp", key);
+    int same = !strcmp(j_as_str(j_obj_get(v, "access_token"), ""), want);
+    j_free(v);
+    return same;
+}
+
+static void test_take_over(void) {
+    char *was = getenv("HOME") ? xstrdup(getenv("HOME")) : NULL;
+    char out[8192], why[1200];
+    struct stat st;
+
+    /* everything comes over, once; the old file stays as it is */
+    Home h = new_home(1, OLD, NULL);
+    CHECK(key_is("anthropic", "old-anthropic") && key_is("openai", "old-openai") && key_is("my-gw", "old-gw"));
+    CHECK(key_is("google", "old-google") && key_is("gemini", "old-google"));
+    CHECK(key_is("codex", "old-access") && key_is("chatgpt", "old-access"));
+    CHECK(mcp_is("srv|1", "old-mcp") && mcp_is("srv|2", "old-mcp-2"));
+    CHECK(same_file(h.old, OLD) && stat(h.new, &st) == 0 && (st.st_mode & 0777) == 0600);
+    char *text = NULL;
+    size_t len = 0;
+    CHECK(fs_read_file(h.new, &text, &len) == 0);
+    JVal *root = j_parse(text ? text : "", len), *all = j_obj_get(root, "credentials");
+    CHECK(all && all->n == 5 && !j_obj_get(root, "providers") && !j_obj_get(root, "version"));
+    CHECK(!strcmp(j_as_str(j_obj_get(j_obj_get(all, "openai"), "type"), ""), "api_key"));
+    CHECK(!strcmp(j_as_str(j_obj_get(j_obj_get(all, "openai"), "key"), ""), "old-openai"));
+    CHECK(!strcmp(j_as_str(j_obj_get(j_obj_get(all, "gemini"), "note"), ""), "kept"));
+    CHECK(!strcmp(j_as_str(j_obj_get(j_obj_get(all, "chatgpt"), "refresh_token"), ""), "old-refresh"));
+    CHECK(text && strstr(text, "{\n  \"credentials\": {\n    \""));
+    j_free(root);
+    free(text);
+    /* what is signed out does not come back, and the person hears of the old file */
+    CHECK(cli(out, sizeof out, NULL, "logout", "openai", NULL, NULL) == 0);
+    CHECK(strstr(out, "logged out of openai\n") && strstr(out, "credentials.json") && !strstr(out, "old-openai"));
+    CHECK(key_is("openai", NULL) && auth_section_set("mcp", "srv|1", NULL) == 0 && mcp_is("srv|1", ""));
+    /* an older fdx goes on with its own file; that no longer matters here */
+    write_raw(h.old, "{\"version\":1,\"providers\":{\"openai\":{\"api_key\":\"later\",\"updated_at\":\"2999-01-01T00:00:00Z\"}}}");
+    CHECK(key_is("openai", NULL) && key_is("anthropic", "old-anthropic"));
+
+    /* a new file is there already, OnlyBash's own form: the later entry counts */
+    h = new_home(2, OLD, "{\"credentials\":{"
+        "\"anthropic\":{\"type\":\"api_key\",\"key\":\"new-anthropic\",\"expires_at\":\"0001-01-01T00:00:00Z\",\"updated_at\":\"2026-03-01T00:00:00.5Z\"},"
+        "\"openai\":{\"type\":\"api_key\",\"key\":\"older-openai\",\"updated_at\":\"2026-03-01T01:00:00+02:00\"},"
+        "\"groq\":{\"type\":\"api_key\",\"key\":\"new-groq\",\"updated_at\":\"2026-01-01T00:00:00Z\"}},"
+        "\"mcp\":{\"srv|1\":{\"access_token\":\"new-mcp\"}}}");
+    CHECK(key_is("anthropic", "new-anthropic") && key_is("openai", "old-openai") && key_is("groq", "new-groq"));
+    CHECK(mcp_is("srv|1", "new-mcp") && mcp_is("srv|2", "old-mcp-2") && key_is("my-gw", "old-gw"));
+
+    /* a damaged old file: said, left alone, and taken over when it is repaired */
+    h = new_home(3, "{\"version\":1,\"providers\":{\"openai\":{\"api_key\":\"half-a-k", NULL);
+    CHECK(auth_problem(why, sizeof why) == 1 && strstr(why, "credentials.json") && !strstr(why, "half"));
+    CHECK(cli(out, sizeof out, "a-new-key-for-anthropic", "login", "anthropic", NULL, NULL) == 0 && strstr(out, "is damaged"));
+    CHECK(key_is("anthropic", "a-new-key-for-anthropic"));
+    write_raw(h.old, OLD);
+    CHECK(key_is("openai", "old-openai") && key_is("anthropic", "a-new-key-for-anthropic") && !auth_problem(NULL, 0));
+
+    /* a damaged new file: nothing is written, not even what could be taken over */
+    h = new_home(4, OLD, "{\"credentials\":{\"anthro");
+    CHECK(key_is("openai", NULL) && auth_problem(why, sizeof why) && strstr(why, "auth.json"));
+    CHECK(cli(out, sizeof out, "k", "login", "openai", NULL, NULL) == 1 && cli(out, sizeof out, NULL, NULL, NULL, NULL, NULL) == 1);
+    CHECK(same_file(h.new, "{\"credentials\":{\"anthro") && same_file(h.old, OLD));
+
+    /* nothing can be written: the old entries count all the same */
+    if (geteuid() != 0) {
+        h = new_home(5, OLD, NULL);
+        char dir[800];
+        snprintf(dir, sizeof dir, "%s/.fdx", h.dir);
+        chmod(dir, 0500);
+        CHECK(key_is("openai", "old-openai") && access(h.new, F_OK) != 0);
+        chmod(dir, 0700);
+    }
+
+    /* both names in the old file: none is dropped */
+    h = new_home(6, "{\"version\":1,\"providers\":{\"chatgpt\":{\"kind\":\"oauth\",\"access_token\":\"one\"},"
+                    "\"codex\":{\"kind\":\"oauth\",\"access_token\":\"two\"}}}", NULL);
+    char **names = NULL;
+    size_t n = 0;
+    CHECK(auth_list(&names, &n) == 0 && n == 2);
+    auth_free_list(names, n);
+
+    /* many at once, readers and writers */
+    h = new_home(7, OLD, NULL);
+    for (int i = 0; i < 12; i++)
+        if (fork() == 0) {
+            char name[16], key[32];
+            snprintf(name, sizeof name, "p%d", i);
+            snprintf(key, sizeof key, "key-%d", i);
+            int bad = !key_is("anthropic", "old-anthropic");
+            AuthCredential c;
+            fill(&c, name, "api_key", key);
+            if (i % 2) bad |= auth_store(&c) != 0;
+            _exit(bad || !key_is("openai", "old-openai"));
+        }
+    int stat_, ok = 0;
+    while (wait(&stat_) > 0) ok += stat_ == 0;
+    CHECK(ok == 12 && same_file(h.old, OLD) && key_is("my-gw", "old-gw"));
+    for (int i = 1; i < 12; i += 2) {
+        char name[16], key[32];
+        snprintf(name, sizeof name, "p%d", i);
+        snprintf(key, sizeof key, "key-%d", i);
+        CHECK(key_is(name, key));
+    }
+
+    /* FDX_AUTH_FILE with a file of the old form keeps it: an older fdx may read it */
+    h = new_home(8, OLD, NULL);
+    setenv("FDX_AUTH_FILE", h.old, 1);
+    CHECK(cli(out, sizeof out, "a-key-for-xai-1234567", "login", "xai", NULL, NULL) == 0 && access(h.new, F_OK) != 0);
+    CHECK(fs_read_file(h.old, &text, &len) == 0);
+    root = j_parse(text ? text : "", len);
+    all = j_obj_get(root, "providers");
+    CHECK(j_as_long(j_obj_get(root, "version"), 0) == 1 && all && all->n == 6 && !j_obj_get(root, "credentials"));
+    CHECK(!strcmp(j_as_str(j_obj_get(j_obj_get(all, "xai"), "api_key"), ""), "a-key-for-xai-1234567"));
+    CHECK(!strcmp(j_as_str(j_obj_get(j_obj_get(all, "xai"), "kind"), ""), "api_key"));
+    CHECK(j_obj_get(j_obj_get(root, "mcp"), "srv|1") && key_is("codex", "old-access") && key_is("google", "old-google"));
+    j_free(root);
+    free(text);
+
+    for (int i = 1; i < 9; i++) {
+        snprintf(out, sizeof out, "%s/home%d/.fdx/auth", sandbox, i);
+        for (int k = 0; k < 2; k++) {
+            DIR *d = opendir(out);
+            struct dirent *e;
+            char p[9000];
+            while (d && (e = readdir(d))) { snprintf(p, sizeof p, "%s/%s", out, e->d_name); unlink(p); }
+            if (d) closedir(d);
+            rmdir(out);
+            *strrchr(out, '/') = 0;
+        }
+        rmdir(out);
+    }
+    if (was) setenv("HOME", was, 1);
+    else unsetenv("HOME");
+    free(was);
+    setenv("FDX_AUTH_FILE", store, 1);
 }
 
 /* Entries of MCP servers beside the providers, by several writers at once. */
@@ -775,7 +1014,8 @@ int main(void) {
     test_login();
     test_refresh();
     test_device_login();
-    test_cli_masking();
+    test_cli();
+    test_take_over();
     test_section();
     clear_env();
     remove_store();
