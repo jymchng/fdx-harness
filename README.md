@@ -355,7 +355,7 @@ Off by default. With `"sandbox": {"enabled": true}` in a settings file, or `/san
 |---|---|
 | `allowedDomains` | hosts that need no question: `example.com` (only this one), `*.example.com` (what is below it), an address, each also with `:port`. `allow` rules `WebFetch(domain:...)` count too, in `fdx -p` also those of `--allowed-tools` |
 | `deniedDomains` | hosts that are always refused, also when another entry allows them; `deny` rules `WebFetch(domain:...)` count too |
-| `strictAllowlist` | in your own file or `--settings`: no question, all other hosts are refused, and what a project allows does not count. fdx has no managed settings; `allowManagedDomainsOnly` in your own file does the same |
+| `strictAllowlist` | in your own file or `--settings`: no question, all other hosts are refused, and what a project allows does not count. `allowManagedDomainsOnly` counts only in [managed settings](#managed-settings) |
 | `httpProxyPort`, `socksProxyPort` | a proxy of your own on this computer. It decides then: fdx does not check that traffic. The port of a project does not count when you use `strictAllowlist`, `allowUnsandboxedCommands: false` or `deniedDomains` |
 | `allowUnixSockets`, `allowLocalBinding` | macOS only, as with Claude Code. On Linux each command has a loopback of its own, on which it can listen |
 
@@ -383,6 +383,36 @@ A project you trust can set all of this, also switch the sandbox off, as with Cl
 Hooks, MCP servers, the status line, `apiKeyHelper`, the file tools and what you type after `!` run outside. The commands of a skill run inside. A command can still write other files of the project and of `.git`, which you or another program may run later.
 
 `/sandbox` writes `.fdx/settings.local.json`, and the running sessions of the project follow at once.
+
+### Managed settings
+
+Whoever administers a machine can set rules that nobody on it can change. fdx reads them where Claude Code does, before anything else and with the last word: `/etc/claude-code/` on Linux, `/Library/Application Support/ClaudeCode/` on macOS.
+
+| File | |
+|---|---|
+| `managed-settings.json` | settings as in `~/.claude/settings.json`. They win over every other file, `--settings` and `--setting-sources` |
+| `managed-settings.d/*.json` | more of them, in the order of their names: a later single value wins, lists add up |
+| `CLAUDE.md`, or the key `claudeMd` | words for the model in every session, before your own; `claudeMdExcludes` does not leave them out |
+| `managed-mcp.json` | when it is there, only its MCP servers run. `{"mcpServers": {}}` means none |
+
+Only here do these keys count:
+
+| Key | |
+|---|---|
+| `allowManagedPermissionRulesOnly` | allow rules of others, `--allowed-tools`, "don't ask again" and fdx's own `autoApprove...` allow nothing. `ask` and `deny` rules in other files do not count either, so put those you need here; `--disallowed-tools` still does |
+| `allowManagedHooksOnly` | no hook and no status line but those written here |
+| `allowManagedMcpServersOnly` | `allowedMcpServers` of others does not count |
+| `managedMcpServers` | remote servers (`https`) for everybody, beside their own |
+| `disableSideloadFlags` | `--agents` and `--mcp-config` are refused |
+| `strictPluginOnlyCustomization` | `true`, or a list of `"skills"`, `"agents"`, `"hooks"`, `"mcp"`: those of persons and projects do not load |
+| `sandbox.network.allowManagedDomainsOnly`, `sandbox.filesystem.allowManagedReadPathsOnly`, `sandbox.bwrapPath` | only hosts and `allowRead` folders from here; where bubblewrap is |
+
+- **Who may write.** The files, their folders and every link on the way must belong to root and be writable for nobody else. A file where that is not so is left out, and fdx says so at the start.
+- **A file that is broken.** fdx does not start and names the file; `fdx doctor` still works. When it breaks while fdx runs, the settings from before stay. A file that you may not read is left out with a warning.
+- **A value that is broken.** A lock then counts as locked, and `allow` rules wait until the `deny` rules beside them can be read. `/status` and `/doctor` name every such value.
+- With `disableAllHooks` you switch off your own hooks, not those of the managed settings; neither does `--bare`.
+- With `sandbox.enabled` and either `allowUnsandboxedCommands: false` or `allowManagedDomainsOnly`, what a project opens in the sandbox does not count.
+- Not followed: settings from a server, MDM profiles, `policyHelper`, and lists of models or providers (`availableModels`, `deniedModels`, `allowedProviders`): fdx names those at the start.
 
 ### MCP servers
 
@@ -603,6 +633,7 @@ src/
 │                       with per-message render caches
 ├── input.c/h           line editor: history, multiline, kill ring, undo
 ├── config.c/h          TOML-subset parser + Claude-style JSON settings
+├── managed.c/h         the organization's files: who may write them, merging, broken values
 ├── permissions.c/h     approval requests + destructive-command detection
 ├── events.c/h          thread-safe event queue (agent threads → UI thread)
 ├── diffutil.c/h        Myers O(ND) diff → unified diffs + add/del stats
@@ -652,7 +683,7 @@ Controller and View run in the TUI process; Model and Service live in the indepe
 
 ## Testing
 
-- `make test` - 56 suites. Core and UX: `test_util`, `test_text`, `test_diff`, `test_config`, `test_permissions` (rule syntax, aliases, precedence), `test_conversation`, `test_storage`, `test_ux`, `test_input` (input modes: `!` shell mode routing), `test_statusline` (the status line command: its JSON, its colours, how it is ended), `test_skills`, `test_media` (pictures, PDF files and notebooks for the model), `test_memory` (instruction files: which are read, imports, rules with paths), `test_fileindex` (`@` picker index). Runtime and IPC: `test_runtime_dir`, `test_registry`, `test_json`, `test_framing`, `test_ipc`, `test_sessions` (PRD §29 milestone with two independent session processes), `test_resume` (resume/continue saved conversations), `test_rewind` (rewind checkpoint truncation, restore after restart, unknown checkpoint rejected), `test_spawn` (session process spawning, CLI aliases, startup timeout), `test_sweep` (background session probes with a mute session), `test_headless` (print mode: text/json/stream-json output, stream-json input, max-turns, tool policy, session resume, errors), `test_recovery`, `test_security`, `test_stress` (10 sessions × 3 clients). Engine: `test_taskboard`, `test_workspace`, `test_toolreg`, `test_tools_exec` (command throughput, cap, timeout/cancel, background children), `test_media` (pictures and PDF files for the model), `test_hooks` (settings.json lifecycle hooks: matchers, JSON stdin, exit codes, timeouts, trust), `test_approvals`, `test_orchestrator`, `test_subagents` (spawn/wait, delegation depth, capability inheritance, recursive stop), `test_notebook` (one cell of a `.ipynb` file replaced, inserted or deleted, the rest byte for byte the same), `test_plan_mode` (plan-mode read-only gate, ExitPlanMode approval, subagent inheritance), `test_background` (background shells, terminal tools, tool declarations), `test_permissions_engine` (deny/ask/allow on real tool calls), `test_engine_ipc` (PRD §21 flows over real sessions), `test_recovery2` (failure recovery incl. `kill -9`), `test_mcp`. Providers: `test_prompt_cache`, `test_provider_retry`, `test_agent_loop` (tool declarations, system prompt and paired tool history in both dialects), `test_worktree` (names, making and removing, what comes along, trust), `test_trust` (per-directory workspace trust: grant/revoke, sorted list, fail-closed sidecar), `test_auth` (credential store permissions/roundtrip, free-form provider slug normalization, env > file precedence including `apiKeyEnv > catalog > <PROVIDER>_API_KEY`, masking, login exchange, no secret on any output path), `test_model_discovery` (live `/models` discovery: settings key + alias + env, dialect precedence, response shapes, dedupe/sort, fallback, timeout, picker rows with custom provider models against the mock API), `test_update` (self-update semver ordering, release asset selection, checksum lookup and SHA-256 vectors).
+- `make test` - 57 suites. Core and UX: `test_util`, `test_text`, `test_diff`, `test_config`, `test_permissions` (rule syntax, aliases, precedence), `test_conversation`, `test_storage`, `test_ux`, `test_input` (input modes: `!` shell mode routing), `test_statusline` (the status line command: its JSON, its colours, how it is ended), `test_skills`, `test_media` (pictures, PDF files and notebooks for the model), `test_managed` (managed settings: files, owners, and what nobody gets around), `test_memory` (instruction files: which are read, imports, rules with paths), `test_fileindex` (`@` picker index). Runtime and IPC: `test_runtime_dir`, `test_registry`, `test_json`, `test_framing`, `test_ipc`, `test_sessions` (PRD §29 milestone with two independent session processes), `test_resume` (resume/continue saved conversations), `test_rewind` (rewind checkpoint truncation, restore after restart, unknown checkpoint rejected), `test_spawn` (session process spawning, CLI aliases, startup timeout), `test_sweep` (background session probes with a mute session), `test_headless` (print mode: text/json/stream-json output, stream-json input, max-turns, tool policy, session resume, errors), `test_recovery`, `test_security`, `test_stress` (10 sessions × 3 clients). Engine: `test_taskboard`, `test_workspace`, `test_toolreg`, `test_tools_exec` (command throughput, cap, timeout/cancel, background children), `test_media` (pictures and PDF files for the model), `test_hooks` (settings.json lifecycle hooks: matchers, JSON stdin, exit codes, timeouts, trust), `test_approvals`, `test_orchestrator`, `test_subagents` (spawn/wait, delegation depth, capability inheritance, recursive stop), `test_notebook` (one cell of a `.ipynb` file replaced, inserted or deleted, the rest byte for byte the same), `test_plan_mode` (plan-mode read-only gate, ExitPlanMode approval, subagent inheritance), `test_background` (background shells, terminal tools, tool declarations), `test_permissions_engine` (deny/ask/allow on real tool calls), `test_engine_ipc` (PRD §21 flows over real sessions), `test_recovery2` (failure recovery incl. `kill -9`), `test_mcp`. Providers: `test_prompt_cache`, `test_provider_retry`, `test_agent_loop` (tool declarations, system prompt and paired tool history in both dialects), `test_worktree` (names, making and removing, what comes along, trust), `test_trust` (per-directory workspace trust: grant/revoke, sorted list, fail-closed sidecar), `test_auth` (credential store permissions/roundtrip, free-form provider slug normalization, env > file precedence including `apiKeyEnv > catalog > <PROVIDER>_API_KEY`, masking, login exchange, no secret on any output path), `test_model_discovery` (live `/models` discovery: settings key + alias + env, dialect precedence, response shapes, dedupe/sort, fallback, timeout, picker rows with custom provider models against the mock API), `test_update` (self-update semver ordering, release asset selection, checksum lookup and SHA-256 vectors).
 - `make smoke` - `tests/pty_smoke.py` drives the real binary in a pseudo-terminal through a full multi-session flow (session creation, attach, tool runs, `@` references, approvals over IPC, hub of live sessions, second session, diff review, status, clean exit) and asserts on the reconstructed screen.
 - `make visual-check` - 78 screens (72 golden frames + 6 invariant runs) captured from the real binary in a PTY at 80×24, 60×20, 100×30 and 40×16; `make visual` regenerates the goldens.
 - `make milestone` / `make milestone3` - CLI end-to-end demos: two independent Phase 2 sessions; the Phase 3 engine mission (multi-agent workspaces, integration, permission gate, interrupt/resume, TUI-disconnect survival, adversarial review gate).

@@ -258,7 +258,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | `Bash(npm run *)`, `Bash(npm run:*)`, `Bash(* --version)` | same | `test_permissions`; run with the rule functions of the program |
 | `Read(...)`, `Edit(...)` with `//`, `~/`, `/` and `**` | same | `src/permissions.c:899`; run as above |
 | `WebFetch(...)`, `WebSearch`, `mcp__server`, `Agent(...)`, `Skill(...)`, `Cd(...)`, `Tool(param:value)` | partly | see card 373 |
-| Rules by scope: person, project, local, command line | partly | see card 373; no managed scope |
+| Rules by scope: person, project, local, command line, managed | partly | see card 373 |
 | "Yes, and don't ask again", a comment with the answer | same | goldens 10 and 10b |
 | Protected paths (`.git`, settings, shell start files) | same | `src/permissions.c:336` |
 | Working folders outside the project | same | `test_added_folder`, `test_added_folders` |
@@ -369,8 +369,8 @@ A `#` at the start of a message is fdx's own: a note for the session.
 
 Places: fdx reads `~/.claude/settings.json`, `.claude/settings.json` and
 `.claude/settings.local.json`, each just before its own file of the same scope,
-which wins (`config_settings_files()` in `src/config.c`): **partly**, there are no
-managed settings, and `/doctor` names the keys without effect.
+which wins (`config_settings_files()` in `src/config.c`). The managed settings come
+last (`src/managed.c`). `/doctor` names the keys without effect.
 
 | Setting | Status | Difference, and proof |
 | --- | --- | --- |
@@ -393,9 +393,10 @@ managed settings, and `/doctor` names the keys without effect.
 | `modelSettings` | partly | `effortLevel` and `maxEffortLevel` |
 | `showThinkingSummaries` | same | `tests/pty_thinking.py` folded |
 | `fallbackModel` | same | `test_print_mode.py` fallback |
-| `modelPricing` | partly | read from the settings of the person, fdx has no managed ones (`test_config`, `test_prompt_cache`) |
+| `modelPricing` | partly | read from the managed settings and, without it there, from those of the person (`test_config`, `test_prompt_cache`) |
 | `outputStyle` | missing | card 383 |
-| `autoMemoryEnabled`, `autoMemoryDirectory`, `claudeMd` | missing | |
+| `autoMemoryEnabled`, `autoMemoryDirectory` | missing | |
+| `claudeMd` | same | in managed settings; `test_managed` |
 | `claudeMdExcludes` | same | `take_settings()` in `src/agent/memory.c` |
 | `agent` | same | in a project only when it is trusted; `test_own_agents.py` |
 | `subagentPromptCacheTtl` | missing | |
@@ -415,8 +416,14 @@ managed settings, and `/doctor` names the keys without effect.
 | `askUserQuestionTimeout`, `autoContinueAtUsageLimit`, `awaySummaryEnabled`, `axScreenReader`, `bashEditDiffEnabled`, `companyAnnouncements`, `copyFullResponse`, `copyOnSelect`, `crossSessionInbound`, `customHeadersHelper`, `defaultToAgentsView`, `dialogExpiry`, `diffTool`, `disableAgentView`, `disableBundledSkills`, `emojiCompletionEnabled`, `externalEditorContext`, `fileCheckpointingEnabled`, `fileSuggestion`, `footerLinksRegexes`, `idleCompaction`, `includeGitInstructions`, `inputNeededNotifEnabled`, `isolatePeerMachines`, `keybindingFlavor`, `leftArrowOpensAgents`, `maxProseWidth`, `modelOverrides`, `modelPicker`, `permissionExplainerEnabled`, `plansDirectory`, `precomputeCompactionEnabled`, `preferredNotifChannel`, `processWrapper`, `promptCacheTtl`, `promptSuggestionEnabled`, `prStatusFooterEnabled`, `prUrlTemplate`, `respondToBashCommands`, `showClearContextOnPlanAccept`, `showNotificationPreviews`, `skipDangerousModePermissionPrompt`, `spellcheck`, `syntaxHighlightingDisabled`, `teammateDefaultModel`, `teammateMode`, `terminalTitleFromRename`, `timeFormat`, `timeZone`, `tui`, `viewMode`, `vimInsertModeRemaps`, `wheelScrollAccelerationEnabled` | missing | |
 | `autoUpdatesChannel`, `minimumVersion`, `requiredMinimumVersion`, `requiredMaximumVersion` | missing | `[update] auto` in `config.toml` |
 | Workflows: `disableWorkflows`, `enableWorkflows`, `workflowKeywordTriggerEnabled`, `workflowSizeGuideline`, `ultracode` | missing | |
-| Plugins: `enabledPlugins`, `extraKnownMarketplaces`, `pluginConfigs`, `prependPlugins`, `appendPlugins`, `allowedChannelPlugins`, `blockedMarketplaces`, `disableCommandPluginSources`, `pluginSuggestionMarketplaces`, `pluginTrustMessage`, `strictKnownMarketplaces`, `strictPluginOnlyCustomization`, `disableSideloadFlags` | missing | no plugins |
-| Managed settings: `allowManagedPermissionRulesOnly`, `allowManagedHooksOnly`, `allowManagedMcpServersOnly`, `managedMcpServers`, `forceRemoteSettingsRefresh`, `managedSourcesBehavior`, `parentSettingsBehavior`, `policyHelper` | missing | |
+| Plugins: `enabledPlugins`, `extraKnownMarketplaces`, `pluginConfigs`, `prependPlugins`, `appendPlugins`, `allowedChannelPlugins`, `blockedMarketplaces`, `disableCommandPluginSources`, `pluginSuggestionMarketplaces`, `pluginTrustMessage`, `strictKnownMarketplaces` | missing | no plugins |
+| Managed files: `managed-settings.json`, `managed-settings.d/`, `managed-mcp.json`, `CLAUDE.md` | same | in the documented folders of Linux and macOS, only when root alone can change them (stricter); a file for which that is not so is left out and named. Read again when a session loads its settings, not at every change. `test_managed`, `tests/test_managed_run.py` |
+| `allowManagedPermissionRulesOnly`, `allowManagedMcpServersOnly`, `managedMcpServers` | same | also over `autoApprove...` of fdx; `test_managed` |
+| `allowManagedHooksOnly`, `disableSideloadFlags`, `strictPluginOnlyCustomization` | partly | hooks, `--agents` and `--mcp-config`, and the four surfaces; plugins aside. With `mcp` locked `--mcp-config` brings nothing either (stricter); `test_managed`, `tests/test_managed_run.py` |
+| `sandbox.network.allowManagedDomainsOnly`, `sandbox.filesystem.allowManagedReadPathsOnly`, `sandbox.bwrapPath` | same | `test_managed` |
+| Skills and agents in the folder of the managed settings | missing | |
+| `sandbox.socatPath` | not for fdx | its proxy needs no socat |
+| Settings from a server, MDM profiles, `policyHelper`, `forceRemoteSettingsRefresh`, `managedSourcesBehavior`, `parentSettingsBehavior` | not for fdx | only files are read |
 
 Not for fdx, because they belong to Anthropic's services, its apps, other
 providers' sign-in or Windows: `advisorModel`, `autoMode`,
@@ -511,5 +518,5 @@ Each line is one pull request.
 | 387 | Keys as documented, `keybindings.json` |
 
 Without a card so far: plugins, workflows, agent teams, `LSP`, an editor
-connection, managed settings, the skills that come with Claude Code, and the
+connection, the skills that come with Claude Code, and the
 rows above that are missing without a number.
