@@ -1,5 +1,5 @@
  ▟██████▙  fdx 4.0.171
- █  ✻   █  session-2e34ff73 ✓ · claude-opus-5-5
+ █  ✻   █  session-c8848d59 ✓ · claude-opus-5-5
  ▜██████▛  /work
 
 > hello
