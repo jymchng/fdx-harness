@@ -94,6 +94,7 @@ static int run_cli(const char *verb, const char *proj, char *id_out, size_t idn,
 }
 
 int main(void) {
+    setenv("FDX_PROVIDER", "mock", 0);
     signal(SIGPIPE, SIG_IGN);
     char binpath[4096];
     if (!realpath("./fdx-session", binpath)) {

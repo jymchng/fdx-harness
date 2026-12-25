@@ -46,6 +46,7 @@ static int wait_status(FdxIpcClient *c, const char *want, int timeout_ms) {
 }
 
 int main(void) {
+    setenv("FDX_PROVIDER", "mock", 0);
     signal(SIGPIPE, SIG_IGN);
     char binpath[4096];
     if (!realpath("./fdx-session", binpath)) { fprintf(stderr, "fdx-session not built\n"); return 1; }
