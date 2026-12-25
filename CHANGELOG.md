@@ -14,6 +14,8 @@ Every merge is a release of its own; the number in brackets is the pull request.
 - **`/tasks` is one panel of what runs in the background**: subagents, commands,
   monitors, MCP calls and scheduled prompts, then what has ended. `Enter` shows the
   output, `x` stops. The board of agents is behind `a`.
+- The result of a subagent comes to the main agent by itself when it is done, also
+  while you do something else. Before, the agent had to ask for it.
 - The mode line counts commands in the background (`1 shell · ↓ to manage`).
 - `Shift+Tab` also reaches bypass permissions mode, between plan and auto.
   `permissions.disableBypassPermissionsMode: "disable"` takes it out.

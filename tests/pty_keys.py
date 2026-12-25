@@ -30,7 +30,7 @@ from pty_trust import time_limit
 
 
 class Delegating(day.Model):
-    """`delegate: PROMPT` starts a subagent and waits for it."""
+    """`delegate: PROMPT` starts a subagent and waits for it, `leave: PROMPT` ends the turn at once."""
 
     def do_POST(self):
         body = self.rfile.read(int(self.headers["Content-Length"]))
@@ -41,7 +41,10 @@ class Delegating(day.Model):
         if last["role"] == "user" and "delegate: " in text:
             call = ("Task", {"description": "slow", "prompt": text.split("delegate: ", 1)[1],
                              "subagent_type": "general-purpose"})
-        elif last["role"] == "tool" and text.startswith("spawned "):
+        elif last["role"] == "user" and text.startswith("leave: "):
+            call = ("Task", {"description": "Look around", "prompt": text.split("leave: ", 1)[1],
+                             "subagent_type": "general-purpose"})
+        elif last["role"] == "tool" and text.startswith("spawned ") and "leave: " not in user_texts(messages)[-1]:
             call = ("TaskOutput", {"task_id": text.split()[1], "timeout": 60000})
         if not call:
             self.rfile = io.BytesIO(body)
@@ -237,6 +240,25 @@ def test_agent_rows(w):
     a.say("/subtask say a word")
     a.see("/tasks to see subagents", 15)
     a.gone("● main")
+
+
+def test_agent_result(w):
+    """The result of a subagent that nobody waits for comes to the model by itself, once."""
+    a = start(w)
+    a.say("leave: say a QUINCE")
+    a.see('Agent "Look around" completed', 20)
+
+    def told():
+        return [m for m in day.Model.requests if any("subagents in the background have ended" in t for t in user_texts(m))]
+    a.until("the result at the model", lambda: told(), 10)
+    assert any("result: ANSWER to say a QUINCE" in t for t in user_texts(told()[0])), user_texts(told()[0])
+    a.gone("esc to interrupt")
+    seen = len(day.Model.requests)
+    a.pump(3)
+    assert len(day.Model.requests) == seen, "it came twice"
+    a.say("delegate: say a MANGO")       # one that the model waits for is not told again
+    a.pump(6)
+    assert a.text().count("completed") == 1, a.text()
 
 
 def test_editor(w):

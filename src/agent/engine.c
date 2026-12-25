@@ -1616,9 +1616,10 @@ static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
                 unused = all;
             }
             result = xstrdupf("spawned %s (workspace %s) - running in the background; "
-                              "use TaskOutput to collect its result%s. Agent id: %s. SendMessage to that id "
+                              "its result comes to you by itself when it is done%s. Agent id: %s. SendMessage to that id "
                               "goes on with this agent, also after it has finished.", nm, ws,
-                              e->print_mode && is_lead(c) ? ", or end your turn: it comes to you when it is done" : "", nm);
+                              is_lead(c) ? ": go on with other work or end your turn. Use TaskOutput only to wait for it"
+                                         : " if you still work then; wait for it with TaskOutput", nm);
             ok = 1;
         }
     } else if (!strcmp(name, "stop_agent")) {

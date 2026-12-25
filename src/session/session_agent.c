@@ -645,11 +645,9 @@ void sagent_monitors(FdxSession *s) {
     if (!s->print_mode && !sess_attended(s)) return;   /* they wait for a window, as scheduled prompts do */
     char *shown = NULL, *context = NULL, *text = pm_watch_take(s->eng->pm, a->name, 1, &shown);
     engine_monitor_note(a, text, shown, &context);
-    if (s->print_mode) {
-        shown = NULL;
-        text = engine_agents_report(s->eng, &shown);
-        engine_report_note(a, text, shown, &context);
-    }
+    shown = NULL;
+    text = engine_agents_report(s->eng, &shown);
+    engine_report_note(a, text, shown, &context);
     if (!context) return;
     pthread_mutex_lock(&a->mx);
     char *all = a->hook_context ? xstrdupf("%s\n\n%s", a->hook_context, context) : xstrdup(context);
