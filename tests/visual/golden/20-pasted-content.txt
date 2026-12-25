@@ -1,4 +1,4 @@
-  I'll keep planning and wait for your direction.
+  ⎿  Kept model as mock/default
 
 ❯ hello
 

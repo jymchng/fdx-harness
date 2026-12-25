@@ -1,0 +1,32 @@
+[1m[38;5;173m ▟██████▙  [39mfdx 4.0.179[0m                                                                              
+[1m[38;5;173m █  ✻   █  [0m[90msession-71f04295 ✓ · standin-1[39m                                                           
+[1m[38;5;173m ▜██████▛  [0m[90m/work/demo[39m                                           
+                                                                                                    
+[90m[48;5;237m❯ [39mhello                                                                                             
+[49m                                                                                                    
+● Hello from the stand-in. You said: hello                                                          
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+                                                                                                    
+  [38;5;147m❯[39m [38;5;147m/add-dir[39m                    [38;5;147mAdd a folder the tools may work in[39m                                  
+  [90m [39m [90m/agents[39m                     [90mOpen the Agents Hub[39m                                                 
+  [90m [39m [90m/autocompact[39m                [90mWhen to compact the context by itself[39m                               
+  [90m [39m [90m/background[39m                 [90mMove this session to the Agents Hub (it keeps running)[39m              
+  [90m [39m [90m/bg[39m                         [90mSend the current session to the background[39m                          
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m❯ /[7m [0m                                                                                                
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[39m                                           

@@ -1,24 +1,30 @@
-✻ fdx / Permission Required
+  - add a comment to @src/main.c — edit a file (with approval)
+  - run make — execute a command (with approval)
+  - git status / git diff / git log
+
+  Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
+
+  ⎿  Press Ctrl+C again to end this session (Ctrl+D detaches instead).
+  ⎿  Press Ctrl+C again to end this session (Ctrl+D detaches instead).
+
+❯ create report.md
+
+● I'll create report.md with a starter template. This will ask for your approval first.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
  Create file
-╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
  report.md
-    1 # report.md
-    2
-    3 Created by fdx agent on <TIMESTAMP>.
-    4
-    5 Task context: create report.md
-╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
- │ The agent wants to create the file report.md.
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+   1 # report.md
+   2
+   3 Created by fdx agent on <TIMESTAMP>.
+   4
+   5 Task context: create report.md
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
 
  Do you want to proceed?
  ❯ 1. Yes
-   2. Yes, and don't ask again (session)
-   3. No, tell fdx what to do differently (esc)
- Tab to add a comment
+   2. Yes, and don't ask again this session
+   3. No
 
-
-
-
-
-
-
+ Esc to cancel · Tab to amend

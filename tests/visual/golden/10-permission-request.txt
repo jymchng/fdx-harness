@@ -1,24 +1,24 @@
-✻ fdx / Permission Required
+  - (no obvious top-level definitions found)
+
+  Tell me what to do with it — e.g. 'search usage of it' or 'add a comment to
+  README.md'.
+
+❯ create notes.txt
+
+● I'll create notes.txt with a starter template. This will ask for your approval
+  first.
+
+────────────────────────────────────────────────────────────────────────────────
  Create file
-╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
  notes.txt
-    1 created by fdx agent on <TIMESTAMP>
-    2 task: create notes.txt
 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
- │ The agent wants to create the file notes.txt.
+   1 created by fdx agent on <TIMESTAMP>
+   2 task: create notes.txt
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
 
  Do you want to proceed?
  ❯ 1. Yes
-   2. Yes, and don't ask again (session)
-   3. No, tell fdx what to do differently (esc)
- Tab to add a comment
+   2. Yes, and don't ask again this session
+   3. No
 
-
-
-
-
-
-                                                                notices paused
-                                                ! session-XXXXXXXX needs input
-
-  Esc to cancel · Tab to amend · Enter to confirm
+ Esc to cancel · Tab to amend

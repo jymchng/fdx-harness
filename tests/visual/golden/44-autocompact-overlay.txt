@@ -1,24 +1,24 @@
-
-  Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
-
-❯ add a comment to @src/main.c
-
-● I'll add a review comment to the top of src/main.c. This needs your approval.
-
-  Read 1 file
-
 ● Update(src/main.c)
   ⎿  Added 1 line
          1 +// Reviewed by fdx agent on <TIMESTAMP>
-    off                              window · no automatic compaction
-    50%                              window · compact at 50% of the window
-    60%                              window · compact at 60% of the window
-    70%                              window · compact at 70% of the window
-    80%                              window · compact at 80% of the window
-  ❯ 85% (auto)                       window · default: compact at 85% of the…
-                                     window
-    Auto-compact · now 85% · context window unknown · ←/→ choose · enter apply ·
-────────────────────────────────────────────────────────────────────────────────
-❯
-────────────────────────────────────────────────────────────────────────────────
-  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab/enter accept · esc cl…
+         2  #include <stdio.h>
+         3
+         4  int main(void) {
+
+● Edited src/main.c.
+
+  Open /diff to inspect the change, then press A to accept or R to revert it.
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Auto-compact
+
+    off                         no automatic compaction
+    50%                         compact at 50% of the window
+    60%                         compact at 60% of the window
+    70%                         compact at 70% of the window
+    80%                         compact at 80% of the window
+  ❯ 85% (auto)                  default: compact at 85% of the window
+    90%                         compact at 90% of the window
+    95%                         compact at 95% of the window
+
+  Auto-compact · now 85% · context window unknown · ←/→ choose · enter apply ·
+  esc cancel
