@@ -845,6 +845,7 @@ static int command_match(const char *pat, const char *txt) {
 static const struct { const char *tool, *name, *field, *params; } TOOL_NAMES[] = {
     { "run",            "Bash",            "command",       "description timeout run_in_background" },
     { "terminal.start", "Bash",            "command",       "description timeout run_in_background" },
+    { "terminal.watch", "Monitor",         "command",       "description timeout_ms" },
     { "terminal.read",  "BashOutput",      "",              "shell_id filter" },
     { "terminal.stop",  "KillShell",       "",              "shell_id" },
     { "read",           "Read",            "file_path",     "offset limit pages" },
@@ -859,6 +860,7 @@ static const struct { const char *tool, *name, *field, *params; } TOOL_NAMES[] =
     { "notebook.edit",  "NotebookEdit",    "notebook_path", "cell_id cell_index new_source cell_type edit_mode" },
     { "web.fetch",      "WebFetch",        "url",           "prompt" },
     { "web.search",     "WebSearch",       "",              "query" },
+    { "tool.search",    "ToolSearch",      "",              "" },
     { "ListMcpResourcesTool", "ListMcpResourcesTool", "",   "server" },
     { "ReadMcpResourceTool",  "ReadMcpResourceTool",  "",   "server uri" },
     { "spawn_agent",    "Agent",           "",              "description prompt subagent_type" },
@@ -869,6 +871,7 @@ static const struct { const char *tool, *name, *field, *params; } TOOL_NAMES[] =
     { "CronCreate",     "CronCreate",      "",              "cron prompt recurring" },
     { "CronList",       "CronList",        "",              "" },
     { "CronDelete",     "CronDelete",      "",              "id" },
+    { "ScheduleWakeup", "ScheduleWakeup",  "",              "delay_seconds reason stop" },
     { "AskUserQuestion", "AskUserQuestion", "",             "" },
     { "ExitPlanMode",   "ExitPlanMode",    "",              "plan" },
     { "EnterWorktree",  "EnterWorktree",   "",              "name path" },

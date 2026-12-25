@@ -183,7 +183,7 @@ Implemented in the hub (`src/app.c` dispatch, `draw_hub` in `src/render.c`):
   needs `Ctrl+X` to confirm.
 - `Alt+D` - detach/stop following the selected session (hub action).
 - `Ctrl+C` twice - quit the TUI (sessions keep running).
-- `Ctrl+G` - conversation <-> hub.
+- `←` on an empty prompt - conversation -> hub; `Esc` goes back.
 - Wheel/touch scroll moves the selection (and scrolls the transcript or
   menus outside the hub).
 - Resize - recompute layout, never lose the selection.

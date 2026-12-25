@@ -52,13 +52,8 @@ detach/stop distinctions explicit; the Agents Hub is the natural place.
   archive (`Ctrl+A` shows archived entries again). The title/archive overlay
   is a sidecar file, so it works for both storage backends and never rewrites
   a conversation. `--continue` skips archived entries.
-- **Checkpoints / rewind:** every accepted user message is a checkpoint.
-  `/rewind` (or fast double Esc on empty input) lists them newest first and
-  restores the conversation to just before the chosen prompt, putting that
-  prompt back in the input; Tab also restores the file changes made since
-  (each change is reverted to its pre-change content). Code restore is
-  available for checkpoints of the running session process; the conversation
-  restore survives restarts because the truncated history is persisted.
+- **Checkpoints / rewind:** every prompt that starts a turn is a checkpoint;
+  see [below](#going-back-to-a-prompt).
 - **Copies:** `/branch`, `/fork` and `--fork-session`; see
   [below](#copies-of-a-conversation).
 - **Rename:** `/rename <name>` now goes through `session.rename`, so the
@@ -135,3 +130,40 @@ copy has the summary, too. A `/goal` stays with the original.
 
 A copy works in the same folder as the original. Claude Code tells a fork to
 make a git worktree of its own first; fdx only says `edits this folder`.
+
+## Going back to a prompt
+
+`/rewind`, its alias `/undo`, and Esc twice on an empty input open the menu.
+Nothing is changed before you choose. It lists your prompts, the newest first,
+with the number of files that each turn changed. After `/clear` the first entry
+is `/resume  (previous session)`. Enter on a prompt shows the files that would
+change, and what can be done:
+
+| Action | What it does |
+| --- | --- |
+| Restore code and conversation | both go back to before that prompt |
+| Restore conversation | the files stay as they are |
+| Restore code | the conversation stays |
+| Summarize from here | that prompt and all after it become a summary |
+| Summarize up to here | all before that prompt becomes a summary |
+| Never mind | back to the prompts |
+
+The number of an action chooses it at once. On the two summaries you can type
+what the summary should keep, then press Enter. Where the prompt itself leaves
+the conversation it is put back in the input. A summary changes no file.
+
+fdx knows a file from the first edit with Write, Edit or NotebookEdit on.
+Whatever else changes it during a turn (a command, a hook, a subagent) counts
+as part of that turn. What a command does to other files is not known: use Git
+for that.
+
+These files are left alone, and the menu names them before you choose:
+
+- a file that was changed outside of fdx, between two turns or since the last
+  one. Claude Code restores it all the same.
+- symbolic links, and files with more than one hard link.
+
+The contents are kept in the memory of the session, for the 100 newest
+checkpoints. After the session has stopped, prompts from before say "No code
+restore"; the conversation can still go back. A prompt that you sent during a
+turn has no checkpoint either: choose the prompt that started the turn.

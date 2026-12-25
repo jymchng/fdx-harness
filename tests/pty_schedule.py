@@ -126,9 +126,6 @@ def test_loop(w):
         time.sleep(0.1)
     b = w.app("--resume", sid)
     b.see("hello")
-    b.say("/loop")
-    b.see("look at the build")
-    b.see("remind me")
     b.say("/tasks")
     b.keys("b")
     b.see("cron-")
@@ -143,6 +140,95 @@ def test_loop(w):
     b.see("1 loop stopped.")
 
 
+def test_self_paced(w):
+    """The model names the time of the next iteration; Esc on an empty prompt ends the loop."""
+    a = w.app()
+    a.new_session("hello")
+    a.see("ANSWER to")
+    prompt = 'call: ScheduleWakeup {"delay_seconds": 5, "reason": "the build is nearly done"}'
+    a.say("/loop " + prompt)
+    a.see("the model chooses when each iteration runs")
+    a.see("Next iteration in 1 min")
+    a.see("the build is nearly done")
+    a.gone("esc to interrupt")
+    first = len(Model.requests)
+    told = user_texts(Model.requests[-1])[-1]
+    assert "one iteration of a self-paced loop" in told, told
+    end = time.time() + 90
+    while len(Model.requests) < first + 2:
+        a.pump(0.5)
+        assert time.time() < end, "no second iteration"
+    a.gone("esc to interrupt")
+    a.keys("\x1b")
+    a.see("Pending wakeup cancelled")
+    a.say("/loop stop")
+    a.see("No loop runs.")
+
+
+def test_default_prompt(w):
+    """/loop alone: the maintenance prompt, or loop.md, read anew each time. Nothing scheduled: over."""
+    a = w.app()
+    a.new_session("hello")
+    a.see("ANSWER to")
+    a.say("/loop")
+    a.see("/loop (maintenance)")
+    a.see("The loop is over")
+    assert "pull request of the current branch" in user_texts(Model.requests[-1])[-1]
+    os.makedirs(os.path.join(w.proj, ".claude"))
+    with open(os.path.join(w.proj, ".claude", "loop.md"), "w") as f:
+        f.write('water the PLANTS\ncall: ScheduleWakeup {"stop": true, "reason": "all is watered"}\n')
+    a.say("/loop")
+    a.see("/loop (.claude/loop.md)")
+    a.see("Loop stopped: all is watered")
+    assert any("water the PLANTS" in t for t in user_texts(Model.requests[-1]))
+
+
+def test_monitor(w):
+    """Each line starts a turn of its own while nobody types; the person is asked first, as for Bash."""
+    a = w.app()
+    sid = a.new_session("hello")
+    a.see("ANSWER to")
+    log = os.path.join(w.proj, "app.log")
+    open(log, "w").close()
+    ask(a, "Monitor", command="tail -n 0 -f app.log", description="errors in app.log")
+    a.see("1. Yes")
+    a.keys("\r")
+    a.see("Monitoring `tail -n 0 -f app.log`")
+    a.gone("esc to interrupt")
+    a.pump(1)
+    before = len(Model.requests)
+    with open(log, "a") as f:
+        f.write("ERROR 42\nERROR 43 @nothing\n")
+    a.see("Monitor: errors in app.log, 2 lines")
+    a.gone("esc to interrupt")
+    a.pump(1)
+    assert len(Model.requests) == before + 1, len(Model.requests) - before
+    said = user_texts(Model.requests[-1])[-1]
+    assert "errors in app.log:\nERROR 42\nERROR 43 @nothing\n" in said and "not a message of the user" in said, said
+    a.close()                              # nobody there: the lines wait for the next window
+    with open(log, "a") as f:
+        f.write("ERROR 43b\n")
+    time.sleep(4)
+    assert len(Model.requests) == before + 1, "a monitor started a turn with no window attached"
+    a = w.app("--resume", sid)
+    a.see("Monitor: errors in app.log, 1 line")
+    a.gone("esc to interrupt")
+    a.pump(1)
+    before += 1
+    a.say("/tasks")
+    a.keys("b")
+    a.see("proc-1")
+    a.keys("x")
+    a.keys("y")
+    a.keys("\x1b")
+    a.keys("\x1b")
+    a.pump(1)
+    with open(log, "a") as f:
+        f.write("ERROR 44\n")
+    a.pump(2)
+    assert len(Model.requests) == before + 1
+
+
 def test_refusals(w):
     a = w.app()
     a.new_session("hello")
@@ -151,6 +237,8 @@ def test_refusals(w):
     a.see("with numbers, *, lists, ranges and steps")
     ask(a, "CronDelete", id="12345678")
     a.see("CronDelete: no scheduled task '12345678'")
+    ask(a, "ScheduleWakeup", delay_seconds=60)
+    a.see("ced loop runs in this session; CronCreate schedules a prompt")
 
 
 def test_turned_off(w):
@@ -158,7 +246,7 @@ def test_turned_off(w):
     a = w.app()
     a.new_session("hello")
     a.see("ANSWER to")
-    assert not [n for n in Tools.offered if n.startswith("Cron")], Tools.offered
+    assert not [n for n in Tools.offered if n.startswith("Cron") or n == "ScheduleWakeup"], Tools.offered
     a.say("/loop 5m x")
     a.see("CLAUDE_CODE_DISABLE_CRON is set")
 

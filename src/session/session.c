@@ -85,6 +85,27 @@ static JVal *session_mcp_tools(void *ud) {
     return arr;
 }
 
+static JVal *session_mcp_notes(void *ud, int wait_ms, volatile int *cancel) {
+    FdxSession *s = ud;
+    return mcp_notes_json(s->mcp, wait_ms, cancel);
+}
+
+static char *session_mcp_loaded(void *ud, const char *names) {
+    FdxSession *s = ud;
+    char path[1300], *text = NULL;
+    size_t n = 0;
+    run_tools_path(s->project, s->id, path, sizeof path);
+    if (!names) return fs_read_file(path, &text, &n) == 0 ? text : NULL;
+    if (run_options()->no_save) return NULL;
+    char *slash = strrchr(path, '/');       /* only the store of flat files makes this folder by itself */
+    *slash = 0;
+    fs_mkdir_p(path);
+    *slash = '/';
+    if (fs_write_file(path, names, strlen(names)) != 0)
+        log_msg(LOG_WARN, "the names of the loaded tools were not saved in %s", path);
+    return NULL;
+}
+
 const char *sess_state_str(SessState s) {
     if (s < 0 || (size_t)s >= sizeof state_names / sizeof *state_names) return "?";
     return state_names[s];
@@ -596,6 +617,8 @@ int sess_run(FdxSession *s) {
                 s->mcp->n, mtools);
     }
     engine_set_mcp(s->eng, session_mcp_call, session_mcp_tools, s);
+    s->eng->mcp_notes = session_mcp_notes;
+    s->eng->mcp_loaded = session_mcp_loaded;
 
     /* metadata (PRD 21.3 atomic write) */
     FdxSessionMeta meta;
@@ -654,6 +677,7 @@ int sess_run(FdxSession *s) {
             pm_pump(s->eng->pm);
         }
         agent_hooks_tick(&s->mgr);
+        sagent_monitors(s);
         sagent_scheduled(s);
         sess_sync_state(s);
         /* Crash durability for the flat backend: snapshot at turn
@@ -753,7 +777,6 @@ void sess_free(FdxSession *s) {
     evlog_free(&s->evlog);
     mgr_free(&s->mgr);
     free(s->clients);
-    free(s->ckpt);
     free(s->first_prompt);
     if (s->lock_fd >= 0) session_lock_release(s->lock_fd);
     runtime_dir_destroy(&s->rt);

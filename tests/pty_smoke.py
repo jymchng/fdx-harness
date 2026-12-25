@@ -38,7 +38,7 @@ class Screen:
             # Hold any incomplete CSI sequence, however long. A fixed-length
             # heuristic leaked the tail of long SGR color runs into the grid
             # (a stray "m" on the last line), depending on read boundaries.
-            if tail == "\x1b" or re.fullmatch(r"\x1b\[[0-9;?]*", tail):
+            if tail == "\x1b" or re.fullmatch(r"\x1b\[[0-9;?<=>]*", tail):
                 self.pending = tail
                 s = s[:idx]
         i = 0
@@ -75,7 +75,7 @@ class Screen:
                 m = re.match(r"\x1b\[\?[0-9;]*[hl]", s[i:])
                 if m:
                     i += m.end(); continue
-                m = re.match(r"\x1b\[[0-9;]*[A-Za-z]", s[i:])
+                m = re.match(r"\x1b\[[<=>]?[0-9;]*[A-Za-z]", s[i:])
                 if m:
                     i += m.end(); continue
                 i += 1
@@ -257,11 +257,11 @@ def main():
         ("\x1b", 2.0, "hugedenied"),
         ("!echo hi there\r", 1.0, "bang"),            # shell mode: full command line
         ("!echo 'x  y' | tr xy XY; echo oops >&2\r", 1.0, "bangpipe"),
-        ("\x07", 0.8, "hub1"),                        # Ctrl+G -> Agents Hub of live sessions
+        ("\x1b[D", 0.8, "hub1"),                      # left arrow -> Agents Hub of live sessions
         ("\x0e", 0.5, "newagent"),
         ("check the todo items\r", 6.0, "agent2"),    # second independent session
         ("\x1b", 0.4, "back1"),
-        ("\x07", 0.8, "hub2"),
+        ("\x1b[D", 0.8, "hub2"),
         ("\r", 1.2, "back2"),                         # attach first (has changes)
         ("/diff\r", 1.2, "diff"),                   # change review (mirrored via IPC)
         ("\r", 0.7, "diffopen"),

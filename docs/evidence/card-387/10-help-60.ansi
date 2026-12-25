@@ -1,0 +1,30 @@
+[1m[36m✻ fdx / Keyboard shortcuts[0m
+
+  [1m[36mEnter[0m          [90msend message[39m
+  [1m[36mCtrl+C[0m         [90minterrupt · clear input · exit[39m
+  [1m[36mEsc[0m            [90minterrupt the agent (work is kept)[39m
+  [1m[36mEsc Esc[0m        [90mclear the draft (Up recalls it)[39m
+  [1m[36mCtrl+D[0m         [90mexit (press twice)[39m
+  [1m[36mCtrl+O[0m         [90mtranscript viewer (full detail)[39m
+  [1m[36mCtrl+R[0m         [90msearch prompt history[39m
+  [1m[36mCtrl+T[0m         [90mtask board[39m
+  [1m[36mCtrl+G[0m         [90mwrite the prompt in your editor[39m
+  [1m[36m←[0m              [90mAgents Hub (empty prompt)[39m
+  [1m[36mCtrl+B[0m         [90msend what runs to the background[39m
+  [1m[36mCtrl+Enter[0m     [90msend queued messages now (Ctrl+X Ctrl+S)[39m
+  [1m[36mCtrl+X Ctrl+K[0m  [90mstop the subagents (press twice)[39m
+  [1m[36mCtrl+L[0m         [90mredraw screen[39m
+  [1m[36mCtrl+S[0m         [90mstash / restore the prompt[39m
+  [1m[36mCtrl+U/K/W[0m     [90mkill to start / end / whitespace[39m
+  [1m[36mCtrl+Y/_[0m       [90mpaste last kill / undo input edit[39m
+  [1m[36mShift+Tab[0m      [90mcycle permission mode[39m
+  [1m[36mAlt+P/T[0m        [90mmodel picker / thinking on, off[39m
+  [1m[36mShift+↑/↓[0m      [90meffort level (or Ctrl+X = and -)[39m
+  [1m[36mAlt+B/F/D[0m      [90mword motion / delete (punctuation-aware)[39m
+  [1m[36mUp/Down[0m        [90mmove cursor, then history[39m
+  [1m[36mPgUp/PgDn[0m      [90mscroll conversation[39m
+  [1m[36m/[0m              [90mcommands (Tab mid-prompt lists all)[39m
+  [1m[36m@[0m              [90mmention a project file, attach a picture[39m
+[2m[90m↑↓ PgUp/PgDn scroll · rows 1-25 of 29 · ? c[0;7m[90m notices paused [0m
+
+[2m[90m  ? or esc close[0m

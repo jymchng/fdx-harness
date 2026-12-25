@@ -517,6 +517,9 @@ int tui_pump(TuiSession *t, int timeout_ms) {
         } else if (!strcmp(ev, "agent.report")) {       /* of /btw or /subtask */
             conv_add_system(&t->conv, j_as_str(j_obj_get(pl, "text"), ""))->mirrored = 1;
             changed = 1;
+        } else if (!strcmp(ev, "agent.notice")) {
+            conv_add_system(&t->conv, j_as_str(j_obj_get(pl, "text"), ""))->mirrored = 1;
+            changed = 1;
         } else if (!strcmp(ev, "agent.compacted")) {
             Msg *mark = conv_add_system(&t->conv, j_as_str(j_obj_get(pl, "text"), ""));
             msg_set_detail(mark, j_as_str(j_obj_get(pl, "detail"), ""));
@@ -646,6 +649,30 @@ int tui_interrupt(TuiSession *t) {
     return (rc == 0 && ok) ? 0 : -1;
 }
 
+int tui_move_work(TuiSession *t) {
+    if (!t->cl || !t->attached) return -1;
+    int ok = 0;
+    JVal *resp = NULL;
+    int rc = ipc_client_request(t->cl, "agent.background", j_obj(), 2000, &ok, &resp);
+    int moved = j_as_bool(j_obj_get(resp, "moved"), 0);
+    j_free(resp);
+    return rc == 0 && ok ? moved : -1;
+}
+
+int tui_send_now(TuiSession *t, int *moved) {
+    *moved = 0;
+    if (!t->cl || !t->attached) return -1;
+    int ok = 0;
+    JVal *resp = NULL;
+    int rc = ipc_client_request(t->cl, "agent.send_now", j_obj(), 2000, &ok, &resp);
+    int sent = (int)j_as_long(j_obj_get(resp, "sent"), 0);
+    *moved = j_as_bool(j_obj_get(resp, "moved"), 0);
+    j_free(resp);
+    if (rc != 0 || !ok) return -1;
+    if (sent && !*moved) t->asked_stop = 1;
+    return sent;
+}
+
 void tui_approve(TuiSession *t, int always) {
     if (!t->cl || !t->attached) return;
     tui_approve_ex(t, always, NULL);
@@ -771,6 +798,16 @@ int tui_set_autocompact(TuiSession *t, int pct) {
     return (rc == 0 && ok) ? 0 : -1;
 }
 
+int tui_set_compact_window(TuiSession *t, const char *model, long tokens) {
+    if (!t->cl || !t->attached) return -1;
+    JVal *pl = j_obj(), *resp = NULL;
+    j_obj_set(pl, "model", j_str(model));
+    j_obj_set(pl, "window", j_num((double)tokens));
+    int ok = 0, rc = ipc_client_request(t->cl, "session.set_autocompact", pl, 1500, &ok, &resp);
+    j_free(resp);
+    return rc == 0 && ok ? 0 : -1;
+}
+
 int tui_set_theme(TuiSession *t, const char *theme, int force) {
     if (!t->cl || !t->attached) return -1;
     JVal *pl = j_obj();
@@ -849,23 +886,35 @@ int tui_revert_change(TuiSession *t, int index) {
     return (rc == 0 && ok) ? 0 : -1;
 }
 
-/* Rewind to the checkpoint opened by message to_msg_id (optionally restoring
- * the files too); the mirror is reloaded from the new snapshot. */
-int tui_rewind(TuiSession *t, int to_msg_id, int code, int *nrev) {
-    if (!t->cl || !t->attached || !t->is_controller) return -1;
-    JVal *pl = j_obj();
+JVal *tui_rewind_points(TuiSession *t, int msg_id) {
+    if (!t->cl || !t->attached || !t->is_controller) return NULL;
+    JVal *pl = j_obj(), *resp = NULL;
+    j_obj_set(pl, "to_msg_id", j_num(msg_id));
+    int ok = 0;
+    if (ipc_client_request(t->cl, "agent.rewind_points", pl, 5000, &ok, &resp) == 0 && ok) return resp;
+    j_free(resp);
+    return NULL;
+}
+
+JVal *tui_rewind(TuiSession *t, int to_msg_id, int code, int conversation, char *err, size_t errn) {
+    snprintf(err, errn, "no session attached");
+    if (!t->cl || !t->attached || !t->is_controller) return NULL;
+    JVal *pl = j_obj(), *resp = NULL;
     j_obj_set(pl, "to_msg_id", j_num(to_msg_id));
     j_obj_set(pl, "code", j_bool(code));
+    j_obj_set(pl, "conversation", j_bool(conversation));
     int ok = 0;
-    JVal *resp = NULL;
-    int rc = ipc_client_request(t->cl, "agent.rewind", pl, 5000, &ok, &resp);
-    if (nrev) *nrev = (int)j_as_long(j_obj_get(resp, "code_reverted"), 0);
-    j_free(resp);
-    if (rc != 0 || !ok) return -1;
-    notices_take(t);            /* they belong to what has been taken back */
-    notices_drop(t);
-    mirror_load_history(t);
-    return 0;
+    if (ipc_client_request(t->cl, "agent.rewind", pl, 5000, &ok, &resp) != 0 || !ok) {
+        snprintf(err, errn, "%s", j_as_str(j_obj_get(resp, "message"), "the session did not answer"));
+        j_free(resp);
+        return NULL;
+    }
+    if (conversation) {
+        notices_take(t);        /* they belong to what has been taken back */
+        notices_drop(t);
+        mirror_load_history(t);
+    }
+    return resp;
 }
 
 /* Context accounting from the attached session (/context). NULL when the
@@ -920,29 +969,33 @@ int tui_scheduled(TuiSession *t, int *background) {
     return n;
 }
 
-JVal *tui_loop(TuiSession *t, long seconds, const char *prompt, char *err, size_t errn) {
+JVal *tui_loop(TuiSession *t, TuiLoop what, long seconds, const char *prompt, char *err, size_t errn) {
+    static const char *const METHOD[] = { "schedule.loop", "schedule.stop_loops", "schedule.stop_wakeup" };
     if (!t || !t->cl || !t->attached) { snprintf(err, errn, "no session attached"); return NULL; }
     JVal *pl = j_obj(), *resp = NULL;
     int ok = 0;
-    if (seconds > 0) {
+    if (what == TUI_LOOP_START) {
         j_obj_set(pl, "seconds", j_num((double)seconds));
         j_obj_set(pl, "prompt", j_str(prompt));
     }
-    int rc = ipc_client_request(t->cl, seconds > 0 ? "schedule.loop" : seconds < 0 ? "schedule.stop_loops" : "schedule.list",
-                                pl, 3000, &ok, &resp);
+    int rc = ipc_client_request(t->cl, METHOD[what], pl, 3000, &ok, &resp);
     if (rc == 0 && ok) return resp;
     snprintf(err, errn, "%s", rc ? "the session does not answer" : j_as_str(j_obj_get(resp, "message"), "refused"));
     j_free(resp);
     return NULL;
 }
 
+static JVal *context_stats(TuiSession *t, int timeout_ms, int detail);
 JVal *tui_context_stats(TuiSession *t) { return tui_context_stats_within(t, 1500); }
+JVal *tui_context_stats_within(TuiSession *t, int timeout_ms) { return context_stats(t, timeout_ms, 0); }
+JVal *tui_context_detail(TuiSession *t) { return context_stats(t, 3000, 1); }
 
-JVal *tui_context_stats_within(TuiSession *t, int timeout_ms) {
+static JVal *context_stats(TuiSession *t, int timeout_ms, int detail) {
     if (!t || !t->cl || !t->attached) return NULL;
     int ok = 0;
-    JVal *resp = NULL;
-    if (ipc_client_request(t->cl, "agent.context_stats", j_obj(), timeout_ms, &ok,
+    JVal *resp = NULL, *pl = j_obj();
+    if (detail) j_obj_set(pl, "detail", j_bool(1));
+    if (ipc_client_request(t->cl, "agent.context_stats", pl, timeout_ms, &ok,
                            &resp) != 0 || !ok) {
         j_free(resp);
         return NULL;
@@ -953,6 +1006,10 @@ JVal *tui_context_stats_within(TuiSession *t, int timeout_ms) {
 /* Compact the attached session's provider history (/compact [focus]).
  * Returns owned stats on success, or NULL with err filled. */
 JVal *tui_compact(TuiSession *t, const char *focus, char *err, size_t errn) {
+    return tui_summarize(t, focus, 0, 0, err, errn);
+}
+
+JVal *tui_summarize(TuiSession *t, const char *focus, int at, int later, char *err, size_t errn) {
     if (err && errn) err[0] = 0;
     if (!t || !t->cl || !t->attached) {
         if (err && errn) snprintf(err, errn, "no session attached");
@@ -960,9 +1017,16 @@ JVal *tui_compact(TuiSession *t, const char *focus, char *err, size_t errn) {
     }
     JVal *pl = j_obj();
     if (focus && *focus) j_obj_set(pl, "focus", j_str(focus));
+    if (at) j_obj_set(pl, "at", j_num(at));
+    if (later) j_obj_set(pl, "later", j_bool(1));
     int ok = 0;
     JVal *resp = NULL;
     int rc = ipc_client_request(t->cl, "agent.compact", pl, 60000, &ok, &resp);
+    if (rc == 0 && ok && later && j_as_bool(j_obj_get(resp, "compacted"), 0)) {
+        notices_take(t);
+        notices_drop(t);
+        mirror_load_history(t);
+    }
     if (rc != 0 || !ok) {
         if (err && errn)
             snprintf(err, errn, "%s",

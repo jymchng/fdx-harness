@@ -46,7 +46,8 @@ Cell *term_back_buffer(void);  /* renderer clears this at frame start */
 size_t term_pending(void);     /* debug: pending input bytes */
 
 /* input */
-typedef struct { int code; uint32_t cp; } Key;
+typedef struct { int code; uint32_t cp; unsigned mods; } Key;
+enum { KEY_SHIFT = 1, KEY_ALT = 2, KEY_CTRL = 4, KEY_SUPER = 8 };   /* mods; only what `code` does not say */
 enum {
     K_NONE = 0, K_CHAR, K_ENTER, K_ALTENTER, K_CTRLJ, K_ESC, K_TAB, K_BTAB,
     K_UP, K_DOWN, K_LEFT, K_RIGHT, K_HOME, K_END, K_PGUP, K_PGDN,
@@ -54,12 +55,15 @@ enum {
     K_SHIFTUP, K_SHIFTDOWN,
     K_ALTUP, K_ALTDOWN,        /* Alt/Option + arrow (group jumps) */
     K_ALT,                     /* Alt/Option + printable: cp holds the char */
+    K_MODKEY,                  /* cp with mods, for what has no code of its own: Ctrl+Enter (cp 13) */
     K_CTRL = 100 /* K_CTRL + control byte, e.g. Ctrl+C arrives as byte 3 */
 };
 /* Ctrl+letter: the terminal sends byte (letter - 'a' + 1) */
 #define CTRL_KEY(c) (K_CTRL + ((c) - 'a' + 1))
 /* returns 1 when a key is available, 0 on timeout */
 int  term_read_key(Key *k, int timeout_ms);
+/* The key an older terminal sends for a K_MODKEY; 0: none. */
+int  term_plain_key(Key *k);
 /* Forget what was typed so far: for a question whose answer must not come from
  * keys that were typed before it could be read (workspace trust). */
 void term_discard_input(void);

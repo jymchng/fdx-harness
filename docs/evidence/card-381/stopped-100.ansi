@@ -1,0 +1,30 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.162[0m
+[1m[36m █  ✻   █  [0m[90msession-81368b95 ✓ · stand-in[39m
+[1m[36m ▜██████▛  [0;2m[90m/tmp/demo/proj[0m
+
+[1m> [0mhello
+
+[1m[36m● [0mANSWER to hello
+[2m[90m· Loop 5ed44732 starts; the model chooses when each iteration runs: call: ScheduleWakeup[0m
+[2m[90m  {"delay_seconds": 300, "reason": "the build is nearly done"}[0m
+[2m[90m  Esc while it waits, or /loop stop, ends it. /tasks lists it.[0m
+[1m> [0mcall: ScheduleWakeup {"delay_seconds": 300, "reason": "the build is nearly done"}
+[1m[36m⏺ [39mNext iteration in 5 min, at 02:23: the build is nearly done[0;2m[32m  ✓[0m
+
+[1m[36m● [0mANSWER to The next iteration is scheduled. End your turn now.
+[2m[90m· Pending wakeup cancelled[0m
+
+
+
+
+
+
+
+
+
+
+
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

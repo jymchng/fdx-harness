@@ -51,9 +51,14 @@ enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, PO
 
 /* one rewind checkpoint (a user message); the label is a one-line excerpt */
 typedef struct {
-    int msg_id;
+    int msg_id;                /* 0: the entry of the session that /clear left */
+    int turn;                  /* it has a checkpoint of the files */
+    int files;                 /* changed by its turn */
     char label[200];
 } RewindItem;
+
+/* what can be done at a checkpoint, in the order of the menu */
+enum { RW_BOTH, RW_CONVERSATION, RW_CODE, RW_SUM_LATER, RW_SUM_EARLIER, RW_NEVER, RW_N };
 
 typedef struct {
     int kind;
@@ -398,7 +403,9 @@ typedef struct {
     int last_click_row;
     int mouse_click_count;     /* 1/2/3 for click, double, triple */
     int mouse_press_x, mouse_press_y;
-    int ctrl_x_armed;          /* Ctrl+X prefix: next key is Ctrl+E (editor) */
+    int64_t kill_agents_ms;    /* pressed once to stop the subagents */
+    int64_t prompt_emptied_ms; /* a deletion or the history left the prompt empty */
+    int64_t left_arm_ms;       /* ← waits for a second press */
     int64_t last_ctrlc_ms;     /* Ctrl+C 3-stage: interrupt -> clear -> exit */
     int ctrlc_stage;
     int64_t last_ctrld_ms;     /* Ctrl+D double-press exit (800 ms) */
@@ -442,6 +449,8 @@ typedef struct {
         int was_working;             /* the original, at that moment */
         int scheduled;               /* prompts for later that stay with it (/clear) */
     } copy;
+    char cleared_from[FDX_SESSION_ID_LEN + 1];   /* /clear left this session ... */
+    char cleared_in[FDX_SESSION_ID_LEN + 1];     /* ... for this one */
     Attachment **cmd_atts;           /* what the command that runs names: borrowed */
     size_t cmd_natt;
     char *resend;                    /* prompt that waits for the session to come back */
@@ -478,7 +487,11 @@ typedef struct {
     /* rewind menu: checkpoints captured from the attached conversation */
     RewindItem *rewind_v; size_t rewind_n;
     int rewind_sel;
-    int rewind_code;                 /* also restore the files */
+    int rewind_open;                 /* the actions of the selected one are shown */
+    int rewind_act[RW_N], rewind_nact, rewind_at;   /* RW_* shown, and the selected row */
+    char *rewind_text;               /* the chosen prompt */
+    JVal *rewind_files;              /* what restoring the code does (sagent_rewind_points) */
+    Editor rewind_ed;                /* instructions for a summary */
     char rewind_note[256];
 
     char *attach_id;                 /* fdx session attach <id> */
@@ -538,6 +551,8 @@ Attachment *app_add_attachment(App *ap, const char *content);
 void app_start_shell(App *ap, TuiSession *t, const char *cmd);  /* `!` shell mode */
 void app_show_help(App *ap);
 void app_open_resume_picker(App *ap);   /* persisted conversations of ap->root */
+const char *app_rewind_action(int act);
+char *app_rewind_file(const App *ap, const JVal *f);   /* one file of rewind_files, for the menu; owned */
 void app_open_rewind(App *ap);          /* checkpoints of the attached session */
 
 /* helpers shared with render.c */

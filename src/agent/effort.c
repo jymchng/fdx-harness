@@ -206,6 +206,20 @@ static int settings_level(const Config *c, const char *model, const ModelThinkin
     return EFFORT_NOT;
 }
 
+long compact_window_of(const Config *c, const char *model) {
+    if (c->autocompact_fixed) return c->autocompact_fixed;
+    if (c->autocompact_model[0] && model_same(c->autocompact_model, model)) return c->autocompact_live;
+    return compact_window_saved(c, model);
+}
+
+long compact_window_saved(const Config *c, const char *model) {
+    for (int i = c->nefforts; i > 0; i--) {
+        const EffortSetting *s = &c->efforts[i - 1];
+        if (s->window && (!s->model[0] || model_same(s->model, model))) return s->window;
+    }
+    return 0;
+}
+
 /* The lowest cap of all files; in one file the entry of the model counts
  * instead of the one for all. */
 static int settings_cap(const Config *c, const char *model) {
