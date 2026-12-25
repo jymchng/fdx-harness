@@ -4458,17 +4458,11 @@ static void cmd_init(App *ap) {
 
 /* The session keeps the loops, so that they go on without this window. */
 static void cmd_loop(App *ap, const char *arg) {
-    char err[256] = "", when[40], *prompt = NULL;
-    time_t now = time(NULL);
+    char err[256] = "", *prompt = NULL;
     if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
     int stop = !strcmp(arg, "stop") || !strcmp(arg, "off");
-    long seconds = stop ? -1 : sched_loop_args(arg, &prompt);
-    if (!stop && *arg && (seconds <= 0 || !*prompt)) {
-        sys_msg_error(ap, "Usage: /loop <interval, e.g. 5m> <prompt>");
-        free(prompt);
-        return;
-    }
-    JVal *r = tui_loop(ap->cur, seconds, prompt, err, sizeof err);
+    long seconds = stop ? 0 : sched_loop_args(arg, &prompt);
+    JVal *r = tui_loop(ap->cur, stop ? TUI_LOOP_STOP : TUI_LOOP_START, seconds, prompt, err, sizeof err);
     if (!r) sys_msg_error(ap, xstrdupf("/loop: %s", err));
     else if (stop) {
         long n = j_as_long(j_obj_get(r, "stopped"), 0);
@@ -4477,24 +4471,25 @@ static void cmd_loop(App *ap, const char *arg) {
         long got = j_as_long(j_obj_get(r, "seconds"), seconds), unit = got % 86400 == 0 ? 86400 : got % 3600 == 0 ? 3600 : 60;
         sys_msg(ap, xstrdupf("Every %ld %s%s%s: %s\nTask %s (%s), for 30 days, while a window is open or after /background. /loop stop ends it, /tasks lists it.",
                              got / unit, unit == 60 ? "minute" : unit == 3600 ? "hour" : "day", got == unit ? "" : "s",
-                             got == seconds ? "" : " (the nearest that a schedule can say)", prompt,
+                             got == seconds ? "" : " (the nearest that a schedule can say)", sched_prompt_shown(prompt),
                              j_as_str(j_obj_get(r, "id"), "?"), j_as_str(j_obj_get(r, "schedule"), "")));
     } else {
-        JVal *l = j_obj_get(r, "tasks");
-        Sb b;
-        sb_init(&b);
-        for (size_t i = 0; i < j_arr_len(l); i++) {
-            const JVal *t = j_arr_get(l, i);
-            sched_when((time_t)j_as_long(j_obj_get(t, "next"), 0), now, when, sizeof when);
-            sb_addf(&b, "%s  %s  next run %s  %.200s\n", j_as_str(j_obj_get(t, "id"), ""),
-                    j_as_str(j_obj_get(t, "schedule"), ""), when, j_as_str(j_obj_get(t, "prompt"), ""));
-        }
-        sb_add(&b, "Usage: /loop <interval, e.g. 5m> <prompt> · /loop stop");
-        sys_msg(ap, b.s);
-        sb_free(&b);
+        sys_msg(ap, xstrdupf("Loop %s starts; the model chooses when each iteration runs: %s\n"
+                             "Esc while it waits, or /loop stop, ends it. /tasks lists it.",
+                             j_as_str(j_obj_get(r, "id"), "?"), sched_prompt_shown(prompt)));
     }
     j_free(r);
     free(prompt);
+}
+
+/* Esc on an empty prompt: 1 = it stopped a self-paced loop that waited. The
+ * session shows the notice. */
+static int stop_wakeup(App *ap) {
+    char err[256];
+    JVal *r = tui_loop(ap->cur, TUI_LOOP_STOP_WAKEUP, 0, NULL, err, sizeof err);
+    int n = (int)j_as_long(j_obj_get(r, "stopped"), 0);
+    j_free(r);
+    return n > 0;
 }
 
 static void cmd_memory(App *ap) {
@@ -6616,7 +6611,7 @@ static void dispatch_conversation(App *ap, Key *k) {
             } else if (e->buf.len) {
                 ap->esc_arm = 1;
                 ap->esc_arm_ms = now_ms();
-            } else {
+            } else if (!stop_wakeup(ap)) {
                 ap->esc_arm = 1;             /* second Esc opens Rewind */
                 ap->esc_arm_ms = now_ms();
             }
