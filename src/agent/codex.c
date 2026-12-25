@@ -193,6 +193,30 @@ void codex_limit_ends(const JVal *error, char *out, size_t n) {
     snprintf(out, n, " The limit ends at %s (in %s).", when, wait);
 }
 
+char *codex_page(const char *body) {
+    const char *title = strcasestr(body, "<title"), *from = title ? strchr(title, '>') : NULL;
+    int page = title || strcasestr(body, "<html") || strcasestr(body, "<!doctype");
+    from = from ? from + 1 : page ? "" : body;
+    size_t n = strcspn(from, page ? "<" : ""), at = 0;
+    char some[301];
+    for (size_t i = 0; i < n && at + 1 < sizeof some; i++) {
+        unsigned char c = (unsigned char)from[i];
+        if (c >= 0x80 && at + 8 > sizeof some) break;       /* no half character */
+        if (c > ' ' && c != 0x7f) some[at++] = (char)c;
+        else if (at && some[at - 1] != ' ') some[at++] = ' ';
+    }
+    while (at && some[at - 1] == ' ') at--;
+    some[at] = 0;
+    return !page ? xstrdupf("ChatGPT answered with something fdx cannot read: %s", some)
+         : xstrdupf("a web page came instead of an answer%s%s%s. A proxy, a firewall or ChatGPT itself may be holding the request back",
+                    *some ? " (\"" : "", some, *some ? "\")" : "");
+}
+
+void codex_hide(char *text, const char *token) {
+    size_t n = strlen(token);
+    for (char *p = text; n >= 8 && (p = strstr(p, token)); p += n) memset(p, '*', n);
+}
+
 void codex_refusal(int status, const char *model, const char *code, const char *said, char *out, size_t n) {
     char low[700];
     snprintf(low, sizeof low, "%.90s %.600s", code ? code : "", said ? said : "");
