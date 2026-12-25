@@ -97,6 +97,7 @@ def after_a_no(w):
 def no_at_the_question(w):
     """"No, exit" in the interface is kept, and the interface asks again."""
     project(w)
+    write(w.home + "/.config/fdx/trust.json", {})       # not the very first start: no question about the theme
     for turn in range(2):
         pid, fd = pty.fork()
         if pid == 0:
@@ -113,8 +114,8 @@ def no_at_the_question(w):
                 time.sleep(.5)
                 os.write(fd, b"\r")
                 said = 1
+        os.close(fd)            # an fdx that still waits for something ends now
         os.waitpid(pid, 0)
-        os.close(fd)
         check(said, "it asks, time %d" % (turn + 1), got[-300:])
     got, err = used(w)
     check(got == set() and "you said no to this folder" in err, "nothing of it is used", got, err)

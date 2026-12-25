@@ -966,7 +966,7 @@ def test_stop_stays_stopped(w):
     a.gone("esc to interrupt")
     a.keys("\x1b[D")               # the hub
     hub = w.app()
-    hub.see(sid)
+    hub.see("hello")                # its row; the id is there only until the name has come
     assert "stopped" in w.cli("session", "stop", sid)
     for _ in range(4):
         a.pump(1)
