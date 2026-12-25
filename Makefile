@@ -252,8 +252,9 @@ tests/test_sandbox: tests/test_sandbox.c tests/net_standin.h src/agent/sandbox.h
 	$(CC) $(CFLAGS) -o $@ tests/test_sandbox.c $(ENGINE_CORE) $(LDLIBS)
 tests/test_taskboard: tests/test_taskboard.c src/engine/task_board.c src/util.c src/log.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_taskboard.c src/engine/task_board.c src/util.c src/log.c src/ipc/json.c $(LDLIBS)
-tests/test_workspace: tests/test_workspace.c src/engine/workspace.c src/agent/tools.c src/agent/grep.c src/agent/weburl.c src/util.c src/text.c src/diffutil.c src/ipc/json.c src/log.c
-	$(CC) $(CFLAGS) -o $@ tests/test_workspace.c src/engine/workspace.c src/agent/tools.c src/agent/grep.c src/agent/weburl.c src/util.c src/text.c src/diffutil.c src/ipc/json.c src/log.c $(LDLIBS)
+WORKSPACE_SRC = $(sort src/engine/workspace.c src/agent/tools.c src/agent/grep.c src/agent/weburl.c src/diffutil.c src/log.c $(AGENTS_SRC))
+tests/test_workspace: tests/test_workspace.c $(WORKSPACE_SRC)
+	$(CC) $(CFLAGS) -o $@ tests/test_workspace.c $(WORKSPACE_SRC) $(LDLIBS)
 tests/test_toolreg: tests/test_toolreg.c src/engine/toolreg.c src/engine/procmgr.c src/engine/schedule.c src/engine/codeintel.c src/agent/tools.c src/agent/grep.c src/agent/weburl.c src/util.c src/text.c src/diffutil.c src/ipc/json.c src/log.c
 	$(CC) $(CFLAGS) -o $@ tests/test_toolreg.c src/engine/toolreg.c src/engine/procmgr.c src/engine/schedule.c src/engine/codeintel.c src/agent/tools.c src/agent/grep.c src/agent/weburl.c src/util.c src/text.c src/diffutil.c src/ipc/json.c src/log.c $(LDLIBS)
 tests/test_tools_exec: tests/test_tools_exec.c src/agent/tools.c src/agent/grep.c src/agent/bash.c src/shellwords.c src/agent/weburl.c src/util.c src/text.c src/diffutil.c src/ipc/json.c

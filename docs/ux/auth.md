@@ -59,6 +59,12 @@ warning; its name takes letters, digits, `.`, `_` and `-`.
 - A key may have 8191 characters. A longer one is refused, not cut.
 - Fields and entries that fdx does not know are kept. The tokens of MCP servers
   are in the same file under `mcp`.
+- The file tools do not open it, whatever a rule, a mode or an answer says, also
+  when your home folder is the project. The files of other programs in the
+  [sandbox's list](../sandbox.md) are read only after a yes, or with a rule that
+  allows it.
+- A command that you or a rule allow, such as `cat`, can read it outside the
+  sandbox.
 - Commands in the [sandbox](../sandbox.md) cannot read it, also not when it is
   replaced while they run.
 - `FDX_AUTH_FILE` names another file. Give it a folder of its own and

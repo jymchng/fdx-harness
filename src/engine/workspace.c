@@ -13,6 +13,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "../permissions.h"
 #include "engine.h"
 #include "../util.h"
 #include "../log.h"
@@ -82,6 +83,7 @@ static int ws_make_copy(const char *project, const char *root, char *err, size_t
         if (strstr(rel, ".git/") == rel || !strcmp(rel, ".git")) continue;
         if (strstr(rel, ".fdx/") == rel || !strcmp(rel, ".fdx")) continue;
         if (strstr(rel, "node_modules/") == rel || strstr(rel, "target/") == rel) continue;
+        if (perm_path_secret(project, rel)) continue;       /* the project may be the home folder */
         if (copied >= WS_COPY_MAX_FILES) break;
         char *src = path_join(project, rel);
         char *dst = path_join(root, rel);
