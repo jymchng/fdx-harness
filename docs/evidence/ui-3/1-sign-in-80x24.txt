@@ -1,0 +1,24 @@
+
+  ▟██████▙
+  █  ✻   █
+  ▜██████▛
+ Welcome to fdx v4.0.179
+
+ fdx can be used with an API key, billed by use, or with a ChatGPT
+ subscription.
+
+ Select login method:
+
+ ❯ 1. Anthropic Console account · API usage billing
+   2. ChatGPT account · Codex with a subscription
+   3. Another provider · OpenAI, Google, xAI
+
+ Enter to confirm · Esc to cancel
+
+
+
+
+
+
+
+

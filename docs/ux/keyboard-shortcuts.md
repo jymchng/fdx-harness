@@ -26,7 +26,7 @@ minor difference · **Adapted** = fdx-architecture variant ·
 | Ctrl+S | stash/restore prompt (incl. mode + pastes) | stash text | Equivalent |
 | Ctrl+Z | suspend process (Unix) | same | Exact |
 | Ctrl+G / Ctrl+X Ctrl+E | open prompt in `$EDITOR` | the draft in `$VISUAL`/`$EDITOR` (fallback `vi`); in the hub the task for a new session | Exact |
-| Left on an empty prompt | agent view | Agents Hub; asks for a second press within 2 s of a deletion or of a walk through the history. Right does the same | Equivalent |
+| Left on an empty prompt | agents view | the same; asks for a second press within 2 s of a deletion or of a walk through the history. Right does the same | Equivalent |
 | Left/Right in dialogs | cycle dialog tabs | permission dialog tabs | Equivalent |
 | Tab | accept autocomplete; on permission prompt opens comment field | same | Exact |
 | Up/Down (Ctrl+P/N) | cursor in wrapped/multiline first, then history; Up takes back queued messages | same (multi-row aware, column kept; history persists per project directory) | Exact |
@@ -38,7 +38,7 @@ minor difference · **Adapted** = fdx-architecture variant ·
 | Shift+Tab | cycle permission modes | manual → accept edits → plan → auto; bypass and don't ask only with `/permissions mode`, the option or a setting ([modes](mode-mapping.md)) | Adapted |
 | Alt+T / Option+T | thinking on / off | the same for the session; says so where a model always thinks | Equivalent |
 | Shift+Up / Shift+Down, Ctrl+X then `=` / `-` | effort level | next level up or down, this session only | Equivalent |
-| Alt+P / Option+P | switch model without clearing prompt | model picker overlay | Equivalent |
+| Alt+P / Option+P | switch model without clearing prompt | model dialog | Equivalent |
 | Alt+O / Option+O | toggle fast mode | unsupported (provider-specific) | Unsupported |
 | `?` on empty input | toggle shortcut help panel | same | Exact |
 | `!` / `/` / `@` / `#` / `:` | shell mode, commands, mentions, note, emoji | same ([input](input-interaction-specification.md)) | Exact |
@@ -109,7 +109,7 @@ In a conversation:
 | `Alt+L` | paste from the texts you cut; `Alt+Shift+L` forgets them |
 | `Alt+X` | dismiss the notices |
 
-In the Agents Hub. Any other text you type is the task for a new session:
+In the agents view. Any other text you type is the task for a new session:
 
 | Key | |
 | --- | --- |
@@ -135,7 +135,7 @@ Lists and panels:
 | Commands in the background | `x` stop, `X` stop all shown, `s`/`a` filter by state or agent, `o` sort, `g` group, `r` refresh |
 | Changes (`/diff`) | `Up`/`Down` or `k`/`j` file, `Enter` its diff, `A` accept, `R` revert, which `Ctrl+X` confirms |
 | Conversations (`/resume`) | type to filter, `Ctrl+R` rename, `Ctrl+D` archive, `Tab` hub |
-| Models (`/model`) | type to filter, `Left`/`Right` effort, `Ctrl+S` for this session only |
+| Models (`/model`) | `Up`/`Down` or `1`-`9`, `Left`/`Right` effort, `Enter` to save, `s` (or `Ctrl+S`) for this session only |
 | Question of an MCP server | `Up`/`Down` or `Tab` field, `Left`/`Right` or `Space` choose, `Enter` next, `Esc` cancel |
 | Permission question | the number of an answer, `Tab` for a comment |
 

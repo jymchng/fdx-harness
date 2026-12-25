@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """fdx - PTY tests: what is typed is never lost or taken for a shortcut, and
-fdx says when an answer is cut off or simulated.
+fdx says when an answer is cut off.
 
 The person, the terminal and the stand-in model come from pty_daily_use.py.
 HUB_NEW=N runs the same tests against versions whose hub had letter keys.
@@ -50,7 +50,7 @@ class World(day.World):
 
 def test_text_in_the_hub(w):
     a = w.app()
-    a.see("Agents Hub")
+    a.see("a new session")
     a.pump(0.5)
     a.keys("hello, what is in this folder?")
     a.see("hello, what is in this folder?")
@@ -63,7 +63,7 @@ def test_text_in_the_hub(w):
 
 def test_paste_in_the_hub(w):
     a = w.app()
-    a.see("Agents Hub")
+    a.see("a new session")
     a.pump(0.5)
     a.keys("\x1b[200~quite a task\nin two lines\x1b[201~")
     a.keys("\r")
@@ -73,7 +73,7 @@ def test_paste_in_the_hub(w):
 
 def test_esc_keeps_the_task(w):
     a = w.app()
-    a.see("Agents Hub")
+    a.see("a new session")
     a.pump(0.5)
     a.keys("a long task")
     a.keys("\x1b")
@@ -87,7 +87,7 @@ def test_esc_keeps_the_task(w):
     a.keys("\x03")
     a.gone("a long task")
     a.keys("\x1b")
-    a.see("Agents Hub")
+    a.see("a new session")
     a.keys(HUB_NEW)
     a.keys("\x19")
     a.see("a long task")                # from the hub, too
@@ -132,7 +132,7 @@ def test_revert_asks(w):
 
 def test_trust_asks_twice(w):
     a = w.app()
-    a.see("Agents Hub")
+    a.see("a new session")
     a.pump(0.5)
     a.keys("/trust\r")
     a.see("Workspace trust")
@@ -152,7 +152,7 @@ def test_trust_asks_twice(w):
 def test_keys_before_the_first_screen(w):
     a = w.app()
     os.write(a.master, b"typed very early")
-    a.see("Agents Hub", 10) if HUB_NEW == "N" else a.see("New Session", 10)
+    a.see("enter to create", 10)
     a.see("typed very early", 5)
 
 
@@ -167,19 +167,19 @@ def test_early_y_is_no_trust(w):
 
 def test_keys_while_a_session_starts(w):
     a = w.app()
-    a.see("Agents Hub")
+    a.see("a new session")
     a.pump(0.5)
     a.keys(HUB_NEW)
     a.keys("first task\rand these words")
     a.see("ANSWER to first task")
-    a.see("> and these words")
+    a.see("❯ and these words")
     a.keys("\r")
     a.see("ANSWER to and these words")
 
 
 def test_enter_while_a_session_starts(w):
     a = w.app()
-    a.see("Agents Hub")
+    a.see("a new session")
     a.pump(0.5)
     a.keys(HUB_NEW)
     a.keys("first task\rthe second message\r")
@@ -230,24 +230,6 @@ def test_killed_session_takes_its_request_along(w):
         os.kill(pid, signal.SIGTERM)
     assert not left, "curl outlived its session"
     assert os.listdir(w.env["TMPDIR"]) == []
-
-
-def test_simulated_answers_say_so(w):
-    for name in ("FDX_PROVIDER", "FDX_MODEL", "FDX_BASE_URL"):
-        del w.env[name]
-    a = w.app()
-    a.see("answers are simulated")
-    a.see("fdx auth set <provider>")
-    a.keys(HUB_NEW)
-    a.say("hello")
-    a.see("the answers here are simulated")
-    a.see("settings.json")
-    a.close()
-    w.env["FDX_PROVIDER"] = "mock"          # chosen: nothing to explain
-    b = w.app()
-    b.see("Agents Hub")
-    b.pump(1)
-    assert "simulated" not in b.text(), b.text()
 
 
 def test_simulator_create_without_a_name(w):

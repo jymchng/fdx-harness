@@ -45,6 +45,7 @@ import select
 import shutil
 import signal
 import socket
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -67,7 +68,7 @@ class Model(http.server.BaseHTTPRequestHandler):
     the output of a command does it once more), `read: FILE` and
     `write: FILE` do that, `call: TOOL JSON` calls any tool, `hang` says
     nothing at all, `column` puts a number on each line, `busy` gets a 429, `slowly` streams for a while,
-    `half a call` stops in the arguments of one, the rest is echoed."""
+    `half a call` stops in the arguments of one, `held` waits for Model.release first, the rest is echoed."""
     requests = []
     release = threading.Event()
 
@@ -99,6 +100,8 @@ class Model(http.server.BaseHTTPRequestHandler):
         if re.search(r"\bhang\b", text):     # not "change"
             Model.release.wait(60)
             return
+        if "held" in text:
+            Model.release.wait(60)
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
@@ -166,11 +169,11 @@ class World:
         self.server.daemon_threads = True
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
         self.env = dict(
-            os.environ, TERM="xterm-256color", HOME=os.path.join(self.base, "home"),
+            os.environ, CLAUDE_CODE_MAX_RETRIES="2", TERM="xterm-256color", HOME=os.path.join(self.base, "home"),
             TMPDIR=os.path.join(self.base, "tmp"), FDX_CONFIG="/dev/null",
             FDX_RUNTIME_DIR=self.rt, FDX_SESSION_BIN=BIN + "-session",
             FDX_TRUST_FILE=trust_env(self.proj, self.rt),
-            FDX_PROVIDER="openai", FDX_MODEL="stand-in", OPENAI_API_KEY="none",
+            FDX_START_VIEW="agents", FDX_PROVIDER="openai", FDX_MODEL="stand-in", OPENAI_API_KEY="none",
             FDX_BASE_URL="http://127.0.0.1:%d/v1" % self.server.server_port,
             **extra)
         self.apps = []
@@ -216,6 +219,7 @@ class World:
 
 class App:
     def __init__(self, world, args):
+        self.world = world
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
         self.p = subprocess.Popen([BIN] + list(args), stdin=slave, stdout=slave,
@@ -266,12 +270,12 @@ class App:
         self.keys("\r")
 
     def new_session(self, prompt):
-        self.see("Agents Hub")
-        self.keys("\x0e")
-        self.see("what should the agent do?")
+        self.see("a new session")
+        before = set(self.world.pids())
         self.say(prompt)
-        self.see("session-")
-        return re.search(r"session-([0-9a-f]{8})", self.text()).group(1)
+        self.until("the session", lambda: set(self.world.pids()) - before)
+        self.gone("a new session")
+        return (set(self.world.pids()) - before).pop()
 
     def output_after_exit(self):
         self.until("the exit", lambda: self.p.poll() is not None)
@@ -314,6 +318,70 @@ def test_approval_on_attach(w):
     b.keys("\r")
     b.gone(CARD)
     b.see("ANSWER to")
+
+
+def test_keys_before_the_question(w):
+    """What was typed before a question was on the screen does not answer it."""
+    a = w.app()
+    a.new_session("hello")
+    a.see("ANSWER to hello")
+    a.gone("esc to interrupt")
+    n = len(Model.requests)
+    a.keys("run: touch made  # held")
+    os.write(a.master, b"\r")
+    a.until("the request", lambda: len(Model.requests) > n)
+    os.kill(a.p.pid, signal.SIGSTOP)        # a terminal that is slow just now
+    Model.release.set()                     # only now is there something to ask
+    time.sleep(2)
+    os.write(a.master, b"\rab\r\r\r")
+    time.sleep(0.5)                         # until the terminal has them
+    os.kill(a.p.pid, signal.SIGCONT)
+    a.see(CARD)
+    a.pump(1)
+    assert CARD in a.text() and "❯ 1. Yes" in a.text(), a.text()
+    assert not os.path.exists(os.path.join(w.proj, "made")), "approved unseen"
+    a.keys("\r")
+    a.gone(CARD)
+    a.until("the command", lambda: os.path.exists(os.path.join(w.proj, "made")))
+
+
+def test_long_command_scrolls(w):
+    """All of a command can be read before it is approved."""
+    a = w.app()
+    a.new_session("hello")
+    a.see("ANSWER to hello")
+    a.say("run: touch " + " ".join("word%03d" % i for i in range(600)))
+    a.see(CARD)
+    seen = set(re.findall(r"word\d{3}", a.text()))
+    assert "more lines not shown here" in a.text() and "5. No" in a.text(), a.text()
+    for _ in range(30):
+        a.keys("\x1b[6~")
+        seen |= set(re.findall(r"word\d{3}", a.text()))
+    assert len(seen) == 600, "%d of 600 words" % len(seen)
+    assert "❯ 1. Yes" in a.text(), a.text()
+    a.keys("\x1b")
+    a.gone(CARD)
+
+
+def test_blanks_in_a_command(w):
+    """The question shows the command as it will run, with every blank."""
+    a = w.app()
+    a.new_session("hello")
+    a.see("ANSWER to hello")
+    a.say('run: touch "a   b" "c     d"')
+    a.see(CARD)
+    a.see(' touch "a   b" "c     d"')
+    a.keys("\x1b")
+    a.gone(CARD)
+    # nothing acts on the terminal or the writing direction, or is left out
+    a.say("call: bash " + json.dumps({"command": "touch a\tb\u202ec\rd\x1b[2Je\x07f\u200bg\u00a0h\u0301\ntouch  second",
+                                      "description": "Make two\nfiles\u202e"}))
+    a.see(CARD)
+    a.see(" Bash command\n Make two files<202E>\n")
+    a.see(" touch a<0009>b<202E>c<000D>d<001B>[2Je<0007>f<200B>g<00A0>h<0301>")
+    a.see("\n touch  second")
+    a.keys("\x1b")
+    a.gone(CARD)
 
 
 def go_between(w, sid, needle, seconds, both=False):
@@ -372,11 +440,11 @@ def test_notice_leaves_with_the_question(w):
     server = go_between(w, sid, b'"agent.approve"', 1.5, both=True)
     try:
         b = w.app("session", "attach", sid)
-        b.see(CARD)
-        b.see("needs input")
+        b.see(CARD)                         # it says so itself: the notice waits below it
         b.keys("\r")
         b.see("ANSWER to")
-        b.gone("needs input", 5)
+        b.pump(1)
+        assert "needs input" not in b.text(), b.text()
     finally:
         server.close()
 
@@ -415,9 +483,9 @@ def test_notices_stay(w):
               "Session theme override"]
     for _ in range(2):
         a.keys("\x1b[D")
-        a.see("Agents Hub")
+        a.see("a new session")
         a.keys("\r")
-        a.gone("Agents Hub")
+        a.gone("a new session")
         a.see("ANSWER to and more")
         found = re.findall("|".join(sorted(set(wanted))), a.text())
         assert found == wanted, "%s\n%s" % (found, a.text())
@@ -464,10 +532,10 @@ def test_marks_come_back(w):
     wanted = ["part 3 ", "Interrupted", "ANSWER to go on", "Compacted", "ANSWER to after it"]
     found = re.findall("|".join(wanted), b.text())
     assert found == wanted, "%s\n%s" % (found, b.text())
-    summary = b.text().split("full summary).", 1)[1].split("> after it")[0].strip()
+    summary = b.text().split("full summary).", 1)[1].split("❯ after it")[0].strip()
     assert not summary, "the summary shows without ctrl+o: " + summary
     b.keys("\x0f")
-    b.until("the summary", lambda: b.text().split("full summary).", 1)[-1].split("> after it")[0].strip())
+    b.until("the summary", lambda: b.text().split("full summary).", 1)[-1].split("❯ after it")[0].strip())
     # notices are for the person: the model never gets them
     b.keys("\x0f")
     b.say("one more")
@@ -481,8 +549,8 @@ def test_hanging_model(w):
     a.new_session("please hang")
     a.until("the request", lambda: Model.requests)
     a.say("and then this")
-    a.see("Message queued")
-    assert a.text().count("Message queued") == 1, a.text()
+    a.see("Queued ·")
+    assert a.text().count("Queued ·") == 1, a.text()
     start = time.time()
     a.keys("\x1b")
     a.see("ANSWER to and then this", 6)
@@ -507,6 +575,26 @@ def test_interrupted_answer(w):
     a.gone("esc to interrupt")
     a.say("/stop")
     a.output_after_exit()
+    a.until("the end of the session", lambda: not w.pids())
+    new, before = "Interrupted · What should fdx do instead?".encode(), "Interrupted — completed work is kept.".encode()
+    old = 0                         # one of the two notes as fdx wrote it before
+    for folder, _, names in os.walk(w.base):
+        for path in (os.path.join(folder, name) for name in names):
+            data = open(path, "rb").read() if os.path.isfile(path) else b""
+            if data.startswith(b"SQLite format 3"):
+                db = sqlite3.connect(path)
+                with db:
+                    if db.execute("SELECT 1 FROM sqlite_master WHERE name = 'messages'").fetchone():
+                        old += db.execute("UPDATE messages SET content = ? WHERE id = (SELECT min(id) FROM messages WHERE content = ?)",
+                                          (before.decode(), new.decode())).rowcount
+                db.close()
+            elif data.startswith(b"FDXSESSION1"):       # each text has its length before it
+                data, n = re.subn(rb"(M \d+ \d+ \d+ )%d( \d+\n)%s" % (len(new), re.escape(new)),
+                                  lambda m: m[1] + b"%d" % len(before) + m[2] + before, data, count=1)
+                if n:
+                    open(path, "wb").write(data)
+                    old += 1
+    assert old, ["no saved conversation"] + [os.path.join(d, n) for d, _, ns in os.walk(w.base) for n in ns]
     b = w.app("--resume", sid)
     b.see("ANSWER to go on")
     b.say("one more")
@@ -527,7 +615,7 @@ def test_busy_model(w):
     a.see("ANSWER to hello")
     a.gone("esc to interrupt")
     a.say("busy please")
-    a.see("attempt 2/3 · HTTP 429")
+    a.see("attempt 1/2 · HTTP 429")
     a.see("HTTP 429: slow down", 20)
     a.gone("attempt ")
 

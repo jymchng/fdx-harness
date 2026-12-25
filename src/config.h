@@ -31,6 +31,8 @@ typedef struct {
  * free-form provider identity: a provider id is a slug, independent of the
  * wire dialect it speaks. */
 #define FDX_PROVIDER_ID_MAX      64
+/* LOGIN_NONE: there is no login of any kind, so no model can answer */
+enum { LOGIN_CHOSEN = 0, LOGIN_ENV, LOGIN_STORED, LOGIN_NONE };
 #define FDX_DIALECT_MAX          16
 #define FDX_KEY_ENV_MAX          64
 #define FDX_MAX_CUSTOM_PROVIDERS 16
@@ -178,6 +180,8 @@ typedef struct Config {
 
     char default_model[64];
     int  provider_set;                /* the person chose the provider, "mock" too */
+    int  login;                       /* if nobody did: where the provider comes from, LOGIN_* */
+    int  start_agents;                /* "startView": fdx opens the agents view, as before */
     char provider[FDX_PROVIDER_ID_MAX];
     char provider_base_url[256];
     char dialect[FDX_DIALECT_MAX];     /* explicit wire dialect, "" = auto */
@@ -213,6 +217,7 @@ typedef struct Config {
     int  vim;                         /* editorMode: "vim" */
     int  reduced_motion;              /* prefersReducedMotion: no animation, whatever else says */
     int  hide_turn_time;              /* showTurnDuration: false */
+    int  hide_tips;                   /* spinnerTipsEnabled: false */
     int  notif;                       /* preferredNotifChannel: NOTIF_* */
     int  hide_progress;               /* terminalProgressBarEnabled: false */
     int  verbose;                     /* tool calls with all their input and output */
@@ -453,6 +458,10 @@ void config_sources_report(const Config *c, const char *project_root, Sb *out);
 
 /* ---- /config settings rows (shared by the TUI popup and tests) ---- */
 
+/* c->hooks as the settings files and --settings have them, those of a project
+ * also when they do not run (see hooks_trusted()). */
+void config_hooks_load(Config *c, const char *project_root);
+
 /* Number of rows in the interactive settings menu. */
 int config_setting_count(void);
 /* Canonical command key (e.g. "animation") and human label (e.g. "Animation"). */
@@ -585,6 +594,7 @@ const CustomProvider *config_provider_find(const Config *c, const char *id);
 int config_supports_images(const Config *c);
 /* Apply the custom definition of c->provider to the explicit fields that are
  * still empty (base URL, dialect, key env). Called after settings load. */
+void config_login(Config *c);
 void config_apply_provider(Config *c);
 
 /* ---- permission rules (shared by the settings parser and permissions.c) ---- */

@@ -52,7 +52,7 @@ int main(void) {
     /* ellipsize */
     {
         char *tr = ellipsize("abcdefghij", 7);
-        CHECK(str_disp_width(tr) <= 7 && tr[strlen(tr)-1] == '.');
+        CHECK(str_disp_width(tr) <= 7 && !strcmp(tr, "abcdef…"));
         free(tr);
     }
 

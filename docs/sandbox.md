@@ -29,7 +29,7 @@ question is open, the time of the command does not run.
 - An allowed name that leads to this computer or into a private network is
   refused, unless its address is an entry too: `["app.test:3000",
   "127.0.0.1:3000"]`. The address that was checked is the one that is used.
-- When fdx itself needs a proxy (`HTTPS_PROXY`, `http_proxy`, `NO_PROXY`; only
+- When fdx itself needs a proxy (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`; only
   `http://` addresses), allowed connections go through it. That proxy looks names
   up by itself, so there the check of the address is only as good as the lookup on
   your computer.

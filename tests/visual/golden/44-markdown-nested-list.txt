@@ -1,8 +1,9 @@
- ▟██████▙  fdx X.Y.Z
- █  ✻   █  session-XXXXXXXX ✓
+
+ ▟██████▙  fdx vX.Y.Z
+ █  ✻   █  Simulated model · no provider
  ▜██████▛  /tmp/fdx_vis_TMP
 
-> markdown demo
+❯ markdown demo
 
 ● Markdown demo
 
@@ -17,8 +18,7 @@
 
   ---
 
-
 ────────────────────────────────────────────────────────────────────────────────
-> Try "how does this project work?"
+❯
 ────────────────────────────────────────────────────────────────────────────────
   ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

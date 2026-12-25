@@ -243,6 +243,9 @@ typedef struct HookCall {
     HookScope *scopes[2];   /* hooks beside the settings: of the agent, of skills in use */
 } HookCall;
 
+/* Gets a line for each hook that has ended, and for what it wrote; from any
+ * thread. NULL: nobody wants to know. */
+extern void (*hooks_debug_line)(const char *line);
 /* hooks_wanted() with the scopes of a call; "disableAllHooks" is for all. */
 int hooks_wanted_with(const HookSet *hs, HookScope *const scopes[2], HookEvent ev);
 

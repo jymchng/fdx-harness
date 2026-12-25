@@ -79,10 +79,10 @@ configured base URL; selecting a catalog row applies that entry's default
 endpoint. `/model <name>` still sets the model directly.
 
 `Enter` (or Tab) applies the choice to this process (new sessions) and to the
-attached session when it is idle. `Ctrl+S` applies it to the attached session
+attached session when it is idle. `s` (or `Ctrl+S`) applies it to the attached session
 only, leaving the process default alone; the conversation notes which one
 happened (`session updated`, `applies to new sessions (...)`, `session only`).
-In the Agents Hub, `Alt+P` opens the same picker with a
+In the agents view, `Alt+P` opens the same picker with a
 `default · Reset to configured default` row and applies the choice only to
 new sessions started from that window (`new sessions: ...` note); it never
 changes the attached session.
@@ -115,6 +115,8 @@ failures are not cached, so reopening the picker retries.
   checked by the mock requiring the header;
 - no-key short circuit with no request sent;
 - the process cache (same key returns the old list, reset refetches);
+- picker rows: models that can be used now stand before those without an API
+  key, which are grey;
 - picker rows: a settings-loaded model outside the catalog is first and
   current with its base URL, and catalog / live duplicates are suppressed.
 

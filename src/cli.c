@@ -18,6 +18,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
+#include <unistd.h>
 
 typedef enum {
     ARG_NONE,
@@ -37,7 +39,7 @@ enum {
     O_NAME, O_MODEL, O_PERMISSION_MODE, O_SKIP_PERMISSIONS, O_OUTPUT_FORMAT,
     O_INPUT_FORMAT, O_MAX_TURNS, O_ALLOWED, O_DISALLOWED, O_VERBOSE, O_ADD_DIR,
     O_SYSTEM, O_SYSTEM_FILE, O_APPEND, O_APPEND_FILE, O_SNAPSHOT, O_SETTINGS, O_SOURCES,
-    O_MCP, O_STRICT_MCP, O_TOOLS, O_NO_COMMANDS, O_BARE,
+    O_MCP, O_STRICT_MCP, O_TOOLS, O_NO_COMMANDS, O_BARE, O_DEBUG, O_DEBUG_FILE, O_SAFE,
     O_BUDGET, O_SCHEMA, O_FALLBACK, O_PARTIAL, O_NO_SAVE, O_AGENT, O_AGENTS, O_WORKTREE, O_EFFORT, O_PLUGIN_DIR, O_AUTOCOMPACT, O_INIT, O_INIT_ONLY, O_MAINTENANCE, O_PROMPTS, O_PROMPT_TOOL,
     O_HOOK_EVENTS, O_SUBAGENT_TEXT, O_REPLAY,
     O_COUNT
@@ -83,6 +85,9 @@ static const Option OPTIONS[] = {
     { O_TOOLS,             "--tools",             NULL,                ARG_VALUE,    IN_ALL },
     { O_NO_COMMANDS,       "--disable-slash-commands", NULL,                ARG_NONE,     IN_ALL },
     { O_BARE,              "--bare",              NULL,                ARG_NONE,     IN_ALL },
+    { O_DEBUG,             "--debug",             "-d",                ARG_ATTACHED, IN_ALL },
+    { O_DEBUG_FILE,        "--debug-file",        NULL,                ARG_VALUE,    IN_ALL },
+    { O_SAFE,              "--safe-mode",         NULL,                ARG_NONE,     IN_ALL },
     { O_BUDGET,            "--max-budget-usd",    NULL,                ARG_VALUE,    IN_PRINT },
     { O_SCHEMA,            "--json-schema",       NULL,                ARG_VALUE,    IN_PRINT },
     { O_PARTIAL,           "--include-partial-messages", NULL,         ARG_NONE,     IN_PRINT },
@@ -108,7 +113,6 @@ static const Option OPTIONS[] = {
  * more than the person allowed. */
 static const struct { const char *name; int limits; } NOT_YET[] = {
     { "--restricted", 1 },
-    { "--safe-mode", 1 },
     { "--no-chrome", 1 },
     { "--append-subagent-system-prompt", 0 },
     { "--append-subagent-system-prompt-file", 0 },
@@ -117,8 +121,8 @@ static const struct { const char *name; int limits; } NOT_YET[] = {
     { "--allow-dangerously-skip-permissions", 0 },
     { "--ax-screen-reader", 0 }, { "--betas", 0 }, { "--bg", 0 }, { "--background", 0 },
     { "--channels", 0 }, { "--chrome", 0 }, { "--cloud", 0 }, { "--correlation-id", 0 },
-    { "--dangerously-load-development-channels", 0 }, { "--debug", 0 }, { "-d", 0 },
-    { "--debug-file", 0 }, { "--desktop", 0 },
+    { "--dangerously-load-development-channels", 0 },
+    { "--desktop", 0 },
     { "--enable-auto-mode", 0 }, { "--environment", 0 }, { "--exec", 0 },
     { "--from-pr", 0 }, { "--ide", 0 },
     { "--metadata", 0 }, { "--plugin-url", 0 },
@@ -234,6 +238,9 @@ static int set_option(CliArgs *a, const Option *o, const char *v) {
         case O_TOOLS:            a->tools = v; break;
         case O_NO_COMMANDS:      a->no_commands = 1; break;
         case O_BARE:             a->bare = 1; break;
+        case O_DEBUG:            a->debug = v ? v : ""; break;
+        case O_DEBUG_FILE:       a->debug_file = v; break;
+        case O_SAFE:             setenv("CLAUDE_CODE_SAFE_MODE", "1", 1); break;
         case O_SCHEMA:           a->json_schema = v; break;
         case O_FALLBACK:         a->fallback = v; break;
         case O_PARTIAL:          a->partial = 1; break;
@@ -623,6 +630,31 @@ static JVal *agents_value(const CliArgs *a) {
     return o;
 }
 
+static int truthy(const char *v) {
+    return v && (!strcmp(v, "1") || !strcasecmp(v, "true") || !strcasecmp(v, "yes") || !strcasecmp(v, "on"));
+}
+
+/* The file can be written, and later from another folder. */
+static int debug_file(JVal *doc, const char *given) {
+    char *home = fs_home_dir(), cwd[PATH_MAX];
+    char *path = given[0] == '~' && given[1] == '/' ? path_join(home, given + 2)
+               : given[0] == '/' || !getcwd(cwd, sizeof cwd) ? xstrdup(given) : path_join(cwd, given);
+    char *dir = xstrdup(path);
+    char *slash = strrchr(dir, '/');
+    if (slash && slash > dir) { *slash = 0; fs_mkdir_p(dir); }
+    int bad = run_debug_begin(path) != 0;
+    if (bad) fprintf(stderr, "fdx: --debug-file: %s: %s\n", given, strerror(errno));
+    j_obj_set(doc, "debugFile", j_str(path));
+    free(dir);
+    free(path);
+    free(home);
+    return bad;
+}
+
+int cli_safe_mode(void) {
+    return truthy(getenv("CLAUDE_CODE_SAFE_MODE"));
+}
+
 int cli_run_options(const CliArgs *a) {
     JVal *doc = j_obj();
     int rc = prompt_text(doc, "system", "--system-prompt-file", a->system_file, a->system);
@@ -694,6 +726,16 @@ int cli_run_options(const CliArgs *a) {
     if (a->strict_mcp) j_obj_set(doc, "strictMcp", j_bool(1));
     if (a->no_commands) j_obj_set(doc, "noCommands", j_bool(1));
     if (a->bare) j_obj_set(doc, "bare", j_bool(1));
+    if (a->debug || truthy(getenv("DEBUG"))) j_obj_set(doc, "debug", j_str(a->debug ? a->debug : ""));
+    if (!rc && a->debug_file) rc = debug_file(doc, a->debug_file);
+    if (cli_safe_mode()) {
+        j_obj_set(doc, "safe", j_bool(1));
+        const struct { int given; const char *name; } OUT[] = {
+            { a->nmcp_config > 0, "--mcp-config" }, { a->nplugin_dir > 0, "--plugin-dir" }, { a->agents != NULL, "--agents" },
+        };
+        for (int i = 0; !rc && i < 3; i++)
+            if (OUT[i].given) fprintf(stderr, "fdx: warning: safe mode leaves out %s\n", OUT[i].name);
+    }
     if (a->input_format && !strcmp(a->input_format, "stream-json")) j_obj_set(doc, "streamInput", j_bool(1));
     if (a->snapshot) j_obj_set(doc, "promptSnapshot", j_bool(a->snapshot > 0));
     if (!rc && doc->n) {

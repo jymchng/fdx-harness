@@ -345,6 +345,8 @@ static void apply_env_overrides(Config *c) {
                                           : !strcmp(aw, "narrow") ? 1 : 0; }
     c->discover_models = env_bool(getenv("FDX_DISCOVER_MODELS"), c->discover_models);
     c->auto_respawn = env_bool(getenv("FDX_AUTO_RESPAWN"), c->auto_respawn);
+    { const char *view = getenv("FDX_START_VIEW");
+      if (view && *view) c->start_agents = !strcmp(view, "agents"); }
     { const char *is = getenv("FDX_IDLE_STOP_SECONDS");
       if (is && *is) c->idle_stop_seconds = atoi(is) > 0 ? atoi(is) : 0; }
     const char *pme = getenv("FDX_PERMISSION_MODE");
@@ -492,6 +494,7 @@ static const char *const THEME_ROLE_KEYS[] = {
 };
 static const char *const THEME_COLOR_NAMES[] = {
     "default", "gray", "cyan", "green", "red", "yellow", "blue", "magenta",
+    "periwinkle", "indigo", "orange", "pink", "violet", "teal",
 };
 
 static int theme_color_index(const JVal *value) {
@@ -878,7 +881,7 @@ static const struct { const char *name, *off, *instead; int in_managed; /* 1: th
     { "managedMcpServers", NULL, ONLY_MANAGED, 1 },
     { "crossSessionInbound", "accept", "messages of other sessions are delivered", 0 },
     { "isolatePeerMachines", NULL, "use an ask rule for RemoteFDXSession", 0 },
-    { "disableAgentView", NULL, "the hub and background sessions stay available", 0 },
+    { "disableAgentView", NULL, "the agents view and background sessions stay available", 0 },
     { "autoMode.soft_deny", "[]", "auto mode of fdx has no classifier; use ask rules, or disableAutoMode", 0 },
     { "autoMode.hard_deny", "[]", "auto mode of fdx has no classifier; use deny rules, or disableAutoMode", 0 },
     { "autoMode.classifyAllShell", NULL, "auto mode of fdx has no classifier; use ask rules, or disableAutoMode", 0 },
@@ -1094,7 +1097,13 @@ static void settings_apply_documented(Config *c, const JVal *o, int source) {
     }
     if ((v = j_obj_get(o, "editorMode"))) c->vim = !strcmp(j_as_str(v, ""), "vim");
     if ((v = j_obj_get(o, "prefersReducedMotion"))) c->reduced_motion = j_as_bool(v, 0);
+    if ((v = j_obj_get(o, "spinnerTipsEnabled"))) c->hide_tips = !j_as_bool(v, 1);
     if ((v = j_obj_get(o, "showTurnDuration"))) c->hide_turn_time = !j_as_bool(v, 1);
+    if ((v = j_obj_get(o, "startView"))) {
+        const char *view = j_as_str(v, "");
+        if (!strcmp(view, "agents") || !strcmp(view, "conversation")) c->start_agents = view[0] == 'a';
+        else if (!c->ui_only) fprintf(stderr, "fdx: ignoring startView: it is \"conversation\" or \"agents\"\n");
+    }
     int notif = ux_notif_find(j_as_str(j_obj_get(o, "preferredNotifChannel"), ""));
     if (notif >= 0) {
         c->notif = notif;
@@ -1134,6 +1143,17 @@ static int env_key_sends(const char *k) {
     return 0;
 }
 
+/* Variables that say whom a request believes, or that run something in curl:
+ * not from a project that nobody has trusted. */
+static int env_key_trusts(const char *k) {
+    static const char *const KEYS[] = {
+        "CURL_HOME", "NODE_EXTRA_CA_CERTS", "CURL_CA_BUNDLE", "SSL_CERT_FILE", "SSL_CERT_DIR",
+        "CLAUDE_CODE_CLIENT_CERT", "CLAUDE_CODE_CLIENT_KEY", "CLAUDE_CODE_CLIENT_KEY_PASSPHRASE", NULL
+    };
+    for (int i = 0; KEYS[i]; i++) if (!strcmp(k, KEYS[i])) return 1;
+    return 0;
+}
+
 /* Such a variable of a project that nobody has trusted counts in `fdx -p`:
  * keep it for the person to read. An address without what could be a secret in
  * it, of the others the name. */
@@ -1163,7 +1183,7 @@ static void settings_apply_env(Config *c, const JVal *env, int from_project) {
         const char *k = env->keys[i];
         const char *v = j_as_str(env->items[i], "");
         if (!k || !k[0]) continue;
-        if (from_project && (env_key_reserved(k, v) || (c->project_level < PROJECT_TRUSTED && !strcmp(k, "CURL_HOME")))) {
+        if (from_project && (env_key_reserved(k, v) || (c->project_level < PROJECT_TRUSTED && env_key_trusts(k)))) {
             c->project_held++;
             continue;
         }
@@ -1235,13 +1255,13 @@ static const char *const CLAUDE_KEYS[] = {
     "autoCompactEnabled", "autoCompactWindow", "bashOutputMaxChars", "cleanupPeriodDays", "attribution", "includeCoAuthoredBy",
     "language", "editorMode", "apiKeyHelper", "showTurnDuration", "spinnerVerbs", "prefersReducedMotion",
     "terminalProgressBarEnabled", "verbose", "preferredNotifChannel",
-    "spinnerTipsEnabled",           /* fdx shows no tips */
-    "claudeMdExcludes", "pluginConfigs", "sandbox", "statusLine", "outputStyle", "worktree",
+    "spinnerTipsEnabled", "claudeMdExcludes", "pluginConfigs", "sandbox", "statusLine", "outputStyle", "worktree",
     "autoMemoryEnabled", "autoMemoryDirectory",
 };
 
 /* And those that only fdx's own files have. */
 static const char *const FDX_KEYS[] = {
+    "startView",
     "animation", "apiKeyEnv", "api_key_env", "autoScroll", "auto_scroll", "baseUrl", "base_url", "boardThemes",
     "board_themes", "dialect", "discoverModels", "discover_models", "fallbackModel", "keybindings", "mcpServers",
     "modelPricing", "persistShell", "persist_shell", "projects", "provider", "providers", "showActivity",
@@ -1699,6 +1719,23 @@ ProjectHooks config_project_hooks(const char *project_root) {
     return ph;
 }
 
+void config_hooks_load(Config *c, const char *project_root) {
+    SettingsFile files[FDX_SETTINGS_FILES];
+    int nfiles = config_settings_files(project_root, files);
+    int trusted = project_root && project_root[0] && trust_is_trusted(project_root);
+    hooks_begin(c, project_root, trusted ? PROJECT_TRUSTED : PROJECT_UNTRUSTED);
+    for (int i = 0; i < nfiles; i++) {
+        if (!settings_file_begin(c, &files[i])) continue;
+        JVal *root = settings_read(files[i].path);
+        settings_apply_hooks(c, root, files[i].source, files[i].scope);
+        j_free(root);
+    }
+    c->restrict_only = 0;
+    settings_apply_hooks(c, (JVal *)run_options()->settings, PERM_SRC_FLAG, HOOK_SRC_EXPLICIT);
+    if (run_options()->plain) hooks_clear(&c->hooks);
+    hooks_parse(&c->hooks, j_obj_get(managed_settings(0)->root, "hooks"), HOOK_SRC_MANAGED);
+}
+
 int config_status_load(StatusCommand *to, const char *project_root) {
     StatusCommand now = { .command = "" };
     Config *c = xcalloc(1, sizeof *c);
@@ -1733,7 +1770,7 @@ int config_status_load(StatusCommand *to, const char *project_root) {
     }
     status_apply(&now, j_obj_get(run->settings, "statusLine"));
     settings_apply_hooks(c, managed->root, PERM_SRC_MANAGED, HOOK_SRC_MANAGED);
-    if (c->hooks.disabled || c->hooks.managed_only || run->bare) memset(&now, 0, sizeof now);
+    if (c->hooks.disabled || c->hooks.managed_only || run->plain) memset(&now, 0, sizeof now);
     if (!c->hooks.managed_off && !run->bare) status_apply(&now, j_obj_get(managed->root, "statusLine"));
     hooks_clear(&c->hooks);
     free(c);
@@ -1910,6 +1947,35 @@ JVal *config_enabled_plugins(const char *project_root, int project_counts) {
     return out;
 }
 
+/* A provider whose login is in `fdx auth`'s store, the first in this order */
+static const char *stored_login(void) {
+    static const char *const ORDER[] = { "anthropic", "codex", "openai", "google", "xai" };
+    const char *env = getenv("FDX_AUTH_FILE"), *found = NULL;
+    char *home = fs_home_dir(), *path = env && *env ? xstrdup(env) : path_join(home, ".fdx/auth/credentials.json"), *text = NULL;
+    size_t n = 0;
+    JVal *root = fs_exists(path) && fs_read_file(path, &text, &n) == 0 ? j_parse(text, n) : NULL;
+    const JVal *all = j_obj_get(root, "providers");
+    for (size_t i = 0; !found && i < sizeof ORDER / sizeof *ORDER; i++) if (j_obj_get(all, ORDER[i])) found = ORDER[i];
+    j_free(root);
+    free(text);
+    free(path);
+    free(home);
+    return found;
+}
+
+/* Nobody chose a provider: the key in the environment decides, as in Claude
+ * Code, then what `fdx auth` keeps. */
+void config_login(Config *c) {
+    if (c->login) snprintf(c->provider, sizeof c->provider, "mock");
+    c->login = LOGIN_CHOSEN;
+    if (c->provider_set || strcmp(c->provider, "mock")) return;
+    const char *key = getenv("ANTHROPIC_API_KEY"), *token = getenv("ANTHROPIC_AUTH_TOKEN");
+    int here = (key && *key) || (token && *token) || c->api_key_helper[0];
+    const char *stored = here ? NULL : stored_login();
+    c->login = stored ? LOGIN_STORED : here ? LOGIN_ENV : LOGIN_NONE;
+    if (c->login != LOGIN_NONE) snprintf(c->provider, sizeof c->provider, "%s", stored ? stored : "anthropic");
+}
+
 AsksWhom config_asks(const Config *c) {
     if (c->perm_deny_prompts) return ASKS_NOBODY;
     return !c->print_mode ? ASKS_PERSON : run_options()->prompt_tool ? ASKS_HOST : ASKS_NOBODY;
@@ -1928,7 +1994,7 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     c->managed_again = 0;
     snprintf(c->box_root, sizeof c->box_root, "%s", project_root ? project_root : "");
     c->claude_model[0] = c->unused_keys[0] = 0;
-    c->settings_read = 0;
+    c->settings_read = c->start_agents = 0;
     c->nunread = c->nrates = c->nfallback = 0;
     c->nefforts = c->thinking_off = c->thinking_summaries = 0;
     c->rate_multiplier = 0;
@@ -1937,7 +2003,7 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     c->bash_output_chars = 0;
     c->autocompact_env = 0;
     c->language[0] = c->api_key_helper[0] = c->attribution_commit[0] = c->attribution_pr[0] = 0;
-    c->vim = c->reduced_motion = c->hide_turn_time = c->hide_progress = c->verbose = c->notif = 0;
+    c->vim = c->reduced_motion = c->hide_turn_time = c->hide_tips = c->hide_progress = c->verbose = c->notif = 0;
     c->nverbs = c->verbs_only = 0;
     c->wt_from_head = c->wt_links[0] = 0;
     c->skill_states[0] = 0;
@@ -1963,9 +2029,10 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     settings_apply_obj(c, (JVal *)run->settings, PERM_SRC_FLAG, HOOK_SRC_EXPLICIT);
     settings_note_unread(c, run->settings, "--settings", 0);
     settings_apply_fallback(c, run->fallback);
-    if (run->bare) hooks_keep_managed(&c->hooks);
+    if (run->plain) hooks_keep_managed(&c->hooks);
     managed_end(c, managed);
     managed_rules_hold(c);
+    if (run->safe) c->ncustom_themes = c->nworkspace_themes = c->nboard_themes = c->nkeybindings = 0;
     if (run->no_prompts) c->perm_deny_prompts = 1;
     if (c->permissions_only || c->ui_only) return;
     /* environment variables keep their per-key precedence (Claude: a paired
@@ -1993,8 +2060,10 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     if (c->reduced_motion) c->animation = 0;
     chosen = getenv("FDX_MODEL");
     if (chosen && *chosen) c->claude_model[0] = 0;
+    config_login(c);
     /* a custom provider's defaults fill whatever is still unset */
     config_apply_provider(c);
+    if (run->safe) return;
     /* theme files, lowest scope first: user themes, then project themes */
     char tdir[1024];
     char *thome = fs_home_dir();

@@ -1,8 +1,8 @@
- ▟██████▙  fdx X.Y.Z
- █  ✻   █  session-XXXXXXXX ✓
+ ▟██████▙  fdx vX.Y.Z
+ █  ✻   █  Simulated model · no provider
  ▜██████▛  /tmp/fdx_vis_TMP
 
-> hello
+❯ hello
 
 ● Hi — I'm an fdx agent working in this project.
 
@@ -19,6 +19,6 @@
   Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
 
 ────────────────────────────────────────────────────────────────────────────────
-> Try "how does this project work?"
+❯
 ────────────────────────────────────────────────────────────────────────────────
   ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

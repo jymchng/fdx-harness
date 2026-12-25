@@ -31,18 +31,17 @@ not need Claude Code. What is the same, partly there or missing is in
 [docs/ux/parity.md](docs/ux/parity.md).
 
 What is different in fdx: every session is a process of its own. Close the
-terminal and the agent goes on; open `fdx` again and you see all sessions in the
-Agents Hub.
+terminal and the agent goes on; `fdx agents`, or `←` on an empty prompt, shows all
+sessions.
 
 ```
- ▟██████▙  fdx 4.0
- █  ✻   █  Agents Hub · 1 session
- ▜██████▛  /data/tmp/fdx-hub-demo
+ ▟██████▙  fdx v4.0
+ █  ✻   █  Opus 5.6 · API Usage Billing
+ ▜██████▛  ~/code/my-project
 
-  Completed
-  Finished sessions wait here for review
-  ❯ ✓ session-8fb8923d                                                      DONE
-      audit the agents hub layout
+❯ what does the shop sell?
+
+● Bread, and cakes on Saturday.
 ```
 
 ## Install
@@ -71,29 +70,30 @@ Linux), `wl-clipboard` or `xclip` (pasting pictures), `pdftoppm` (PDF files).
 ## First run
 
 ```sh
-fdx auth set anthropic       # asks for the API key; or set ANTHROPIC_API_KEY
 cd ~/code/my-project
-fdx                          # opens the Agents Hub
+fdx
 ```
 
-fdx first asks whether you trust the folder, because hooks and servers of a
-project run by themselves. Then choose a model with `/model`, type a task and press
-Enter. To keep provider and model, put them into `~/.config/fdx/settings.json`:
+The first time fdx asks which login to use: an API key or a ChatGPT account. It
+takes `ANTHROPIC_API_KEY` from the environment after asking once. Then it asks
+whether you trust the folder, because hooks and servers of a project run by
+themselves. Choose a model with `/model`, type a task and press Enter. To keep provider and model, put them into `~/.config/fdx/settings.json`:
 
 ```json
 { "provider": "anthropic", "model": "opus" }
 ```
 
-Without a provider fdx answers with a built-in simulator and says so. It is good
-for trying the screen, not for work.
+`FDX_PROVIDER=mock fdx` answers with a built-in simulator, for trying the screen
+without an account.
 
 ```sh
 fdx "fix the login bug"                 # start with a task
+fdx agents                              # all sessions
 fdx -c                                  # go on with the last conversation here
 fdx -r                                  # choose an earlier one
 fdx -w                                  # work in a git worktree of its own
 fdx -p "what does main.c do?"           # one answer on stdout, for scripts
-fdx doctor                              # what fdx found on this machine
+fdx doctor                              # what fdx found here, and what is wrong with it
 ```
 
 **In a folder you do not know, use `fdx -p --bare`.** `-p` cannot ask, so without
@@ -108,7 +108,7 @@ fdx doctor                              # what fdx found on this machine
 | `Esc` | stop the agent; what it did stays |
 | `Shift+Tab` | next mode: manual, accept edits, plan, auto |
 | `/`, `@`, `!`, `#` | commands, files and pictures, a shell command, a note |
-| `←` on an empty prompt | the Agents Hub; the session goes on |
+| `←` on an empty prompt | all sessions; this one goes on |
 | `Ctrl+B` | send a running command to the background |
 | `Ctrl+O` | everything the agent did, in full |
 | `Ctrl+C` twice, `Ctrl+D` twice | leave; the session goes on |

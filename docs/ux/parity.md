@@ -30,7 +30,7 @@ events `src/engine/hooks.c`. What is still open stands in
 | Command | Status | Difference, and proof |
 | --- | --- | --- |
 | `/add-dir` | partly | adds a folder to the session, also `remove <path>`; no panel, no trust question, does not write the settings; `test_added_folder`, `docs/evidence/card-370` |
-| `/agents` | partly | opens the Agents Hub; own subagents are files, `/doctor` lists them |
+| `/agents` | partly | opens the agents view; own subagents are files, `/doctor` lists them |
 | `/autocompact` | same | besides on, off and a percentage; `auto` compacts the models with 1M at 367,000 tokens, as documented; one that is set to 1M at 967,000, as documented; for windows below 400,000 nothing is documented, fdx takes 85 %; not saved to an account (`pty_context`, `test_config`) |
 | `/background` | partly | goes to the hub, the session keeps running; takes no prompt (`app_do_command()` in `src/app.c`) |
 | `/branch` | partly | a copy of the conversation, you are in it; work in the background stays with the original, as its turn does (`pty_branch_fork`, `docs/evidence/card-377`) |
@@ -47,7 +47,7 @@ events `src/engine/hooks.c`. What is still open stands in
 | `/copy` | partly | Nth reply; no choice between code blocks (`app_do_command()` in `src/app.c`) |
 | `/debug` | same | turns on debug logging and lets the model read the log of the session (`pty_bundled_skills`, `test_skills`) |
 | `/diff` | same | `app_do_command()` in `src/app.c` |
-| `/doctor` | partly | a few facts about runtime and config; no checks of settings, no repairs (`cmd_doctor()` in `src/app.c`) |
+| `/doctor` | partly | facts, and what is wrong (`src/doctor.c`): files that are no JSON with line and column, rules that match nothing, hooks whose program is missing or whose matcher names no tool, MCP servers that cannot start, agents and skills with a name that is taken; `pty_command_line.py` doctor_names_mistakes. fdx prints it itself; the page has the model report and repair. Not done: unused extensions, slow hooks, CLAUDE.md that repeats the code, `prompt-audit` |
 | `/effort` | partly | levels, `auto`, `status`, saved for the model or for the session only; with `-p` for that session only; no `ultracode` (`tests/test_effort.c`, `tests/test_thinking.py`, `test_print_run.py` commands) |
 | `/exit` | partly | leaves the session running, as fdx sessions are processes of their own (`app_do_command()` in `src/app.c`) |
 | `/export` | partly | writes a file, replaces an existing one, no dialog (`cmd_export()` in `src/app.c`) |
@@ -123,7 +123,7 @@ are set with `fdx auth`.
 
 | Call | Status | Difference, and proof |
 | --- | --- | --- |
-| `claude` | partly | `fdx` opens the Agents Hub, not a conversation (golden 01) |
+| `claude` | same | `fdx` opens a conversation (golden 02, `tests/pty_start.py`) |
 | `claude "query"` | same | `tests/pty_command_line.py`; an existing folder as argument is the project, `--` in front makes it a prompt |
 | `claude -p "query"`, also from a pipe | same | `test_headless` |
 | `claude -c`, `-c -p` | same | `test_print_run.py` |
@@ -137,7 +137,7 @@ are set with `fdx auth`.
 | `claude mcp list`, `get`, `reset-project-choices` | partly | `list` and `get` read the configuration and do not connect; `src/mcp_cli.c`, `tests/pty_mcp_json.py` |
 | `claude mcp add`, `add-json`, `remove` | same | `--scope`, `--transport`, `--env`, `--header`, `--client-id`, `--client-secret`, `--callback-port`; `mcp_from_the_shell`, `mcp_client_id` |
 | `claude mcp login`, `logout` | same | also `--no-browser` and pasting the answer; `mcp_login`, `docs/evidence/card-386` |
-| `claude doctor` | partly | `fdx doctor` prints the facts of `/doctor`; no checks of settings, no repairs |
+| `claude doctor` | same | `fdx doctor` prints what `/doctor` does and changes nothing; exit code 0 also with problems, as the page names none |
 | `claude import` | missing | |
 | `claude plugin` | partly | `install`, `uninstall`, `enable`, `disable`, `update`, `list`, `details`, `validate`, `marketplace` (`test_plugin_store.py`); no `init`, `configure`, `prune`, `eval`, `tag`, `test`, no `npm` source, no `dependencies`, no automatic updates |
 | `claude daemon ...` | not for fdx | there is no supervisor process; `fdx runtime info` |
@@ -162,13 +162,14 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `--version`, `-v` | same | `test_headless` |
 | `--model`, `--name` | same | short names as with `/model`; `tests/pty_command_line.py`, `test_model_discovery` |
 | `--verbose` | partly | whole tool calls on the screen; with `-p` accepted, `stream-json` needs no more, elsewhere a note says that it changes nothing |
-| `--debug`, `--debug-file` | missing | |
+| `--debug`, `--debug-file`, `DEBUG=1`, `CLAUDE_CODE_DEBUG_LOG_LEVEL`, `CLAUDE_CODE_DEBUG_LOGS_DIR` | same | `test_run_options.py` debug. The file is `~/.fdx/debug/<session>.txt`; the words of a filter are `mcp`, `hooks`, `api`, `startup`, and what else a line begins with |
 | `--add-dir` | partly | files only: skills, commands and agents of the folder are not loaded; `test_added_folder` |
 | `--settings`, `--setting-sources`, `--mcp-config`, `--strict-mcp-config` | same | `test_run_options.py`; what the user's own files forbid holds although they are left out |
 | `--system-prompt`, `--system-prompt-file`, `--append-system-prompt`, `--append-system-prompt-file`, `--system-prompt-snapshot` | same | `test_run_options.py`, `pty_command_line.py` |
 | `--append-subagent-system-prompt`, `--append-subagent-system-prompt-file`, `--exclude-dynamic-system-prompt-sections` | missing | |
 | `--tools`, `--disable-slash-commands`, `--bare` | same | `test_run_options.py` |
-| `--safe-mode`, `--restricted` | missing | |
+| `--safe-mode`, `CLAUDE_CODE_SAFE_MODE` | same | `test_run_options.py` safe_mode. The page leaves open what counts with `--mcp-config`, `--agents`, `--plugin-dir`: fdx leaves them out and says so. Of managed settings the rules, hooks (also of the plugins they turn on) and the status line stay: `test_managed_run.py` safe_mode |
+| `--restricted` | missing | |
 | `--json-schema`, `--max-budget-usd` | partly | `test_print_mode.py` schema, budget; no `pattern` and other keywords fdx cannot check; a budget needs a known price |
 | `--fallback-model`, `--no-session-persistence` | same | `test_print_mode.py` fallback, not_saved; the chain does not cover compaction |
 | `--include-partial-messages` | partly | text, not the input of tools (`test_print_mode.py` partial) |
@@ -277,7 +278,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | `Read(...)`, `Edit(...)` with `//`, `~/`, `/` and `**` | same | `file_tool_path()` in `src/permissions.c`; run as above |
 | `WebFetch(...)`, `WebSearch`, `mcp__server`, `Agent(...)`, `Skill(...)`, `Cd(...)`, `Tool(param:value)` | partly | a bare `deny` of a built-in tool refuses its calls, but the model still sees the tool; `test_permissions`, `test_agent_loop`, `docs/evidence/card-373` |
 | Rules by scope: person, project, local, command line, managed | partly | `test_permissions`, `test_managed` |
-| "Yes, and don't ask again", a comment with the answer | same | goldens 10 and 10b |
+| "Yes, and don't ask again", a comment with the answer | same | goldens 10, 10b and 10c |
 | Protected paths (`.git`, settings, shell start files) | same | `component_protected()` in `src/permissions.c` |
 | Working folders outside the project | same | `test_added_folder`, `test_added_folders` |
 | Sandbox for commands | partly | bubblewrap and `sandbox-exec` (this one not tried on a Mac). The network goes through a proxy in fdx (`allowedDomains`, `deniedDomains`, a question for other hosts). Stricter: auto and plan mode ask about a host, a name that leads into a private network is refused like one that leads to loopback, all of `.claude` is read-only, a bare `Bash` ask rule still asks with auto-allow, no `/tmp/claude` and `~/.npm/_logs`; `tests/test_sandbox.c` |
@@ -300,7 +301,9 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | Enabling and disabling a server | partly | `/mcp disable` and `enable`; kept in the project's `.fdx/settings.local.json`, not in `~/.claude.json` |
 | Prompts as commands | partly | `/server:prompt (MCP)` in the menu and `/mcp__server__prompt`, `mcp_in_the_prompt`; the last argument takes the rest of the line; with `-p` a prompt is plain text |
 | Resources, `@server:resource` | same | `mcp_in_the_prompt`, `test_read_resource`; plain text with `-p` |
-| Reconnecting by itself | partly | three more tries at the start, and the next call connects anew; no tries in the background (`test_http_session_lost`) |
+| Reconnecting by itself; `/mcp reconnect all` | same | five tries in the background, then now and then for a day (`-p`: half an hour); the next call also connects anew; `test_comes_back`, `test_http_session_lost`, `pty_mcp_json.py` reconnect_all |
+| Folders for a server that asks (`roots/list`) | same | the project and the added folders; none for a server that `-p` starts without a yes; later changes are not announced; `test_roots` |
+| Handshake with revision 2025-11-25 | partly | older answers are accepted; a stream that ends early is fetched on (`test_goes_on`); no tasks, no icons |
 | Changed lists of tools, prompts and resources (`list_changed`) | same | fetched before the next request to the model, with `-p` only the tools; `test_changed_lists` |
 | Elicitation (questions of a server) | partly | a form with the fields of the server, or a link that opens after a yes; only `http://` and `https://` links are opened and others declined, because any other kind lets a server start another program on your machine; cancelled with `-p` unless a hook answers; `pty_mcp_json.py` form, form_no, link, `test_form` |
 | A call of more than two minutes goes on in the background (`CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS`) | same | listed by `/tasks`, then `b`, like a command; not with `-p`, not in subagents; `pty_mcp_json.py` long_call |
@@ -309,6 +312,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | Pictures in a result (PNG, JPEG, GIF, WebP) | same | the model sees them, and gets the path of a private file with the bytes; not kept with `--no-session-persistence`; 20 pictures and 15 MB a result, 3.75 MB a picture; `test_tool_search.py pictures`, `test_media` |
 | Limits: `MCP_TIMEOUT`, `MCP_TOOL_TIMEOUT`, `MAX_MCP_OUTPUT_TOKENS` | partly | a longer result is cut, not saved to a file: at 50,000 characters, or at `MAX_MCP_OUTPUT_TOKENS` times four |
 | Tool search | same | done by fdx, for every provider; loading a tool costs the prompt cache once, as the request changes (`test_tool_search.py`) |
+| Protocol revision 2026-07-28 (`MCP_PROTOCOL_NEGOTIATION`, `MCP_SDK_GENERATION`) | partly | asked first, else the handshake of before; tools, questions (`input_required`), changed lists (`subscriptions/listen`), `x-mcp-header`: `test_modern_stdio`, `test_modern_http`, `test_older_servers`. Not done: `resourceSubscriptions`, `ttlMs` of lists, tasks. `v1` only stops the question; it does not weaken sign-in checks (stricter) |
 | MCP tasks, channels, skills from servers, the program itself as a server | missing | |
 | Connectors of claude.ai | not for fdx | |
 
@@ -375,10 +379,10 @@ A `#` at the start of a message is fdx's own: a note for the session.
 | Ctrl+G | same | the prompt in the editor, in the hub too; `tests/pty_keys.py` editor |
 | Ctrl+B | same | the running command, or the wait for an agent, goes to the background and the turn goes on; `tests/pty_keys.py` background_command, background_wait. The model hears of the end of a command as well, `test_background` |
 | Ctrl+T | same | the task list, up to five of them, `/todos` shows all; the board of agents is `/tasks`; `tests/pty_tasks.py` |
-| Ctrl+V for an image | partly | with `wl-paste`, `xclip` or `osascript`, else it names the package; in a session, not yet in the Agents Hub; `docs/evidence/card-375` (macOS and Wayland not run) |
+| Ctrl+V for an image | partly | with `wl-paste`, `xclip` or `osascript`, else it names the package; in a session, not yet in the agents view; `docs/evidence/card-375` (macOS and Wayland not run) |
 | Ctrl+X Ctrl+E | same | `src/keymap.c`, `test_keymap` |
 | Ctrl+X Ctrl+K, Ctrl+X Ctrl+S, Ctrl+Enter, Ctrl+X Enter | same | `tests/pty_keys.py` kill_agents, send_now; Ctrl+Enter needs a terminal that reports it, fdx asks for that (`src/term.c`) |
-| ← on an empty prompt | partly | opens the Agents Hub, with a second press after a deletion or a walk through the history; → does the same; no count of waiting sessions in the footer |
+| ← on an empty prompt | same | opens the agents view, with a second press after a deletion or a walk through the history; → does the same; the footer counts the sessions that wait for an answer; `tests/pty_start.py` a_session_needs_an_answer |
 | Esc, Esc Esc | same | `test_rewind`; what was shown of an interrupted answer stays in the conversation: `pty_daily_use.py` interrupted_answer |
 | Shift+Tab | same | manual, accept edits, plan, auto (`MODE_CYCLE` in `src/ux.c`) |
 | Alt+P | same | model picker |
@@ -443,7 +447,7 @@ last (`src/managed.c`). `/doctor` names the keys without effect.
 | `preferredNotifChannel`, "Local notifications" in `/config`: a bell or a desktop notification for an open question and an answer a minute old | same | iTerm2, Ghostty and Kitty are found, in tmux too (`allow-passthrough`); Terminal.app gets nothing with `auto`; no preview of the conversation; `pty_keys.py notify`, `test_ux`, `test_config` |
 | `language`, `spinnerVerbs`, `terminalProgressBarEnabled`, `verbose` | same | from a project once it is trusted (the first two); `test_documented_settings.py`, `test_config` |
 | `showTurnDuration` | same | shown from one second on |
-| `spinnerTipsEnabled`, `spinnerTipsOverride` | not for fdx | it shows no tips |
+| `spinnerTipsEnabled` | same | fdx has tips of its own; `spinnerTipsOverride` is not read |
 | `bashOutputMaxChars` | same | `tests/test_print_mode.py` |
 | `respectGitignore`, `defaultShell`, `taskOutputMaxChars` | missing | no card |
 | `askUserQuestionTimeout`, `autoContinueAtUsageLimit`, `awaySummaryEnabled`, `axScreenReader`, `bashEditDiffEnabled`, `companyAnnouncements`, `copyFullResponse`, `copyOnSelect`, `crossSessionInbound`, `customHeadersHelper`, `defaultToAgentsView`, `dialogExpiry`, `diffTool`, `disableAgentView`, `emojiCompletionEnabled`, `externalEditorContext`, `fileCheckpointingEnabled`, `fileSuggestion`, `footerLinksRegexes`, `idleCompaction`, `includeGitInstructions`, `inputNeededNotifEnabled`, `isolatePeerMachines`, `keybindingFlavor`, `leftArrowOpensAgents`, `maxProseWidth`, `modelOverrides`, `modelPicker`, `permissionExplainerEnabled`, `plansDirectory`, `precomputeCompactionEnabled`, `processWrapper`, `promptCacheTtl`, `promptSuggestionEnabled`, `prStatusFooterEnabled`, `prUrlTemplate`, `respondToBashCommands`, `showClearContextOnPlanAccept`, `showNotificationPreviews`, `skipDangerousModePermissionPrompt`, `spellcheck`, `syntaxHighlightingDisabled`, `teammateDefaultModel`, `teammateMode`, `terminalTitleFromRename`, `timeFormat`, `timeZone`, `tui`, `viewMode`, `vimInsertModeRemaps`, `wheelScrollAccelerationEnabled` | missing | |
@@ -503,8 +507,12 @@ is likely to set.
 | `MCP_TIMEOUT`, `MCP_TOOL_TIMEOUT` | partly | default 30 s for remote servers and with `-p`, 5 s for a command in a session |
 | `CLAUDE_CODE_SUBAGENT_MODEL`, `CLAUDE_CODE_SUBAGENT_MODEL_FORCE`, `CLAUDE_CODE_DISABLE_1M_CONTEXT` | same | `test_own_agents.py`, `test_agent_loop`, `test_effort` |
 | `DISABLE_AUTO_COMPACT`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | same | `test_config` |
-| `HTTPS_PROXY`, `NO_PROXY` | same | `curl` reads them; `test_documented_settings.py` proxy |
-| `API_TIMEOUT_MS` | missing | no card; a silent connection ends after a fixed time |
+| `HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY` | same | `net_proxy()`; `test_util`, `test_documented_settings.py` proxy, company_network. An `http://` address does not take the proxy for `https://`; this machine is always reached directly; `ALL_PROXY` counts too |
+| `NODE_EXTRA_CA_CERTS`, `CLAUDE_CODE_CLIENT_CERT`, `CLAUDE_CODE_CLIENT_KEY`, `CLAUDE_CODE_CLIENT_KEY_PASSPHRASE` | same | `net_curl_config()`, same tests. Stricter: never from a project that nobody trusted |
+| `CLAUDE_CODE_CERT_STORE` | not for fdx | fdx ships no certificates, it always takes those of the system |
+| `API_TIMEOUT_MS`, `CLAUDE_STREAM_IDLE_TIMEOUT_MS`, `CLAUDE_BYTE_STREAM_IDLE_TIMEOUT_MS`, `CLAUDE_STREAM_FIRST_BYTE_TIMEOUT_MS` | same | `http_limits()`, `test_provider_retry` |
+| `CLAUDE_CODE_MAX_RETRIES`, `CLAUDE_CODE_RETRY_WATCHDOG`, `CLAUDE_CODE_RETRY_WATCHDOG_MAX_WAIT_MS`, `CLAUDE_CODE_OVERLOADED_RETRY_BASE_DELAY_MS`, `CLAUDE_CODE_OVERLOADED_RETRY_MAX_DELAY_MS` | same | `retry_again()`, `test_provider_retry`. Not: the two variables for usage limits of a subscription |
+| Retries and answers that break off | partly | as documented, and `system`/`api_retry` with `-p` (`test_print_mode.py` retries). Not: a watchdog for a stream of pings only, a smaller `max_tokens` when the input leaves too little room, noticing that the computer slept. The reason of a retry is named at once, not from the third on |
 | `ENABLE_TOOL_SEARCH` | same | |
 | `NO_COLOR`, `EDITOR`, `VISUAL` | same | `open_external_editor()` in `src/app.c` |
 
@@ -521,7 +529,7 @@ is likely to set.
 | Status line from a command | partly | not in the JSON: `prompt_cache`, `rate_limits`, `pr`, `worktree`, `agent`, `thinking`, `fast_mode`, `transcript_path`; cost and duration start again when a session is resumed |
 | Scheduled prompts | same | cron tools and `/loop`, seen and stopped in `/tasks`, sent only while a window is attached or after `/background`; in the terminal, not with `fdx -p` |
 | Worktrees for sessions | partly | `--worktree`, `EnterWorktree`, `isolation: worktree`, pull requests, hooks in place of git, old ones removed; fdx does not refuse edits of a background session in the main checkout (`worktree.bgIsolation`); `test_worktree`, `docs/evidence/card-380` |
-| Many sessions at once | same | the Agents Hub, goldens 25, 26 and 35 to 40 |
+| Many sessions at once | same | the agents view, goldens 25, 26 and 35 to 40 |
 | Images in a prompt | partly | Ctrl+V, the pasted path of the file, or `@picture.png` for one in the project; a PDF file is not attached by `@`, the model reads it; `test_agent_loop`, `docs/evidence/card-375` |
 | Messages typed while the model works | same | read after the current step, or at once with Ctrl+Enter or Ctrl+X Ctrl+S; `tests/pty_keys.py` send_now |
 | Plugins | partly | installed from marketplaces or from folders: skills, commands, agents, hooks, MCP servers, `bin/`; [Plugins](plugins.md) names what is left out |

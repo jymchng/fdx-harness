@@ -29,6 +29,8 @@ enum { TRUST_ASK_FOLDER = 0, TRUST_ASK_HOOKS };
 typedef enum {
     ST_CONVERSATION,
     ST_TRUST,              /* workspace trust prompt (first run in a directory) */
+    ST_KEY_ASK,            /* use the API key of the environment? */
+    ST_SIGN_IN,            /* no login of any kind */
     ST_IMPORT_ASK,         /* may its instruction files import from outside? */
     ST_MCP_ASK,            /* approve a server of the project's .mcp.json */
     ST_PLUGIN_ASK,         /* plugins that Claude Code installed: use them here, too? */
@@ -211,6 +213,9 @@ typedef struct {
     AppState state;
     AppState help_return;  /* screen to restore when the help overlay closes */
     Popup popup;
+    int signin_sel, signin_step;     /* ST_KEY_ASK, ST_SIGN_IN: the marked answer; 0 which login, 1 which provider, 2 its key */
+    const char *signin_provider, *signin_note;
+    Editor signin_ed;
     const char *tree_ask, *tree_work, *tree_branch;    /* of ST_TREE_ASK: folder, what is in it, branch */
     int tree_sel;                    /* 0 = keep, 1 = remove */
     char files_place[PATH_MAX];      /* the folder that files is about */
@@ -243,9 +248,13 @@ typedef struct {
     char trustm_ask;                 /* 'r' revoke one / 'R' reset all waits for ctrl+x */
     StopConfirm hub_agent_ask;       /* stop of one agent in the details pane */
     int64_t hub_quit_ms;             /* first Ctrl+C in the hub */
+    char *first_message;             /* sent while `opening`; what is typed after it stays in new_ed */
     int send_on_open;                /* Enter came while the session was starting */
     char unopened[16];               /* started here, runs, but did not open yet: what is
                                         typed next is meant for it */
+    int opening;                     /* ST_NEW_AGENT looks like a conversation: its session is starting; 2: ← was pressed */
+    int hub_moved;                   /* ← led here from a conversation */
+    char blank_id[16];               /* started here without a task: goes away unused */
     int hub_compact;                 /* Ctrl+S: flat status rows instead of sections */
     HubRow *hub_rows;                /* sorted, filtered hub rows (headers + sessions) */
     size_t hub_rows_n;
@@ -307,7 +316,10 @@ typedef struct {
     Sb sel_pair;               /* custom surround pair prompt */
     int sel_pair_active;
     char pane_copy_kind[24];
-    int appr_plan_off;         /* plan dialog scroll offset (lines) */
+    int appr_plan_off;         /* scroll offset of the text of the question (rows) */
+    TuiSession *appr_shown;    /* the question on the screen: its session and number; only compared */
+    unsigned appr_shown_seq;
+    int appr_fresh;            /* it was not drawn before: keys typed until then are not its answer */
     int appr_plan_edited;      /* the user edited the plan before deciding */
     int diff_sel, diff_open, diff_off;
     int diff_ask;                    /* reverting the selected file waits for ctrl+x */
@@ -432,6 +444,7 @@ typedef struct {
     /* transcript overlay (Ctrl+O) */
     int transcript_off;
     int focus;                        /* focus view: last prompt, tools, reply */
+    int help_panel;                   /* `?` at the prompt: the keys stand below it */
     int help_off;                     /* first visible row of the help overlay */
     int transcript_help;
     /* `!` shell mode (TUI-local execution, output added to the session) */
@@ -523,7 +536,7 @@ typedef struct {
 
 const char *app_start_refused(const App *ap);   /* why the settings forbid to start, or NULL */
 void app_rules_at_start(App *ap); /* names the permission rules that are not understood */
-int app_simulated(const App *ap); /* the built-in simulator answers, unasked */
+int app_session_blank(const App *ap, const TuiSession *t);   /* nobody has said anything in it */
 int app_run(App *ap);            /* returns process exit code */
 /* give a session that was just opened the folders of --add-dir */
 void app_add_start_dirs(App *ap, TuiSession *t);

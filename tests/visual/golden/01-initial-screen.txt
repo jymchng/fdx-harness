@@ -1,24 +1,24 @@
- ▟██████▙  fdx X.Y.Z
- █  ✻   █  Agents Hub · 0 sessions
- ▜██████▛  /tmp/fdx_vis_TMP
+
+ ▟██████▙  fdx vX.Y.Z
+ █  ✻   █  New sessions: Simulated model · /tmp/fdx_vis_TMP
+ ▜██████▛  nothing running
+
   Needs input
-  Sessions with a question or a permission request land here
+  Sessions that have a question or need your decision land here
 
   Working
-  Agents at work, even while you are detached
+  Sessions at work, even after you exit
 
   Completed
-  Finished sessions wait here for review
-
-  No live sessions discovered. Type a task to start one.
+  Finished sessions wait here for you to review
 
 
 
+  A different way to work with fdx: hand off a bigger task than you would chat
+  through, and fdx organizes it in the sections above so you know when it needs
+  you.
 
-
-
-
-
-  Sessions keep running after you detach; reattach any time.
-
-  type a task to start · ? help
+────────────────────────────────────────────────────────────────────────────────
+❯ describe a task for a new session
+────────────────────────────────────────────────────────────────────────────────
+  ? for shortcuts

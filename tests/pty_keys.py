@@ -201,10 +201,10 @@ def test_editor(w):
     a.see("ANSWER to a PEAR and a PLUM")
     a.gone("esc to interrupt")
     a.keys("\x1b[D")
-    a.see("Agents Hub")
+    a.see("a new session")
     a.keys("\x07")
     a.see("and a PLUM")
-    a.see("↵ create")
+    a.see("enter to create")
 
 
 def test_hub_guard(w):
@@ -212,15 +212,15 @@ def test_hub_guard(w):
     a.keys("x\x7f\x1b[D")
     a.see("again to open agents")
     a.keys("\x1b[D")
-    assert "sections" not in a.text() and "Agents Hub ·" not in a.text(), a.text()
+    assert "a new session" not in a.text(), a.text()
     a.pump(1)
     a.keys("\x1b[D")
-    a.see("Agents Hub ·")
+    a.see("a new session")
     a.keys("\x1b")
-    a.gone("Agents Hub ·")
+    a.gone("a new session")
     a.pump(2.1)
     a.keys("\x1b[D")
-    a.see("Agents Hub ·")
+    a.see("a new session")
 
 
 def test_file(w):
@@ -257,7 +257,7 @@ def test_file(w):
     a.keys("\x13")
     a.until("the old key at work", lambda: a.text().count("Prompt stashed") == 2)
     a.keys("\x1bh")
-    a.see("Agents Hub ·")
+    a.see("a new session")
 
 
 def test_keybindings_command(w):
@@ -278,14 +278,14 @@ def test_views(w):
     a.keys("\x1bv\x1b[1;2B\x1b[1;2F\x1b[99;6u")
     a.see("selection")
     a.keys("/theme\r")
-    a.see("Gallery")
+    a.see("Choose the text style")
     first = a.text()
     a.keys("\x1b[F")
     a.until("another part of the list", lambda: a.text() != first)
     a.keys("\x1b[H")
     a.until("the top again", lambda: a.text() == first)
     a.keys("\x1b")
-    a.gone("Gallery")
+    a.gone("Choose the text style")
     # half of what is shown, and with a binding all of it
     bind(w, "Scroll", {"meta+u": "scroll:fullPageUp"})
     for i in range(8):

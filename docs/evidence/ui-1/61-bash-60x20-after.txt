@@ -1,0 +1,20 @@
+  ⎿  (No output)
+
+● That is done.
+
+✻ Brewed for 2s · done 10:26 AM
+
+❯ FAIL
+
+● Bash(echo no such target >&2; exit 2)
+  ⎿  Error: Exit code 2
+     no such target
+
+● That is done.
+
+✻ Crunched for 3s · done 10:26 AM
+
+────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

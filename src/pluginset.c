@@ -333,7 +333,7 @@ static void installed(PluginSet *s, const char *root, const char *project, int t
     free(path);
 }
 
-void plugins_discover(PluginSet *s, const char *project) {
+static void discover(PluginSet *s, const char *project) {
     const RunOptions *run = run_options();
     memset(s, 0, sizeof *s);
     /* what .claude/ brings has an answer of its own */
@@ -383,6 +383,11 @@ void plugins_discover(PluginSet *s, const char *project) {
     j_free(enabled);
 }
 
+void plugins_discover(PluginSet *s, const char *project) {
+    if (run_options()->safe) memset(s, 0, sizeof *s);
+    else discover(s, project);
+}
+
 void plugins_free(PluginSet *s) {
     for (size_t i = 0; i < s->n; i++) {
         plugin_free(&s->v[i].p);
@@ -415,10 +420,12 @@ char *plugin_expand(const PluginEntry *e, const char *text) {
 
 void plugins_hooks(HookSet *hs, const char *project) {
     if (run_options()->bare) return;
+    const ManagedSettings *org = managed_settings(0);
+    int safe = run_options()->safe;         /* then, as documented, only of those that the organization turns on */
     PluginSet s;
-    plugins_discover(&s, project);
+    discover(&s, project);
     for (size_t i = 0; i < s.n; i++)
-        for (size_t k = 0; s.v[i].on && managed_plugin_hooks(managed_settings(0), s.v[i].id) && k < s.v[i].p.hooks->n; k++)
+        for (size_t k = 0; s.v[i].on && managed_plugin_hooks(org, s.v[i].id) && (!safe || managed_plugin(org, s.v[i].id) == 1) && k < s.v[i].p.hooks->n; k++)
             hooks_parse_plugin(hs, s.v[i].p.hooks->items[k], s.v[i].p.name, s.v[i].p.root, s.v[i].data);
     plugins_free(&s);
 }

@@ -1,24 +1,24 @@
-✻ fdx / New Session
 
+ ▟██████▙  fdx vX.Y.Z
+ █  ✻   █  New sessions: Simulated model · /tmp/fdx_vis_TMP
+ ▜██████▛  nothing running
 
-  ╭──────────────────────────────────────────────────────────────────────────╮
-  │ ✻ Welcome to fdx!                                                        │
-  │                                                                          │
-  │ /help commands · /status session                                         │
-  │ cwd: /tmp/fdx_vis_TMP                                                    │
-  │                                                                          │
-  │ Tips for getting started                                                 │
-  │ · Describe the task for the agent                                        │
-  │ · @file mentions a project file                                          │
-  │ · !cmd runs a shell command                                              │
-  │ · esc returns to the Agents Hub                                          │
-  ╰──────────────────────────────────────────────────────────────────────────╯
+  Needs input
+  Sessions that have a question or need your decision land here
 
-  ╭──────────────────────────────────────────────────────────────────────────╮
-  │ ❯ refactor the parser                                                    │
-  ╰──────────────────────────────────────────────────────────────────────────╯
+  Working
+  Sessions at work, even after you exit
+
+  Completed
+  Finished sessions wait here for you to review
 
 
 
+  A different way to work with fdx: hand off a bigger task than you would chat
+  through, and fdx organizes it in the sections above so you know when it needs
+  you.
 
-  ↵ create · esc back · ? for shortcuts
+────────────────────────────────────────────────────────────────────────────────
+❯ refactor the parser
+────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode · enter to create · esc×2 to clear · ctrl+f to find

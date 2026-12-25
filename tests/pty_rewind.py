@@ -139,7 +139,7 @@ def test_code_and_conversation(w):
     a.see("1. Restore conversation")
     a.keys("1")
     a.see("Restored the conversation; the files stay as they are.")
-    a.see("> put: one.txt first")       # back in the input
+    a.see("❯ put: one.txt first")       # back in the input
     a.gone("the last words")
     a.keys("\x15")
     turn(a, "what now")
@@ -178,7 +178,7 @@ def test_summaries(w):
     a.keys(ENTER)
     a.see("Summarized conversation (ctrl+o to see the summary).")
     assert "Focus for the summary: only 2 names" in last_request("Focus for the summary")
-    a.see("> the last words")
+    a.see("❯ the last words")
     a.keys("\x15")
     turn(a, "after that")
     asked = last_request("after that")
@@ -211,7 +211,7 @@ def test_which_prompt(w):
     a.see("Restore conversation")
     a.keys("1")
     a.see("Restored the conversation")
-    a.see("> one after the notices")
+    a.see("❯ one after the notices")
     a.keys("\x15")
     turn(a, "who am I")
     assert "the last words" in last_request("who am I")

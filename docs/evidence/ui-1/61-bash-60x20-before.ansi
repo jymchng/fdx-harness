@@ -1,0 +1,20 @@
+[2m[90m· Worked for 3s · done 09:50[0m                                
+[1m> [0mMISS                                                      
+[1m> [0mBASH                                                      
+[2m[90m· Message queued — the agent reads it after its current[0m     
+[2m[90m  step.[0m                                                     
+[1m> [0mQUIET                                                     
+[2m[90m· Message queued — the agent reads it after its current[0m     
+[2m[90m  step.[0m                                                     
+[1m> [0mFAIL                                                      
+[2m[90m· Message queued — the agent reads it after its current[0m     
+[2m[90m  step.[0m                                                     
+[1m[31m⏺ Read missing.txt · 1 failed  ✗[0m                            
+[31m  ⎿ Error: cannot read file: missing.txt[39m                    
+[2m[90m    … +1 lines (ctrl+o to expand)[0m                           
+[36m✽ Thinking… (1s)[39m                                            
+[90m────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m                         
+[90m────────────────────────────────────────────────────────────
+[39m                                                            
+[2m[90m  ⏸ manual mode on (shift+tab to cycle) · esc to interrup...

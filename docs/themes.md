@@ -11,8 +11,9 @@ a built-in). In the picker, `n` creates a theme, `c` clones the selected one, `e
 edits a custom theme (↑/↓ role, ←/→ or Enter color, `s` save), `r` renames and `d`
 deletes after confirmation; built-ins stay read-only. Roles are `text`, `dim`,
 `accent`, `success`, `error`, `warning`, `permission`, `plan` and `mention`;
-colors are `default`, `gray`, `cyan`, `green`, `red`, `yellow`, `blue`, `magenta`
-(or 0-7). Missing roles inherit the dark defaults, and an invalid role/color skips
+colors are `default`, `gray`, `cyan`, `green`, `red`, `yellow`, `blue`, `magenta`,
+`periwinkle`, `indigo`, `orange`, `pink`, `violet`, `teal`
+(or 0-13). Missing roles inherit the dark defaults, and an invalid role/color skips
 that theme.
 
 Theme transfer: `/theme export` prints all custom themes, `/theme export=<name>`
