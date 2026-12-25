@@ -240,6 +240,7 @@ static void init_tools(Run *r, JVal *o) {
             JVal *s = j_arr_get(resp, i), *v = j_obj();
             j_obj_set(v, "name", j_str(j_as_str(j_obj_get(s, "name"), "")));
             j_obj_set(v, "status", j_str(j_as_bool(j_obj_get(s, "disabled"), 0) ? "disabled"
+                                         : j_as_bool(j_obj_get(s, "needs_auth"), 0) ? "needs-auth"
                                          : j_as_bool(j_obj_get(s, "initialized"), 0) ? "connected" : "failed"));
             j_arr_add(servers, v);
         }
@@ -904,6 +905,15 @@ static void tell_project_servers(TuiSession *t) {
             JVal *s = j_arr_get(st, i);
             const char *origin = j_as_str(j_obj_get(s, "origin"), ""), *why = j_as_str(j_obj_get(s, "problem"), "");
             int project = j_as_bool(j_obj_get(s, "project"), 0);
+            if (j_as_bool(j_obj_get(s, "helper_off"), 0) && !j_as_bool(j_obj_get(s, "disabled"), 0))
+                fprintf(stderr, "fdx: warning: MCP server '%s': headersHelper not run: this folder has not been trusted itself; "
+                        "start fdx here and agree, or `fdx trust grant`\n", j_as_str(j_obj_get(s, "name"), ""));
+            if (j_as_bool(j_obj_get(s, "needs_auth"), 0)) {
+                fprintf(stderr, "fdx: warning: MCP server '%s' (%s) needs authentication, so this run is without its tools; "
+                        "`fdx mcp login %s` signs in\n", j_as_str(j_obj_get(s, "name"), ""), origin,
+                        j_as_str(j_obj_get(s, "name"), ""));
+                continue;
+            }
             if (*origin && !j_as_bool(j_obj_get(s, "disabled"), 0) &&
                 ((project && !j_as_bool(j_obj_get(s, "alive"), 0)) || j_as_bool(j_obj_get(s, "withheld"), 0)))
                 fprintf(stderr, "fdx: warning: MCP server '%s'%s (%s): %s\n", j_as_str(j_obj_get(s, "name"), ""),

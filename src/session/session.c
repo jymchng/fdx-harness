@@ -671,6 +671,15 @@ int sess_run(FdxSession *s) {
         }
         if (now - last_meta > 4000) {
             last_meta = now;
+            char *closed = s->print_mode || !ipc_server_client_count(s->srv) ? NULL : mcp_tell_auth(s->mcp);
+            if (closed) {
+                char *text = xstrdupf("These MCP servers need you to sign in: %s. /mcp login <server> does it.", closed);
+                JVal *pl = j_obj();
+                j_obj_set(pl, "text", j_str(text));
+                sess_publish(s, "agent.report", pl);
+                free(text);
+                free(closed);
+            }
             pthread_mutex_lock(&s->agent->mx);
             s->agent->updated = time(NULL);
             pthread_mutex_unlock(&s->agent->mx);

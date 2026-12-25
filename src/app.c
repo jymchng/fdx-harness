@@ -28,6 +28,7 @@
 #include "diffutil.h"
 #include "shellstate.h"
 #include "agent/provider_registry.h"
+#include "mcp_login.h"
 #include "auth.h"
 #include "log.h"
 #include "trust.h"
@@ -3857,22 +3858,36 @@ static void cmd_mcp(App *ap, const char *arg) {
             free(copy);
             return;
         }
+        int signs = !strcmp(action, "login") ? 1 : !strcmp(action, "logout") ? 2 : 0;
+        if (signs && server[0]) {
+            char said[900] = "";
+            int bad;
+            if (signs == 1) {
+                term_suspend();             /* as an editor: the address must be easy to copy */
+                bad = mcp_login(t->project, server, 0, said, sizeof said);
+                term_resume();
+            } else bad = mcp_logout(t->project, server, said, sizeof said);
+            if (bad) { sys_msg_error(ap, said); return; }
+            sys_msg(ap, said);
+            snprintf(action, sizeof action, "reconnect");      /* with the new token, or without */
+        }
         const char *method = !strcmp(action, "reconnect") ? "mcp.reconnect"
                            : !strcmp(action, "disable") ? "mcp.disable"
                            : !strcmp(action, "enable") ? "mcp.enable" : NULL;
         if (!method || !server[0]) {
-            sys_msg(ap, "usage: /mcp reconnect|disable|enable <server>");
+            sys_msg(ap, "usage: /mcp login|logout|reconnect|disable|enable <server>");
         } else {
             JVal *pl = j_obj();
             j_obj_set(pl, "server", j_str(server));
             int aok = 0;
             JVal *resp = NULL;
-            if (ipc_client_request(t->cl, method, pl, 5000, &aok, &resp) != 0 || !aok) {
+            if (ipc_client_request(t->cl, method, pl, signs ? 15000 : 5000, &aok, &resp) != 0 || !aok) {
                 sys_msg_error(ap, xstrdupf("MCP %s failed.", action));
             } else {
                 const char *err = j_as_str(j_obj_get(resp, "error"), "");
                 const char *msg = j_as_str(j_obj_get(resp, "message"), "ok");
-                if (err[0]) sys_msg_error(ap, xstrdupf("MCP %s: %s", action, err));
+                if (err[0] && signs == 2) {}         /* it is without a token now */
+                else if (err[0]) sys_msg_error(ap, xstrdupf("MCP %s: %s", action, err));
                 else sys_msg(ap, xstrdupf("MCP %s: %s", action, msg));
             }
             j_free(resp);
@@ -3917,6 +3932,7 @@ static void cmd_mcp(App *ap, const char *arg) {
                               : j_as_bool(j_obj_get(s, "rejected"), 0) ? "rejected"
                               : disabled ? "disabled"
                               : j_as_bool(j_obj_get(s, "connecting"), 0) ? "connecting"
+                              : j_as_bool(j_obj_get(s, "needs_auth"), 0) ? "needs authentication"
                               : alive ? (init ? "connected" : "starting")
                               : "disconnected";
             sb_addf(&b, "\n%s [%s] %s · %ld tools · %ld resources · %ld prompts\n", name, scope,
