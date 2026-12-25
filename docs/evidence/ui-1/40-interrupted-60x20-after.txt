@@ -12,7 +12,7 @@
   Everything you see in the terminal comes from the real
   Claude Code UI.
 
-✻ Brewed for 1s · done 9:45 AM
+✻ Worked for 1s · done 10:25 AM
 
 ────────────────────────────────────────────────────────────
 ❯

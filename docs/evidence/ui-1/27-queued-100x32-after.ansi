@@ -12,19 +12,19 @@
                                                                                                     
   Everything you see in the terminal comes from the real Claude Code UI.                            
                                                                                                     
-[90m✻ Worked for 2s · done 9:43 AM[39m                                                                      
+[90m✻ Baked for 2s · done 10:23 AM[39m                                                                      
                                                                                                     
 [90m[48;5;237m❯ [39mSLOW                                                                                              
 [49m                                                                                                    
 ● This is a deliberately slow stream used to capture animation frames and to test interruption. This
-  is a deliberately slow stream used to capture animation frames and to test interruption.          
+  is a deliberately slow stream used to capture animation frames and to test interruption. This is a
+  deliberately                                                                                      
                                                                                                     
 [90m[48;5;237m❯ [39mand then hello                                                                                    
 [90m[49m  ⎿  Queued · ctrl+x ctrl+s to send now[39m                                                             
                                                                                                     
-[38;5;173m· Thinking…[90m (4s · ↓ 47 tokens)[39m                                                                      
-[90m  ⎿  Tip: Use plan mode to prepare for a complex request before making changes. Press shift+tab to[39m  
-[90m     get there.[39m                                                                                     
+[38;5;173m✢ Percolating…[90m (4s · ↓ 53 tokens)[39m                                                                   
+[90m  ⎿  Tip: Press ctrl+b to send what runs to the background[39m                                          
                                                                                                     
 [90m────────────────────────────────────────────────────────────────────────────────────────────────────
 [39m❯ [7m [0m                                                                                                 

@@ -1,3 +1,4 @@
+● I'm a local mock of the Anthropic API, so this response is scripted but it
   streams exactly like a real one.
 
   Here is what you can ask me to show:
@@ -7,16 +8,15 @@
 
   Everything you see in the terminal comes from the real Claude Code UI.
 
-✻ Cogitated for 2s · done 9:43 AM
+✻ Crunched for 2s · done 10:24 AM
 
 ❯ SLOW
 
 ● This is a deliberately slow stream used to capture animation frames and to
   test interruption. This
 
-✻ Thinking… (3s · ↓ 25 tokens)
-  ⎿  Tip: Use plan mode to prepare for a complex request before making changes.
-     Press shift+tab to get there.
+✻ Brewing… (2s · ↓ 25 tokens)
+  ⎿  Tip: Press ctrl+o to see every tool call with all of its output
 
 ────────────────────────────────────────────────────────────────────────────────
 ❯

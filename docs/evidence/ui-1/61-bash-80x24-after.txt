@@ -6,17 +6,17 @@
 
 ● That is done.
 
-✻ Brewed for 2s · done 9:44 AM
+✻ Worked for 2s · done 10:24 AM
 
 ❯ FAIL
 
 ● Bash(echo no such target >&2; exit 2)
-  ⎿  Error: exit 2
+  ⎿  Error: Exit code 2
      no such target
 
 ● That is done.
 
-✻ Cogitated for 3s · done 9:44 AM
+✻ Brewed for 2s · done 10:25 AM
 
 ────────────────────────────────────────────────────────────────────────────────
 ❯

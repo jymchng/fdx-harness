@@ -5,7 +5,7 @@
 
 ● That is done.
 
-✻ Crunched for 3s · done 9:43 AM
+✻ Worked for 2s · done 10:24 AM
 
 ❯ QUIET
 
@@ -14,17 +14,17 @@
 
 ● That is done.
 
-✻ Crunched for 2s · done 9:43 AM
+✻ Baked for 2s · done 10:24 AM
 
 ❯ FAIL
 
 ● Bash(echo no such target >&2; exit 2)
-  ⎿  Error: exit 2
+  ⎿  Error: Exit code 2
      no such target
 
 ● That is done.
 
-✻ Crunched for 2s · done 9:43 AM
+✻ Brewed for 2s · done 10:24 AM
 
 ────────────────────────────────────────────────────────────────────────────────────────────────────
 ❯

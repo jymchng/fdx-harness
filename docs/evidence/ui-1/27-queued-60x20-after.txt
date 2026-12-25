@@ -1,18 +1,18 @@
-✻ Brewed for 3s · done 9:44 AM
+✻ Cogitated for 2s · done 10:25 AM
 
 ❯ SLOW
 
 ● This is a deliberately slow stream used to capture
   animation frames and to test interruption. This is a
   deliberately slow stream used to capture animation frames
-  and
+  and to test interruption.
 
 ❯ and then hello
   ⎿  Queued · ctrl+x ctrl+s to send now
 
-✢ Baking… (4s · ↓ 42 tokens)
-  ⎿  Tip: Start a line with ! to run a shell command
-     yourself
+· Thinking… (4s · ↓ 47 tokens)
+  ⎿  Tip: Use plan mode to prepare for a complex request
+     before making changes. Press shift+tab to get there.
 
 ────────────────────────────────────────────────────────────
 ❯
