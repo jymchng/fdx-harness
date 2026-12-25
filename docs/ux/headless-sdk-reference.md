@@ -243,6 +243,11 @@ heard from the session for 15 minutes. `FDX_PRINT_TIMEOUT_MS` sets a limit for
 the whole turn instead. Both interrupt the turn, emit an
 `error_during_execution` result and exit 1.
 
+- A run waits for commands in the background, and up to 10 minutes for a
+  `Monitor` ([time limits](tool-suite-parity.md)). The model answers once more
+  when one ends: `text` prints every answer, `stream-json` has a result for each,
+  `json` the last one, with those before it in `earlier_results`.
+
 ## 5. Tool permissions
 
 Headless mode has no human to answer an approval prompt, so approvals are

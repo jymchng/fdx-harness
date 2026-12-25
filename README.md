@@ -184,10 +184,12 @@ outside `.claude/worktrees/` always asks first) and `ExitWorktree`.
   reason, detects stuck agents (repeated identical failures → nudge →
   reassign), restarts crashed agents and reassigns their tasks - never
   silently dropping an agent from the state.
-- **Subagents.** Agents delegate with the `spawn_agent` tool and collect
-  results with `wait_agent`; a child gets its own workspace and inherits its
-  parent's capabilities, and nesting is capped by `max_delegation_depth`. `SendMessage` goes on with
-  one that has finished ([subagents](docs/ux/subagents.md)).
+- **Subagents.** Agents delegate with the `Agent` tool, if they want with a
+  `model` and an `effort` for that call, and collect results with `TaskOutput`.
+  Without a type it is `general-purpose`, which works in the project itself; a
+  child inherits its parent's capabilities. `SendMessage` goes on with one that
+  has finished. 64 may work at once (32 with 4 GB of memory or less), three
+  levels deep ([subagents](docs/ux/subagents.md)).
 - **Approvals.** Destructive operations and non-allowlisted commands raise
   requests in the approval center (risk + expiry) that survive TUI
   disconnects; capability tiers deny outright and cannot be bypassed by
@@ -249,7 +251,7 @@ External providers run over HTTP through `src/agent/provider_http.c`: it spawns 
 
 **JSON settings** are merged in this order (low to high precedence): `~/.claude/settings.json`, `~/.config/fdx/settings.json`, `<project>/.claude/settings.json`, `<project>/.fdx/settings.json`, `<project>/.claude/settings.local.json`, `<project>/.fdx/settings.local.json`, then the file named by `$FDX_SETTINGS`, then `--settings` (a file or JSON, for one run). `--setting-sources` leaves files out ([options for one run](docs/ux/cli-reference.md#options-for-one-run)). `/status` and `/doctor` name the ones that were read. Recognized keys are `model`, `provider`, `baseUrl` (or `base_url`), `discoverModels` (or `discover_models`, opt-in live `/models` discovery for the picker), `theme`, `themes` and `env`, whose entries are exported into the session like Claude Code's env block. Environment variables keep per-key precedence.
 
-**A project made for Claude Code works as it is.** From the files in `.claude` fdx takes `permissions`, `hooks` with their switches, `env`, `model` (when the provider is `anthropic`), `theme`, the skill settings and the lists of MCP servers; `/doctor` names the keys that have no effect. Skills and commands are also found in `.claude/skills` and `.claude/commands` of the project and of your home folder. Where both say something in the same place, fdx's own file wins. `$CLAUDE_CONFIG_DIR` stands for `~/.claude`. `~/.claude.json` and credentials are never read.
+**A project made for Claude Code works as it is.** From the files in `.claude` fdx takes `permissions`, `hooks` with their switches, `env`, `model` (when the provider is `anthropic`), `theme`, the skill settings and the lists of MCP servers; `/doctor` names the keys that have no effect. Skills and commands are also found in `.claude/skills` and `.claude/commands` of the project, of the folders above it up to the root of the repository, and of your home folder; those of a folder below count once a file there is used. Where both say something in the same place, fdx's own file wins. `$CLAUDE_CONFIG_DIR` stands for `~/.claude`. `~/.claude.json` and credentials are never read.
 
 The files in `<project>/.fdx` and `<project>/.claude` come with the project, so what they may do depends on whether you trust the directory (the question at startup, `fdx trust grant`):
 
@@ -461,7 +463,7 @@ Only here do these keys count:
 - `"enableAllProjectMcpServers": true` or `"enabledMcpjsonServers": ["name"]` in your own settings (`~/.claude/settings.json`, `~/.config/fdx/settings.json` or `$FDX_SETTINGS`) approve without a question. In a project's files they have no effect.
 - **`fdx -p` cannot ask, so it starts the servers of the project, also remote ones, without your approval,** as Claude Code does, and names on stderr each one that has none. In a folder you do not know, do not use it, or add `--bare`. What you refused stays closed, also after the entry changed, and so does what `disabledMcpjsonServers` or `deniedMcpServers` names; `allowedMcpServers` holds. In a folder that you never trusted it fills in no variable for a remote server whose name looks like a secret. In one that you said no to it starts none.
 
-**Hooks** are Claude Code's: commands that run at 23 events of a session (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `Stop`, `SubagentStop`, `PreCompact`, `FileChanged`, ...), get a JSON object on stdin and answer with an exit code or JSON: refuse, ask, allow, change the input, add context, end the turn. fdx also reads the `hooks` in Claude Code's own files (`~/.claude/settings.json`, `<project>/.claude/settings.json` and `settings.local.json`). No hook gets past a `deny` rule. Hooks of a project run once you trust its directory; `"trustProjectHooks": false` in your own settings keeps them off even then. `/hooks` lists what is configured and what fdx did not understand. A hook is a command, an HTTP service, an MCP tool, a prompt for a model or a small agent. Full reference: `docs/ux/hooks-reference.md`.
+**Hooks** are Claude Code's: commands that run at 23 events of a session (`SessionStart`, `UserPromptSubmit`, `PreToolUse`, `PermissionRequest`, `PostToolUse`, `Stop`, `SubagentStop`, `PreCompact`, `FileChanged`, ...), get a JSON object on stdin and answer with an exit code or JSON: refuse, ask, allow, change the input, add context, end the turn. fdx also reads the `hooks` in Claude Code's own files (`~/.claude/settings.json`, `<project>/.claude/settings.json` and `settings.local.json`). No hook gets past a `deny` rule. Hooks of a project run once you trust its directory; `"trustProjectHooks": false` in your own settings keeps them off even then. Skills and agents can bring `hooks` of their own, which run while they are in use. `/hooks` lists what is configured and what fdx did not understand. A hook is a command, an HTTP service, an MCP tool, a prompt for a model or a small agent. Full reference: `docs/ux/hooks-reference.md`.
 
 ```json
 {
@@ -595,7 +597,7 @@ shutdown_timeout_seconds = 5
 heartbeat_interval_seconds = 10
 
 [agents]
-max_concurrent = 5
+max_concurrent = 64           # without it: 64, or 32 with 4 GB of memory or less
 dynamic_spawn = true
 max_delegation_depth = 3
 

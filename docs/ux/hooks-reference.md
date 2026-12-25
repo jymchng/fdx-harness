@@ -320,4 +320,6 @@ changes the file it drops the other lists, so the question comes again.
 - `SessionEnd` says `other` when a session is stopped: the session goes on when
   you leave the terminal.
 - `FileChanged` looks once a second.
-- Hooks of managed settings are not read. Those of [plugins](plugins.md) are.
+- Hooks of managed settings and of [plugins](plugins.md) are read. With
+  `allowManagedHooksOnly` in the managed settings those of the person, the
+  project, skills and agents do not run.
