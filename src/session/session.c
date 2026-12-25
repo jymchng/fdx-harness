@@ -252,7 +252,7 @@ static int sess_choose_agent(FdxSession *s, int restored) {
     const char *name = asked ? asked : before ? before : restored ? "" : s->cfg.agent;
     if (!*name) return 0;
     AgentSet set;
-    agents_discover(&set, s->project, s->cfg.project_level, NULL);
+    agents_discover(&set, s->project, s->cfg.project_level, s->print_mode, NULL);
     const AgentDef *d = agents_find(&set, name);
     int rc = 0;
     if (d) {
@@ -357,10 +357,21 @@ static void sess_spawn_initial_task(FdxSession *s) {
     sess_publish(s, "agent.user_message", pl);
 }
 
+/* Is somebody there who sees what the session does, or did they send it to the
+ * background to go on without them? */
+int sess_attended(FdxSession *s) {
+    pthread_mutex_lock(&s->mx);
+    int yes = s->background || s->controller_cid >= 0;
+    for (size_t i = 0; i < s->ncli && !yes; i++) yes = s->clients[i].subscribed;
+    pthread_mutex_unlock(&s->mx);
+    return yes;
+}
+
 /* A session whose work is finished does not keep its process for ever: after
  * [sessions] idle_stop_minutes without anybody attached it stops, and attaching or
  * resuming starts it again with its conversation. Work, a question to the
- * person, a background command, a scheduled prompt or a mission always keeps it. */
+ * person, a background command or a mission always keeps it, a scheduled prompt
+ * only in a session that was sent to the background: elsewhere it waits. */
 static int sess_idle_too_long(FdxSession *s, int64_t now) {
     int busy = s->state != SS_READY && s->state != SS_FAILED;
     pthread_mutex_lock(&s->mx);
@@ -375,7 +386,7 @@ static int sess_idle_too_long(FdxSession *s, int64_t now) {
     }
     if (mgr_working_count(&s->mgr) > 0) busy = 1;       /* subagents, too */
     if (s->eng && s->eng->pm && pm_running_count(s->eng->pm) > 0) busy = 1;
-    if (s->eng && s->eng->sched && sched_enabled() && sched_count(s->eng->sched)) busy = 1;
+    if (s->eng && s->eng->sched && sched_enabled() && s->background && sched_count(s->eng->sched)) busy = 1;
     if (busy || !s->last_attached) s->last_attached = now;
     return s->cfg.idle_stop_seconds > 0 &&
            now - s->last_attached >= (int64_t)s->cfg.idle_stop_seconds * 1000;

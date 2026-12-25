@@ -250,6 +250,7 @@ typedef struct {
     char launch_key_env[FDX_KEY_ENV_MAX];
     UxToastStack toasts;             /* transient notices, newest first */
     char hub_note[256];              /* last spawn result / error */
+    char *sched_note;          /* what becomes of the scheduled prompts now that the person leaves */
     int hub_note_err;
     int hub_spawn_active;            /* A prompt owns the keys */
     Editor hub_spawn_ed;

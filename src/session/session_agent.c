@@ -564,6 +564,7 @@ void sagent_monitors(FdxSession *s) {
     int busy = a->status == AG_WORKING || a->status == AG_WAITING || a->nq || a->paused;
     pthread_mutex_unlock(&a->mx);
     if (busy) return;                                  /* the turn takes them, or its end */
+    if (!sess_attended(s)) return;                     /* they wait for a window, as scheduled prompts do */
     char *shown = NULL, *context = NULL, *text = pm_watch_take(s->eng->pm, a->name, 1, &shown);
     if (!text) return;
     engine_monitor_note(a, text, shown, &context);
@@ -608,6 +609,7 @@ void sagent_scheduled(FdxSession *s) {
         tell(s, over == 2 ? "The loop has nothing scheduled: one more iteration in 20 minutes"
                           : "The loop is over: its last iteration scheduled no other");
     }
+    if (!sess_attended(s)) return;                     /* it costs money: not unseen. It comes with the next window */
     char id[9];
     int paced = 0;
     char *prompt = sched_take_due(s->eng->sched, now, id, &paced);

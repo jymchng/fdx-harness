@@ -173,7 +173,7 @@ static const ToolDecl TOOLS[] = {
     { "CronCreate",
       "Schedule a prompt for later in this session: a reminder for once, or "
       "work that repeats. It is sent to you between turns, as if the user had "
-      "typed it, while the session runs. Times are local. A repeated task ends "
+      "typed it, while the user has the session open or in the background. Times are local. A repeated task ends "
       "after 30 days. For a single time name the minute, hour, day and month. "
       "When the exact minute does not matter, take one other than 0 and 30.",
       "{\"type\":\"object\",\"properties\":{"

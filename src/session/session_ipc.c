@@ -58,7 +58,7 @@ static int role_allows(ClientRole role, const char *method) {
         NULL
     };
     static const char *controller_ok[] = {
-        "schedule.loop", "schedule.stop_loops", "schedule.stop_wakeup",
+        "schedule.loop", "schedule.stop_loops", "schedule.stop_wakeup", "session.background",
         "agent.send_message", "agent.interrupt", "agent.approve", "agent.reject",
         "agent.revert_change", "agent.rewind", "agent.clear_history", "agent.compact", "session.cancel",
         "session.rename",
@@ -1264,6 +1264,15 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
 
     } else if (!strcmp(method, "schedule.list")) {
         j_obj_set(resp, "tasks", sched_list(s->eng->sched));
+        pthread_mutex_lock(&s->mx);
+        j_obj_set(resp, "background", j_bool(s->background));
+        pthread_mutex_unlock(&s->mx);
+
+    } else if (!strcmp(method, "session.background")) {
+        pthread_mutex_lock(&s->mx);
+        s->background = 1;
+        pthread_mutex_unlock(&s->mx);
+        j_obj_set(resp, "scheduled", j_num(sched_enabled() ? sched_count(s->eng->sched) : 0));
 
     } else if (!strcmp(method, "schedule.loop")) {
         char cron[64], id[9], err[256] = "";

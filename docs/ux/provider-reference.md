@@ -96,7 +96,8 @@ stable message and current message.
 Background and delegation notes:
 
 - `Monitor` gives the model each line a background command writes: with the
-  next results of tools while a turn runs, else as a turn of its own. At most
+  next results of tools while a turn runs, else as a turn of its own, while a window is attached or
+  after `/background`; otherwise they wait. At most
   100 lines or 8000 bytes at a time, of the rest only the number. The rules of
   `Bash` apply, and so do those of `Monitor`. It ends with its command, at its
   time limit, by `TaskStop` or `KillShell`, in `/tasks`, or with the subagent

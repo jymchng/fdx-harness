@@ -138,6 +138,10 @@ JVal *tui_context_stats_within(TuiSession *t, int timeout_ms);
  * Returns the owned response, or NULL with err filled. */
 JVal *tui_review_request(TuiSession *t, const char *method, JVal *params,
                         char *err, size_t errn);
+/* The session goes on without a window: its scheduled prompts, too. How many
+ * it has, or -1. */
+int   tui_background(TuiSession *t);
+int   tui_scheduled(TuiSession *t, int *background);
 /* /loop. START: the prompt every `seconds`, or 0 = as the model paces it; an
  * empty prompt is loop.md or the built-in one. The STOPs give {"stopped": n}:
  * all loops, or the self-paced one that waits. NULL and err when it fails. */

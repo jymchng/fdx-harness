@@ -1,20 +1,20 @@
- ▟██████▙  fdx 4.0.161
- █  ✻   █  no session attached
- ▜██████▛  (null)
+ ▟██████▙  fdx 4.0.163
+ █  ✻   █  session-8ef5ec7c ✓ · stand-in
+ ▜██████▛  /tmp/demo/proj
 
+> hello
 
+● ANSWER to hello
+> call: CronCreate {"cron": "3 15 * * *", "prompt": "push
+  the release branch", "recurring": false}
+⏺ Scheduled 15dffd74 · 3 15 * * * · next run 15:03  ✓
 
-
-
-
-
-
-
-
-
-
-
-
+● ANSWER to Scheduled 15dffd74: 3 15 *, once, next run
+  15:03.
+· Every 6 minutes (the nearest that a schedule can say):
+  look at the build
+  Task 9a18a4f2 (*/6 * * * *), for 30 days. /loop stop ends
+  it, /tasks lists it.
 
 
 
