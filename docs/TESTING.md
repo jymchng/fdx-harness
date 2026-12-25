@@ -66,7 +66,7 @@ python3 tests/pty_hub_typing.py [name…]  # typed text is never lost or a short
 python3 tests/pty_command_line.py [name…]  # fdx "do this", -c/-r with a prompt, names, forks, models; no option is ignored (part of smoke)
 python3 tests/pty_resume_anywhere.py [name…]  # --resume ID from another folder, a worktree, a folder that is gone (part of smoke)
 python3 tests/pty_mcp_json.py [name…]  # the project's .mcp.json: approval, change, refusal, -p, trust (part of smoke)
-python3 tests/pty_schedule.py [name…]   # CronCreate, /loop and /tasks in the terminal; one test waits for the next minute (part of smoke)
+python3 tests/pty_schedule.py [name…]   # CronCreate, /loop and /tasks in the terminal; one test waits for the next minute, with its windows closed (part of smoke)
 python3 tests/pty_daily_use.py [name…]  # a day of real use: crash, hang, 429, resume, late attach, idle stop (part of smoke)
 python3 tests/hooks_events.py [name…]  # every hook event in the real program: what it is told, what its answer does (part of smoke)
 python3 tests/test_run_options.py [name…]  # system prompt, settings, MCP, tools, --bare and --max-turns of one run (part of smoke)

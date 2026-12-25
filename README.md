@@ -457,7 +457,7 @@ network = false               # network-capable tools are off by default
 max_sessions = 8
 max_clients_per_session = 4
 auto_respawn = true           # restart a dead hub session (bounded backoff)
-idle_stop_minutes = 60        # stop a finished session nobody is attached to, unless a prompt is scheduled; 0 = never
+idle_stop_minutes = 60        # stop a finished session nobody is attached to; 0 = never
 
 [ipc]
 max_message_size = 8388608    # 8 MiB framed message cap

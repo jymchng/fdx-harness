@@ -459,7 +459,7 @@ is likely to set.
 | Prompt cache | same | `test_prompt_cache` |
 | Output styles | missing | card 383 |
 | Status line from a command | partly | not in the JSON: `prompt_cache`, `rate_limits`, `pr`, `worktree`, `agent`, `output_style`, `thinking`, `fast_mode`, `transcript_path`; cost and duration start again when a session is resumed |
-| Scheduled prompts | partly | cron tools and `/loop` with an interval, seen and stopped in `/tasks`; self-paced loops: card 381 |
+| Scheduled prompts | partly | cron tools and `/loop` with an interval, seen and stopped in `/tasks`, sent only while a window is attached or after `/background`; self-paced loops: card 381 |
 | Worktrees for sessions | partly | only for fdx's own workers (`src/engine/workspace.c:207`); card 380 |
 | Many sessions at once | same | the Agents Hub, goldens 25, 26 and 35 to 40 |
 | Images in a prompt | partly | Ctrl+V, the pasted path of the file, or `@picture.png` for one in the project; a PDF file is not attached by `@`, the model reads it; `test_agent_loop`, `docs/evidence/card-375` |

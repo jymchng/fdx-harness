@@ -47,28 +47,57 @@ def ask(a, tool, **args):
     a.say("call: %s %s" % (tool, json.dumps(args)))
 
 
-def test_reminder_comes_without_a_terminal(w):
-    """Once, in the next minute, after the window was closed; the model is told where it comes from."""
-    a = w.app()
-    sid = a.new_session("hello")
+def sent(word):
+    return [r for r in list(Model.requests) if word in (user_texts(r) or [""])[-1] and "scheduled task" in user_texts(r)[-1]]
+
+
+def test_closed_window(w):
+    """In the next minute, both windows are closed: the prompt comes in the session that was sent to the
+    background, and in the other one when a window is there again. The model is told where it comes from."""
+    os.makedirs(os.path.join(w.env["HOME"], ".claude"), exist_ok=True)
+    with open(os.path.join(w.env["HOME"], ".claude", "settings.json"), "w") as f:
+        json.dump({"permissions": {"deny": ["Read(./secret.png)"]}}, f)
+    with open(os.path.join(w.proj, "secret.png"), "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + b"\0" * 100)
+    a, b = w.app(), None
+    first = a.new_session("hello")
     a.see("ANSWER to")
     assert {"CronCreate", "CronList", "CronDelete"} <= set(Tools.offered), Tools.offered
-    t = time.localtime(time.time() + (120 if time.localtime().tm_sec > 45 else 60))
-    ask(a, "CronCreate", cron="%d %d * * *" % (t.tm_min, t.tm_hour), prompt="drink the TEA", recurring=False)
-    a.see("Scheduled ")
+    t = time.localtime(time.time() + (120 if time.localtime().tm_sec > 30 else 60))
+    cron = "%d %d * * *" % (t.tm_min, t.tm_hour)
+    ask(a, "CronCreate", cron=cron, prompt="drink the TEA @secret.png", recurring=False)
     a.see("next run")
     a.gone("esc to interrupt")
-    a.close()
-    end = time.time() + 130
-    while not any("drink the TEA" in (user_texts(r) or [""])[-1] for r in list(Model.requests)[3:]):
+    b = w.app()
+    second = b.new_session("hello")
+    b.see("ANSWER to")
+    ask(b, "CronCreate", cron=cron, prompt="drink the COFFEE", recurring=False)
+    b.see("next run")
+    b.gone("esc to interrupt")
+    a.say("/background")
+    a.see("1 scheduled prompt goes on in the background")
+    a.keys("\x03")
+    a.keys("\x03")
+    said = a.output_after_exit()
+    assert "1 scheduled prompt of session %s goes on in the background" % first in said, said
+    b.say("/exit")
+    said = b.output_after_exit()
+    assert "1 scheduled prompt of session %s stops now; fdx --resume %s brings it back." % (second, second) in said, said
+    end = time.time() + 150
+    while not sent("TEA"):
         assert time.time() < end, "the reminder did not come"
         time.sleep(0.5)
-    said = user_texts(Model.requests[-1])[-1]
-    assert "scheduled task" in said and "did not type it now" in said, said
-    b = w.app("--resume", sid)
-    b.see("> drink the TEA")
+    said = user_texts(sent("TEA")[0])[-1]
+    assert "did not type it now" in said, said
+    assert "secret.png is not attached: a permission rule denies reading it" in said, said
+    time.sleep(8)
+    assert not sent("COFFEE"), "a prompt went out with no window attached"
+    b = w.app("--resume", second)
+    b.see("> drink the COFFEE")
+    b.gone("esc to interrupt")
     ask(b, "CronList")
     b.see("0 scheduled prompts")
+    assert len(sent("COFFEE")) == 1 and len(sent("TEA")) == 1
 
 
 def test_loop(w):

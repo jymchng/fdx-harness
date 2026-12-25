@@ -895,6 +895,29 @@ JVal *tui_todos(TuiSession *t) {
     return resp;
 }
 
+int tui_background(TuiSession *t) {
+    JVal *resp = NULL;
+    int ok = 0, n = -1;
+    if (!t || !t->cl || !t->attached) return -1;
+    if (ipc_client_request(t->cl, "session.background", j_obj(), 2000, &ok, &resp) == 0 && ok)
+        n = (int)j_as_long(j_obj_get(resp, "scheduled"), 0);
+    j_free(resp);
+    return n;
+}
+
+int tui_scheduled(TuiSession *t, int *background) {
+    JVal *resp = NULL;
+    int ok = 0, n = 0;
+    *background = 0;
+    if (!t || !t->cl || !t->attached || t->hung) return 0;
+    if (ipc_client_request(t->cl, "schedule.list", j_obj(), 1000, &ok, &resp) == 0 && ok) {
+        n = (int)j_arr_len(j_obj_get(resp, "tasks"));
+        *background = j_as_bool(j_obj_get(resp, "background"), 0);
+    }
+    j_free(resp);
+    return n;
+}
+
 JVal *tui_loop(TuiSession *t, long seconds, const char *prompt, char *err, size_t errn) {
     if (!t || !t->cl || !t->attached) { snprintf(err, errn, "no session attached"); return NULL; }
     JVal *pl = j_obj(), *resp = NULL;

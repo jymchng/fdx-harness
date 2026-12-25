@@ -565,6 +565,7 @@ void sagent_scheduled(FdxSession *s) {
     int busy = a->status == AG_WORKING || a->status == AG_WAITING || a->nq || a->paused;
     pthread_mutex_unlock(&a->mx);
     if (busy) return;                                  /* it waits for the end of the turn */
+    if (!sess_attended(s)) return;                     /* it costs money: not unseen. It comes with the next window */
     char id[9];
     char *prompt = sched_take_due(s->eng->sched, now, id);
     if (!prompt) return;

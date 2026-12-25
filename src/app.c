@@ -313,6 +313,31 @@ static void hub_fetch_agents(App *ap) {
     if (ap->hub_agent_sel < 0) ap->hub_agent_sel = 0;
 }
 
+/* The person leaves: what becomes of the scheduled prompts. Shown after the
+ * screen is gone (main.c). */
+static void note_scheduled(App *ap, TuiSession *t) {
+    int background, n = tui_scheduled(t, &background);
+    if (n <= 0) return;
+    char *old = ap->sched_note;
+    ap->sched_note = background
+        ? xstrdupf("%s%d scheduled prompt%s of session %s go%s on in the background; /loop stop or /tasks ends %s.\n",
+                   old ? old : "", n, n == 1 ? "" : "s", t->id, n == 1 ? "es" : "", n == 1 ? "it" : "them")
+        : xstrdupf("%s%d scheduled prompt%s of session %s stop%s now; fdx --resume %s brings %s back.\n",
+                   old ? old : "", n, n == 1 ? "" : "s", t->id, n == 1 ? "s" : "", t->id, n == 1 ? "it" : "them");
+    free(old);
+}
+
+/* /background, Ctrl+B: unlike closing the window this is said on purpose. */
+static void send_to_background(App *ap) {
+    int n = ap->cur ? tui_background(ap->cur) : 0;
+    hub_enter(ap);
+    if (n > 0) {
+        snprintf(ap->hub_note, sizeof ap->hub_note, "%d scheduled prompt%s go%s on in the background", n,
+                 n == 1 ? "" : "s", n == 1 ? "es" : "");
+        ap->hub_note_err = 0;
+    }
+}
+
 /* End the attached session instead of detaching from it: the manager stops
  * the session process (kill only if it cannot stop), then the TUI exits.
  * Other sessions in the runtime keep running. */
@@ -321,6 +346,7 @@ static void app_end_current_session(App *ap) {
     if (!t) { ap->state = ST_EXIT; return; }
     char id[16];
     snprintf(id, sizeof id, "%s", t->id);
+    note_scheduled(ap, t);
     pthread_mutex_lock(&ap->smgr_mx);
     if (smgr_stop(&ap->smgr, id, 5000) != 0) smgr_kill(&ap->smgr, id);
     pthread_mutex_unlock(&ap->smgr_mx);
@@ -4028,7 +4054,7 @@ static void cmd_loop(App *ap, const char *arg) {
         sys_msg(ap, n ? xstrdupf("%ld loop%s stopped.", n, n == 1 ? "" : "s") : "No loop runs.");
     } else if (seconds > 0) {
         long got = j_as_long(j_obj_get(r, "seconds"), seconds), unit = got % 86400 == 0 ? 86400 : got % 3600 == 0 ? 3600 : 60;
-        sys_msg(ap, xstrdupf("Every %ld %s%s%s: %s\nTask %s (%s), for 30 days. /loop stop ends it, /tasks lists it.",
+        sys_msg(ap, xstrdupf("Every %ld %s%s%s: %s\nTask %s (%s), for 30 days, while a window is open or after /background. /loop stop ends it, /tasks lists it.",
                              got / unit, unit == 60 ? "minute" : unit == 3600 ? "hour" : "day", got == unit ? "" : "s",
                              got == seconds ? "" : " (the nearest that a schedule can say)", prompt,
                              j_as_str(j_obj_get(r, "id"), "?"), j_as_str(j_obj_get(r, "schedule"), "")));
@@ -4713,7 +4739,7 @@ void app_do_command(App *ap, const char *line) {
                              real));
         ap->dirty = 1;
     } else if (!strcmp(cmd, "/background")) {
-        hub_enter(ap);                         /* the session keeps running */
+        send_to_background(ap);
     } else if (!strcmp(cmd, "/changelog")) {
         long want = 40;
         if (arg[0]) {
@@ -4866,7 +4892,7 @@ void app_do_command(App *ap, const char *line) {
     }
     else if (!strcmp(cmd, "/debug")) cmd_debug(ap);
     else if (!strcmp(cmd, "/cost")) cmd_cost(ap);
-    else if (!strcmp(cmd, "/bg")) hub_enter(ap);
+    else if (!strcmp(cmd, "/bg")) send_to_background(ap);
     else if (!strcmp(cmd, "/recap")) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
         char *text = conv_recap_text(&ap->cur->conv);
@@ -5868,7 +5894,7 @@ static void dispatch_conversation(App *ap, Key *k) {
         case CTRL_KEY('x'): ap->ctrl_x_armed = 1; return;
         case CTRL_KEY('b'):
             /* background: return to the hub; the session keeps running */
-            hub_enter(ap);
+            send_to_background(ap);
             return;
         case K_ALT:
             if (k->cp == 'b') ed_word_left(e);
@@ -9662,8 +9688,11 @@ int app_run(App *ap) {
     sweeper_free(ap->sweeper);     /* cancels a probe in flight */
     ap->sweeper = NULL;
     /* detach: sessions keep running (Rule 2); nothing else to clean up */
-    for (size_t i = 0; i < ap->nsess; i++)
+    const TuiSession *told = ap->sched_note ? ap->cur : NULL;      /* it was ended just now */
+    for (size_t i = 0; i < ap->nsess; i++) {
+        if (ap->sess[i] != told) note_scheduled(ap, ap->sess[i]);
         tui_detach(ap->sess[i]);
+    }
     j_free(ap->team);
     ap->team = NULL;
     j_free(ap->tasks);

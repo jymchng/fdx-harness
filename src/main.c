@@ -1412,6 +1412,8 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
     else if (resume_hint_id[0])
         printf("Resume this session with: fdx --resume %s\n", resume_hint_id);
     if (!ap.trust_declined) print_running_sessions(&ap.smgr, &ap.cfg);
+    if (ap.sched_note) printf("%s", ap.sched_note);
+    free(ap.sched_note);
     smgr_free(&ap.smgr);
     free(ap.root);
     free(ap.extra_dirs);
