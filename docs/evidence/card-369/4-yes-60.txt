@@ -1,35 +1,35 @@
- ▟██████▙  fdx 4.0.151
- █  ✻   █  session-3b4797ec ✓ · standin-1
+ ▟██████▙  fdx 4.0.153
+ █  ✻   █  session-d2ffd8dc ✓ · standin-1
  ▜██████▛  /home/me/shop
 
 > hello
 
 ● Hello from the stand-in. You said: hello
 > run: cat api/tests/a.c
-⏺ Loaded /home/me/shop/.claude/rul
+⏺ Ran `cat api/tests/a.c`  ✓
+⏺ Loaded api/tests/CLAUDE.md  ✓
+⏺ Loaded .claude/rules/api.md  ✓
 
 ● The command said: int main(void) { return 0; }
 · Memory files, in the order they were loaded:
   ~/.claude/CLAUDE.md
   ~/.claude/rules/work.md
-  /home/me/shop/CLAUDE.md
-  /home/me/shop/docs.md (imported
-  by /home/me/shop/CLAUDE.md)
+  CLAUDE.md
+  docs.md (imported by CLAUDE.md)
   /home/me/shared/style.md
-  (imported by
-  /home/me/shop/CLAUDE.md)
+  (imported by CLAUDE.md)
 
   Loaded later, with a file that was used:
-  /home/me/shop/api/tests/CLAUDE.m
-  d
-  /home/me/shop/.claude/rules/api.
-  md
+  api/tests/CLAUDE.md
+  .claude/rules/api.md
 
   Rules that wait for a file that matches:
-  /home/me/shop/.claude/rules/sql.
-  md: **/*.sql
+  .claude/rules/sql.md: **/*.sql
 
   Session notes: none yet. Start a line with # to save one.
+
+
+
 
 
 

@@ -335,7 +335,7 @@ asan:
 	@mkdir -p $(ASAN_LOGS); fail=0; for t in $(TESTS); do \
 	    log=$(ASAN_LOGS)/$$(basename $$t).log; \
 	    ASAN_OPTIONS=detect_leaks=$(ASAN_LEAKS) UBSAN_OPTIONS=print_stacktrace=1 \
-	        ./$$t >$$log 2>&1 || { echo "ASAN FAIL $$t ($$log)"; fail=1; }; done; \
+	        ./$$t >$$log 2>&1 || { echo "ASAN FAIL $$t, exit code $$? ($$log)"; tail -n 40 $$log; fail=1; }; done; \
 	[ $$fail = 0 ] && echo "ASAN/UBSAN CLEAN ($(words $(TESTS)) suites)"; exit $$fail
 
 # ---- fuzz runs of what reads text from outside (docs/TESTING.md) ----

@@ -1,5 +1,5 @@
- ▟██████▙  fdx 4.0.151
- █  ✻   █  session-eef03308 ✓ · standin-1
+ ▟██████▙  fdx 4.0.153
+ █  ✻   █  session-9f363f8c ✓ · standin-1
  ▜██████▛  /home/me/shop
 
 > hello
@@ -8,20 +8,20 @@
 · Memory files, in the order they were loaded:
   ~/.claude/CLAUDE.md
   ~/.claude/rules/work.md
-  /home/me/shop/CLAUDE.md
-  /home/me/shop/docs.md (imported by
-  /home/me/shop/CLAUDE.md)
+  CLAUDE.md
+  docs.md (imported by CLAUDE.md)
 
   Rules that wait for a file that matches:
-  /home/me/shop/.claude/rules/api.md: api/**/*.c
-  /home/me/shop/.claude/rules/sql.md: **/*.sql
+  .claude/rules/api.md: api/**/*.c
+  .claude/rules/sql.md: **/*.sql
 
   Not loaded:
-  /home/me/shared/style.md (imported by
-  /home/me/shop/CLAUDE.md): it is outside this folder, and you said no to
-  that (fdx trust revoke, then grant, asks again)
+  /home/me/shared/style.md (imported by CLAUDE.md): it is outside this
+  folder, and you said no to that (fdx trust revoke, then grant, asks again)
 
   Session notes: none yet. Start a line with # to save one.
+
+
 
 
 

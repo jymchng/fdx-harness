@@ -294,7 +294,8 @@ def test_instruction_files(w):
     first = day.Model.requests[-1][0]["content"]
     assert first.index("MINE-TEXT") < first.index("MAIN-TEXT") < first.index("FAR-TEXT"), first
     a.say("run: cat sub/x.c")
-    a.see("Loaded ")
+    for row in ("Ran `cat sub/x.c`", "Loaded sub/CLAUDE.md", "Loaded .claude/rules/c.md"):
+        a.see(row)                       # none is lost when they come together
     a.gone("esc to interrupt")
     told = [m["content"] for m in day.Model.requests[-1] if m["role"] == "tool"][-1]
     assert "int x;" in told and "SUB-TEXT" in told and "RULE-TEXT" in told, told
@@ -315,7 +316,7 @@ def test_instruction_files(w):
     c.see("ANSWER to three")
     assert "FAR-TEXT" not in day.Model.requests[-1][0]["content"]
     c.say("/memory")
-    c.see("you said no to that")
+    c.see("asks again)")
 
 
 def test_project_mcp_server(w):

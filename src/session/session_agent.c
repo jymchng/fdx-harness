@@ -639,6 +639,7 @@ void sagent_mark_published(FdxSession *s) {
         s->delta_sent = strlen(m->text);
         break;
     }
+    if (a->conv.n) s->activity_from = a->conv.msgs[a->conv.n - 1]->id + 1;
     pthread_mutex_unlock(&a->mx);
 }
 
@@ -652,25 +653,22 @@ static int last_activity_id(Agent *a) {
     return id;
 }
 
-/* The activity rows of this turn that the clients may not have as they are now:
- * the one sent last, and all behind it. Of rows that were there before anything
- * was sent only the latest. Returns how many; the ids are the caller's. */
+/* The activity rows of this turn that the clients may not have as they are
+ * now. Without any it is -1: only the operation. Returns how many; the ids are
+ * the caller's. */
 static size_t activity_rows(FdxSession *s, int **ids) {
     Agent *a = s->agent;
     size_t n = 0;
-    int latest = -1;
     pthread_mutex_lock(&a->mx);
     size_t from = a->conv.n;
     while (from > 0 && a->conv.msgs[from - 1]->type != MSG_USER) from--;
     *ids = xmalloc((a->conv.n - from + 1) * sizeof **ids);
     for (size_t i = from; i < a->conv.n; i++) {
         const Msg *m = a->conv.msgs[i];
-        if (m->type != MSG_ACTIVITY) continue;
-        latest = m->id;
-        if (s->activity_sent && m->id >= s->activity_sent - 1) (*ids)[n++] = m->id;
+        if (m->type == MSG_ACTIVITY && m->id >= s->activity_from) (*ids)[n++] = m->id;
     }
     pthread_mutex_unlock(&a->mx);
-    if (!n) (*ids)[n++] = latest;           /* -1: only the operation */
+    if (!n) (*ids)[n++] = -1;
     return n;
 }
 
@@ -713,7 +711,7 @@ static void pump_row(FdxSession *s, int id) {
         for (const char *q = opcopy; *q; q++)
             hash = (hash ^ (unsigned char)*q) * 1099511628211UL;
     if (strcmp(summary, s->last_activity) == 0 && hash == s->last_detail_hash) return;
-    if (id >= 0) s->activity_sent = id + 1;
+    if (id >= 0) s->activity_from = id;
     int had = s->last_activity[0] != 0;
     snprintf(s->last_activity, sizeof s->last_activity, "%s", summary);
     s->last_detail_hash = hash;

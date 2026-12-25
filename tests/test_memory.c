@@ -8,6 +8,7 @@
 #include "../src/runopts.h"
 #include "../src/trust.h"
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,7 +28,7 @@ static char top[300], home[340], up[340], proj[380];
 /* a new home and a new project two folders below it, for each test */
 static void world(void) {
     static int n;
-    char base[] = "/tmp/fdx_memory_XXXXXX", real[256];
+    char base[] = "/tmp/fdx_memory_XXXXXX", real[PATH_MAX];
     if (n++) { char *cmd = xstrdupf("rm -rf '%s'", top); CHECK(system(cmd) == 0); free(cmd); }
     CHECK(mkdtemp(base) != NULL && realpath(base, real) != NULL);
     snprintf(top, sizeof top, "%s", real);
