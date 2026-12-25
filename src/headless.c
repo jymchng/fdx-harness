@@ -38,6 +38,7 @@
 #include "engine/hooks.h"
 #include "ipc/json.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <limits.h>
 #include <poll.h>
@@ -718,7 +719,10 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
     r->stopped = NULL;
     r->stopped_early = 0;
     t->status = AG_IDLE;             /* the end of an earlier turn is not the end of this one */
-    int send_rc = tui_send(t, prompt, NULL, &queued);
+    char *init = !run_options()->no_commands && !strncmp(prompt, "/init", 5) && (!prompt[5] || isspace((unsigned char)prompt[5]))
+               ? ux_init_prompt(r->project, prompt + 5 + strspn(prompt + 5, " \t\r\n")) : NULL;
+    int send_rc = tui_send(t, init ? init : prompt, NULL, &queued);
+    free(init);
 
     int done = 0, failed = 0, interrupted = 0, timed_out = 0, lost = 0;
     if (send_rc != 0) {

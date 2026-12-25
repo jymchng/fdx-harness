@@ -88,6 +88,8 @@ char *ux_bug_report_text(const char *desc, const char *version, const char *syst
 /* Prompt sent to the agent by /code-review and /security-review; focus may be
  * NULL. Caller frees. */
 char *ux_review_prompt(int security, const char *focus);
+/* /init: what the model is asked, for the files that `project` has. */
+char *ux_init_prompt(const char *project, const char *more);
 /* How to make Shift+Enter send a newline in `term` (TERM_PROGRAM or TERM).
  * NULL or an unknown name gives generic advice. Caller frees. */
 char *ux_terminal_setup_text(const char *term);

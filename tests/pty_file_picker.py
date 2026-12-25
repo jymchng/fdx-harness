@@ -275,14 +275,16 @@ def behaviour():
         check("/recap summarizes the conversation",
               app.wait(lambda t: "Recap ·" in t, 3), app)
 
-        # /init writes a starter AGENTS.md, and refuses to overwrite it
+        # /init asks the model: about a new file, then about the one that is there
         app.send("/init\r")
-        check("/init creates AGENTS.md",
-              app.wait(lambda t: "Created AGENTS.md" in t, 3) and
-              os.path.exists(os.path.join(proj, "AGENTS.md")), app)
+        check("/init asks for a new file",
+              app.wait(lambda t: "write a CLAUDE.md in its top folder" in t, 5) and
+              not os.path.exists(os.path.join(proj, "CLAUDE.md")), app)
+        with open(os.path.join(proj, "AGENTS.md"), "w") as f:
+            f.write("mine\n")
         app.send("/init\r")
-        check("/init refuses to overwrite",
-              app.wait(lambda t: "already exists" in t, 3), app)
+        check("/init asks to improve the file",
+              app.wait(lambda t: "improve its AGENTS.md" in t, 5), app)
 
         # /cd moves the TUI's project directory (last: it changes the index)
         app.send("\x15")

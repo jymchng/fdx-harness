@@ -59,7 +59,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/hooks` | partly | a list, no menu |
 | `/ide` | missing | |
 | `/import` | missing | |
-| `/init` | partly | writes a starter `AGENTS.md` from a template, without the model (`src/app.c:3458`) |
+| `/init` | same | the model reads the project and writes `CLAUDE.md`, or improves the file that is there (`AGENTS.md` when it is the only one), also with `-p`; rules of Cursor and Copilot are read; without `CLAUDE_CODE_NEW_INIT` and the offer of `/import`; `test_tool_search.py init` |
 | `/insights` | same | HTML report of the sessions on this machine (`src/app.c:4118`) |
 | `/keybindings` | same | makes `keybindings.json` when it is not there and opens it; `tests/pty_keys.py` keybindings_command |
 | `/list-agents` | partly | alias of `/agents` |

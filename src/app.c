@@ -4430,37 +4430,12 @@ static void cmd_hooks(App *ap) {
     sb_free(&b);
 }
 
-/* /init: create a starter project memory file, never overwriting one. */
-static void cmd_init(App *ap) {
-    if (!ap->root || !ap->root[0]) { sys_msg_error(ap, "No project root."); return; }
-    char agents[1024], claude[1024];
-    snprintf(agents, sizeof agents, "%s/AGENTS.md", ap->root);
-    snprintf(claude, sizeof claude, "%s/CLAUDE.md", ap->root);
-    if (fs_exists(agents) || fs_exists(claude)) {
-        sys_msg(ap, "A memory file already exists (AGENTS.md or CLAUDE.md); edit it instead.");
-        return;
-    }
-    char readme_path[1024] = "";
-    snprintf(readme_path, sizeof readme_path, "%s/README.md", ap->root);
-    char *readme = NULL; size_t rlen = 0;
-    if (fs_read_file(readme_path, &readme, &rlen) != 0) readme = NULL;
-    size_t n = 0;
-    char **entries = fs_list_dir(ap->root, &n);
-    char *draft = text_project_memory(ap->root, readme, (const char *const *)entries, n);
-    for (size_t i = 0; i < n; i++) free(entries[i]);
-    free(entries);
-    free(readme);
-    if (!draft) { sys_msg_error(ap, "Could not build the memory draft."); return; }
-    FILE *f = fopen(agents, "w");
-    if (!f) {
-        free(draft);
-        sys_msg_error(ap, "Could not write AGENTS.md.");
-        return;
-    }
-    fputs(draft, f);
-    fclose(f);
-    free(draft);
-    sys_msg(ap, "Created AGENTS.md - edit it to describe the project.");
+/* /init: the model looks at the project and writes its memory file. */
+static void cmd_init(App *ap, const char *arg) {
+    if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
+    char *prompt = ux_init_prompt(ap->cur->project, arg);
+    app_send_user_message(ap, ap->cur, prompt, NULL, 0);
+    free(prompt);
 }
 
 /* The session keeps the loops, so that they go on without this window. */
@@ -5587,7 +5562,7 @@ void app_do_command(App *ap, const char *line) {
         sys_msg(ap, text);
         free(text);
     }
-    else if (!strcmp(cmd, "/init")) cmd_init(ap);
+    else if (!strcmp(cmd, "/init")) cmd_init(ap, arg);
     else if (!strcmp(cmd, "/reload-skills")) {
         /* pick up SKILL.md files added or edited since startup */
         skills_load(ap);

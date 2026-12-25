@@ -61,7 +61,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/cd",          "[dir]",     "Change the project directory of this TUI", 0 },
     { "/recap",       "",          "Summarize the conversation so far", 0 },
     { "/reload-skills", "",        "Re-scan SKILL.md files and rebuild the menu", 0 },
-    { "/init",        "",          "Create a starter AGENTS.md memory file", 0 },
+    { "/init",        "[focus]",   "Let the model write a CLAUDE.md for this project", 0 },
     { "/skills",      "",          "List available skills and their sources", 0 },
     { "/rename",      "<name>",    "Rename this session", 0 },
     { "/resume",      "[id|name]", "Open an earlier conversation, or the picker", 0 },
@@ -744,6 +744,43 @@ char *ux_review_prompt(int security, const char *focus) {
     if (focus && focus[0]) sb_addf(&b, " Focus on: %s.", focus);
     return b.s;
 }
+
+char *ux_init_prompt(const char *project, const char *more) {
+    static const char *const MEMORY[] = { "CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md" };
+    static const char *const OTHERS[] = { ".cursor/rules", ".cursorrules", ".github/copilot-instructions.md" };
+    const char *have = NULL;
+    Sb b;
+    sb_init(&b);
+    for (int i = 0; i < 3 && !have; i++) {
+        char *p = path_join(project, MEMORY[i]);
+        if (fs_exists(p)) have = MEMORY[i];
+        free(p);
+    }
+    if (have)
+        sb_addf(&b, "Look at this project and improve its %s, which you read in every session here. Propose what is "
+                    "missing, wrong or out of date, and make the changes as small edits: keep what the person wrote, "
+                    "and do not write the file anew. If nothing needs to change, say so.\n\n", have);
+    else
+        sb_add(&b, "Look at this project and write a CLAUDE.md in its top folder: the notes that you read at the "
+                   "start of every session here.\n\n");
+    sb_add(&b, "First read what tells you how it works: the README, the build files, the CI configuration, and enough "
+               "of the source to see how the parts fit together. Then the file has:\n"
+               "- the commands that people use here to build, lint and test, and to run a single test\n"
+               "- the architecture that one only sees after reading several files\n"
+               "- conventions of this project that differ from what is usual\n\n"
+               "Keep it short. Leave out what any developer knows, lists of files that a look at the folder gives, "
+               "and whatever you did not find in the project: nothing invented, and no secrets.");
+    int named = 0;
+    for (int i = 0; i < 3; i++) {
+        char *p = path_join(project, OTHERS[i]);
+        if (fs_exists(p)) sb_addf(&b, "%s%s", named++ ? ", " : "\n\nTake over what matters from the rules for other tools: ", OTHERS[i]);
+        free(p);
+    }
+    if (named) sb_addch(&b, '.');
+    if (more && more[0]) sb_addf(&b, "\n\nThe person adds: %s", more);
+    return b.s;
+}
+
 /* ---- user keybindings ---------- */
 
 static const struct { const char *name; int code; unsigned cp; } KEY_NAMES[] = {

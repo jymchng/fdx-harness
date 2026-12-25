@@ -249,7 +249,22 @@ def rows(w):
     check("Called small 2 times · 1 failed" in stored(w), "one failed", re.findall(r"Called [ -~·]{0,60}", stored(w)))
 
 
-TESTS = [pictures, rows, load_and_call, compaction, words, upfront, switched_off, too_many, failed]
+def init(w):
+    """/init asks the model for the file, or to improve the one that is there"""
+    w.run("/init look at the tests")
+    check("write a CLAUDE.md in its top folder" in told(seen[0]) and "The person adds: look at the tests" in told(seen[0]),
+          "a new file", told(seen[0])[-900:])
+    os.mkdir(w.d + "/proj/.cursor")
+    os.mkdir(w.d + "/proj/.cursor/rules")
+    for name in ("AGENTS.md", "CLAUDE.md"):
+        with open(w.d + "/proj/" + name, "w") as f: f.write("mine")
+        w.run("/init")
+        check("improve its " + name in told(seen[0]) and ".cursor/rules." in told(seen[0]), "improves " + name, told(seen[0])[-900:])
+    w.run("/init", "--disable-slash-commands")
+    check("improve its" not in told(seen[0]), "only text without commands")
+
+
+TESTS = [init, pictures, rows, load_and_call, compaction, words, upfront, switched_off, too_many, failed]
 
 if __name__ == "__main__":
     for t in TESTS:
