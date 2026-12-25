@@ -1,0 +1,30 @@
+ ▟██████▙  fdx 4.0.171
+ █  ✻   █  session-e7cb439d ✓ · claude-opus-5-5
+ ▜██████▛  /work
+
+> where is the database?
+
+∴ Thinking
+
+● The shop reads its data from [internal host], port 5432.
+  The password is in .env; I changed nothing.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
