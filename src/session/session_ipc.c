@@ -67,7 +67,7 @@ static int role_allows(ClientRole role, const char *method) {
         "agent.revert_change", "agent.rewind", "agent.rewind_points", "agent.clear_history", "agent.compact", "session.cancel",
         "session.rename", "session.copy_terms", "session.adopt_terms", "session.leave",
         "session.set_model",
-        "agent.run_skill", "agent.background", "agent.send_now",
+        "agent.run_skill", "agent.background", "agent.send_now", "agent.await_background",
         "session.set_mode",
         "session.add_rule", "session.reload_sandbox",
         "session.add_dir", "session.remove_dir",
