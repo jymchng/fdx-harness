@@ -67,7 +67,7 @@ static int role_allows(ClientRole role, const char *method) {
     static const char *controller_ok[] = {
         "goal.set", "goal.clear",
         "schedule.loop", "schedule.stop_loops", "schedule.stop_wakeup", "session.background",
-        "agent.send_message", "agent.interrupt", "agent.approve", "agent.reject",
+        "agent.send_message", "agent.interrupt", "agent.approve", "agent.reject", "agent.ask_host",
         "agent.revert_change", "agent.rewind", "agent.rewind_points", "agent.clear_history", "agent.compact", "session.cancel",
         "session.rename", "session.copy_terms", "session.adopt_terms", "session.leave",
         "session.set_model",
@@ -664,7 +664,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         const char *from = j_as_str(fv, NULL), *reply_to = j_as_str(rv, NULL);
         int bad_sender = (fv && !(from && from[0] && sagent_sender_valid(from))) ||
                          (rv && !(from && reply_to && sagent_sender_valid(reply_to)));
-        if (!text[0]) {
+        if (!text[0] && !j_arr_len(j_obj_get(pl, "attachments"))) {
             ok = 0;
             j_free(resp);
             resp = NULL;
@@ -738,6 +738,31 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         agent_resolve_approval_ex(asks ? asks : a, allow, always, comment, choice);
         log_msg(LOG_INFO, "approval %s (always=%d)", allow ? "granted" : "denied", always);
         j_obj_set(resp, "resolved", j_bool(1));
+
+    } else if (!strcmp(method, "agent.ask_host")) {
+        const char *tool = j_as_str(j_obj_get(pl, "tool"), "");
+        Sb names; sb_init(&names);
+        JVal *all = mcp_tools_json(s->mcp), *notes = mcp_notes_json(s->mcp, 0, NULL);
+        int found = 0, starting = 0;
+        for (size_t i = 0; i < j_arr_len(all); i++) {
+            const char *name = j_as_str(j_obj_get(j_arr_get(all, i), "name"), "");
+            found |= !strcmp(name, tool);
+            sb_addf(&names, "%s%s", names.len ? ", " : "", name);
+        }
+        for (size_t i = 0; i < j_arr_len(notes); i++) {
+            JVal *one = j_arr_get(notes, i);
+            char *begins = xstrdupf("mcp__%s__", j_as_str(j_obj_get(one, "name"), ""));
+            starting |= !strncmp(tool, begins, strlen(begins)) && j_as_bool(j_obj_get(one, "connecting"), 0);
+            free(begins);
+        }
+        j_free(all);
+        j_free(notes);
+        Agent *asks = sagent_asking(s);
+        if (found) agent_ask_host(asks ? asks : a, tool);
+        j_obj_set(resp, "resolved", j_bool(found));
+        j_obj_set(resp, "starting", j_bool(starting));
+        j_obj_set(resp, "available", j_str(names.len ? names.s : "none"));
+        sb_free(&names);
 
     } else if (!strcmp(method, "agent.get_changes")) {
         int diff_index = (int)j_as_long(j_obj_get(pl, "diff_index"), -1);
@@ -1441,7 +1466,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         for (size_t i = 0; i < j_arr_len(mcp); i++)
             j_arr_add(arr, j_str(j_as_str(j_obj_get(j_arr_get(mcp, i), "name"), "")));
         /* those the model is offered, by the names it knows */
-        JVal *offered = j_arr(), *decl = tool_schema_build_for(1, s->cfg.print_mode || s->cfg.perm_deny_prompts);
+        JVal *offered = j_arr(), *decl = tool_schema_build_for(1, config_asks(&s->cfg));
         for (size_t i = 0; i < j_arr_len(mcp); i++)
             if (perm_evaluate(&s->cfg, j_as_str(j_obj_get(j_arr_get(mcp, i), "name"), ""), "") != PERM_DENY)
                 j_arr_add(decl, prompt_cache_clone(j_arr_get(mcp, i)));
@@ -1510,8 +1535,11 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
                !strcmp(method, "mcp.enable")) {
         const char *server = j_as_str(j_obj_get(pl, "server"), "");
         char merr[420] = "";
-        int mrc;
-        if (!strcmp(method, "mcp.reconnect"))
+        int mrc, all = -1;
+        Sb names; sb_init(&names);
+        if (!strcmp(method, "mcp.reconnect") && !strcmp(server, "all")) all = mcp_reconnect_all(s->mcp, &names);
+        if (all >= 0) mrc = 0;
+        else if (!strcmp(method, "mcp.reconnect"))
             mrc = mcp_reconnect(s->mcp, server, 0, merr, sizeof merr);
         else
             mrc = mcp_set_disabled(s->mcp, server, !strcmp(method, "mcp.disable"), 0,
@@ -1521,6 +1549,10 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         j_obj_set(resp, "ok", j_bool(mrc == 0));
         if (mrc != 0) {
             j_obj_set(resp, "error", j_str(merr));
+        } else if (all >= 0) {
+            char *said = all ? xstrdupf("connecting again: %s", names.s) : xstrdup("no server has failed or needs a sign-in");
+            j_obj_set(resp, "message", j_str(said));
+            free(said);
         } else if (!strcmp(method, "mcp.reconnect")) {
             j_obj_set(resp, "message", j_str("reconnected"));
         } else {
@@ -1536,6 +1568,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             else
                 j_obj_set(resp, "error", j_str(perr));
         }
+        sb_free(&names);
 
     } else if (!strcmp(method, "tool.get_invocations")) {
         long limit = j_as_long(j_obj_get(pl, "limit"), 50);

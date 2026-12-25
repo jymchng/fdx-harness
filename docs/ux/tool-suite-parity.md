@@ -138,8 +138,8 @@ addresses.
   https) is followed, at most five times, with the same check for each step. A
   redirect to another host or port is not followed: the model gets the new
   address and can call WebFetch with it, which passes the permission rules.
-- A proxy in `http_proxy`, `https_proxy` or `all_proxy` is used, except for the
-  hosts in `no_proxy`. It looks names up itself, so a name that this machine
+- The proxy of the environment ([order](provider-reference.md#a-companys-network)) is used, except for the
+  hosts in `NO_PROXY`. It looks names up itself, so a name that this machine
   cannot resolve still works; one that resolves to an internal address here is
   refused. `~/.curlrc` is not read.
 - One page may have 2 MB and take 25 seconds, redirects included.

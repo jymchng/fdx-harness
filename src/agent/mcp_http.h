@@ -40,6 +40,18 @@ int mcp_http_poll(McpHttp *h, char **msg);
 
 /* After initialize: the version that the server chose, sent from then on. */
 void mcp_http_set_version(McpHttp *h, const char *version);
+/* Revision 2026-07-28 (mcp_modern.h): no session, a refusal comes with a reason
+ * that mcp_http_next() gives, and closing its answer cancels a request. on 0:
+ * back to what a server of before expects. */
+void mcp_http_modern(McpHttp *h, const char *version, int on);
+/* The headers of the next message besides those of every one; taken. */
+void mcp_http_with(McpHttp *h, char **headers, int n);
+/* .. as mcp_http_listen(), but with this message and its headers. */
+void mcp_http_subscribe(McpHttp *h, const char *json, char **headers, int n);
+/* The answer that is awaited is no longer wanted. */
+void mcp_http_drop(McpHttp *h);
+/* 1: the last message was the reason of a refusal. */
+int mcp_http_refused(const McpHttp *h);
 /* A server whose entry sets a time limit may be silent for that long. */
 void mcp_http_patient(McpHttp *h, int ms);
 

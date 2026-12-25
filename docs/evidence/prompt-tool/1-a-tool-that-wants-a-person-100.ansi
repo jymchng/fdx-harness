@@ -1,0 +1,34 @@
+[1m[33m✻ fdx / Permission Required[0m
+ [1mMCP tool · perm · consent[0m
+[90m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m {}
+  [2m[90m{}[0m
+[90m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[2m │ The agent wants to call this MCP tool with the arguments below. Its server wants a person to[0m
+[2m[90m │ decide each time: approve once or deny with a note.[0m
+
+ Do you want to proceed?
+ [1m❯ 1. Yes[0m
+ [90m  2. No, tell fdx what to do differently (esc)[39m
+ [2m[90mTab to add a comment[0m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                   [7m[90m notices paused [0m
+                                                                   [7m[31m ! session-c90ac942 needs input [0m
+
+[2m[90m  Esc to cancel · Tab to amend · Enter to confirm[0m

@@ -26,6 +26,7 @@
 #include "plugin_store.h"
 #include "styles.h"
 #include "app.h"
+#include "doctor.h"
 #include "runopts.h"
 #include "engine/engine.h"
 #include "render.h"
@@ -907,6 +908,9 @@ static const char *app_mode_off(const App *ap, UxMode mode, const char *project)
 
 /* Say which permission rules are not understood and which restricting settings
  * have no effect: they protect nothing. */
+#define SAFE_MODE_OFF "CLAUDE.md, skills, plugins, hooks, agents, MCP servers, output styles, themes, keys and " \
+                      "status line of yours and of the project are off"
+
 static void app_report_rules(App *ap, const char *project) {
     Config *c = app_rules_of(ap, project);
     Sb b; sb_init(&b);
@@ -945,6 +949,10 @@ const char *app_start_refused(const App *ap) {
 void app_rules_at_start(App *ap) {
     const char *project = ap->cur ? ap->cur->project : ap->root;
     if (app_mode_off(ap, ap->mode, project)) ap->mode = UX_MODE_MANUAL;
+    if (run_options()->safe) {
+        if (ap->cur) sys_msg(ap, "Safe mode: " SAFE_MODE_OFF ".");
+        else snprintf(ap->hub_note, sizeof ap->hub_note, "Safe mode: /doctor in a session names what is off");
+    }
     if (ap->cur) { app_report_rules(ap, project); return; }
     Config *c = app_rules_of(ap, project);
     Sb b; sb_init(&b);
@@ -1151,8 +1159,6 @@ static int run_mcp_prompt(App *ap, const char *cmd, const char *arg) {
     j_free(list);
     return found;
 }
-
-#define IMAGES_MESSAGE_MAX 7000000
 
 /* What goes to the model for text and its attachments: prompt gets the pasted
  * texts (PRD 14.1), the result is the list of the attachments. *images: the
@@ -3668,6 +3674,18 @@ void app_doctor_text(Sb *b, const Config *c, const Config *rules, const char *pr
     sb_addf(b, "\n· config: %s", fs_exists(path) ? path : "(defaults) (none loaded)");
     free(path);
     free(home);
+    char wrong[300];
+    const char *way = net_proxy(c->provider_base_url[0] ? c->provider_base_url : "https://api.anthropic.com/");
+    if (way) {
+        const char *login = strrchr(way, '@'), *host = strstr(way, "://");
+        char *shown = utf8_visible(login ? login + 1 : host ? host + 3 : way);
+        sb_addf(b, "\n· proxy to the provider: %s%s", shown, login ? " (with a login)" : "");
+        free(shown);
+    }
+    if (net_ca_problem(wrong, sizeof wrong)) sb_addf(b, "\n✗ certificates: %s", wrong);
+    else if (getenv("NODE_EXTRA_CA_CERTS") && *getenv("NODE_EXTRA_CA_CERTS"))
+        sb_addf(b, "\n· certificates: the system's and those of %s", getenv("NODE_EXTRA_CA_CERTS"));
+    if (run_options()->safe) sb_add(b, "\n· safe mode: " SAFE_MODE_OFF);
     sb_add(b, "\n· settings files: ");
     config_sources_report(rules, project, b);
     const ManagedSettings *org = managed_settings(0);
@@ -3741,6 +3759,7 @@ static void cmd_doctor(App *ap) {
     pthread_mutex_unlock(&ap->smgr_mx);
     app_doctor_agents(&b, ap->cur ? ap->cur->project : ap->root, c->project_level);
     app_doctor_styles(&b, ap->cur ? ap->cur->project : ap->root, c->project_level);
+    doctor_problems(&b, c, ap->cur ? ap->cur->project : ap->root);
     free(c);
     sys_msg(ap, b.s);
     sb_free(&b);
@@ -5444,7 +5463,7 @@ static void cmd_keybindings(App *ap) {
         sys_msg_error(ap, "Could not write keybindings.json.");
     } else {
         int rc = run_editor(ap, path);
-        keymap_refresh();
+        if (!run_options()->safe) keymap_refresh();
         sys_msg_owned(ap, xstrdupf("%s %s%s\n%s", made ? "Made" : "Opened", path,
                                    rc ? "; the editor ended with an error" : "", ux_keybinding_help()));
     }
@@ -8827,7 +8846,7 @@ static void form_question(App *ap, TuiSession *t, const Key *k) {
 static void dispatch(App *ap, Key *k) {
     int typing;
     unsigned contexts = key_contexts(ap, &typing);
-    if (k->code != K_MOUSEMOVE) keymap_refresh();
+    if (k->code != K_MOUSEMOVE && !run_options()->safe) keymap_refresh();
     /* the names of settings.json, unless the file has something for the key */
     int kb = key_binding_index(ap, k);
     if (kb >= 0 && !keymap_pending() && !(contexts && keymap_names(k, contexts, typing))) {
@@ -10664,7 +10683,7 @@ static void dispatch_key(App *ap, Key *k) {
             int is_question = t && !strcmp(t->appr_kind, "question");
             int is_exec = t && ux_perm_is_exec(t->appr_tool, t->appr_title), is_host = t && !strcmp(t->appr_kind, "network");
             UxPermOption opts[UX_PERM_OPTION_COUNT];
-            int nopts = is_plan ? 3 : ux_perm_options(ap->cfg.managed_rules_only || (t && t->appr_tool && !strcmp(t->appr_tool, "EnterPlanMode"))
+            int nopts = is_plan ? 3 : ux_perm_options(ap->cfg.managed_rules_only || (t && t->appr_once) || (t && t->appr_tool && !strcmp(t->appr_tool, "EnterPlanMode"))
                                                           ? UX_PERM_ONLY_ONCE : is_host ? UX_PERM_FOR_HOST
                                                           : is_exec && t->appr_no_auto ? 2 : is_exec, opts);
             /* Tab opens/closes the comment field (Claude Code approval UX) */
@@ -11184,6 +11203,7 @@ int app_run(App *ap) {
         statusbar_tick(ap);
 
         approval_follow(ap);
+        if (ap->appr_fresh) approval_drop_early_keys(ap);      /* before the drawing: a quick answer counts */
         if (ap->dirty) {
             if (ap->state == ST_CONVERSATION && ap->cur && ap->cur->attached && !ap->cur->effort_known) {
                 TuiEffort asked;
@@ -11192,7 +11212,6 @@ int app_run(App *ap) {
             ui_render(ap);
             ap->dirty = 0;
         }
-        if (ap->appr_fresh) approval_drop_early_keys(ap);
 
         Key k;
         int has = term_read_key(&k, 50);

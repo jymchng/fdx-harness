@@ -848,7 +848,7 @@ static int pump_deltas(FdxSession *s, int before) {
         /* copy the text UNDER the lock: msg_append may realloc it
          * concurrently (heap-use-after-free found by ASAN) */
         char *tail = NULL, *text = NULL;
-        int thought = 0;
+        int thought = 0, anew = 0, restarts = 0;
         pthread_mutex_lock(&a->mx);
         size_t at = a->conv.n;
         while (at > 0 && a->conv.msgs[at - 1]->id >= prev) at--;
@@ -858,6 +858,11 @@ static int pump_deltas(FdxSession *s, int before) {
             const char *seen = seen_text(s, m);
             size_t len = strlen(seen);
             if (m->id == prev) {
+                if (m->restarts != s->delta_restarts) {
+                    s->delta_restarts = m->restarts;
+                    s->delta_sent = 0;
+                    anew = 1;
+                }
                 if (len > s->delta_sent) tail = xstrndup(seen + s->delta_sent, len - s->delta_sent);
                 if (len > s->delta_sent) s->delta_sent = len;
             } else {
@@ -865,16 +870,19 @@ static int pump_deltas(FdxSession *s, int before) {
                 if (before == INT_MAX && a->conv.unsent_from && a->conv.unsent_from < m->id) { wait = 1; break; }
                 next = m->id;
                 sent = len;
+                restarts = m->restarts;
                 thought = m->type == MSG_THINKING;
                 if (len || thought) text = xstrndup(seen, len);
             }
         }
         pthread_mutex_unlock(&a->mx);
+        if (anew) publish_text(s, "agent.message.restarted", prev, NULL);
         if (tail) publish_text(s, "agent.message.delta", prev, tail);
         if (next < 0) return wait;
         if (s->delta_open) publish_text(s, "agent.message.completed", prev, NULL);
         s->delta_msg_id = next;
         s->delta_sent = sent;
+        s->delta_restarts = restarts;
         s->delta_open = !thought;           /* a thought comes whole */
         if (text) publish_text(s, thought ? "agent.thinking" : "agent.message.delta", next, text);
     }
@@ -890,6 +898,7 @@ void sagent_mark_published(FdxSession *s) {
         if ((m->type != MSG_AGENT && m->type != MSG_THINKING) || !m->text) continue;
         s->delta_msg_id = m->id;
         s->delta_sent = strlen(seen_text(s, m));
+        s->delta_restarts = m->restarts;
         break;
     }
     for (size_t i = 0; i < a->conv.n; i++) a->conv.msgs[i]->unsent = 0;
@@ -950,17 +959,12 @@ static JVal *next_row(Agent *a, int *id) {
     return pl;
 }
 
-/* A retry that waits before anything ran has no row to stand in: only the
- * operation says why nothing happens. */
+/* Why nothing happens: the request waits to be sent again, or for an answer. */
 static void pump_retry(FdxSession *s) {
     Agent *a = s->agent;
     char op[sizeof s->retry_told] = "";
     pthread_mutex_lock(&a->mx);
-    if (a->op && !strncmp(a->op, "retrying ", 9)) {
-        snprintf(op, sizeof op, "%s", a->op);
-        for (size_t i = a->conv.n; i > 0 && a->conv.msgs[i - 1]->type != MSG_USER; i--)
-            if (a->conv.msgs[i - 1]->type == MSG_ACTIVITY) { op[0] = 0; break; }
-    }
+    if (op_waits(a->op)) snprintf(op, sizeof op, "%s", a->op);
     pthread_mutex_unlock(&a->mx);
     if (!strcmp(op, s->retry_told)) return;
     snprintf(s->retry_told, sizeof s->retry_told, "%s", op);
@@ -1149,6 +1153,7 @@ static JVal *approval_payload(const Agent *a, const Approval *req) {
     if (req->about) j_obj_set(pl, "about", j_str(req->about));
     j_obj_set(pl, "destructive", j_bool(req->destructive));
     if (req->by_rule) j_obj_set(pl, "by_rule", j_bool(1));
+    if (req->by_rule == APPROVAL_PERSON) j_obj_set(pl, "once", j_bool(1));
     if (req->by_rule == APPROVAL_LEAVES_BOX) j_obj_set(pl, "unsandboxed", j_bool(1));
     if (a->mgr->cfg && a->mgr->cfg->perm_disable_bypass) j_obj_set(pl, "no_bypass", j_bool(1));
     if (a->mgr->cfg && a->mgr->cfg->perm_disable_auto) j_obj_set(pl, "no_auto", j_bool(1));

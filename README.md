@@ -93,7 +93,7 @@ fdx -c                                  # go on with the last conversation here
 fdx -r                                  # choose an earlier one
 fdx -w                                  # work in a git worktree of its own
 fdx -p "what does main.c do?"           # one answer on stdout, for scripts
-fdx doctor                              # what fdx found on this machine
+fdx doctor                              # what fdx found here, and what is wrong with it
 ```
 
 **In a folder you do not know, use `fdx -p --bare`.** `-p` cannot ask, so without

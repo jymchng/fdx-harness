@@ -78,6 +78,7 @@ typedef struct McpTool {
     char *description;            /* owned, never NULL */
     char *schema_json;            /* owned inputSchema JSON, may be NULL */
     int  always_load;             /* _meta "anthropic/alwaysLoad": 1, -1, 0 = not given */
+    int  needs_person;            /* _meta "anthropic/requiresUserInteraction": true */
 } McpTool;
 
 /* One MCP resource (a "topic" in the @ picker). */
@@ -106,6 +107,10 @@ typedef struct McpServer {
     struct McpHttp *http;         /* a remote server, while connected */
     volatile int stop;            /* ends every wait for a remote server */
     int  connecting;              /* its first connection is under way */
+    int  retrying;                /* it went away: 1 = tried again, five times soon, 2 = now and then */
+    int  was_up;                  /* it was connected, and nobody has looked after it since */
+    int  last_status;             /* HTTP status of the last failure, 0 = no answer */
+    struct McpSet *set;
     pthread_t th; int has_th;     /* .. in this thread */
     char err[256];                /* why the last connection or call failed */
     int  needs_auth;              /* it refused fdx, and `fdx mcp login` can help */
@@ -119,6 +124,15 @@ typedef struct McpServer {
     char *instructions;           /* owned: what the server says of its use, or NULL */
     int  changed;                 /* MCP_TOOLS ..: the server said that this list is another now */
     long next_id;
+    int  modern;                  /* it speaks revision 2026-07-28: mcp_modern.h */
+    int  speaks;                  /* MCP_SPEAKS_..: what the last refusal or a late answer named */
+    long code;                    /* of the last error that it answered with */
+    long probe_id;                /* the question for its revisions, answered late */
+    int  gone_when_asked;         /* .. which it did not survive, */
+    int  mute_when_asked;         /* .. or did not answer */
+    char *subscribe;              /* owned: the message that asks for changes, or NULL */
+    int  subscribed;              /* the server tells of changes */
+    int64_t unsubscribed;         /* .. no more since then */
     int  ntools;
     McpTool tools[FDX_MCP_MAX_TOOLS_PER_SERVER];
     int  nresources;
@@ -139,6 +153,7 @@ typedef struct McpSet {
                                    * its yes starts, and is marked as unasked */
     int  asking;                  /* to put the questions: a server that waits for its yes
                                    * is listed even when the person has one of that name */
+    const char *folder;           /* the project, for a server that asks (roots/list); not owned */
     char *root;                   /* the project they were loaded for, or NULL */
     int  restart;                 /* start a server that has exited again at its next call */
     McpServer srv[FDX_MCP_MAX_SERVERS];
@@ -245,6 +260,12 @@ char *mcp_tell_auth(McpSet *m);
  * server's tools. */
 int mcp_reconnect(McpSet *m, const char *server, int timeout_ms,
                   char *err, size_t errn);
+/* Every server that failed or needs a sign-in, in the background. `names` gets
+ * them, "a, b". Returns how many, or -1 when there is a server named "all". */
+int mcp_reconnect_all(McpSet *m, Sb *names);
+/* Now and then: a remote server that went away is tried again in the
+ * background, as documented. */
+void mcp_tend(McpSet *m);
 /* Session-scoped enable/disable: stops a disabled server and clears its
  * catalog, or starts it again. */
 int mcp_set_disabled(McpSet *m, const char *server, int disabled, int timeout_ms,
@@ -274,6 +295,9 @@ int mcp_config_has(const char *scope, const char *project, const char *name);
 int mcp_config_remove(const char *scope, const char *project, const char *name,
                       char *path, size_t pn, char *err, size_t errn);
 
+/* Does its server want a person to approve every call of this tool? */
+int mcp_needs_person(McpSet *m, const char *full_name);
+
 /* Execute a discovered tool with JSON object arguments; *out is malloc'd
  * text. The server must still be connected. */
 int mcp_call_tool(McpSet *m, const char *full_name, const char *args_json,
@@ -288,6 +312,8 @@ int mcp_call_tool_cancel(McpSet *m, const char *full_name, const char *args_json
  * counts those of one result from 0. */
 typedef char *(*McpPicture)(void *ud, const char *base64, int n);
 void mcp_take_pictures(McpPicture take, void *ud);
+/* This thread's results are for fdx, not for the model: they come whole. */
+void mcp_take_whole(int on);
 
 /* Who answers the questions (elicitation/create) of servers to this thread's
  * calls: it returns the result for the server, {"action": ...}. Without one, and

@@ -432,7 +432,6 @@ int main(void) {
     {
         static const char *const bad[] = {
             "-p hello --nonsense", "-p hello --restricted",
-            "-p hello --safe-mode",
             "-p hello --disallowed-tools 'Bash(rm'",
             "-p hello --input-format stream-json </dev/null",
             "session list --nonsense", "runtime info --json", "agents --nonsense",

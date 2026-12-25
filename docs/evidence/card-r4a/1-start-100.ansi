@@ -1,0 +1,40 @@
+[1m[36m ▟██████▙[0m  [1mfdx 4.0.173[0m
+[1m[36m █  ✻   █[0m  [90mAgents Hub · 2 sessions · 2 completed[39m
+[1m[36m ▜██████▛[0m  [2m[90m/data/workspace/wt/tmp-fdx-r4/cap/shop[0m
+[90m  [1m[39mCompleted[0m
+  [2m[90mFinished sessions wait here for review[0m
+[36m  ❯ [31m✗[39m [1msession-74de6c35[0m  [2m[90mstand-in · 2% ctx[0m                                                     [90mFAILED
+[39m      [90m/memory[39m
+[90m    [31m✗[39m session-f1bd12c7  [2m[90mstand-in · 2% ctx[0m                                                     [90mFAILED
+[39m      [90m/memory[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  [32mSafe mode: /doctor in a session names what is off[39m
+
+[2m[90m  type a task · enter attach · space reply · ? help · tab details · ctrl+f filter · alt+p model[0m

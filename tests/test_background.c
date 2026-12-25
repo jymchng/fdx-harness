@@ -14,6 +14,7 @@
 #include "../src/ipc/json.h"
 #include "../src/util.h"
 #include "../src/log.h"
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -100,14 +101,22 @@ static void count(void *n) { ++*(int *)n; }
 static void test_end_with_output_closed(void) {
     ProcMgr *pm = pm_new();
     char err[256] = "", *shown = NULL, *none = NULL;
-    const char *const av[] = { "/bin/sh", "-c", "exec >&- 2>&-; sleep 0.5; exit 6", NULL };
+    /* it goes on until the file is there: no clock says when it is over */
+    char go[] = "/tmp/fdx-end-XXXXXX", line[200];
+    int fd = mkstemp(go);
+    CHECK(fd >= 0 && close(fd) == 0 && unlink(go) == 0);
+    snprintf(line, sizeof line, "exec >&- 2>&-; while [ ! -e %s ]; do sleep 0.02; done; exit 6", go);
+    const char *const av[] = { "/bin/sh", "-c", line, NULL };
     int over = 0, late = 0;
     int id = pm_start_argv(pm, "/tmp", av, "it", "lead", NULL, 0, -1, count, &over, err, sizeof err);
     pm_tell_end(pm, id, 1);
     for (int i = 0; i < 10; i++) { pm_pump(pm); msleep(20); }
     CHECK(id > 0 && over == 0 && pm_running_count(pm) == 1 && !pm_watch_take(pm, "lead", 0, &none));
+    fd = open(go, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    CHECK(fd >= 0 && close(fd) == 0);
     char *t = told(pm, 1, &shown);
     CHECK(t && strstr(t, "exit code 6") && over == 1);
+    unlink(go);
     free(t); free(shown);
     for (int i = 0; i < 70; i++) { pm_pump(pm); msleep(20); }
     CHECK(!pm_watch_take(pm, "lead", 0, &none));

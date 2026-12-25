@@ -1,0 +1,40 @@
+ ▟██████▙  fdx 4.0.173
+ █  ✻   █  session-16ff1f58 ○ · stand-in
+ ▜██████▛  /data/workspace/wt/tmp-fdx-r4/cap/shop
+
+· No memory files: safe mode.
+
+  Session notes: none yet. Start a line with # to save one.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

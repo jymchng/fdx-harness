@@ -58,6 +58,23 @@ another terminal, is used and not stopped.
 
 `--output-format` only applies with `-p`.
 
+### A request that is sent again
+
+When a request to the provider fails and is sent again, `stream-json` has a
+line for it at once (also without `--verbose`):
+
+```json
+{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"retry_delay_ms":561,
+ "error_status":529,"error":"overloaded","session_id":"795f5e33","uuid":"..."}
+```
+
+`error_status` is `null` when no HTTP answer came. `error` is `overloaded`,
+`rate_limit`, `server_error` or `unknown`. `no_response` is there when the head
+of an answer did not come in time: `waited_ms`, and `retry_wait_ms` for the
+next time. With `--include-partial-messages` a text that broke off is void: a
+new `message_start` follows. How often and how long:
+[Transient failures and retries](provider-reference.md#transient-failures-and-retries).
+
 ### Result object
 
 `json` and the final `stream-json` line share this shape:
@@ -182,7 +199,15 @@ has ended:
 ```
 
 (`id`, `model`, `session_id`, `uuid` and `parent_tool_use_id` are left out here.) A text of
-more than 64 KB in them is cut and says so. The calls of subagents are not shown.
+more than 64 KB in them is cut and says so. Each line comes when it happens: a call when it
+begins, its result when it has ended.
+
+What a subagent does, or a skill that runs in one, comes the same way, with the id of the
+`Agent` or `Skill` call that started it as `parent_tool_use_id`: first a user event with its
+prompt, then its tool calls and their results. With `--forward-subagent-text`, or
+`CLAUDE_CODE_FORWARD_SUBAGENT_TEXT=1`, also its text and thinking, and the agents that it
+starts itself. A skill in an agent that the prompt itself began (`/<skill>`) has no call:
+its messages carry `forked-command-<skill>` and come together after it has ended.
 
 When a hook ends the turn, a system event says why, and the result has
 `"terminal_reason":"hook_stopped"`:
@@ -203,8 +228,20 @@ With `--include-partial-messages` the text also comes while it is written, as
 `content_block_start`, `content_block_delta` (`text_delta`),
 `content_block_stop`, `message_stop`. Only text; not the input of tools.
 
-Not emitted yet: hook lifecycle events (`--include-hook-events`) and per-message token usage (`usage` is in the
-result only).
+Hooks tell of themselves, those of `SessionStart` always, the others with `--include-hook-events`:
+
+```json
+{"type":"system","subtype":"hook_started","hook_id":"...","hook_name":"PreToolUse:Bash","hook_event":"PreToolUse"}
+{"type":"system","subtype":"hook_response","hook_id":"...","hook_name":"PreToolUse:Bash","hook_event":"PreToolUse",
+ "output":"...","stdout":"...","stderr":"","exit_code":0,"outcome":"success"}
+```
+
+`outcome` is `success`, `error` or `cancelled`. While a command runs for more than a second
+and prints, `hook_progress` lines have what it printed so far. `Notification`, `SessionEnd`,
+`PreCompact` and `PostCompact` have no `hook_started`, and a `hook_response` only from a hook
+that runs in the background. The lines of `SessionStart` come after `system/init`.
+
+Not emitted yet: per-message token usage (`usage` is in the result only).
 
 ## 3. Input formats (`--input-format`)
 
@@ -223,7 +260,12 @@ line is parsed independently. Accepted user-message shapes:
 {"type":"user","content":"hello"}
 ```
 
-- content may be a string or an array of blocks; only `text` blocks are used;
+- content may be a string or an array of blocks: `text` and `image`. A picture has a
+  `source` of the type `base64` and is a PNG, JPEG, GIF or WebP of at most 3.75 MB, about
+  5 MB for all of one message; one that cannot be sent is named on stderr and to the model;
+- with `--replay-user-messages` (needs `stream-json` in and out) each message comes back on
+  stdout before its turn, with `"isReplay":true` and its own `uuid` if it had one, except
+  one with `"isSynthetic":true`;
 - lines whose `type` is not `user`/`human` (control messages, results) are
   ignored;
 - blank lines are ignored;
@@ -294,7 +336,8 @@ Without the option `permissions.defaultMode` counts. A name that is no mode ends
 the run with exit code 2 before anything starts. The session knows the mode
 before the first message, also with `--continue` and `--resume`; the `init` line
 and the `result` object name it as `permissionMode`. The model is not offered
-`AskUserQuestion` and `ExitPlanMode`, which need somebody to answer.
+`AskUserQuestion` and `ExitPlanMode`, which need somebody to answer (see
+`--permission-prompt-tool` below).
 
 Rules are comma or space separated and use the Claude Code syntax:
 
@@ -318,9 +361,54 @@ Rules accept both the Claude Code tool name and the internal fdx name, so
 `Write` matches fdx's `create` and `Bash` matches `run`, `test.run`, `git.*`,
 etc. MCP tools are named `mcp__<server>__<tool>`.
 
-Every declined approval is listed in the `permission_denials` array of
-stream-json results (`{"tool_name":"Write","tool_input":{"target":"..."}}`). A call
-that a `PreToolUse` hook refused is there too, with its `tool_use_id` and its whole input.
+### Who answers what is left
+
+What no rule, no `PermissionRequest` hook and no permission mode decides would
+be a question to a person.
+
+| Option | Answer |
+| --- | --- |
+| neither | no; the run goes on |
+| `--permission-prompt-tool mcp__<server>__<tool>` | that MCP tool of the run is asked and waited for |
+| `--permission-prompts none` | no, also with a prompt tool; the model is told that nobody can approve and not to try again. The setting `permissions.denyInsteadOfPrompting` does the same for every run |
+
+The tool gets `{"tool_name": "Bash", "input": {...}, "tool_use_id": "..."}` and
+returns one text block, and no `structuredContent`:
+
+```json
+{"behavior": "allow"}
+{"behavior": "allow", "updatedInput": {"command": "make test"}}
+{"behavior": "deny", "message": "Not on a Friday"}
+```
+
+`updatedInput` is the whole new input. It meets the deny rules like any other. The
+model reads the `message`. Any other answer, and none, is a no. When the tool is
+not there at the first question, the run ends with exit code 1 and
+`Error: MCP tool ... not found. Available MCP tools: ...`.
+
+An MCP tool that its server marks with `"anthropic/requiresUserInteraction": true`
+(`_meta` in `tools/list`) wants a person for every call: no allow rule, hook or
+mode answers for them, and an `allow` of the prompt tool counts as a no.
+
+With a prompt tool the model also has `AskUserQuestion`, `EnterPlanMode` and
+`ExitPlanMode`. The answers to `AskUserQuestion` come back in `updatedInput`, as
+`"answers": {"<question>": "<label or text>"}` with a list for several, or as
+`"response": "<text>"`. An approved plan is carried out in manual mode, so the
+tool is asked about each step. A command in the sandbox that wants to reach
+another host is asked about as `SandboxNetworkAccess` with `host` and `port`.
+
+Every call that was not allowed is in the `permission_denials` of the result
+(`tool_name`, `tool_use_id`, `tool_input`), also one that a `PreToolUse` hook
+refused. In `stream-json` each is also a line as it happens, except with a prompt
+tool or when a `PreToolUse` hook had decided:
+
+```json
+{"type":"system","subtype":"permission_denied","tool_name":"Bash","tool_use_id":"...",
+ "decision_reason_type":"mode","message":"Operation denied: ...","session_id":"...","uuid":"..."}
+```
+
+`decision_reason_type` is `rule`, `mode`, `hook` or `other`; `agent_id` names the
+subagent, if it was one.
 
 ## 6. Sessions: `--session-id`, `--resume`, `--continue`, `--fork-session`
 
@@ -449,15 +537,16 @@ whole table; `tests/test_unknown_project.py` tries each item.
 | --- | --- | --- |
 | `-p/--print`, prompt from stdin | `-p`, `-`, piped stdin, both together | Match |
 | `--output-format text/json` | same result fields (`type`, `subtype`, `result`, `session_id`, `is_error`, `usage`, `modelUsage`, `total_cost_usd`, `num_turns`) | Match; `null` for what is not known |
-| `--output-format stream-json` | `system/init`, `assistant`, `result` events | Adapted (no hook events yet) |
+| `--output-format stream-json` | `system/init`, `assistant`, `result` events | Match |
 | `/skill` and commands as a prompt | same | Match; `/fast` and `/color` are not in fdx |
-| `--input-format text/stream-json` | same, multi-turn | Match for user text messages |
+| `--input-format text/stream-json` | same, multi-turn | Match for text and pictures |
 | `--max-turns` | same: answers of the model to one message, `error_max_turns` result | Match |
 | `--allowed-tools/--disallowed-tools` | same rule syntax, both name spellings | Adapted (no wildcard MCP server rules beyond glob) |
 | `--permission-mode`, `--dangerously-skip-permissions` | all six modes and `manual` | Same |
 | `--session-id`, `--resume`, `--continue`, `--fork-session`, `--name`, `--model` | same; UUIDs map to 8-hex ids | Adapted (output shows the 8-hex id) |
 | `--include-partial-messages` | text only | Adapted |
-| `--include-hook-events`, `--replay-user-messages` | - | Missing |
+| `--permission-prompt-tool`, `--permission-prompts` | same | Match |
+| `--include-hook-events`, `--replay-user-messages`, `--forward-subagent-text` | same | Match; the `SessionStart` lines come after `init` |
 | `--json-schema`, `--max-budget-usd`, `--fallback-model`, `--no-session-persistence` | same | Adapted (no `pattern` in a schema; a budget needs a known price) |
 | IDE extension / `--ide` | protocol only | Missing |
 | MCP servers | local and remote ones | Adapted (a large result is cut, not saved to a file; `--mcp-config` takes local servers only) |

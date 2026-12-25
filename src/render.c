@@ -296,11 +296,17 @@ static void draw_status_row(App *ap, int y, const SegLines *tip) {
         char took[32] = "", counter[48] = "";
         if (ap->cur->turn_started && !ap->shell_busy) ux_duration((long)((now_ms() - ap->cur->turn_started) / 1000), took, sizeof took);
         long tokens = ux_estimate_tokens((size_t)ap->cur->turn_output_chars);
-        if (tokens > 0) ux_token_counter(tokens, counter, sizeof counter);
+        if (tokens > 0 && !ap->cur->retry_note[0]) ux_token_counter(tokens, counter, sizeof counter);
         if (took[0] || counter[0]) snprintf(more, sizeof more, " (%s%s%s)", took, took[0] && counter[0] ? " · " : "", counter);
         if (ap->cur->retry_note[0] && !ap->shell_busy) {
+            char note[sizeof ap->cur->retry_note + 8];
+            ux_countdown(ap->cur->retry_note, (long)(now_ms() - ap->cur->retry_at), note, sizeof note);
             size_t used = strlen(more);
-            snprintf(more + used, sizeof more - used, " · %s", ap->cur->retry_note);
+            /* a long silence is all there is to say: it needs the width */
+            if (!strncmp(note, OP_WAIT, strlen(OP_WAIT))) {
+                snprintf(line, sizeof line, "%s %.230s", ux_spin(ap->spin, ap->cfg.animation), note);
+                more[0] = 0;
+            } else snprintf(more + used, sizeof more - used, " · %s", note);
         }
     }
     y += term_h() >= 14;
@@ -580,7 +586,9 @@ static void draw_command_menu(App *ap, int y_bottom) {
         int sel = first + i == p->sel, fg = sel ? ux_color(UXC_MENTION) : FG_GRAY;
         int lines = text[i].n > 1 ? 2 : 1;
         const char *raw = p->items[first + i];
-        char *word = xstrndup(raw, strcspn(raw, " ")), *name = ellipsis1(word, col - 5);
+        /* the command without its arguments, but with the mark of an MCP prompt */
+        char *word = str_ends_with(raw, " (MCP)") ? xstrdup(raw) : xstrndup(raw, strcspn(raw, " "));
+        char *name = ellipsis1(word, col - 5);
         for (int l = 0; l < lines; l++, y++) {
             if (y < 1) continue;
             clear_row(y, W);
@@ -3065,7 +3073,7 @@ static int draw_approval(App *ap, TuiSession *t) {
     dlg_text(&d, 1, "Do you want to proceed?", FG_DEFAULT, 0, DLG_KEEP);
 
     UxPermOption opts[UX_PERM_OPTION_COUNT];
-    int nopts = ux_perm_options(ap->cfg.managed_rules_only || !strcmp(t->appr_tool ? t->appr_tool : "", "EnterPlanMode") ? UX_PERM_ONLY_ONCE
+    int nopts = ux_perm_options(ap->cfg.managed_rules_only || t->appr_once || !strcmp(t->appr_tool ? t->appr_tool : "", "EnterPlanMode") ? UX_PERM_ONLY_ONCE
                                 : is_host ? UX_PERM_FOR_HOST : is_exec && t->appr_no_auto ? 2 : is_exec, opts);
     int mcp = t->appr_tool && !strncmp(t->appr_tool, "mcp__", 5);
     for (int i = 0; i < nopts; i++) {
