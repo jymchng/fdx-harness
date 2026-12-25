@@ -422,7 +422,6 @@ static char *save_picture(const char *dir, const char *type, const unsigned char
 
 char *media_tool_picture(MediaSlot *slot, const char *base64, int n, const char *dir) {
     size_t len = 0, sent = 0;
-    if (!type_of_base64(base64 + strspn(base64, " \t\r\n"))) return NULL;
     unsigned char *data = base64_decode(base64, &len);
     const char *type = data ? image_type_of((const char *)data, len) : NULL;
     if (!type) { free(data); return NULL; }
