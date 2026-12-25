@@ -1,7 +1,7 @@
-# Agents Hub reference specification
+# Agents view reference specification
 
 Status: fdx design specification grounded in the observed Claude Code
-agents view (v2.1.336). Claude has no identical screen; the closest
+agents view (v2.1.336). The
 reference is `claude agents`, captured at 100x32, 80x24, 60x20 and 40x16
 (`research/claude-code/captures/07`, `17`, `18`).
 
@@ -54,61 +54,51 @@ Measured rules:
 - Logo art dropped below ~70 columns; section blocks dropped as height
   shrinks; input always kept.
 
-## 3. fdx hub layout
-
-### 100x32 (implemented, captured)
+## 3. fdx agents view
 
 ```
-✻ fdx / Agents Hub                                                     1 session
+ ▟██████▙  fdx v4.0.x
+ █  ✻   █  New sessions: Opus 5.6 · ~/shop
+ ▜██████▛  2 completed
+
+  Your session moved to the background · enter opens it · esc returns to it · ctrl+c twice exits
+
   Completed
-  Finished sessions wait here for review
-  ❯ ✓ session-a4a5417d                                                       DONE
-      audit the agents hub layout
+❯ ∙ what does the shop sell?  Bread, and cakes on Saturday.                                      10s
+  ∙ write the price list      Done: prices.md has 14 rows.                                        4s
 
-↑↓ Navigate   ENTER Attach   N New   D Detach   Q Quit
-Ctrl+G Agents Hub ← 1 agent                              ~/fdx · sessions over UDS
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ describe a task for a new session
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ? for shortcuts · enter to open · space to reply
 ```
-
-### 40x16 (implemented, captured)
-
-```
-✻ fdx                          1 session
-  ❯ ✓ session-a4a5417d              DONE
-
-↑↓   ↵   N   Q
-Ctrl+G Agents Hub ← 1 agent
-```
-
-### Geometry contract
 
 | property | value |
 |---|---|
-| header | 1 row (brand + right-aligned count when it fits) |
-| content margin | 2 columns |
-| selection field | 4 columns (`  ❯ ` / `    `) |
-| status glyph column | 4 |
-| identity column | 6 |
-| right status | right-aligned |
-| task line | column 6, next row, dim |
-| footer | 2 rows for the hub (hints, breadcrumb) |
-| section title | 2 columns, bold |
-| section subtitle | 2 columns, dim, only at height >= 22 |
-| sections enabled | height >= 18 and the list fits |
-| flat-list fallback | below that, windowed around the selection |
+| header | logo and three lines; without the logo below 70 columns |
+| sections | Needs input, Working, Completed; in an empty view with a line about each |
+| row | `❯` at column 0, sign at 2, title at 4 (24 wide), what the session does or said last, age at the right |
+| sign | `✻` at work or waiting, `∙` at rest |
+| list too long | no empty rows, a window around the selection with `↓ N more` |
+| input and footer | as in a conversation |
+
+It opens with `fdx agents`, `←` on an empty prompt and `/agents`, and at the start
+with `"startView": "agents"`. A new conversation in which nothing was said is not in
+the list.
 
 ## 4. Information model
 
 | directive requirement | source | current hub |
 |---|---|---|
-| Agent identity | `TuiSession.id` | `session-<id>` |
+| Agent identity | `TuiSession.id` | the first task; the id in the details |
 | Role/specialization | engine agent list (`/tasks`, ST_TEAM) | not in hub |
-| Current task | `TuiSession.task` | task line |
-| Current status | `AgentStatus` from IPC | glyph + text |
+| Current task | `TuiSession.task` | title of the row |
+| Current status | `AgentStatus` from IPC | section and sign |
 | Progress | engine task board | not in hub |
-| Current activity | `TuiSession.op` | not in hub |
-| Latest output | conversation mirror (only when attached) | not in hub |
+| Current activity | `TuiSession.op` | middle of the row |
+| Latest output | conversation mirror (only when attached) | middle of the row |
 | Errors/blockers | `last_error`, approval pending | waiting/failed status only |
-| Completion | `AG_DONE` / `AG_STOPPED` | DONE / STOPPED |
+| Completion | `AG_DONE` / `AG_STOPPED` | Completed |
 | Interaction | attach/reply/rename/details/spawn/new/detach | Enter or → / Space / Ctrl+R / Tab / A (details open) / N / D |
 
 Progressive disclosure is the rule: the row shows identity, status and
@@ -122,23 +112,23 @@ fdx exposes six `AgentStatus` values over IPC. The directive's twelve
 states map as follows; states without a distinct value are a known gap and
 must not be faked in the TUI.
 
-| directive state | fdx status | glyph | label |
+| directive state | fdx status | sign | section, word |
 |---|---|---|---|
-| Idle | `AG_IDLE` | ○ | READY |
+| Idle | `AG_IDLE` | ∙ | Completed |
 | Queued | - | - | - |
-| Planning | `AG_WORKING` | ● | RUNNING |
-| Running | `AG_WORKING` | ● | RUNNING |
-| Waiting for tool | `AG_WORKING` | ● | RUNNING |
-| Waiting for approval | `AG_WAITING` | ! | WAITING |
+| Planning | `AG_WORKING` | ✻ | Working |
+| Running | `AG_WORKING` | ✻ | Working |
+| Waiting for tool | `AG_WORKING` | ✻ | Working |
+| Waiting for approval | `AG_WAITING` | ✻ | Needs input |
 | Waiting for another agent | - | - | - |
 | Blocked | - | - | - |
 | Retrying | - | - | - |
-| Completed | `AG_DONE` | ✓ | DONE |
-| Failed | `AG_FAILED` | ✗ | FAILED |
-| Cancelled | `AG_STOPPED` | ■ | STOPPED |
+| Completed | `AG_DONE` | ∙ | Completed |
+| Failed | `AG_FAILED` | ∙ | Completed, `failed` |
+| Cancelled | `AG_STOPPED` | ∙ | Completed, `stopped` |
 
-Every state uses glyph + text, never color alone. A disconnected session
-shows `dead` in the error color.
+No state is told by color alone. A session that does not answer says so in the
+error color.
 
 ## 6. Navigation and interaction
 
@@ -212,7 +202,7 @@ Planned (not implemented, listed so they are not claimed):
 ## 8. Agent output marker
 
 Requirement: agent response messages use `●`. The main conversation now
-renders assistant text with `●`, and tool blocks with `⏺` / `⎿`. The hub
+renders assistant text with `●`, and tool blocks with `●` / `⎿`. The hub
 has no response view; its details pane mirrors the session's agent list
 only.
 

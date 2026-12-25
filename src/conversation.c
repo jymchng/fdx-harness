@@ -109,6 +109,30 @@ Msg *conv_add_thinking(Conv *c, const char *text) {
     m->text = xstrdup(text ? text : "");
     return m;
 }
+void conv_drop_system(Conv *c, const char *text) {
+    size_t k = 0;
+    for (size_t i = 0; i < c->n; i++) {
+        Msg *m = c->msgs[i];
+        if (m->type == MSG_SYSTEM && !strcmp(m->text, text)) msg_free(m);
+        else c->msgs[k++] = m;
+    }
+    if (k == c->n) return;
+    c->n = k;
+    c->flat_n = 0;
+    c->gen++;   /* the flattened view is stale */
+}
+
+void conv_before_queued(Conv *c) {
+    if (!c->n) return;
+    size_t k = c->n - 1;
+    while (k >= 2 && c->msgs[k - 1]->type == MSG_SYSTEM && !strcmp(c->msgs[k - 1]->text, FDX_QUEUED_NOTE) &&
+           c->msgs[k - 2]->type == MSG_USER) k -= 2;
+    Msg *last = c->msgs[c->n - 1];
+    memmove(c->msgs + k + 1, c->msgs + k, (c->n - 1 - k) * sizeof *c->msgs);
+    c->msgs[k] = last;
+    c->gen++;
+}
+
 Msg *conv_add_system(Conv *c, const char *text) {
     Msg *m = conv_alloc_msg(c, MSG_SYSTEM);
     m->text = xstrdup(text ? text : "");
@@ -127,6 +151,12 @@ void msg_append(Msg *m, const char *text, size_t n) {
     m->text = xrealloc(m->text, old + n + 1);
     memcpy(m->text + old, text, n);
     m->text[old + n] = 0;
+    m->dirty = 1;
+}
+void msg_restart(Msg *m) {
+    if (!m || !m->text) return;
+    m->text[0] = 0;
+    m->restarts++;
     m->dirty = 1;
 }
 void conv_set_activity(Msg *m, const char *summary, const char *detail, ActStatus st) {
@@ -450,7 +480,7 @@ static char **md_split(const char *text, size_t *n) {
 
 static void md_push_text(Md *md, const char *text, int fg, int attr) {
     SegLine l; memset(&l, 0, sizeof l);
-    if (md->first) seg_add(&l, "● ", ux_color(UXC_ACCENT), AT_BOLD);
+    if (md->first) seg_add(&l, "● ", FG_DEFAULT, 0);
     else seg_add(&l, "  ", FG_DEFAULT, 0);
     if (text && *text) seg_add(&l, text, fg, attr);
     push_line(md->out, l);
@@ -1007,7 +1037,7 @@ static int md_push_styled(Md *md, const char *text, const char *mask) {
     if (avail < 4) avail = 4;
     if (str_disp_width(text) > avail) return 0;
     SegLine l; memset(&l, 0, sizeof l);
-    if (md->first) seg_add(&l, "● ", ux_color(UXC_ACCENT), AT_BOLD);
+    if (md->first) seg_add(&l, "● ", FG_DEFAULT, 0);
     else seg_add(&l, "  ", FG_DEFAULT, 0);
     size_t len = strlen(text), i = 0;
     while (i < len) {
@@ -1112,8 +1142,10 @@ static size_t md_list_block(Md *md, char **lines, size_t n, size_t i) {
         else if (its[k].indent > stack[depth - 1] && depth < 16) stack[depth++] = its[k].indent;
         its[k].level = (int)depth - 1;
     }
+    int pad[16] = { 2 };        /* a nested list stands under the text of its item */
     for (size_t k = 0; k < ni; k++) {
-        int indent = 2 + 2 * its[k].level;
+        int indent = pad[its[k].level];
+        if (its[k].level < 15) pad[its[k].level + 1] = indent + (int)strlen(its[k].marker);
         Sb pre, con;
         sb_init(&pre); sb_init(&con);
         for (int s = 0; s < indent; s++) { sb_addch(&pre, ' '); sb_addch(&con, ' '); }
@@ -1167,11 +1199,8 @@ static size_t md_quote_block(Md *md, char **lines, size_t n, size_t i) {
     return i;
 }
 
-static void md_code_line(Md *md, const char *s, int first) {
+static void md_code_line(Md *md, const char *s) {
     if (md_blank_line(s)) { md_push_blank(md); return; }
-    /* the reference marks the first line of every code block, not only the
-     * first block of the message */
-    if (first) md->first = 1;
     int avail = md->width - 2;
     if (avail < 4) avail = 4;
     size_t len = strlen(s), pos = 0;
@@ -1234,7 +1263,7 @@ static void md_render(SegLines *out, int width, const char *text, int cont) {
     if (ux_hyperlinks_supported()) md_collect_links(text ? text : "", &links, &nlinks);
     size_t n = 0;
     char **lines = md_split(text ? text : "", &n);
-    size_t i = 0;
+    size_t i = 0, after_para = (size_t)-1;      /* the line after a paragraph */
     while (i < n) {
         if (md_blank_line(lines[i])) { i++; continue; }
         char ch; size_t flen;
@@ -1247,7 +1276,7 @@ static void md_render(SegLines *out, int width, const char *text, int cont) {
             }
             if (j > body) {              /* an empty fence leaves no trace */
                 md_blank(&md);
-                for (size_t k = body; k < j; k++) md_code_line(&md, lines[k], k == body);
+                for (size_t k = body; k < j; k++) md_code_line(&md, lines[k]);
             }
             i = j < n ? j + 1 : n;
             continue;
@@ -1256,7 +1285,7 @@ static void md_render(SegLines *out, int width, const char *text, int cont) {
             /* raw HTML is passed through line by line (the reference keeps
              * the author's line breaks and indentation) */
             while (i < n && !md_blank_line(lines[i])) {
-                md_code_line(&md, lines[i], 0);
+                md_code_line(&md, lines[i]);
                 i++;
             }
             continue;
@@ -1273,7 +1302,12 @@ static void md_render(SegLines *out, int width, const char *text, int cont) {
         if (md_table_start(lines, n, i)) { md_blank(&md); i = md_table(&md, lines, n, i); continue; }
         int lvl, ord, num;
         const char *it;
-        if (md_list_item(lines[i], &lvl, &ord, &num, &it)) { md_blank(&md); i = md_list_block(&md, lines, n, i); continue; }
+        if (md_list_item(lines[i], &lvl, &ord, &num, &it)) {
+            /* a list right under its sentence stays there */
+            if (after_para != i) md_blank(&md);
+            i = md_list_block(&md, lines, n, i);
+            continue;
+        }
         if (md_quote(lines[i])) { md_blank(&md); i = md_quote_block(&md, lines, n, i); continue; }
         if (md_hr(lines[i])) {
             md_blank(&md);
@@ -1283,7 +1317,7 @@ static void md_render(SegLines *out, int width, const char *text, int cont) {
             continue;
         }
         md_blank(&md);
-        i = md_para(&md, lines, n, i);
+        i = after_para = md_para(&md, lines, n, i);
     }
     for (size_t k = 0; k < n; k++) free(lines[k]);
     free(lines);
@@ -1309,6 +1343,279 @@ static void seglines_bidi_isolate(SegLines *sl) {
     }
 }
 
+/* ---- tool rows ----
+ *
+ * The session keeps one line for a call ("Ran `make` · exit 2", "Read 2 files ·
+ * a.c, b.c"). On the screen it is `● Bash(make)` with the result behind `⎿`;
+ * looking around is one line without a dot: "Searched for 2 patterns, read 1 file". */
+
+enum { LOOK_SEARCH, LOOK_READ, LOOK_LIST, LOOK_CHECK, LOOK_N };
+
+/* How many of what a row of looking around stands for; 0: it is another tool. */
+static size_t look_count(const Activity *a, int *kind) {
+    static const char *const VERB[LOOK_N] = { "Searched ", "Read ", "Listed ", "Checked " };
+    const char *s = a->summary ? a->summary : "";
+    int k = 0;
+    while (k < LOOK_N && strncmp(s, VERB[k], strlen(VERB[k]))) k++;
+    if (k == LOOK_N) return 0;
+    s += strlen(VERB[k]);
+    if (!strncmp(s, "terminal", 8)) return 0;
+    size_t n = 0;
+    int used = 0;
+    if (sscanf(s, "%zu memor%n", &n, &used) == 1 && used) return 0;
+    if (kind) *kind = k;
+    return sscanf(s, "%zu file%n", &n, &used) == 1 && used && n ? n : 1;
+}
+
+/* One row that is folded with its neighbours. */
+static int msg_folds(const Msg *m) {
+    return m->type == MSG_ACTIVITY && !m->force_expand && look_count(&m->act, NULL) > 0;
+}
+
+static size_t failed_in(const Activity *a) {
+    const char *at = a->summary ? strstr(a->summary, " failed") : NULL;
+    size_t n = 1;
+    if (!at || a->status != ACT_FAIL) return a->status == ACT_FAIL;
+    while (at > a->summary && at[-1] >= '0' && at[-1] <= '9') at--;
+    sscanf(at, "%zu", &n);
+    return n;
+}
+
+static void fold_lines(SegLines *out, Msg *const *m, size_t n, int width, int blank) {
+    static const char *const DONE[LOOK_N] = { "searched for", "read", "listed", "checked" },
+        *const NOW[LOOK_N] = { "searching for", "reading", "listing", "checking" },
+        *const ONE[LOOK_N] = { "pattern", "file", "directory", "state" },
+        *const MANY[LOOK_N] = { "patterns", "files", "directories", "states" };
+    size_t of[LOOK_N] = { 0 }, failed = 0;
+    int running = 0;
+    for (size_t i = 0; i < n; i++) {
+        int k = 0;
+        size_t c = look_count(&m[i]->act, &k);
+        of[k] += c;
+        failed += failed_in(&m[i]->act);
+        running |= m[i]->act.status == ACT_RUNNING;
+    }
+    Sb s; sb_init(&s);
+    for (int k = 0; k < LOOK_N; k++)
+        if (of[k]) sb_addf(&s, "%s%s %zu %s", s.len ? ", " : "", running ? NOW[k] : DONE[k], of[k], of[k] == 1 ? ONE[k] : MANY[k]);
+    if (s.s) s.s[0] = (char)(s.s[0] - 'a' + 'A');
+    if (running) sb_add(&s, "…");
+    SegLine l = { 0 };
+    if (blank) push_line(out, l);
+    seg_add(&l, "  ", FG_GRAY, 0);
+    char *cut = ellipsize(s.s, width > 6 ? width - 2 : 4);
+    seg_add(&l, cut, FG_GRAY, 0);
+    free(cut);
+    if (failed) {
+        char bad[40];
+        snprintf(bad, sizeof bad, " · %zu failed", failed);
+        seg_add(&l, bad, ux_color(UXC_ERROR), 0);
+    }
+    push_line(out, l);
+    sb_free(&s);
+}
+
+typedef enum { ROW_PLAIN, ROW_SHELL, ROW_WRITE, ROW_EDIT, ROW_CALL } RowKind;
+
+/* The parts of `● Name(argument)`; malloc'd, *arg NULL when there is none. */
+static RowKind tool_row(const Activity *a, char **name, char **arg, char **note) {
+    static const struct { const char *verb, *name; RowKind kind; } TOOL[] = {
+        { "Ran ", "Bash", ROW_SHELL }, { "Running ", "Bash", ROW_SHELL }, { "Started terminal ", "Bash", ROW_SHELL },
+        { "Monitoring ", "Monitor", ROW_SHELL }, { "Modified ", "Update", ROW_EDIT }, { "Created ", "Write", ROW_WRITE },
+        { "Deleted ", "Delete", ROW_PLAIN }, { "Fetched ", "Fetch", ROW_PLAIN }, { "Looked up ", "Web Search", ROW_PLAIN },
+        { "Read terminal ", "BashOutput", ROW_PLAIN }, { "Stopped terminal ", "KillShell", ROW_PLAIN },
+        { "Read ", "Read", ROW_PLAIN }, { "Listed ", "List", ROW_PLAIN }, { "Searched ", "Search", ROW_PLAIN },
+        { "Checked ", "Git", ROW_PLAIN }, { "Spawning subagent ", "Agent", ROW_PLAIN },
+        { "Execute command · ", "Bash", ROW_SHELL }, { "Write file · ", "Write", ROW_PLAIN },
+        { "Create file · ", "Write", ROW_PLAIN }, { "Edit file · ", "Update", ROW_PLAIN },
+        { "Fetch URL · ", "Fetch", ROW_PLAIN }, { "Web search · ", "Web Search", ROW_PLAIN } };
+    const char *s = a->summary && *a->summary ? a->summary : "Working";
+    *name = *arg = *note = NULL;
+    int denied = !strncmp(s, "Denied ", 7);
+    if (denied) s += 7;
+    if (!strncmp(s, "MCP tool · ", strlen("MCP tool · "))) {        /* server · tool · arguments */
+        const char *srv = s + strlen("MCP tool · "), *dot = strstr(srv, " · ");
+        if (dot) {
+            const char *tool = dot + strlen(" · "), *args = strstr(tool, " · ");
+            size_t n = args ? (size_t)(args - tool) : strlen(tool);
+            *name = xstrdupf("%.*s - %.*s (MCP)", (int)(dot - srv), srv, (int)n, tool);
+            *arg = args ? xstrdup(args + strlen(" · ")) : NULL;
+            *note = denied ? xstrdup("Denied") : NULL;
+            return ROW_PLAIN;
+        }
+    }
+    if (!strncmp(s, "Called ", 7)) {                    /* server · tool */
+        const char *dot = strstr(s, " · ");
+        if (dot) *name = xstrdupf("%.*s - %s (MCP)", (int)(dot - s - 7), s + 7, dot + strlen(" · "));
+        else *name = xstrdup(s);
+        return ROW_CALL;
+    }
+    for (size_t i = 0; i < sizeof TOOL / sizeof *TOOL; i++) {
+        size_t n = strlen(TOOL[i].verb);
+        if (strncmp(s, TOOL[i].verb, n)) continue;
+        const char *rest = s + n;
+        size_t k = 0;
+        if (sscanf(rest, "%zu ", &k) == 1 && TOOL[i].kind != ROW_SHELL) break;     /* "Read 2 memories · ..." */
+        if (!strncmp(rest, "terminal", 8)) break;
+        if (!strncmp(rest, "· ", strlen("· "))) rest += strlen("· ");     /* an agent without a kind */
+        const char *end = NULL;
+        if (*rest == '`') {                             /* `command` · exit 2 */
+            for (const char *p = rest + 1; (p = strchr(p, '`')); p++) end = p;
+            rest++;
+            if (end) { *note = end[1] ? xstrdup(end + 1 + strlen(" · ")) : NULL; }
+        } else if (a->status == ACT_FAIL && !denied) {  /* target · why */
+            for (const char *p = rest; (p = strstr(p, " · ")); p++) end = p;
+        }
+        int whole = TOOL[i].kind == ROW_EDIT && a->detail && a->detail_kind != ACT_DETAIL_DIFF && a->status != ACT_FAIL;
+        *name = xstrdup(whole ? "Write" : TOOL[i].name);
+        *arg = end ? xstrndup(rest, (size_t)(end - rest)) : xstrdup(rest);
+        if (denied) *note = xstrdup("Denied");
+        RowKind kind = denied && TOOL[i].kind != ROW_SHELL ? ROW_PLAIN : TOOL[i].kind;
+        return whole ? ROW_WRITE : kind;
+    }
+    const char *open = strchr(s, '(');                  /* "Bash(make)", "2 tool calls: ..." */
+    if (open && open > s && s[strlen(s) - 1] == ')' && !memchr(s, ' ', (size_t)(open - s))) {
+        *name = xstrndup(s, (size_t)(open - s));
+        *arg = xstrndup(open + 1, strlen(open) - 2);
+        return !strcmp(*name, "Bash") ? ROW_SHELL : ROW_PLAIN;
+    }
+    *name = xstrdup(denied ? s - 7 : s);
+    return ROW_PLAIN;
+}
+
+/* `● Name(argument)`: the name bold, at most two lines of a command. */
+static void push_tool_head(SegLines *sl, const char *ts, const char *name, const char *arg, int dot, int width) {
+    Sb t; sb_init(&t);
+    sb_add(&t, name);
+    if (arg) {
+        const char *nl = strchr(arg, '\n'), *second = nl ? strchr(nl + 1, '\n') : NULL;
+        size_t n = second ? (size_t)(second - arg) : strlen(arg), max = 160;
+        while (n > max && ((unsigned char)arg[max] & 0xC0) == 0x80) max--;
+        int cut = second || n > max;
+        sb_addch(&t, '(');
+        sb_addn(&t, arg, n > max ? max : n);
+        sb_add(&t, cut ? "…)" : ")");
+    }
+    SegLines lines;
+    size_t pad = str_disp_width(ts);
+    char *rest = xstrdupf("%*s      ", (int)pad, ""), *mark = xstrdupf("%s● ", ts);
+    wrap_text(t.s, width, mark, dot, 0, rest, FG_DEFAULT, 0, FG_DEFAULT, 0, &lines);
+    size_t n = strlen(name);
+    for (size_t i = 0; i < lines.n; i++) {
+        SegLine l = lines.lines[i];
+        if (!i && l.n == 2 && !strncmp(l.segs[1].text, name, n)) {
+            char *body = l.segs[1].text;
+            l.segs[1].text = xstrndup(body, n);
+            l.segs[1].attr = AT_BOLD;
+            if (body[n]) seg_add(&l, body + n, FG_DEFAULT, 0);
+            free(body);
+        }
+        push_line(sl, l);
+    }
+    free(lines.lines);
+    free(rest);
+    free(mark);
+    sb_free(&t);
+}
+
+/* Text behind `⎿`: at most `max` lines of it, then how many more there are. */
+static void push_result(SegLines *sl, const char *text, int width, int fg, int attr, size_t max, int first, int numbers) {
+    size_t shown = 0, more = 0;
+    for (const char *p = text; *p; ) {
+        size_t n = strcspn(p, "\n"), rest = 0;
+        int end = 0;
+        if (shown && sscanf(p, "… (%zu more line%n", &rest, &end) == 1 && end) more += rest;    /* cut by the session */
+        else if (shown >= max) more++;
+        else {
+            SegLine d = { 0 };
+            seg_add(&d, first && !shown ? "  ⎿  " : "     ", FG_GRAY, 0);
+            size_t digits = numbers ? strspn(p, "0123456789") : 0;
+            if (digits && p[digits] == ' ') {
+                char no[16];
+                snprintf(no, sizeof no, "%5.*s ", (int)digits, p);
+                seg_add(&d, no, FG_GRAY, AT_DIM);
+                digits++;
+            } else digits = 0;
+            char *line = xstrndup(p + digits, n - digits);
+            char *cut = ellipsize(line, width > 14 ? width - (digits ? 12 : 6) : 8);
+            seg_add(&d, cut, fg, attr);
+            free(cut);
+            free(line);
+            push_line(sl, d);
+            shown++;
+        }
+        p += n + (p[n] == '\n');
+    }
+    if (more) {
+        char note[96];
+        ux_collapse_note(note, sizeof note, more);
+        SegLine d = { 0 };
+        seg_add(&d, "     ", FG_GRAY, 0);
+        seg_add(&d, note, FG_GRAY, 0);
+        push_line(sl, d);
+    }
+}
+
+/* The hunks of a change with the numbers of the lines, removed and added ones on
+ * their ground. What stands before the first "@@" is the line behind `⎿`. */
+static void push_diff(SegLines *sl, const char *text, int width) {
+    const char *hunk = !strncmp(text, "@@", 2) ? text : strstr(text, "\n@@");
+    if (!hunk) { push_result(sl, text, width, FG_DEFAULT, 0, (size_t)-1, 1, 0); return; }
+    if (hunk != text) {
+        char *head = xstrndup(text, (size_t)(hunk - text));
+        push_result(sl, head, width, FG_DEFAULT, 0, (size_t)-1, 1, 0);
+        free(head);
+        hunk++;
+    }
+    long was = 1, is = 1;
+    int hunks = 0;
+    for (const char *p = hunk; *p; ) {
+        size_t n = strcspn(p, "\n");
+        if (*p == '@') {
+            sscanf(p, "@@ -%ld%*[,0-9] +%ld", &was, &is);
+            const char *plus = memchr(p, '+', n);
+            if (plus) is = atol(plus + 1);
+            if (hunks++) {
+                SegLine d = { 0 };
+                seg_add(&d, "      ...", FG_GRAY, AT_DIM);
+                push_line(sl, d);
+            }
+        } else if (n) {
+            int add = *p == '+', del = *p == '-', same = *p == ' ';
+            SegLine d = { 0 };
+            char no[24];
+            snprintf(no, sizeof no, "      %4ld ", del ? was : is);
+            seg_add(&d, add || del || same ? no : "           ", FG_GRAY, AT_DIM);
+            int ground = add ? BG_ADDED : del ? BG_REMOVED : BG_NONE;
+            int fg = !ground || ux_ground(ground) ? FG_DEFAULT : ux_color(add ? UXC_SUCCESS : UXC_ERROR);
+            char *line = xstrndup(p, n), *cut = ellipsize(line, width > 20 ? width - 12 : 8);
+            seg_add(&d, cut, fg, 0);
+            free(cut);
+            free(line);
+            d.bg = (uint8_t)ground;
+            d.bg_from = 6;
+            push_line(sl, d);
+            was += del || same;
+            is += add || same;
+        }
+        p += n + (p[n] == '\n');
+    }
+}
+
+/* A row that tells how something ended or what a command of fdx says. "✻ " is
+ * the line below a turn. */
+static int is_turn_line(const Msg *m) { return m->type == MSG_SYSTEM && !strncmp(m->text, "✻ ", strlen("✻ ")); }
+
+/* Does an empty row stand before this message? */
+static int blank_before(const Msg *before, const Msg *m) {
+    if (!before) return 0;
+    if (m->type != MSG_SYSTEM && m->type != MSG_PASTED && m->type != MSG_ERROR) return 1;
+    if (is_turn_line(m) || is_turn_line(before)) return 1;
+    if (before->type != MSG_AGENT) return 0;
+    size_t n = strlen(before->text);
+    return strncmp(m->text, "Interrupted", 11) || (n && before->text[n - 1] == '\n');
+}
+
 static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
                             int expand_all, int cont, int sep) {
     seglines_free(&m->cache);
@@ -1319,34 +1626,32 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
         localtime_r(&m->ts, &tmv);
         strftime(tsbuf, sizeof tsbuf, "[%H:%M] ", &tmv);
     }
+    if (sep) { SegLine l = { 0 }; push_line(&m->cache, l); }
     switch (m->type) {
         case MSG_USER: {
-            Sb fp, rp;
-            sb_init(&fp); sb_init(&rp);
-            sb_add(&fp, tsbuf);
-            sb_add(&fp, "> ");
-            sb_add(&rp, tsbuf);
-            for (size_t i = 0; i < strlen(tsbuf); i++) sb_addch(&rp, ' ');
-            sb_add(&rp, "  ");
-            wrap_text(m->text && *m->text ? m->text : "", width,
-                      fp.s, FG_DEFAULT, AT_BOLD,
-                      rp.s, FG_DEFAULT, 0,
-                      FG_DEFAULT, 0, &m->cache);
-            sb_free(&fp); sb_free(&rp);
-            if (m->cache.n == 0) {
-                SegLine l; memset(&l, 0, sizeof l);
-                seg_add(&l, tsbuf, FG_GRAY, AT_DIM);
-                seg_add(&l, "> ", FG_DEFAULT, AT_BOLD);
+            SegLines said;
+            char *mark = xstrdupf("%s❯ ", tsbuf), *rest = xstrdupf("%*s  ", (int)strlen(tsbuf), "");
+            wrap_text(m->text ? m->text : "", width, mark, FG_GRAY, 0, rest, FG_GRAY, 0, FG_DEFAULT, 0, &said);
+            for (size_t i = 0; i < said.n; i++) {
+                said.lines[i].bg = BG_USER;
+                push_line(&m->cache, said.lines[i]);
+            }
+            if (!said.n) {
+                SegLine l = { 0 };
+                seg_add(&l, mark, FG_GRAY, 0);
+                l.bg = BG_USER;
                 push_line(&m->cache, l);
             }
+            free(said.lines);
+            free(mark);
+            free(rest);
             for (size_t a = 0; a < m->natt; a++) {
                 Attachment *at = m->atts[a];
-                SegLine l; memset(&l, 0, sizeof l);
-                seg_add(&l, tsbuf, FG_GRAY, AT_DIM);
-                seg_add(&l, "> ", FG_DEFAULT, AT_BOLD);
+                SegLine l = { 0 };
                 char ref[128];
                 att_ref(ref, sizeof ref, at);
-                seg_add(&l, ref, FG_CYAN, 0);
+                seg_add(&l, "  ⎿  ", FG_GRAY, 0);
+                seg_add(&l, ref, FG_GRAY, 0);
                 push_line(&m->cache, l);
                 if (at->expanded) build_attachment_box(&m->cache, width, at);
             }
@@ -1360,105 +1665,46 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
             seglines_bidi_isolate(&tmp);
             if (tmp.n == 0) {
                 SegLine l; memset(&l, 0, sizeof l);
-                seg_add(&l, cont ? "  " : "● ",
-                        cont ? FG_DEFAULT : ux_color(UXC_ACCENT),
-                        cont ? 0 : AT_BOLD);
+                seg_add(&l, cont ? "  " : "● ", FG_DEFAULT, 0);
                 push_line(&tmp, l);
             }
-            if (sep) { SegLine l; memset(&l, 0, sizeof l); push_line(&m->cache, l); }
             for (size_t i = 0; i < tmp.n; i++) push_line(&m->cache, tmp.lines[i]);
             free(tmp.lines);
             break;
         }
         case MSG_ACTIVITY: {
-            /* Claude Code tool block: ⏺ Tool(args) header, ⎿ result lines,
-             * ✓/✗ completion markers with elapsed seconds, collapsible
-             * detail (ctrl+o expands everything in the transcript view). */
-            int bodyfg = m->act.status == ACT_FAIL ? ux_color(UXC_ERROR) : FG_DEFAULT;
-            SegLine l; memset(&l, 0, sizeof l);
-            const char *summ = m->act.summary && *m->act.summary ? m->act.summary : "Working";
-            int shell_act = strncmp(summ, "Bash(", 5) == 0;
-            int actfg = shell_act ? ux_color(UXC_WARNING) : ux_color(UXC_ACCENT);
-            if (m->act.status == ACT_RUNNING) {
-                if (show_ts) seg_add(&l, tsbuf, FG_GRAY, AT_DIM);
-                seg_add(&l, "⏺ ", actfg, AT_BOLD);
-                seg_add(&l, summ, actfg, AT_BOLD);
-                if (spin) {
-                    seg_add(&l, " ", actfg, 0);
-                    seg_add(&l, spin, actfg, AT_BOLD);
+            char *name, *arg, *note;
+            RowKind kind = tool_row(&m->act, &name, &arg, &note);
+            int failed = m->act.status == ACT_FAIL, running = m->act.status == ACT_RUNNING;
+            int dot = failed ? ux_color(UXC_ERROR) : m->act.status == ACT_DONE ? ux_color(UXC_SUCCESS) : FG_GRAY;
+            const char *detail = m->act.detail && *m->act.detail ? m->act.detail : NULL;
+            if (m->act.summary && !strncmp(m->act.summary, "! ", 2)) {      /* the person's own command */
+                SegLines typed;
+                wrap_text(m->act.summary + 2, width, "! ", ux_color(UXC_WARNING), AT_BOLD, "  ", FG_GRAY, 0, FG_DEFAULT, 0, &typed);
+                for (size_t i = 0; i < typed.n; i++) {
+                    typed.lines[i].bg = BG_USER;
+                    push_line(&m->cache, typed.lines[i]);
                 }
-                push_line(&m->cache, l);
-                if (m->act.detail && *m->act.detail) {
-                    SegLine d; memset(&d, 0, sizeof d);
-                    seg_add(&d, "  ⎿ ", shell_act ? actfg : FG_GRAY, AT_DIM);
-                    seg_add(&d, m->act.detail, shell_act ? actfg : FG_GRAY, 0);
-                    push_line(&m->cache, d);
-                }
-                break;
-            }
-            /* pending / done / fail */
-            if (show_ts) seg_add(&l, tsbuf, FG_GRAY, AT_DIM);
-            seg_add(&l, "⏺ ", m->act.status == ACT_FAIL ? ux_color(UXC_ERROR) : actfg, AT_BOLD);
-            seg_add(&l, summ, shell_act ? actfg : bodyfg, AT_BOLD);
-            if (m->act.status == ACT_DONE && m->act.elapsed >= 0) {
-                char eb[24];
-                if (m->act.elapsed > 0) snprintf(eb, sizeof eb, "  ✓ %ds", m->act.elapsed);
-                else snprintf(eb, sizeof eb, "  ✓");
-                seg_add(&l, eb, ux_color(UXC_SUCCESS), AT_DIM);
-            } else if (m->act.status == ACT_FAIL) {
-                seg_add(&l, "  ✗", ux_color(UXC_ERROR), AT_BOLD);
-            } else {
-                seg_add(&l, "  ·", FG_GRAY, AT_DIM);
-            }
-            push_line(&m->cache, l);
-            if (m->act.detail && *m->act.detail) {
-                int fg = m->act.status == ACT_FAIL ? ux_color(UXC_ERROR) : (shell_act ? actfg : FG_GRAY);
-                int attr = m->act.status == ACT_FAIL ? 0 : AT_DIM;
-                if (m->act.detail_kind == ACT_DETAIL_PLAN) {
-                    push_plan_box(&m->cache, m->act.detail, width, FG_DEFAULT, 0);
-                    goto detail_done;
-                }
-                /* split detail lines; collapse long output like Claude Code */
-                size_t dlen = strlen(m->act.detail);
-                size_t total = count_lines(m->act.detail);
-                size_t shown = 0;
-                const char *p = m->act.detail;
-                size_t max_show = expand_all ? (size_t)-1 : 3;
-                while (p <= m->act.detail + dlen && shown < max_show) {
-                    if (p == m->act.detail + dlen && shown > 0) break;
-                    const char *nl = strchr(p, '\n');
-                    size_t ll = nl ? (size_t)(nl - p) : strlen(p);
-                    SegLine d; memset(&d, 0, sizeof d);
-                    seg_add(&d, shown == 0 ? "  ⎿ " : "    ", fg, attr);
-                    int line_fg = fg, line_attr = attr;
-                    if (m->act.detail_kind == ACT_DETAIL_DIFF && m->act.status != ACT_FAIL && ll > 0) {
-                        if (p[0] == '+') { line_fg = ux_color(UXC_SUCCESS); line_attr = 0; }
-                        else if (p[0] == '-') { line_fg = ux_color(UXC_ERROR); line_attr = 0; }
-                        else if (p[0] == '@') { line_fg = ux_color(UXC_ACCENT); line_attr = AT_DIM; }
-                    }
-                    if ((int)ll > width - 4 && width > 8) {
-                        char *tr = xstrndup(p, ll);
-                        char *cut = ellipsize(tr, width - 6);
-                        seg_add(&d, cut, line_fg, line_attr);
-                        free(cut); free(tr);
-                    } else {
-                        seg_addn(&d, p, ll, line_fg, line_attr);
-                    }
-                    push_line(&m->cache, d);
-                    shown++;
-                    if (!nl) break;
-                    p = nl + 1;
-                }
-                if (total > shown && !expand_all) {
-                    char note[96];
-                    ux_collapse_note(note, sizeof note, total - shown);
-                    SegLine d; memset(&d, 0, sizeof d);
-                    seg_add(&d, "    ", FG_GRAY, AT_DIM);
-                    seg_add(&d, note, FG_GRAY, AT_DIM);
-                    push_line(&m->cache, d);
-                }
-            detail_done: ;
-            }
+                free(typed.lines);
+                kind = ROW_SHELL;
+            } else push_tool_head(&m->cache, tsbuf, name, arg, dot, width);
+            size_t max = expand_all ? (size_t)-1 : kind == ROW_WRITE ? 11 : 3;
+            if (running) {
+                if (kind == ROW_SHELL) push_result(&m->cache, "Running…", width, FG_GRAY, 0, 1, 1, 0);
+                else if (kind == ROW_CALL && detail) push_result(&m->cache, detail, width, FG_GRAY, 0, 1, 1, 0);
+            } else if (detail && m->act.detail_kind == ACT_DETAIL_PLAN)
+                push_plan_box(&m->cache, detail, width, FG_DEFAULT, 0);
+            else if (detail && m->act.detail_kind == ACT_DETAIL_DIFF && !failed)
+                push_diff(&m->cache, detail, width);
+            else if (expand_all && kind == ROW_SHELL && !failed && m->act.expanded && *m->act.expanded)
+                ;                       /* the whole of it follows */
+            else if (detail || note)
+                push_result(&m->cache, detail ? detail : note, width, failed ? ux_color(UXC_ERROR) : FG_DEFAULT, 0, max, 1,
+                            kind == ROW_WRITE);
+            free(name);
+            free(arg);
+            free(note);
+            if (running) break;
             /* The detailed transcript additionally carries the full tool
              * arguments and result; the normal view never renders it. */
             if (expand_all && m->act.expanded && *m->act.expanded) {
@@ -1486,17 +1732,17 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
             break;
         }
         case MSG_ERROR: {
-            wrap_text(m->text, width,
-                      "✗ ", FG_RED, AT_BOLD,
-                      "  ", FG_RED, 0,
-                      FG_RED, 0, &m->cache);
+            int red = ux_color(UXC_ERROR);
+            SegLines text;
+            wrap_text(m->text, width, "  ⎿  ", FG_GRAY, 0, "     ", FG_GRAY, 0, red, 0, &text);
+            for (size_t i = 0; i < text.n; i++) push_line(&m->cache, text.lines[i]);
+            free(text.lines);
             break;
         }
         case MSG_THINKING: {
             /* folded to one line; the transcript has the text */
             int any = m->text[strspn(m->text, " \t\r\n")] != 0;
             SegLine l; memset(&l, 0, sizeof l);
-            if (sep) { push_line(&m->cache, l); memset(&l, 0, sizeof l); }
             seg_add(&l, "∴ Thinking", FG_GRAY, AT_DIM | AT_ITALIC);
             if (any && !expand_all) seg_add(&l, " (ctrl+o to expand)", FG_GRAY, AT_DIM);
             push_line(&m->cache, l);
@@ -1509,20 +1755,21 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
             break;
         }
         case MSG_SYSTEM: case MSG_PASTED: {
-            Sb fp, rp;
-            sb_init(&fp); sb_init(&rp);
-            sb_add(&fp, tsbuf[0] ? tsbuf : "· ");
-            for (size_t i = 0; i < strlen(tsbuf); i++) sb_addch(&rp, ' ');
-            if (!tsbuf[0]) sb_add(&rp, "  ");
             /* what a notice stands for (a summary) is for the transcript view */
-            int more = expand_all && m->act.detail && *m->act.detail;
+            int more = expand_all && m->act.detail && *m->act.detail, turn = is_turn_line(m);
             char *all = xstrdupf("%s%s%s", m->text, more ? "\n" : "", more ? m->act.detail : "");
-            wrap_text(all, width, fp.s, FG_GRAY, AT_DIM, rp.s, FG_GRAY, AT_DIM,
-                      FG_GRAY, AT_DIM, &m->cache);
+            char *first = xstrdupf("%s%s", tsbuf, turn ? "" : "  ⎿  ");
+            char *rest = xstrdupf("%*s%s", (int)strlen(tsbuf), "", turn ? "" : "     ");
+            SegLines text;
+            wrap_text(all, width, first, FG_GRAY, 0, rest, FG_GRAY, 0, FG_GRAY, 0, &text);
             free(all);
-            if (m->act.detail_kind == ACT_DETAIL_GRID)
-                for (size_t i = 0; i < m->cache.n; i++) colour_glyphs(&m->cache.lines[i]);
-            sb_free(&fp); sb_free(&rp);
+            free(first);
+            free(rest);
+            for (size_t i = 0; i < text.n; i++) {
+                if (m->act.detail_kind == ACT_DETAIL_GRID) colour_glyphs(&text.lines[i]);
+                push_line(&m->cache, text.lines[i]);
+            }
+            free(text.lines);
             break;
         }
     }
@@ -1721,40 +1968,6 @@ const char *conv_line_link(Conv *c, size_t line) {
     return c->flat_link[line];
 }
 
-/* First word of a tool activity summary ("Read", "Ran", "Modified" ...). */
-static void summary_verb(const char *summary, char *out, size_t n) {
-    size_t i = 0;
-    while (summary[i] && summary[i] != ' ' && summary[i] != '(' && i + 1 < n) {
-        out[i] = summary[i]; i++;
-    }
-    out[i] = 0;
-}
-
-/* Only file-oriented tool rows consolidate: shell commands carry distinct
- * output and must stay separate (the PTY smoke asserts it). */
-static int groupable_verb(const char *verb) {
-    return !strcmp(verb, "Read") || !strcmp(verb, "Listed") ||
-           !strcmp(verb, "Searched") || !strcmp(verb, "Modified") ||
-           !strcmp(verb, "Created") || !strcmp(verb, "Deleted") ||
-           !strcmp(verb, "Checked");
-}
-
-/* Shell runs carry their output in the row detail, so they are never folded
- * into a count row (the output would disappear). */
-static int summary_is_shell(const char *summary) {
-    return summary && strncmp(summary, "Bash(", 5) == 0;
-}
-
-static const char *verb_noun(const char *verb) {
-    if (!strcmp(verb, "Read") || !strcmp(verb, "Modified") ||
-        !strcmp(verb, "Created") || !strcmp(verb, "Deleted")) return "files";
-    if (!strcmp(verb, "Ran")) return "commands";
-    if (!strcmp(verb, "Searched")) return "searches";
-    if (!strcmp(verb, "Listed")) return "directories";
-    if (!strcmp(verb, "Checked")) return "checks";
-    return "calls";
-}
-
 size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
                         SegLine ***out) {
     size_t total = 0;
@@ -1768,13 +1981,7 @@ size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
          * reply. Both depend on the neighbour, so they are part of the cache
          * key. */
         int cont = pv && m->type == MSG_AGENT && pv->type == MSG_AGENT;
-        /* A blank line separates the prompt from the reply, each separate
-         * agent response from the one before it, and agent text from the tool
-         * activity that preceded it. */
-        int sep = pv && m->type == MSG_AGENT &&
-                  (pv->type == MSG_USER || pv->type == MSG_AGENT ||
-                   pv->type == MSG_ACTIVITY || pv->type == MSG_THINKING);
-        if (m->type == MSG_THINKING) sep = pv && pv->type != MSG_THINKING;
+        int sep = blank_before(pv, m);
         int ea = m->force_expand ? 1 : expand_all;
         if (m->dirty || m->cache_w != width || m->act_expand != ea ||
             m->cache_cont != cont || m->cache_sep != sep) {
@@ -1790,98 +1997,34 @@ size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
         *out = c->flat;
         return c->flat_n;
     }
-    /* group runs of identical completed tool calls (Claude Code: "Called X
-     * 3 times"): runs of >= 3 collapse to the first call followed by one
-     * synthetic count line. expand_all (transcript view) disables it. */
+    /* looking around in one line, however many calls it took; not in the
+     * transcript, nor for a row that somebody opened */
     seglines_free(&c->synth);
     memset(&c->synth, 0, sizeof c->synth);
-    size_t *runlen = xmalloc((c->n ? c->n : 1) * sizeof *runlen);
-    size_t nruns = 0;
-    {
-        size_t i = 0;
-        while (i < c->n) {
-            Msg *m = c->msgs[i];
-            int ok = !expand_all && m->type == MSG_ACTIVITY &&
-                     (m->act.status == ACT_DONE || m->act.status == ACT_FAIL) &&
-                     m->act.summary && m->act.summary[0] &&
-                     !summary_is_shell(m->act.summary);
-            if (!ok) { runlen[i++] = 1; continue; }
-            char verb[32];
-            summary_verb(m->act.summary, verb, sizeof verb);
-            if (!groupable_verb(verb)) { runlen[i++] = 1; continue; }
-            size_t r = 1;
-            while (i + r < c->n) {
-                Msg *q = c->msgs[i + r];
-                if (q->type != MSG_ACTIVITY ||
-                    (q->act.status != ACT_DONE && q->act.status != ACT_FAIL) ||
-                    !q->act.summary || !q->act.summary[0] ||
-                    summary_is_shell(q->act.summary)) break;
-                char v2[32];
-                summary_verb(q->act.summary, v2, sizeof v2);
-                if (strcmp(v2, verb) || !groupable_verb(v2)) break;
-                r++;
-            }
-            runlen[i] = r;
-            for (size_t j = 1; j < r; j++) runlen[i + j] = 0;
-            if (r >= 2) nruns++;
-            i += r;
-        }
+    size_t *run = xcalloc(c->n + 1, sizeof *run), *rows = xcalloc(c->n + 1, sizeof *rows);
+    for (size_t i = 0; !expand_all && i < c->n; i += run[i] ? run[i] : 1) {
+        while (i + run[i] < c->n && msg_folds(c->msgs[i + run[i]])) run[i]++;
+        size_t had = c->synth.n;
+        if (run[i]) fold_lines(&c->synth, c->msgs + i, run[i], width, i > 0);
+        rows[i] = c->synth.n - had;
     }
-    if (nruns) {
-        for (size_t i = 0; i < c->n; i++) {
-            size_t r = runlen[i];
-            if (r < 2) continue;
-            Msg *m = c->msgs[i];
-            char verb[32];
-            summary_verb(m->act.summary, verb, sizeof verb);
-            int failed = 0;
-            for (size_t j = 0; j < r; j++)
-                if (c->msgs[i + j]->act.status == ACT_FAIL) failed++;
-            SegLine l; memset(&l, 0, sizeof l);
-            char cnt[192];
-            if (failed > 0)
-                snprintf(cnt, sizeof cnt, "%s %zu %s · %d failed",
-                         verb, r, verb_noun(verb), failed);
-            else
-                snprintf(cnt, sizeof cnt, "%s %zu %s", verb, r, verb_noun(verb));
-            seg_add(&l, "  ", FG_GRAY, AT_DIM);
-            seg_add(&l, cnt, FG_GRAY, AT_DIM);
-            push_line(&c->synth, l);
-        }
-    }
-    SegLine **arr = xmalloc((total + nruns + 1) * sizeof *arr);
-    int *marr = xmalloc((total + nruns + 1) * sizeof *marr);
-    const char **larr = xmalloc((total + nruns + 1) * sizeof *larr);
+    size_t room = total + c->synth.n + 1;
+    SegLine **arr = xmalloc(room * sizeof *arr);
+    int *marr = xmalloc(room * sizeof *marr);
+    const char **larr = xmalloc(room * sizeof *larr);
     size_t k = 0, si = 0;
-    for (size_t i = 0; i < c->n; i++) {
-        if (runlen[i] == 0) continue;          /* consumed by the run head */
-        size_t r = runlen[i];
-        if (r >= 2 && si < nruns) {            /* one consolidated row */
-            arr[k] = &c->synth.lines[si++];
-            marr[k] = (int)i;
-            larr[k] = NULL;
-            k++;
-            i += r - 1;
-            continue;
-        }
-        for (size_t j = 0; j < c->msgs[i]->cache.n; j++) {
-            SegLine *l = &c->msgs[i]->cache.lines[j];
+    for (size_t i = 0; i < c->n; i += run[i] ? run[i] : 1) {
+        size_t n = run[i] ? rows[i] : c->msgs[i]->cache.n;
+        for (size_t j = 0; j < n; j++, k++) {
+            SegLine *l = run[i] ? &c->synth.lines[si++] : &c->msgs[i]->cache.lines[j];
             arr[k] = l;
             marr[k] = (int)i;
             larr[k] = NULL;
-            for (size_t q = 0; q < l->n; q++)
-                if (l->segs[q].link) { larr[k] = l->segs[q].link; break; }
-            k++;
+            for (size_t q = 0; q < l->n && !larr[k]; q++) larr[k] = l->segs[q].link;
         }
-        if (r >= 2 && si < nruns) {
-            arr[k] = &c->synth.lines[si++];
-            marr[k] = (int)i;
-            larr[k] = NULL;
-            k++;
-        }
-        i += r - 1;
     }
-    free(runlen);
+    free(run);
+    free(rows);
     free(c->flat);
     free(c->flat_msg);
     free(c->flat_link);

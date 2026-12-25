@@ -1,0 +1,32 @@
+  }
+
+  ┌───────┬───────┐
+  │ col a │ col b │
+  ├───────┼───────┤
+  │ 1     │ 2     │
+  └───────┴───────┘
+
+✻ Crunched for 1s · done 10:23 AM
+
+❯ LOOK
+
+● Let me look around.
+
+  Searched for 2 patterns, read 2 files
+
+● That is done.
+
+✻ Cogitated for 2s · done 10:23 AM
+
+❯ MISS
+
+  Read 1 file · 1 failed
+
+● That is done.
+
+✻ Worked for 2s · done 10:23 AM
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

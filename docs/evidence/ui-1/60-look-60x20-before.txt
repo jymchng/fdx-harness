@@ -1,0 +1,20 @@
+  │ 1     │ 2     │
+  └───────┴───────┘
+· Worked for 1s · done 09:50
+> LOOK
+
+● Let me look around.
+⏺ Read README.md  ✓
+⏺ Searched {"pattern":"TODO"}  ✓
+⏺ Read src/main.c  ✓
+⏺ Searched **/*.c  ✓
+
+● That is done.
+· Worked for 3s · done 09:50
+> MISS
+· Ruminating… (0s)
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+
+  ⏸ manual mode on (shift+tab to cycle) · esc to interrup...

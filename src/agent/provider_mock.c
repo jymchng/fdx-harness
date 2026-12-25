@@ -746,6 +746,13 @@ static void capture_prompt(const char *prompt) {
 
 static int mock_run(AgentOps *ops, const char *prompt) {
     capture_prompt(prompt);
+    const MockCtx *mock = ops->prov_ctx;
+    if (mock && mock->cfg && mock->cfg->login == LOGIN_NONE) {      /* never an answer that looks real */
+        static const char NONE[] = "Not logged in: no model provider is connected. Start fdx to sign in, or set ANTHROPIC_API_KEY.";
+        if (ops->failed) ops->failed(ops->ud, "authentication_failed", NULL, NONE);
+        emit(ops, NONE);
+        return -1;
+    }
     if (str_starts_ci(prompt, "@do:"))
         return handle_directive(ops, prompt);
 

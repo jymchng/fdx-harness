@@ -34,8 +34,6 @@ transcript in the captured view (it is summarized).
 
 ## fdx comparison
 
-fdx renders `⏺ Tool(args)` plus a `⎿` result line and groups repeated tool
-calls (`⏺ Read ×3 (ctrl+o to expand)`), with expandable details. The
-reference's default view is more compact (summary only). fdx keeps richer
-detail by design; where the directive requires "consolidated into one
-line", fdx's grouped form is the analogous behaviour.
+fdx has the same rows: what looks around is folded into `  Read 1 file`, other
+tools are `● Name(argument)` with the result behind `⎿`. The rows of each tool
+are in [tool-execution-presentation.md](tool-execution-presentation.md).

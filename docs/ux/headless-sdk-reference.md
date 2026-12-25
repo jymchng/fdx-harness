@@ -58,6 +58,23 @@ another terminal, is used and not stopped.
 
 `--output-format` only applies with `-p`.
 
+### A request that is sent again
+
+When a request to the provider fails and is sent again, `stream-json` has a
+line for it at once (also without `--verbose`):
+
+```json
+{"type":"system","subtype":"api_retry","attempt":1,"max_retries":10,"retry_delay_ms":561,
+ "error_status":529,"error":"overloaded","session_id":"795f5e33","uuid":"..."}
+```
+
+`error_status` is `null` when no HTTP answer came. `error` is `overloaded`,
+`rate_limit`, `server_error` or `unknown`. `no_response` is there when the head
+of an answer did not come in time: `waited_ms`, and `retry_wait_ms` for the
+next time. With `--include-partial-messages` a text that broke off is void: a
+new `message_start` follows. How often and how long:
+[Transient failures and retries](provider-reference.md#transient-failures-and-retries).
+
 ### Result object
 
 `json` and the final `stream-json` line share this shape:

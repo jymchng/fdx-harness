@@ -1,0 +1,20 @@
+● ANSWER to so after your turn: do not wait or poll.
+
+[32m● [1m[39mBackground command `echo tick; sleep 3` ended, exit 0[0m
+[90m  ⎿  [39mproc-1, `echo tick; sleep 3`: this command has ended …
+
+● ANSWER to  shows its output.
+
+  </system-reminder>
+
+[90m[48;5;237m❯ [39mcall: Agent {"description": "Review calc.py input checks",
+[90m  [39m"prompt": "say something", "subagent_type": "reviewer"}
+[49m
+[32m● [1m[39mAgent[0m(· Review calc.py input checks)
+
+● ANSWER to  this agent, also after it has finished.
+
+[90m────────────────────────────────────────────────────────────
+[39m❯ [7m [0m
+[90m────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[39m

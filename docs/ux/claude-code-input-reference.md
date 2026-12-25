@@ -59,8 +59,7 @@ fdx's editor matches the reference on multiline growth (11 content rows at
 indicators, 2-column continuation indent, history, kill ring, undo and
 paste chips. `Ctrl+U`/`Ctrl+K` are scoped to the current logical line like
 the reference (readline); the reference's wrapped-row `Ctrl+U` quirk (only
-the last display row is removed) is not copied. fdx's prompt is `> ` by
-product convention (the reference uses `❯`). fdx has a Rewind menu on
+the last display row is removed) is not copied. fdx's prompt is `❯ ` too. fdx has a Rewind menu on
 double-Esc, same as the reference.
 
 Evidence for this comparison: `research/fdx/parity-input/` (real tmux

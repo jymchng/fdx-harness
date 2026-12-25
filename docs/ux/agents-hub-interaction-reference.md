@@ -1,4 +1,4 @@
-# Agents Hub interaction reference
+# Agents view interaction reference
 
 Reference pattern: Claude Code v2.1.336 agents view (`claude agents` and
 `Left arrow` from the main UI). fdx implementation: `draw_hub` in
@@ -62,35 +62,13 @@ Reference pattern: Claude Code v2.1.336 agents view (`claude agents` and
 - 60x20: no art, two sections.
 - 40x16: text-only header, no sections, dispatch input and hint retained.
 
-## fdx Agents Hub (implemented)
+## fdx (implemented)
 
-```
-✻ fdx / Agents Hub                                                     1 session
-  Completed
-  Finished sessions wait here for review
-  ❯ ✓ session-a4a5417d                                                       DONE
-      audit the agents hub layout
+The layout is in [agents-hub-reference.md](agents-hub-reference.md#3-fdx-agents-view).
 
-↑↓ Navigate   ENTER Attach   N New   D Detach   Q Quit
-Ctrl+G Agents Hub ← 1 agent                              ~/fdx · sessions over UDS
-```
-
-Implemented in this delivery:
-
-- stable urgency sort and lifecycle sections (Needs input / Working /
-  Ready / Completed / Stopped) with the reference's subtitle pattern;
-- section subtitles only at >= 22 rows, sections at >= 18 rows, otherwise a
-  selection-following flat window with `↓ N more`;
-- `❯` selection, status glyph + text (`DONE`, `FAILED`, `WAITING`,
-  `RUNNING`, `READY`, `STOPPED`, `dead`);
-- singular/plural counts;
-- width-aware hints (`↑↓ Nav   ↵ Attach   N New   Q Quit` at 60,
-  `↑↓   ↵   N   Q` at 40);
-- footer convention `Ctrl+G Agents Hub ← N agents`;
 - details-pane agent selection (`Alt+J`/`Alt+K`) and stop (`Alt+S` twice → `agent.stop`, the
   row turns `Stopped` and the `agent.list` mirror refreshes);
-- `Ctrl+S` compact view: one flat row per session with `STATUS · task`
-  inline, matching Claude's toggled view;
+- `Ctrl+S` compact view: the rows without section headers;
 - inline reply composer (`Space`): targeted at the session it was opened on,
   `Enter` sends through `agent.send_message`, `Esc` cancels, and stopped or
   unreachable sessions explain why it did not open;
@@ -101,7 +79,7 @@ Implemented in this delivery:
   and lifecycle section, with an explicit empty state and selection preserved
   across list reorders;
 - two-step session stop (`Ctrl+X` twice, 4s timeout, `Esc` cancels) run in the
-  background with the row kept under `Stopped`;
+  background with the row kept under `Completed`;
 - selectable lifecycle headers: `Alt+↑/↓` jumps groups, `Enter` collapses or
   expands one (collapsed headers show the count), and the selection follows
   its row by identity when the list re-sorts;

@@ -67,7 +67,7 @@ class StreamScreen(Screen):
             super().feed(text.encode("utf-8"))
 
 
-def start_app(cols, rows, trusted=True, mcp=False):
+def start_app(cols, rows, trusted=True, mcp=False, view="agents"):
     proj = tempfile.mkdtemp(prefix="fdx_vis_")
     rtdir = tempfile.mkdtemp(prefix="fdx_vis_rt_")
     trust_file = os.path.join(rtdir, "trust.json")
@@ -105,7 +105,7 @@ def start_app(cols, rows, trusted=True, mcp=False):
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
     env = dict(os.environ, TERM="xterm-256color", FDX_CONFIG=cfg.name,
-               FDX_PROVIDER="mock",
+               FDX_PROVIDER="mock", FDX_START_VIEW=view,
                HOME=rtdir, FDX_RUNTIME_DIR=rtdir, FDX_TRUST_FILE=trust_file,
                FDX_SESSION_BIN=os.environ.get("FDX_SESSION_BIN_OVERRIDE")
                or os.path.abspath(BIN + "-session"))
@@ -267,10 +267,10 @@ def approve_all(app, seconds=60.0):
 
 
 def new_session(app):
-    """From the first screen to the empty New Session prompt."""
-    see(app, "type a task to start")
+    """From the agents view to its empty prompt for a new session."""
+    see(app, "a new session")
     send(app, "\x0e", 0.1)
-    see(app, "what should the agent do?")
+    see(app, "a new session")
 
 
 def send(app, keys, wait=0.4):
@@ -349,7 +349,7 @@ def invariant_seen(app, name, needles, samples=6, gap=0.25):
 def normalize(text):
     t = "\n".join("".join(r).rstrip() for r in text) + "\n" if isinstance(text, list) else text
     t = re.sub(r"session-[0-9a-f]{8}", "session-XXXXXXXX", t)
-    t = re.sub(r"\bfdx \d+\.\d+(?:\.\d+)?\b", "fdx X.Y.Z", t)
+    t = re.sub(r"\bfdx v?\d+\.\d+(?:\.\d+)?\b", "fdx vX.Y.Z", t)
     # the cwd line is padded to the panel border: the real temp path length
     # differs between machines, so rebuild it with a fixed token before the
     # generic path normalization, keeping the box border at the same width
@@ -377,6 +377,7 @@ def normalize(text):
     t = re.sub(r"\d+s\)", "Ns)", t)                 # elapsed seconds
     t = re.sub(r"([✓✗]) \d+s\b", r"\1", t)         # tool elapsed suffix is timing-dependent
     t = re.sub(r"\b(running|done)\s+\d+s\b", r"\1 Ns", t)  # task-manager runtime
+    t = re.sub(r"(?m) {2,}\d+[smhd]$", "  Ns", t)   # agents view: age at the right
     t = re.sub(r"\b\d+s\b", "Ns", t)                # remaining elapsed/runtime counters
     t = re.sub(r"\b(Running|Completed|Failed|Stopped|Waiting|Idle)\s+\d+s\b", r"\1 Ns", t)  # team elapsed
     t = re.sub(r"(?m)([ \t]{2,})\d+s$", r"\1Ns", t)  # right-aligned elapsed (team/tasks)
@@ -412,17 +413,15 @@ def render_main():
     try:
         # 42 workspace trust prompt (first run in a directory); accepting it
         # makes the rest of this sweep run in a trusted project.
-        shot(app, goldens, "42-workspace-trust", "enter confirm · esc cancel")
+        shot(app, goldens, "42-workspace-trust", "Enter to confirm · Esc to cancel")
         send(app, "\x1b[B", 0.1)                        # Down -> Yes
         see(app, "❯ Yes, I trust this folder")
         send(app, "\r", 0.1)                            # trust this folder
 
-        # 01 initial application screen (Agents Hub, empty)
-        shot(app, goldens, "01-initial-screen", "type a task to start")
+        # 01 initial application screen (agents view, empty)
+        shot(app, goldens, "01-initial-screen", "a new session")
 
-        # 02 empty conversation (new-session form)
         send(app, "\x0e", 0.1)
-        shot(app, goldens, "02-empty-conversation", "what should the agent do?")
 
         # 30 new-session prompt with typed text (caret follows the text)
         send(app, "refactor the parser", 0.1)
@@ -434,14 +433,14 @@ def render_main():
         send(app, "?", 0.4)
         see(app, "Keyboard shortcuts")
         send(app, "?", 0.4)
-        see(app, "Welcome to fdx!")
+        gone(app, "Keyboard shortcuts")
 
         # 03 user message + full reply (long streamed greeting)
         send(app, "hello\r", 0.5)
         assert wait_for(app, "On the simulated backend", 30.0), "greet response"
         assert wait_for(app, "Ctrl+C interrupts me at any time.", 30.0), "greet complete"
         assert wait_idle(app), "greet turn ended"
-        shot(app, goldens, "03-user-message", "✓")
+        shot(app, goldens, "03-user-message", "at any time.")
 
         # 04 assistant streaming — tight window inside the second greeting
         prompt(app, "hi")
@@ -479,7 +478,7 @@ def render_main():
 
         # 09 tool failure (read of a missing file)
         prompt(app, "read @missing.txt")
-        assert wait_for(app, "cannot read file", 30.0), "read failure"
+        assert wait_for(app, "1 failed", 30.0), "read failure"
         assert wait_idle(app), "idle after failed read"
         settle(app)
         goldens["09-tool-failure"] = frame(app)
@@ -493,9 +492,9 @@ def render_main():
 
         # 15 expanded tool output (transcript viewer)
         send(app, "\x0f", 0.5)                          # Ctrl+O
-        shot(app, goldens, "15-expanded-tool-output", "/ Transcript", "Q close")
+        shot(app, goldens, "15-expanded-tool-output", "Showing detailed transcript")
         send(app, "q", 0.1)
-        gone(app, "/ Transcript")
+        gone(app, "Showing detailed transcript")
 
         # 10 permission request (file creation needs approval)
         send(app, "\x15", 0.3)
@@ -507,15 +506,15 @@ def render_main():
         send(app, "3", 0.1)                             # select No
         see(app, "❯ 3. No")
         send(app, "\r", 0.1)                            # opens the feedback field
-        see(app, "feedback:")
+        see(app, "and tell fdx what to do differently")
         send(app, "use a safer path", 0.1)
-        shot(app, goldens, "10b-denial-feedback", "feedback: use a safer path")
+        shot(app, goldens, "10b-denial-feedback", "No, use a safer path")
         send(app, "\t", 0.1)                            # close the field
-        see(app, "Tab to add a comment")
+        see(app, "Esc to cancel · Tab to amend")
         send(app, "1", 0.1)                             # back to Yes
         see(app, "❯ 1. Yes")
         send(app, "\r", 0.1)                            # approve once
-        assert wait_for(app, "Created notes.txt", 30.0), "file created"
+        assert wait_for(app, "Write(notes.txt)", 30.0), "file created"
         assert wait_idle(app), "idle after create"
         settle(app)
         # 33 write result: numbered content preview under the tool row
@@ -540,7 +539,7 @@ def render_main():
         # 11 command autocomplete
         send(app, "\x15", 0.3)                          # Ctrl+U clears input
         send(app, "/", 0.1)
-        shot(app, goldens, "11-command-autocomplete", "/autocompact [auto|500k]")
+        shot(app, goldens, "11-command-autocomplete", "/autocompact")
         send(app, "\x1b", 0.1)                          # close popup
         gone(app, "/autocompact")
         send(app, "\x15", 0.3)
@@ -562,16 +561,16 @@ def render_main():
 
         # 13 model selector (Alt+P opens the actual picker)
         send(app, "\x1bp", 0.6)
-        shot(app, goldens, "13-model-selector", "codex/gpt-5-codex")
+        shot(app, goldens, "13-model-selector", "Select model", "Esc to cancel")
         send(app, "\x1b", 0.1)
-        gone(app, "codex/gpt-5-codex")
+        gone(app, "Select model")
 
         # 14 help view
         send(app, "\x15", 0.3)
         send(app, "?", 0.5)
-        shot(app, goldens, "14-help-view", "/ Keyboard shortcuts")
+        shot(app, goldens, "14-help-view", "/btw for side question")
         send(app, "\x1b", 0.1)
-        gone(app, "/ Keyboard shortcuts")
+        gone(app, "/btw for side question")
 
         # 17 long conversation (one more full exchange)
         send(app, "\x15", 0.3)
@@ -618,12 +617,11 @@ def render_main():
         assert wait_for(app, "Do you want to proceed?", 30.0), "approval for resize"
         fcntl.ioctl(app["master"], termios.TIOCSWINSZ,
                     struct.pack("HHHH", 30, 100, 0, 0))
+        app["scr"] = StreamScreen(30, 100)              # the app draws all of it anew
         os.killpg(os.getpgid(app["p"].pid), signal.SIGWINCH)
-        # the virtual screen keeps its 24 rows: redrawn at 30, the footer is below it
-        gone(app, "Esc to cancel · Tab to amend")
-        shot(app, goldens, "21-terminal-resize", "Tab to add a comment")
+        shot(app, goldens, "21-terminal-resize", "Do you want to proceed?")
         send(app, "\r", 2.0)                            # approve; file created
-        assert wait_for(app, "Created report.md", 30.0), "resize flow done"
+        assert wait_for(app, "Write(report.md)", 30.0), "resize flow done"
         assert wait_idle(app), "idle after resize flow"
         settle(app)
 
@@ -632,9 +630,10 @@ def render_main():
         prompt(app, "hi")
         fcntl.ioctl(app["master"], termios.TIOCSWINSZ,
                     struct.pack("HHHH", 24, 80, 0, 0))
+        app["scr"] = StreamScreen(24, 80)
         os.killpg(os.getpgid(app["p"].pid), signal.SIGWINCH)
         invs["21-terminal-resize-live"] = invariant_mixed(
-            app, "21-terminal-resize-live", ["esc to interrupt"], ["⏺"],
+            app, "21-terminal-resize-live", ["esc to interrupt"], ["●"],
             samples=3, gap=0.15)
         assert wait_for(app, "Anything else becomes a plan", 30.0), "post-resize run"
         assert wait_idle(app), "idle after post-resize run"
@@ -648,18 +647,19 @@ def render_main():
         send(app, "\x15", 0.3)
         send(app, "add a comment to @src/main.c\r", 0.6)
         assert wait_for(app, "Do you want to proceed?", 30.0), "approval for edit"
+        settle(app)                                     # an answer typed ahead does not count
         send(app, "\r", 2.0)
-        assert wait_for(app, "Modified src/main.c", 30.0), "edit done"
+        assert wait_for(app, "Update(src/main.c)", 30.0), "edit done"
         assert wait_idle(app), "idle after edit"
         settle(app)
         goldens["34-edit-diff"] = frame(app)
 
-        # 25 Agents Hub details pane (Tab) for the selected session
+        # 25 agents view details pane (Tab) for the selected session
         send(app, "\x1b[D", 0.8)                        # ← hub
         send(app, "\x13", 0.5)                          # Ctrl+S compact view
-        shot(app, goldens, "35-hub-compact", "Agents Hub", "DONE · hello")
+        shot(app, goldens, "35-hub-compact", "hello", "a new session")
         send(app, "\x13", 0.1)                          # Ctrl+S back to sections
-        see(app, "Finished sessions wait here")
+        see(app, "Completed")
         send(app, " ", 0.1)                             # Space opens the reply composer
         see(app, "space close")
         send(app, "one more question", 0.1)
@@ -667,9 +667,9 @@ def render_main():
         send(app, "\x1b", 0.1)                          # cancel the composer
         gone(app, "space close")
         send(app, "\x1bp", 0.1)                         # hub model picker
-        shot(app, goldens, "38-hub-model-picker", "Reset to configured default")
+        shot(app, goldens, "38-hub-model-picker", "mock/default ✔")
         send(app, "\x1b", 0.1)                          # close the picker
-        gone(app, "Reset to configured default")
+        gone(app, "mock/default ✔")
         send(app, "\x06", 0.1)                          # Ctrl+F filter
         send(app, "zzz", 0.1)
         see(app, 'No sessions match "zzz"')
@@ -703,7 +703,7 @@ def render_main():
         send(app, "?", 0.1)                             # close help
         gone(app, "/ Keyboard shortcuts")
         send(app, "\x1b", 0.1)                          # back to conversation
-        gone(app, "Agents Hub")
+        gone(app, "a new session")
 
         # 43 trusted-directory settings view (/trust): list, revoke, reset.
         send(app, "/trust\r\r", 0.8)
@@ -724,7 +724,7 @@ def render_main():
         # 10c exec approval: wider option set (project allow + switch to auto)
         send(app, "\x15", 0.3)
         send(app, "run touch hello\r", 0.6)
-        assert wait_for(app, "Execute command", 30.0), "exec approval card"
+        assert wait_for(app, "Bash command", 30.0), "exec approval card"
         settle(app)
         goldens["10c-exec-approval"] = frame(app)
         send(app, "\r", 2.0)                            # approve once; echo runs
@@ -743,7 +743,7 @@ def render_main():
         assert wait_for(app, "Interrupted", 30.0), "interrupt notice"
         settle(app)
         settled = app["scr"].text()
-        assert "Interrupted — completed work is kept." in settled, "interrupt text"
+        assert "Interrupted · What should fdx do instead?" in settled, "interrupt text"
         assert "esc to interrupt" not in settled, "spinner stopped after interrupt"
         invs["23-interrupted-response"] = settled
 
@@ -757,17 +757,18 @@ def render_model():
     leaves the process default (used by new sessions) alone. A fresh app keeps
     the frame deterministic."""
     goldens = {}
-    app = start_app(MAIN_COLS, MAIN_ROWS)
+    app = start_app(MAIN_COLS, MAIN_ROWS, view="conversation")
     try:
-        new_session(app)
+        # 02 the start: an empty conversation
+        shot(app, goldens, "02-empty-conversation", 'Try "', "for agents")
         send(app, "hello\r", 0.5)
         assert wait_for(app, "Anything else becomes a plan", 30.0), "greet model run"
         assert wait_idle(app), "idle model run"
         settle(app)
         send(app, "\x1bp", 0.6)                          # Alt+P model picker
-        see(app, "codex/gpt-5-codex")
-        send(app, "\x13", 0.1)                          # Ctrl+S session only
-        assert wait_for(app, "session only", 30.0), "session-only model note"
+        see(app, "Select model")
+        send(app, "\x13", 0.1)                          # Ctrl+S, as s: session only
+        assert wait_for(app, "· session only", 30.0), "session-only model note"
         settle(app)
         goldens["37-model-session-only"] = frame(app)
     finally:
@@ -781,7 +782,7 @@ def render_narrow():
     app = start_app(NARROW_COLS, NARROW_ROWS)
     try:
         new_session(app)
-        shot(app, goldens, "31-new-session-narrow", "what should the agent do?")
+        shot(app, goldens, "31-new-session-narrow", "a new session")
         send(app, "hello\r", 0.5)
         assert wait_for(app, "Anything else becomes a plan", 30.0), "greet narrow"
         assert wait_idle(app), "idle narrow"
@@ -893,8 +894,7 @@ def render_tiny():
     try:
         new_session(app)
         tiny = app["scr"].text()
-        assert "Welcome to fdx!" in tiny, "tiny welcome panel"
-        assert "what should the agent do?" in tiny, "tiny placeholder not clipped"
+        assert "a new session" in tiny, "tiny placeholder not clipped"
         send(app, "hello\r", 0.5)
         assert wait_for(app, "Anything else becomes a plan", 30.0), "greet tiny"
         assert wait_idle(app), "idle tiny"
@@ -987,7 +987,7 @@ def render_subagent():
         send(app, "\x1b", 0.1)                          # close details
         gone(app, "agents · 2")
         send(app, "\x1b", 0.1)                          # back to conversation
-        gone(app, "Agents Hub")
+        gone(app, "a new session")
         send(app, "/tasks\r", 0.6)                      # team panel
         assert wait_for(app, "coder-2", 30.0), "team panel lists the subagent"
         send(app, "/", 0.3)                             # team search

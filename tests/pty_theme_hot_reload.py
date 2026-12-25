@@ -25,11 +25,23 @@ class ColorScreen:
         self.grid = [[" "] * cols for _ in range(rows)]
         self.colors = [["default"] * cols for _ in range(rows)]
         self.x = self.y = 0
-        self.fg = "default"
+        self.grounds = [["default"] * cols for _ in range(rows)]
+        self.fg = self.bg = "default"
         self.pending = ""
 
     def _sgr(self, params):
-        for part in params.split(";"):
+        parts = params.split(";")
+        while parts:
+            part = parts.pop(0)
+            if part in ("38", "48") and len(parts) > 1 and parts[0] == "5":     # one of the 256
+                if part == "38":
+                    self.fg = "256:" + parts[1]
+                else:
+                    self.bg = "ground:" + parts[1]
+                del parts[:2]
+                continue
+            if part in ("", "0", "49"):
+                self.bg = "default"
             if part in ("", "0", "39"):
                 self.fg = "default"
             elif part in COLOR_NAMES:
@@ -66,14 +78,14 @@ class ColorScreen:
                     end = self.cols if n in (0, 2) else self.x
                     for xx in range(start, end):
                         self.grid[self.y][xx] = " "
-                        self.colors[self.y][xx] = "default"
+                        self.colors[self.y][xx] = self.grounds[self.y][xx] = "default"
                     i += m.end(); continue
                 m = re.match(r"\x1b\[(\d*)J", s[i:])
                 if m:
                     for yy in range(self.rows):
                         for xx in range(self.cols):
                             self.grid[yy][xx] = " "
-                            self.colors[yy][xx] = "default"
+                            self.colors[yy][xx] = self.grounds[yy][xx] = "default"
                     i += m.end(); continue
                 m = re.match(r"\x1b\[\?[0-9;]*[hl]", s[i:])
                 if m: i += m.end(); continue
@@ -85,6 +97,7 @@ class ColorScreen:
             if 0 <= self.y < self.rows and 0 <= self.x < self.cols:
                 self.grid[self.y][self.x] = c
                 self.colors[self.y][self.x] = self.fg
+                self.grounds[self.y][self.x] = self.bg
             self.x += 1
             if self.x >= self.cols: self.x = self.cols - 1
             i += 1
@@ -96,13 +109,10 @@ class ColorScreen:
         return needle in self.text()
 
     def palette_signature(self):
-        """Counts of theme-bearing colors (default/gray are layout noise)."""
-        counts = {}
-        for row in self.colors:
-            for color in row:
-                counts[color] = counts.get(color, 0) + 1
-        return tuple((name, counts.get(name, 0))
-                     for name in ("cyan", "blue", "green", "yellow", "magenta", "red"))
+        """The colors and grounds that are there. Not how often: that changes
+        when a message scrolls away, with the theme as it was."""
+        seen = {c for rows in (self.colors, self.grounds) for row in rows for c in row}
+        return tuple(sorted(seen - {"default", "gray"}))
 
 
 def run():
@@ -113,7 +123,7 @@ def run():
     cfg.close()
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
-    env = dict(os.environ, TERM="xterm-256color", FDX_PROVIDER="mock", FDX_CONFIG=cfg.name, FDX_RUNTIME_DIR=rtdir,
+    env = dict(os.environ, TERM="xterm-256color", FDX_PROVIDER="mock", FDX_START_VIEW="agents", FDX_CONFIG=cfg.name, FDX_RUNTIME_DIR=rtdir,
                FDX_TRUST_FILE=trust_env(proj, rtdir), VISUAL="", EDITOR="",
                FDX_SESSION_BIN=os.path.abspath(BIN + "-session"))
     env.pop("NO_COLOR", None)
@@ -167,11 +177,11 @@ def run():
 
     pump(0.8)
     # Two independent sessions in the hub.
-    send("\x0e", 0.5, "New Session")
-    send("first session\r", 3.0, "session-")
-    send("\x1b[D", 0.6, "Agents")
-    send("\x0e", 0.5, "New Session")
-    send("second session\r", 3.0, "session-")
+    send("\x0e", 0.5, "a new session")
+    send("first session\r", 3.0, "Task: ")
+    send("\x1b[D", 0.6, "a new session")
+    send("\x0e", 0.5, "a new session")
+    send("second session\r", 3.0, "Task: ")
 
     # Pin the visible (second) session to a light palette.
     send("/theme session=dark\r", 1.0, "Session theme override")
@@ -229,6 +239,8 @@ def main():
         fails.append("unpinned session did not update: %r -> %r" % (got["unpinned_before"], got["unpinned_after"]))
     if got["unpinned_after"] == got["unpinned_after_second"]:
         fails.append("unpinned session stopped following global changes: %r" % (got["unpinned_after"],))
+    if got["unpinned_before"] != got["unpinned_after_second"]:
+        fails.append("dark is not what it was: %r -> %r" % (got["unpinned_before"], got["unpinned_after_second"]))
     if got["pinned_before"] != got["pinned_after"]:
         fails.append("pinned session changed: %r -> %r" % (got["pinned_before"], got["pinned_after"]))
     if got["unpinned_return"] != got["unpinned_after_second"]:

@@ -1,16 +1,16 @@
-✻ fdx / Permission Required
+────────────────────────────────────────
  Ready to code?
 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
  ## Plan for: plan tiny plan
 
- … PgDn for more
+ 1. Inspect the project structure and
+ the relevant files.
+ 2. Create plan-demo.txt with a short
+ … 3 more lines · PgUp/PgDn
 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
-
  Would you like to proceed?
  ❯ 1. Yes, manually approve edits
    2. Yes, and accept edits
    3. No, keep planning
- Tab comment · e edit · notices paused
-        ! session-XXXXXXXX needs input
-
-  Esc to cancel · Tab to amend · Ente...
+ Esc to cancel · Tab to amend · e to
+ edit the plan

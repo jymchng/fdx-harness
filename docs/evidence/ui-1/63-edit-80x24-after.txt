@@ -1,0 +1,24 @@
+❯ EDIT
+
+● I'll change the greeting.
+
+  Read 1 file
+
+● Update(src/main.c)
+  ⎿  Added 2 lines, removed 1 line
+         2
+         3  int main(void) {
+         4      /* TODO */
+         5 -    return 0;
+         5 +    puts("hi");
+         6 +    return 1;
+         7  }
+
+● That is done.
+
+✻ Crunched for 2s · done 10:25 AM
+
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

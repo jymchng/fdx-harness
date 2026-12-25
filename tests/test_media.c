@@ -67,6 +67,9 @@ static void test_kept_files(void) {
     tools_set_results(kept);
     tools_open_log(log);
     CHECK(!strcmp(rd(file, NULL), "long\n") && !strcmp(rd(log, NULL), "INFO\n") && strstr(rd(other, NULL), "invalid path"));
+    tools_open_log(log);
+    tools_open_log(other);      /* the one of --debug */
+    CHECK(!strcmp(rd(log, NULL), "INFO\n") && !strcmp(rd(other, NULL), "no\n"));
     CHECK(!tool_write_file(root, log, "x").ok);
     tools_set_results(NULL);
     free(kept); free(file); free(log); free(other);

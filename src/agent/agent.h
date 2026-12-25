@@ -74,7 +74,8 @@ char *tool_transcript_detail(const char *name, const char *p, const char *q,
 
 struct Provider;
 
-#define FDX_INTERRUPTED_NOTE "Interrupted — completed work is kept."
+#define FDX_INTERRUPTED_NOTE "Interrupted · What should fdx do instead?"
+#define FDX_INTERRUPTED_OLD  "Interrupted — completed work is kept."   /* in conversations saved before */
 /* The notice that has a summary behind it */
 #define FDX_SUMMARIZED_NOTE  "Summarized conversation (ctrl+o to see the summary)."
 

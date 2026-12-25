@@ -8,7 +8,90 @@ Every merge is a release of its own; the number in brackets is the pull request.
 
 ## Unreleased
 
+### Changed
+- **`fdx` opens a new conversation with its prompt**, no longer the agents view.
+  `fdx agents`, `←` on an empty prompt and `/agents` show all sessions.
+  `"startView": "agents"` or `FDX_START_VIEW=agents` keeps the old start. A
+  conversation in which nothing was sent leaves no session behind.
+- The start, the header and the agents view look like those of Claude Code: logo,
+  version, model, how it is paid and folder; one line per session under Needs
+  input, Working and Completed; the prompt for a new session is always there.
+- fdx uses `ANTHROPIC_API_KEY` from the environment after asking once. Without any
+  login it asks for one, and `fdx -p` ends with an error; the simulated model
+  answers only with `FDX_PROVIDER=mock`.
+- Approvals, plan approval and questions stand below the conversation, in place
+  of the prompt, instead of on a page of their own. A command that is longer than
+  the screen scrolls with PgUp and PgDn, a note is written into the answer, and
+  keys typed before a question appeared no longer answer it. The command is
+  shown as it will run: every blank, and characters that are invisible or turn
+  the writing direction as `<202E>`.
+- `/model`, `/theme`, `/config`, `/effort` and the other pickers are dialogs in
+  the same place. Models are numbered, those with a key first, and `s` takes the choice for this session
+  only; `/theme` shows a sample. The slash menu lists names and descriptions
+  without `command · `, five at a time.
+- `?` shows the keys below the prompt, and the conversation stays.
+- The questions about trust, imports, MCP servers and plugins are shorter and
+  look the same.
+- The conversation and the input look like Claude Code's: `❯` and `●`, empty rows
+  between messages, what was read or searched in one line, `● Bash(make)` with its
+  output, edits as a numbered diff, `✻ Worked for 2s · done 8:27 AM`, tips while
+  working (`spinnerTipsEnabled`), the effort above the input.
+- `Agent` without a type starts `general-purpose`, which works in the project itself,
+  not `coder` in a copy. 64 subagents may work at once (32 with 4 GB of memory or
+  less), three levels deep; `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` and
+  `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` change that.
+- A project's skill with hooks, and an agent file with hooks, count as something that
+  asks for trust. In a folder nobody has decided about, `fdx -p` runs such hooks of
+  skills and says so on stderr.
+- Documentation: a short README for new users; settings, permissions, sandbox, MCP
+  servers, themes, worktrees, auto memory and architecture have pages of their own;
+  the pages on the command line, commands, keys, providers, print mode, skills and
+  web search describe the program as it is now. (#368)
+- An MCP call that takes more than two minutes goes on in the background, and one
+  without a sign of life ends after a limit (5 minutes for remote servers, 30 for
+  local ones). `timeout` in the entry of a server limits each call.
+- MCP calls name their server and tool, and several in a row are one line.
+- `/init` lets the model read the project and write or improve `CLAUDE.md`, also in
+  `fdx -p`. Before, it wrote a template of `AGENTS.md`.
+- `/goal` works on until its condition is met: after each turn another model
+  judges by the conversation, and "not yet" starts the next turn with what is
+  missing. Also with `fdx -p "/goal ..."`. Before, the text only went along with
+  your messages.
+- `/autocompact 1M` compacts at 967,000 tokens, and every window from 400,000 on
+  33,000 below its size. When the provider counts more tokens than fdx had
+  estimated, its count decides.
+- Claude's current models: `opus`, `sonnet`, `haiku`, `fable` and `best` mean
+  Opus 5.6, Sonnet 5.6, Haiku 5.5 and Fable 5.2, and `/model default` goes back.
+  At Anthropic's own address the models with 1M tokens have that window, and fdx
+  compacts at 367,000 tokens; `/autocompact 1M` uses more of it. Behind another
+  address it stays at 200,000 until `context_window` says more. (#363)
+- `CLAUDE_CODE_SUBAGENT_MODEL` (and `_FORCE`) sets the model of subagents. Hooks
+  of type `prompt` and `agent` without a model use Haiku where it is known to be
+  there.
+- Ctrl+T shows the task list. The board of agents is `/tasks`. (#356)
+- Keys as Claude Code documents them: Ctrl+B sends what runs to the background,
+  Ctrl+Enter or Ctrl+X Ctrl+S sends queued messages now, Ctrl+X Ctrl+K twice
+  stops the subagents, Ctrl+G opens the editor, and `←` on an empty prompt opens
+  the agents view (before: Ctrl+G and Ctrl+B). `"keybindings": {"hub": "ctrl+g"}`
+  in fdx's own settings brings Ctrl+G back.
+- `/code-review` (`/review`) works in the background and takes a level from `low`
+  to `max`, which it remembers, `--fix`, `--comment`, `--max-findings` and a pull
+  request, branch, range or path. Before, it only looked at uncommitted changes.
+- `/security-review` is about the branch against the default branch of `origin`.
+- `/debug` lets the model look for the fault in the log of the session. `/doctor`
+  shows the runtime folder, the settings files and the model.
+- `/undo` and Esc Esc open the menu of `/rewind`; `/undo` no longer takes back
+  the last change at once. (#357)
+
 ### Added
+- MCP servers that speak only protocol revision 2026-07-28, which has no
+  handshake: tools, questions, prompts, resources and changed lists, over stdio
+  and HTTP. fdx asks each server first and uses the handshake with the others;
+  `MCP_PROTOCOL_NEGOTIATION=legacy` turns the question off.
+- A remote MCP server that goes away is connected again in the background, and
+  `/mcp reconnect all` tries every server that failed or needs a sign-in. A
+  server may ask for the project's folders (`roots/list`), and the handshake
+  offers protocol revision 2025-11-25.
 - `fdx -p --permission-prompt-tool mcp__<server>__<tool>`: an MCP tool answers what
   a person would be asked. It allows, denies with a message or changes the input,
   and answers `AskUserQuestion` and plans. `--permission-prompts none` denies
@@ -70,6 +153,30 @@ Every merge is a release of its own; the number in brackets is the pull request.
   `sandbox.network.allowedDomains` and `deniedDomains`, and a question for every
   other host, which `strictAllowlist` refuses instead. It filters by name and does
   not look into TLS.
+- An answer survives a bad network: a request that fails on the way or finds no
+  room is sent again up to 10 times instead of 2, with growing waits
+  (`CLAUDE_CODE_MAX_RETRIES`, `CLAUDE_CODE_RETRY_WATCHDOG`). When the connection
+  breaks in the middle, what was complete is kept and a complete tool call runs
+  once; a subagent and `fdx -p` go on by themselves.
+- The status line says when nothing comes from the provider and counts down to the
+  next try. `API_TIMEOUT_MS`, `CLAUDE_STREAM_IDLE_TIMEOUT_MS` and their relatives
+  set the times; `fdx -p` tells of each retry with `system`/`api_retry`.
+- Behind a company's proxy: `NODE_EXTRA_CA_CERTS` adds its certificate to those of
+  the system, `CLAUDE_CODE_CLIENT_CERT` and its relatives show one of yours to the
+  provider. Every request of fdx takes the same proxy, now also from `HTTP_PROXY`;
+  this machine is reached without one. `/doctor` names proxy and certificates.
+- `--debug`, `--debug=mcp,hooks` and `--debug-file <path>` write what a session does
+  into a file: settings that count, each hook with its result and time, what MCP
+  servers say, each request. Keys are left out. `DEBUG=1` and Claude Code's
+  variables for level and folder count.
+- `--safe-mode` and `CLAUDE_CODE_SAFE_MODE=1` start fdx without your and the
+  project's CLAUDE.md, skills, plugins, hooks, agents, MCP servers, output styles,
+  themes, keys and status line, to find which of them causes trouble. Permission
+  rules, model, sign-in and the hooks of managed settings stay.
+- `/doctor` and `fdx doctor` say what is wrong: settings files that are no JSON,
+  with line and column, rules that match nothing, hooks whose program is missing
+  or whose matcher names no tool, MCP servers that cannot start, and skills whose
+  name is taken.
 - Skills come from every folder up to the root of the repository, and from a
   folder below once a file there is used; `/folder:name` when the name is taken.
 - `hooks` in the front matter of skills and agents. Those of a skill run from its
@@ -114,58 +221,18 @@ Every merge is a release of its own; the number in brackets is the pull request.
 - `WaitForMcpServers` lets the model wait for a server that still connects, when
   tool search is off.
 
-### Changed
-- `Agent` without a type starts `general-purpose`, which works in the project itself,
-  not `coder` in a copy. 64 subagents may work at once (32 with 4 GB of memory or
-  less), three levels deep; `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` and
-  `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` change that.
-- A project's skill with hooks, and an agent file with hooks, count as something that
-  asks for trust. In a folder nobody has decided about, `fdx -p` runs such hooks of
-  skills and says so on stderr.
-- Documentation: a short README for new users; settings, permissions, sandbox, MCP
-  servers, themes, worktrees, auto memory and architecture have pages of their own;
-  the pages on the command line, commands, keys, providers, print mode, skills and
-  web search describe the program as it is now. (#368)
-- An MCP call that takes more than two minutes goes on in the background, and one
-  without a sign of life ends after a limit (5 minutes for remote servers, 30 for
-  local ones). `timeout` in the entry of a server limits each call.
-- MCP calls name their server and tool, and several in a row are one line.
-- `/init` lets the model read the project and write or improve `CLAUDE.md`, also in
-  `fdx -p`. Before, it wrote a template of `AGENTS.md`.
-- `/goal` works on until its condition is met: after each turn another model
-  judges by the conversation, and "not yet" starts the next turn with what is
-  missing. Also with `fdx -p "/goal ..."`. Before, the text only went along with
-  your messages.
-- `/autocompact 1M` compacts at 967,000 tokens, and every window from 400,000 on
-  33,000 below its size. When the provider counts more tokens than fdx had
-  estimated, its count decides.
-- Claude's current models: `opus`, `sonnet`, `haiku`, `fable` and `best` mean
-  Opus 5.6, Sonnet 5.6, Haiku 5.5 and Fable 5.2, and `/model default` goes back.
-  At Anthropic's own address the models with 1M tokens have that window, and fdx
-  compacts at 367,000 tokens; `/autocompact 1M` uses more of it. Behind another
-  address it stays at 200,000 until `context_window` says more. (#363)
-- `CLAUDE_CODE_SUBAGENT_MODEL` (and `_FORCE`) sets the model of subagents. Hooks
-  of type `prompt` and `agent` without a model use Haiku where it is known to be
-  there.
-- Ctrl+T shows the task list. The board of agents is `/tasks`. (#356)
-- Keys as Claude Code documents them: Ctrl+B sends what runs to the background,
-  Ctrl+Enter or Ctrl+X Ctrl+S sends queued messages now, Ctrl+X Ctrl+K twice
-  stops the subagents, Ctrl+G opens the editor, and `←` on an empty prompt opens
-  the Agents Hub (before: Ctrl+G and Ctrl+B). `"keybindings": {"hub": "ctrl+g"}`
-  in fdx's own settings brings Ctrl+G back.
-- `/code-review` (`/review`) works in the background and takes a level from `low`
-  to `max`, which it remembers, `--fix`, `--comment`, `--max-findings` and a pull
-  request, branch, range or path. Before, it only looked at uncommitted changes.
-- `/security-review` is about the branch against the default branch of `origin`.
-- `/debug` lets the model look for the fault in the log of the session. `/doctor`
-  shows the runtime folder, the settings files and the model.
-- `/undo` and Esc Esc open the menu of `/rewind`; `/undo` no longer takes back
-  the last change at once. (#357)
-
 ### Fixed
 - `fdx -p` waits for subagents in the background, up to 10 minutes after the last
   answer (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`), and the main agent answers with
   their results. What they said after its turn was lost.
+- The question for an edit shows the change as the file will have it: with line
+  numbers and the lines around it. A line that stays is no longer shown as removed
+  and added.
+- A command for the background is asked about like one in the foreground: with its
+  description, for the session, for the project and with auto mode. A yes for the
+  session counts for both.
+- Rows of subagents and background commands: no stray `·`, whole names, how a
+  subagent ended instead of "Waiting for", and no text that is meant for the model.
 - After Esc in the middle of an answer the model still knows what it had said, also
   after a restart. The text was on the screen, but the next request left it out.
 - `fdx -p --input-format stream-json` answers a subagent that asks for a permission

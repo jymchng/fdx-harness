@@ -85,7 +85,8 @@ def test_who_decides(w):
     w.env["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] = "110k"
     c = start(w)
     c.say("/autocompact 130k")
-    c.see("CLAUDE_CODE_AUTO_COMPACT_WINDOW is set: the auto-compact window is 110k tokens. Nothing was saved.")
+    c.see("CLAUDE_CODE_AUTO_COMPACT_WINDOW is set: the auto-compact window is 110k tokens. Nothing was")
+    c.see("saved.")
     with open(settings(w)) as f:
         assert json.load(f)["modelSettings"]["stand-in"]["autoCompactWindow"] == 120000
 

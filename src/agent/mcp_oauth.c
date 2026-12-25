@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #endif
 #include "mcp_oauth.h"
+#include "mcp_modern.h"
 #include "mcp_http.h"
 #include "weburl.h"
 #include "../auth.h"
@@ -348,7 +349,7 @@ int mcp_oauth_begin(McpSignIn *in, const McpServerCfg *c, int port, volatile int
     /* what the server says when it is asked without a token */
     McpReply r;
     static const char HELLO[] = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":"
-                                "\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"fdx\",\"version\":\"2.0\"}}}";
+                                "\"" MCP_NEWEST_OLDER "\",\"capabilities\":{},\"clientInfo\":{\"name\":\"fdx\",\"version\":\"2.0\"}}}";
     if (ask(c, "POST", c->url, NULL, NULL, HELLO, stop, &r, err, errn) != 0) return -1;
     char *where = mcp_oauth_challenge(r.challenge, "resource_metadata"), *scope = mcp_oauth_challenge(r.challenge, "scope");
     mcp_reply_free(&r);

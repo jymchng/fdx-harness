@@ -237,6 +237,91 @@ def bare(w):
     check(ran(w, "hook") and "USER-MEMORY" in json.dumps(seen[-1]), "without --bare they are there")
 
 
+def debug(w):
+    """The log of a session has its hooks, MCP servers and requests, and no key."""
+    srv = write(w.d + "/server.py", "import os, sys\nprint('SERVER-SAYS', file=sys.stderr, flush=True)\n" + SERVER)
+    write(w.home + "/.config/fdx/settings.json", {
+        "hooks": {"PreToolUse": [{"hooks": [{"type": "command", "command": "echo HOOK-SAYS a-very-secret-value; echo sk-abcdefghijkl >&2"}]}]},
+        "mcpServers": {"filed": {"command": sys.executable, "args": [srv]}, "lost": {"command": "fdx-nowhere"}}})
+    w.env["TEAM_TOKEN"] = "a-very-secret-value"
+    call = 'call: Bash {"command":"echo done"}'
+    args = ["-p", call, *BYPASS]
+    read = lambda f: open(f).read() if os.path.exists(f) else ""
+    logs = w.home + "/.fdx/debug"
+    check(w.run(*args)[0] == 0 and not os.path.exists(logs), "none without the option")
+    f = w.d + "/new/log.txt"
+    rc, out, err = w.run(*args, "--debug-file", f)
+    text = read(f)
+    for want in ("startup: settings files: ", "~/.config/fdx/settings.json\n", "hooks: PreToolUse:Bash [echo HOOK-SAYS ******",
+                 "ended with 0 after", "HOOK-SAYS ******", "SERVER-SAYS", "mcp: 'filed': connected", "mcp: 'lost'",
+                 "api: ", ": HTTP 200 after "):
+        check(want in text, "the log has %r" % want, text[-3000:], err)
+    check("a-very-secret" not in text and "abcdefghijkl" not in text, "no key", text)
+    check(re.search(r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z \[DEBUG\] ", text, re.M), "the time in UTC", text[:300])
+    check(oct(os.stat(f).st_mode & 0o777) == "0o600", "for its owner only")
+    check(out.strip() and "hooks:" not in out + err, "nothing of it on the terminal", out, err)
+    for more, env, there, gone in ((["--debug=hooks"], {}, "hooks:", "api:"), (["-d"], {}, "api:", None),
+                                   (["--debug=!hooks,!mcp"], {}, "api:", "hooks:"), ([], {"DEBUG": "1"}, "hooks:", None),
+                                   ([], {"DEBUG": "express:*"}, None, "")):
+        for name in os.listdir(logs) if os.path.isdir(logs) else []:
+            os.unlink(logs + "/" + name)
+        w.env.update(env)
+        rc, out, err = w.run(*args, *more)
+        names = os.listdir(logs) if os.path.isdir(logs) else []
+        text = "".join(read(logs + "/" + n) for n in names)
+        check(rc == 0 and len(names) == (there is not None), "one file for the session", more, env, names)
+        check(there is None or (there in text and (gone is None or gone not in text)), "the filter", more, text[-2000:])
+        w.env.pop("DEBUG", None)
+    w.env.update(CLAUDE_CODE_DEBUG_LOGS_DIR=w.d + "/own", CLAUDE_CODE_DEBUG_LOG_LEVEL="error")
+    os.mkdir(w.d + "/own")
+    w.run(*args, "--debug")
+    names = os.listdir(w.d + "/own")
+    check(len(names) == 1 and "[DEBUG]" not in read(w.d + "/own/" + names[0]), "its folder and its level", names)
+    rc, out, err = w.run(*args, "--debug-file", "/proc/nowhere/x")
+    check(rc != 0 and "--debug-file" in err, "a file that cannot be written", rc, err)
+
+
+def safe_mode(w):
+    """Nothing that a person or a project adds; rules, model and tools as ever."""
+    w.env["FDX_MODEL"] = ""
+    hook = {"hooks": [{"type": "command", "command": mark(w, "hook")}]}
+    server = {"command": sys.executable, "args": [write(w.d + "/server.py", SERVER)]}
+    conf = {"model": "user-model", "permissions": {"deny": ["Bash(touch *)"]}, "outputStyle": "Mine",
+            "hooks": {"SessionStart": [hook], "PreToolUse": [hook], "Stop": [hook]}, "mcpServers": {"filed": server}}
+    write(w.home + "/.config/fdx/settings.json", conf)
+    write(w.home + "/.config/fdx/AGENTS.md", "OWN-MEMORY")
+    write(w.proj + "/CLAUDE.md", "OWN-PROJECT")
+    for base_dir in (w.home + "/.claude", w.proj + "/.claude"):
+        write(base_dir + "/skills/mine/SKILL.md", "---\nname: mine\ndescription: OWN-SKILL\n---\nx\n")
+        write(base_dir + "/agents/a.md", "---\nname: helper\ndescription: OWN-AGENT\n---\nx\n")
+        write(base_dir + "/output-styles/m.md", "---\nname: Mine\ndescription: d\n---\nOWN-STYLE\n")
+    plugin = w.d + "/plug"
+    write(plugin + "/.claude-plugin/plugin.json", {"name": "plug"})
+    write(plugin + "/skills/s/SKILL.md", "---\nname: s\ndescription: OWN-PLUGIN\n---\nx\n")
+    own = ("OWN-MEMORY", "OWN-PROJECT", "OWN-SKILL", "OWN-AGENT", "OWN-STYLE", "OWN-PLUGIN", "OWN-FLAG", "mcp__")
+    call = 'call: Bash {"command":"%s"}' % mark(w, "denied")
+    args = [call, "--plugin-dir", plugin, "--agents", '{"f":{"description":"OWN-FLAG","prompt":"p"}}', *BYPASS,
+            "--mcp-config", json.dumps({"mcpServers": {"given": server}})]
+    ask(w, *args)
+    sent = json.dumps(seen[-1])
+    check(all(o in sent for o in own) and ran(w, "hook"), "without it all of them are there", [o for o in own if o not in sent])
+    every = set(t for t in tools() if not t.startswith("mcp__"))
+    os.unlink(w.d + "/hook")
+    for more, env in ((["--safe-mode"], None), ([], "1")):
+        if env:
+            w.env["CLAUDE_CODE_SAFE_MODE"] = env
+        rc, out, err = w.run("-p", *args, *more)
+        sent = json.dumps(seen[-1])
+        check(rc == 0 and not [o for o in own if o in sent] and not ran(w, "hook"), "nothing of it", rc, err,
+              [o for o in own if o in sent])
+        check("safe mode leaves out --plugin-dir" in err, "it names what the command line gave", err)
+        check(set(tools()) == every - {"Skill"}, "all built-in tools", tools())
+        check(seen[-1]["model"] == "user-model" and not ran(w, "denied"), "the model and the deny rules are read")
+    w.env["CLAUDE_CODE_SAFE_MODE"] = "0"
+    ask(w, "hi")
+    check("OWN-MEMORY" in json.dumps(seen[-1]), "0 is off")
+
+
 def max_turns(w):
     """Docs: each answer with tool calls is a turn, and the final text is one."""
     call = 'call: Bash {"command":"echo done"}'
@@ -257,7 +342,7 @@ def max_turns(w):
     check(rc == 1 and subs == ["error_max_turns", "success"], "the next message has its own limit", rc, subs, err)
 
 
-base.TESTS = [system_prompt, resumed_prompt, restart, tool_set, settings, sources, mcp, bare, max_turns]
+base.TESTS = [system_prompt, resumed_prompt, restart, tool_set, settings, sources, mcp, bare, safe_mode, debug, max_turns]
 
 if __name__ == "__main__":
     sys.exit(base.main())

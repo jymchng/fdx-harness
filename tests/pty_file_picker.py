@@ -6,7 +6,7 @@
 
 Drives the real binary (override with FDX_BIN) in a throwaway project. Every
 session runs on its own runtime dir and is killed by that path at the end."""
-import os, pty, sys, time, select, subprocess, tempfile, shutil, fcntl, termios, struct, signal, statistics
+import os, pty, re, sys, time, select, subprocess, tempfile, shutil, fcntl, termios, struct, signal, statistics
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -25,7 +25,7 @@ class App:
             f.write("[ui]\nanimation = false\n")
         self.fd, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
-        env = dict(os.environ, TERM="xterm-256color", FDX_PROVIDER="mock", FDX_CONFIG=self.cfg,
+        env = dict(os.environ, TERM="xterm-256color", FDX_PROVIDER="mock", FDX_START_VIEW="agents", FDX_CONFIG=self.cfg,
                    HOME=self.rt, FDX_RUNTIME_DIR=self.rt, FDX_TRUST_FILE=trust_env(proj, self.rt),
                    FDX_SESSION_BIN=BIN + "-session")
         self.p = subprocess.Popen([BIN, proj], stdin=slave, stdout=slave, stderr=slave,
@@ -59,7 +59,7 @@ class App:
         self.send("\x1b[200~" + text + "\x1b[201~", settle)
 
     def open_session(self):
-        assert self.wait(lambda t: "Agents Hub" in t), "hub"
+        assert self.wait(lambda t: "a new session" in t), "hub"
         time.sleep(0.3)
         self.send("\x0e", 0.5)
         self.send("hello\r")
@@ -73,8 +73,8 @@ class App:
         line = rows[rules[-2] + 1].rstrip() if len(rules) >= 2 else ""
         # An empty prompt shows a dim "Try ..." hint after the caret. It is
         # a placeholder, not typed input, so report the logical empty line.
-        if line == '> Try "how does this project work?"':
-            return ">"
+        if line.startswith('❯ Try "how does '):
+            return "❯"
         return line
 
     def close(self):
@@ -149,20 +149,20 @@ def behaviour():
         check("Backspace recovers from no match",
               app.wait(lambda t: "❯ + src/zeta_main.c" in t, 3), app)
         app.send("\t")
-        check("Tab inserts the path", app.input_line() == "> @src/zeta_main.c", app)
+        check("Tab inserts the path", app.input_line() == "❯ @src/zeta_main.c", app)
 
         app.send("\x15")
         app.send("@lib")
         app.send("\t")
         check("Tab completes the common path prefix",
-              app.wait(lambda t: app.input_line() == "> @lib/" and "lib/mod_1.txt" in t, 3), app)
+              app.wait(lambda t: app.input_line() == "❯ @lib/" and "lib/mod_1.txt" in t, 3), app)
 
         app.send("\x15")
         app.send("open @notes")
         check("@ works mid-prompt", app.wait(lambda t: "❯ + docs/my notes.txt" in t, 3), app)
         app.send("\t")
         check("a path with a space is quoted",
-              app.input_line() == '> open @"docs/my notes.txt"', app)
+              app.input_line() == '❯ open @"docs/my notes.txt"', app)
 
         app.send("\x15")
         write(proj + "/src/later.c")
@@ -182,7 +182,7 @@ def behaviour():
         app.wait(lambda t: "/help" in t, 3)
         app.paste("help")
         check("paste feeds the open / menu",
-              app.wait(lambda t: app.input_line().startswith("> /help"), 3), app)
+              app.wait(lambda t: app.input_line().startswith("❯ /help"), 3), app)
         app.send("\x1b")
         app.send("\x15")
 
@@ -200,7 +200,7 @@ def behaviour():
               app.wait(lambda t: "-- end of transcript" in t, 3), app)
         app.send("\r")                          # back to the UI
         check("Enter returns from the transcript dump",
-              app.wait(lambda t: "> " in t, 3), app)
+              app.wait(lambda t: "❯ " in t, 3), app)
         app.send("\x0f")                        # close the transcript
         # Shift+Enter inserts a newline in both terminal encodings
         def two_lines(t):
@@ -223,7 +223,7 @@ def behaviour():
         app.send("open @nosuch.txt")
         app.send("\r")
         check("Enter submits when nothing matches",
-              app.wait(lambda t: "> open @nosuch.txt" in t and app.input_line() == ">", 5), app)
+              app.wait(lambda t: "❯ open @nosuch.txt" in t and app.input_line() == "❯", 5), app)
         app.wait(lambda t: "esc to interrupt" not in t, 20)
         app.send("", 1.0)
 
@@ -233,7 +233,7 @@ def behaviour():
         # The first window is now full of the many registered commands, so
         # assert that the 5-row menu filled up again instead of naming rows.
         check("Backspace widens the command menu",
-              app.wait(lambda t: t.count("command ·") >= 4, 3), app)
+              app.wait(lambda t: len(re.findall(r"(?m)^  [❯ ] /\S+ {3,}\S", t)) >= 4, 3), app)
         # the window is 5 rows: keep scrolling until /help enters it (the
         # exact number depends on how many commands exist, so a fixed count
         # breaks every time a command is added)
@@ -256,7 +256,7 @@ def behaviour():
         app.send("/he")
         app.send("\x17")                        # Ctrl+W in the command menu
         check("Ctrl+W edits the command menu input",
-              app.wait(lambda t: app.input_line() == ">", 3), app)
+              app.wait(lambda t: app.input_line() == "❯", 3), app)
         app.send("\x15")
         app.send("\x1b")                        # close the command menu
 
@@ -332,7 +332,7 @@ def bench(n, use_git):
     try:
         app.open_session()
         t = time.perf_counter()
-        first = key("@", "> @")
+        first = key("@", "❯ @")
         app.wait(lambda s: "more" in s.split("─" * 20)[0], 20)
         print("%d files, git=%d: first @ echo %.1f ms, list shown after %.0f ms" % (
             n, use_git, first, (time.perf_counter() - t) * 1e3))
@@ -341,9 +341,9 @@ def bench(n, use_git):
             app.send("\x1b", 0.3)
             app.send("\x15", 0.3)
             time.sleep(0.3)
-            opens.append(key("@", "> @"))
+            opens.append(key("@", "❯ @"))
             for i in range(len(word)):
-                keys.append(key(word[i], "> @" + word[:i + 1]))
+                keys.append(key(word[i], "❯ @" + word[:i + 1]))
                 app.send("", 0.06)
         for name, v in (("@ open", opens), ("filter key", keys)):
             v.sort()

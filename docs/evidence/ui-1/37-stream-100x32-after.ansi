@@ -1,0 +1,32 @@
+[90m✻ Cogitated for 1s · done 10:23 AM[39m                                                                  
+                                                                                                    
+[90m[48;5;237m❯ [39mTOOL                                                                                              
+[49m                                                                                                    
+● I'll read the README file now.                                                                    
+                                                                                                    
+[90m  Read 1 file[39m                                                                                       
+                                                                                                    
+● I'm a local mock of the Anthropic API, so this response is scripted but it streams exactly like a 
+  real one.                                                                                         
+                                                                                                    
+  Here is what you can ask me to show:                                                              
+  - a Markdown sample (say MARKDOWN)                                                                
+  - a tool call (say TOOL)                                                                          
+  - a slow stream (say SLOW)                                                                        
+                                                                                                    
+  Everything you see in the terminal comes from the real Claude Code UI.                            
+                                                                                                    
+[90m✻ Baked for 2s · done 10:23 AM[39m                                                                      
+                                                                                                    
+[90m[48;5;237m❯ [39mSLOW                                                                                              
+[49m                                                                                                    
+● This is a deliberately slow stream used to capture animation frames and to test interruption. This
+  is a                                                                                              
+                                                                                                    
+[38;5;173m✻ Percolating…[90m (2s · ↓ 26 tokens)[39m                                                                   
+[90m  ⎿  Tip: Press ctrl+b to send what runs to the background[39m                                          
+                                                                                                    
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m❯ [7m [0m                                                                                                 
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · esc to interrupt[39m                                          

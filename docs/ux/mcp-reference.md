@@ -267,7 +267,19 @@ This confirms the stdio framing is **one JSON object per line**, not
   files cannot enable what the user's settings (or `$FDX_SETTINGS`) disable.
   `allowedMcpServers` and `deniedMcpServers` (`serverName`, `serverCommand`)
   of all files count together; a blocked server cannot be enabled or
-  reconnected in `/mcp`.
+  reconnected in `/mcp`. `/mcp reconnect all` connects every server again that
+  failed or needs a sign-in; a server that is really named `all` comes first.
+- A remote server that goes away is tried again in the background: five times,
+  after 1, 2, 4, 8 and 16 seconds. Then its tools go and it has failed. One that
+  gave no answer or a 5xx is tried now and then for a day after that, with
+  `fdx -p` for half an hour; disabling it ends the tries.
+- `roots/list` is answered with the project and the folders added with
+  `--add-dir`, `/add-dir` or `additionalDirectories`, as `file://` addresses. A
+  server that `fdx -p` starts without anybody's yes gets an empty list. fdx does
+  not announce later changes (`listChanged` is not declared).
+- A server over HTTP may end the stream of an answer early and have it fetched
+  with a `GET` and `Last-Event-ID` (revision 2025-11-25); the call itself is
+  never sent twice.
 - MCP tools are declared to the model as `mcp__<server>__<tool>`, after fdx's
   own tools, in both API dialects. The list is read again at the start of each
   prompt, so a server that was reconnected, disabled or enabled counts from the
@@ -408,8 +420,11 @@ src/mcp/mcp_tool.c       ToolResult bridge, schema/annotation mapping
 - One JSON object per line on both directions (`j_dump` + `\n`); the probe
   against `instabox` confirms this framing works. Reject lines over a cap
   (for example 8 MiB) and log them.
+- fdx first asks with `server/discover` for revision 2026-07-28, which has no
+  handshake (`src/agent/mcp_modern.h`); what follows is for the servers of before.
 - Handshake: `initialize` with `protocolVersion` (start with
-  `"2025-06-18"`), empty `capabilities`, `clientInfo {name:"fdx",version}`;
+  `"2025-11-25"`; a server may answer with an older one), `capabilities` with
+  `elicitation` and `roots`, `clientInfo {name:"fdx",version}`;
   wait for the result; send `notifications/initialized`; then `tools/list`
   (following `cursor` until absent).
 - Request table: monotonically increasing integer ids, a mutex, one

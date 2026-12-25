@@ -1,0 +1,40 @@
+ ▟██████▙  fdx 4.0.173
+ █  ✻   █  Agents Hub · 4 sessions · 2 ready · 2 completed
+ ▜██████▛  /data/workspace/wt/tmp-fdx-r4/cap/shop
+  Ready
+  Idle sessions - press Enter to open one
+    ○ session-c99dc30d  stand-in · 0% ctx              READY
+    ○ session-f70639b3  stand-in · 0% ctx              READY
+
+  Completed
+  Finished sessions wait here for review
+  ❯ ✗ session-74de6c35  stand-in · 2% ctx             FAILED
+      /memory
+    ✗ session-f1bd12c7  stand-in · 2% ctx             FAILED
+      /memory
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Safe mode: /doctor in a session names what is off
+
+  type a task · enter attach · space reply · ? help

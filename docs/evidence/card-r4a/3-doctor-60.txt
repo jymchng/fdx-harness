@@ -1,0 +1,40 @@
+ ▟██████▙  fdx 4.0.173
+ █  ✻   █  session-50b03895 ○ · stand-in
+ ▜██████▛  /data/workspace/wt/tmp-fdx-r4/cap/shop
+
+· ✓ fdx runtime: /data/workspace/wt/tmp-fdx-r4/cap/run/fdx
+  ✓ runtime directory present
+  · sessions discovered: 6
+  · model: stand-in (provider: openai)
+  · theme: dark · animation: on
+  · config: (defaults) (none loaded)
+  · safe mode: CLAUDE.md, skills, plugins, hooks, agents,
+  MCP servers, output styles, themes, keys and status line
+  of yours and of the project are off
+  · settings files: none
+  · sandbox: off
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

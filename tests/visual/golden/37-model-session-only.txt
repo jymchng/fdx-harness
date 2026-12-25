@@ -1,8 +1,6 @@
- ▟██████▙  fdx X.Y.Z
- █  ✻   █  session-XXXXXXXX ✓
  ▜██████▛  /tmp/fdx_vis_TMP
 
-> hello
+❯ hello
 
 ● Hi — I'm an fdx agent working in this project.
 
@@ -17,8 +15,10 @@
   - git status / git diff / git log
 
   Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
-· Model set to mock/default · session only
+
+  ⎿  Model set to mock/default · session only
+
 ────────────────────────────────────────────────────────────────────────────────
-> Try "how does this project work?"
+❯
 ────────────────────────────────────────────────────────────────────────────────
   ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
