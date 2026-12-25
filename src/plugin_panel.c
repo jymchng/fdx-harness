@@ -472,9 +472,9 @@ static int wrap(int x, int y, int end, const char *text, int fg, int attr, int m
 }
 
 void plugin_panel_draw(const PluginPanel *pp, int y0, int rows) {
-    int maxw = term_w() - 4, y = y0 + 1, end = y0 + rows, x = 2;
+    int maxw = term_w() - 4, y = y0, end = y0 + rows, x = 2;
     if (!pp || maxw < 10) return;
-    put_text(x, y, "Plugins", FG_DEFAULT, AT_BOLD, maxw);
+    put_text(x, y, "Plugins", ux_color(UXC_PERMISSION), AT_BOLD, maxw);
     x += 9;
     for (int i = 0; i < PANEL_TABS && x < maxw; i++) {
         put_text(x, y, TAB_NAMES[i], i == pp->tab ? ux_color(UXC_ACCENT) : FG_GRAY, i == pp->tab ? AT_BOLD : 0, maxw - x + 2);

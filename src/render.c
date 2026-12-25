@@ -189,8 +189,12 @@ static int header_lines(App *ap, SegLine *out, int max) {
     return n;
 }
 
+static int draws_own_title(App *ap) {
+    return ap->state == ST_SKILLS || ap->state == ST_PLUGINS || ap->state == ST_TRUST_MANAGER;
+}
+
 int ui_header_rows(App *ap) {
-    if (!is_hub(ap) && !is_talk(ap)) return 1;
+    if (!is_hub(ap) && !is_talk(ap)) return draws_own_title(ap) || term_h() < 12 ? 1 : 2;
     return (term_w() >= 50 ? 3 : 4) + (term_h() >= 14 ? 2 : 0);
 }
 
@@ -209,59 +213,43 @@ static void draw_logo_header(App *ap) {
 
 static void draw_header(App *ap) {
     int W = term_w();
-    char left[256];
     if (ap->state == ST_CONVERSATION && ap->cur && ap->cur->conv.n > 0)
         return;   /* the header lives in the transcript (scrolls away) */
     if (is_hub(ap) || is_talk(ap)) { draw_logo_header(ap); return; }
+    /* the other screens open like a dialog: a rule, then the title */
+    char right[64] = "";
+    const char *title = "";
     if (ap->state == ST_TEAM) {
-        snprintf(left, sizeof left, "✻ fdx / Agents");
-        put_text(0, 0, left, ux_color(UXC_ACCENT), AT_BOLD, W);
-        char right[64];
         size_t n = ap->team ? j_arr_len(ap->team) : 0;
-        snprintf(right, sizeof right, "%zu agent%s%s", n, n == 1 ? "" : "s", "");
-        put_right(0, right, FG_GRAY, 0);
+        title = "Agents";
+        snprintf(right, sizeof right, "%zu agent%s", n, n == 1 ? "" : "s");
     } else if (ap->state == ST_SUBAGENT) {
-        snprintf(left, sizeof left, "✻ fdx / Subagent");
-        put_text(0, 0, left, ux_color(UXC_ACCENT), AT_BOLD, W);
-        put_right(0, "read-only", FG_GRAY, AT_DIM);
+        title = "Subagent";
+        snprintf(right, sizeof right, "read-only");
     } else if (ap->state == ST_TASKS) {
-        snprintf(left, sizeof left, "✻ fdx / Background tasks");
-        put_text(0, 0, left, ux_color(UXC_ACCENT), AT_BOLD, W);
         JVal *procs = ap->tasks ? j_obj_get(ap->tasks, "processes") : NULL;
         int running = 0;
         for (size_t i = 0; procs && i < j_arr_len(procs); i++)
             if (j_as_bool(j_obj_get(j_arr_get(procs, i), "running"), 0)) running++;
-        char right[64];
+        title = "Background tasks";
         snprintf(right, sizeof right, "%d running", running);
-        put_right(0, right, FG_GRAY, 0);
     } else if (ap->state == ST_CHANGE_REVIEW) {
-        snprintf(left, sizeof left, "✻ fdx / Changes");
-        put_text(0, 0, left, ux_color(UXC_ACCENT), AT_BOLD, W);
-        char right[64];
+        title = "Changes";
         snprintf(right, sizeof right, "%zu files", ap->cur ? ap->cur->nch : 0);
-        put_right(0, right, FG_GRAY, 0);
     } else if (ap->state == ST_HELP) {
-        snprintf(left, sizeof left, "✻ fdx / Keyboard shortcuts");
-        put_text(0, 0, left, ux_color(UXC_ACCENT), AT_BOLD, W);
+        title = "Keyboard shortcuts";
     } else if (ap->state == ST_RESUME) {
-        snprintf(left, sizeof left, "✻ fdx / Resume a conversation");
-        put_text(0, 0, left, ux_color(UXC_ACCENT), AT_BOLD, W);
-        char right[64];
+        title = "Resume a conversation";
         snprintf(right, sizeof right, "%zu saved", ap->resume_m);
-        if (str_disp_width(left) + str_disp_width(right) + 2 <= W)
-            put_right(0, right, FG_GRAY, 0);
     } else if (ap->state == ST_REWIND) {
-        snprintf(left, sizeof left, "✻ fdx / Rewind");
-        put_text(0, 0, left, ux_color(UXC_ACCENT), AT_BOLD, W);
-        char right[64];
-        snprintf(right, sizeof right, "%zu checkpoint%s", ap->rewind_n,
-                 ap->rewind_n == 1 ? "" : "s");
-        if (str_disp_width(left) + str_disp_width(right) + 2 <= W)
-            put_right(0, right, FG_GRAY, 0);
-    } else {
-        put_text(0, 0, "✻ fdx", ux_color(UXC_ACCENT), AT_BOLD, W);
-        put_right(0, ap->root_label, FG_GRAY, 0);
+        title = "Rewind";
+        snprintf(right, sizeof right, "%zu checkpoint%s", ap->rewind_n, ap->rewind_n == 1 ? "" : "s");
     }
+    int own = draws_own_title(ap), y = ui_header_rows(ap) - 1;
+    if (own || y) for (int x = 0; x < W; x++) put_cell(x, 0, 0x2594, ux_color(UXC_PERMISSION), 0);
+    if (own) return;
+    put_text(2, y, title, ux_color(UXC_PERMISSION), AT_BOLD, W - 2);
+    if (str_disp_width(title) + str_disp_width(right) + 6 <= W) put_text(W - 2 - str_disp_width(right), y, right, FG_GRAY, 0, W);
 }
 
 /* working status row: spinner + verb + elapsed + interrupt hint */
@@ -3379,10 +3367,10 @@ static void draw_skills(App *ap, int y0, int rows) {
         "Hidden from the model; it is in the / menu.",
         "Hidden from the model and from the / menu.",
     };
-    int maxw = term_w() - 4, y = y0 + 1, n = (int)skills_own(&ap->skills);
+    int maxw = term_w() - 4, y = y0, n = (int)skills_own(&ap->skills);
     char head[80];
     snprintf(head, sizeof head, "Skills (%d)", n);
-    put_text(2, y, head, FG_DEFAULT, AT_BOLD, maxw);
+    put_text(2, y, head, ux_color(UXC_PERMISSION), AT_BOLD, maxw);
     y += 2;
     int visible = rows - 10;
     if (visible < 1) visible = 1;
@@ -3421,8 +3409,8 @@ static void draw_skills(App *ap, int y0, int rows) {
 static void draw_trust_manager(App *ap, int y0, int rows) {
     int W = term_w();
     int maxw = W - 4;
-    int y = y0 + 1;
-    put_text(2, y++, "Workspace trust", FG_DEFAULT, AT_BOLD, maxw);
+    int y = y0;
+    put_text(2, y++, "Workspace trust", ux_color(UXC_PERMISSION), AT_BOLD, maxw);
     y++;
     put_text(2, y++, "Current project:", FG_GRAY, AT_DIM, maxw);
     put_text(4, y++, ap->root ? ap->root : "", ux_color(UXC_ACCENT), 0, maxw);

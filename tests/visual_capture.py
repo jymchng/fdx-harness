@@ -698,9 +698,9 @@ def render_main():
         send(app, "\t", 0.1)                            # close details
         gone(app, "❯ lead-1")
         send(app, "?", 0.1)                             # width-aware hub help
-        shot(app, goldens, "37-hub-help", "/ Keyboard shortcuts")
+        shot(app, goldens, "37-hub-help", "Keyboard shortcuts")
         send(app, "?", 0.1)                             # close help
-        gone(app, "/ Keyboard shortcuts")
+        gone(app, "Keyboard shortcuts")
         send(app, "\x1b", 0.1)                          # back to conversation
         gone(app, "a new session")
 

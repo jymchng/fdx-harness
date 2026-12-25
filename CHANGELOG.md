@@ -30,6 +30,8 @@ Every merge is a release of its own; the number in brackets is the pull request.
   only; `/theme` shows a sample. The slash menu lists names and descriptions
   without `command · `, five at a time.
 - `?` shows the keys below the prompt, and the conversation stays.
+- `/tasks`, `/agents`, `/rewind`, `/skills`, `/trust`, plugins and the diff view open
+  with the same rule and title instead of `✻ fdx / …`.
 - The questions about trust, imports, MCP servers and plugins are shorter and
   look the same.
 - The conversation and the input look like Claude Code's: `❯` and `●`, empty rows
