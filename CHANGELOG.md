@@ -28,8 +28,25 @@ Every merge is a release of its own; the number in brackets is the pull request.
   turn of its own, also one that Ctrl+B moved there or that you stopped in
   `/tasks`.
 - `~/.claude/keybindings.json` changes keys, and `/keybindings` opens it.
+- Plugins: skills, agents, hooks, MCP servers and programs from a folder
+  (`--plugin-dir`) or a marketplace. `fdx plugin` and `/plugin` install and manage
+  them, `/reload-plugins` takes changes into the session. Plugins of Claude Code
+  are used only after you agree. (#354, #361)
+- Task tools: the model keeps a task list with dependencies; Ctrl+T shows it,
+  `/todos` all of it. It can propose plan mode with `EnterPlanMode`. The hooks
+  `TaskCreated` and `TaskCompleted` run. (#356)
+- Sandbox for commands: `/sandbox` or `sandbox.enabled` keeps the commands of the
+  model, also `Monitor` and those in the background, inside the project, with
+  bubblewrap on Linux and `sandbox-exec` on macOS. They write only there and in
+  the folders you add, and do not read saved credentials. It is off by default.
+  `enableWeakerNestedSandbox`, for containers, protects less. (#355)
+- Commands in the sandbox reach the network through a proxy that checks the host:
+  `sandbox.network.allowedDomains` and `deniedDomains`, and a question for every
+  other host, which `strictAllowlist` refuses instead. It filters by name and does
+  not look into TLS.
 
 ### Changed
+- Ctrl+T shows the task list. The board of agents is `/tasks`. (#356)
 - Keys as Claude Code documents them: Ctrl+B sends what runs to the background,
   Ctrl+Enter or Ctrl+X Ctrl+S sends queued messages now, Ctrl+X Ctrl+K twice
   stops the subagents, Ctrl+G opens the editor, and `←` on an empty prompt opens

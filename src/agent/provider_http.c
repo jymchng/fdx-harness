@@ -834,14 +834,15 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
                                j_as_long(j_obj_get(in, "limit"), 0));
     } else if (!strcasecmp(name, "Bash")) {
         const char *cmd = j_as_str(j_obj_get(in, "command"), "");
+        const char *outside = j_as_bool(j_obj_get(in, "dangerouslyDisableSandbox"), 0) ? "unsandboxed" : NULL;
         if (j_as_bool(j_obj_get(in, "run_in_background"), 0)) {
-            rc = ops->tool(ops->ud, "terminal.start", cmd, NULL, NULL,
+            rc = ops->tool(ops->ud, "terminal.start", cmd, NULL, outside,
                            out, &outlen, fail);
         } else {
             char tbuf[32];
             long tmo = j_as_long(j_obj_get(in, "timeout"), 0);
             snprintf(tbuf, sizeof tbuf, "%ld", tmo);
-            rc = ops->tool(ops->ud, "run", cmd, tmo > 0 ? tbuf : NULL, NULL,
+            rc = ops->tool(ops->ud, "run", cmd, tmo > 0 ? tbuf : NULL, outside,
                            out, &outlen, fail);
         }
     } else if (!strcasecmp(name, "Monitor")) {
@@ -2471,7 +2472,7 @@ static void refresh_tools(HttpCtx *h, AgentOps *ops, int within) {
  * and other texts of the command line may be in force. */
 static void refresh_system(HttpCtx *h, const AgentOps *ops, const char *root) {
     unsigned version = h->subagent ? 0 : run_prompt_version();
-    unsigned dirs = workdirs_version();
+    unsigned dirs = workdirs_version() + (ops->box_version ? ops->box_version() : 0);     /* both only grow */
     /* a style that leaves out a part of it: only where nothing is cached yet */
     int coding = h->subagent ? h->system_coding : sysprompt_coding(ops->agent_prompt);
     if (h->system && !strcmp(h->system_root, root) && h->system_version == version && h->system_dirs == dirs &&
@@ -2481,6 +2482,9 @@ static void refresh_system(HttpCtx *h, const AgentOps *ops, const char *root) {
     Sb notes;
     sb_init(&notes);
     sysprompt_settings(&h->cfg, &notes);
+    char *box = ops->box_note ? ops->box_note(ops->ud) : NULL;
+    if (box) sb_add(&notes, box);
+    free(box);
     if (notes.len) {
         char *both = xstrdupf("%s\n%s", nsys, notes.s);
         free(nsys);

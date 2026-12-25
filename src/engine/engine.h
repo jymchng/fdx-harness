@@ -168,10 +168,18 @@ void pm_free(ProcMgr *m);
 /* start /bin/sh -c cmd in cwd (own process group). Returns proc id >= 0. */
 int  pm_start(ProcMgr *m, const char *cwd, const char *cmd, const char *agent,
               char *err, size_t errn);
+/* The same with an argv in place of /bin/sh; watch is NULL or as `desc` of
+ * pm_watch(). ended(ud) is called once, when it is over, not when it could not
+ * be started; nothing that fdx has open goes along but pass_fd (-1: none), as
+ * number 3. */
+int  pm_start_argv(ProcMgr *m, const char *cwd, const char *const *argv, const char *cmd, const char *agent,
+                   const char *watch, long ms, int pass_fd, void (*ended)(void *), void *ud, char *err, size_t errn);
 /* take over a command that runs already: pid leads its process group, fd is the
  * non-blocking pipe with its output, of which out was read. -1: no room. */
 int  pm_adopt(ProcMgr *m, const char *cmd, const char *agent, pid_t pid, int fd,
               const char *out, size_t n);
+/* ended(ud) once when it is over: at once when it is already. */
+void pm_on_end(ProcMgr *m, int id, void (*ended)(void *), void *ud);
 /* pump output + reap exits; call periodically from the owning thread */
 void pm_pump(ProcMgr *m);
 /* The Monitor tool: a background command whose lines are for the model of

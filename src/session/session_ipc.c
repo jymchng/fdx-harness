@@ -8,6 +8,7 @@
 #define _GNU_SOURCE
 #endif
 #include "../skills.h"
+#include "../agent/sandbox.h"
 #include "session.h"
 #include "../agent/memory.h"
 #include "../agent/provider_http.h"
@@ -69,7 +70,7 @@ static int role_allows(ClientRole role, const char *method) {
         "session.set_model",
         "agent.run_skill", "agent.background", "agent.send_now",
         "session.set_mode",
-        "session.add_rule",
+        "session.add_rule", "session.reload_sandbox",
         "session.add_dir", "session.remove_dir",
         "session.set_autocompact", "session.set_effort", "session.set_style", "session.set_skills",
         "session.set_theme",
@@ -93,9 +94,11 @@ static int role_allows(ClientRole role, const char *method) {
     if (role == ROLE_CONTROLLER)
         for (int i = 0; controller_ok[i]; i++)
             if (!strcmp(controller_ok[i], method)) return 1;
-    /* a rule only restricts, so it needs no lease: the session may be open elsewhere */
+    /* a rule only restricts, so it needs no lease: the session may be open elsewhere;
+     * the sandbox is read from the files, whoever says when */
     if (role == ROLE_ADMIN &&
-        (!strcmp(method, "system.shutdown") || !strcmp(method, "session.add_rule"))) return 1;
+        (!strcmp(method, "system.shutdown") || !strcmp(method, "session.add_rule") ||
+         !strcmp(method, "session.reload_sandbox"))) return 1;
     return 0;
 }
 
@@ -853,6 +856,17 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             ok = 0; j_free(resp); resp = NULL;
             respond_error(cl, rid, "bad_request", "expected a deny or ask rule");
         }
+    } else if (!strcmp(method, "session.reload_sandbox")) {
+        Config *now = xmalloc(sizeof *now);
+        config_load(now, NULL);
+        now->print_mode = s->print_mode;
+        config_load_settings(now, s->project, s->cfg.project_level);
+        sandbox_reload(now);
+        Sb b; sb_init(&b);
+        sandbox_report(now, &b);
+        j_obj_set(resp, "sandbox", j_str(b.s));
+        sb_free(&b);
+        free(now);
     } else if (!strcmp(method, "session.add_dir") || !strcmp(method, "session.remove_dir")) {
         int add = !strcmp(method, "session.add_dir");
         const char *path = j_as_str(j_obj_get(pl, "path"), "");

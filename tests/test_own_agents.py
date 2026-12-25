@@ -223,7 +223,7 @@ def main_agent(w):
     r = ask(w, "hi", "--agent", "lead")
     s, sid = system(), r["session_id"]
     check(s.startswith("OWN-PROMPT") and "You are fdx" not in s and "PROJECT-MEMORY" in s, "its prompt", s[:200])
-    check(names(seen[-1]) == {"Read", "Agent", "TaskOutput", "TaskStop"} & names(seen[-1]) and "Agent" in names(seen[-1]),
+    check(names(seen[-1]) == {"Read", "Agent", "TaskOutput", "TaskStop", "SendMessage", "ListAgents"} & names(seen[-1]) and "Agent" in names(seen[-1]),
           "its tools", names(seen[-1]))
     check(seen[-1]["model"] == "lead-model" and kinds(seen[-1]) == ["worker"], "its model and its agents", kinds(seen[-1]))
     check("FIRST-THIS\\n\\nhi" in text(seen[-1]), "initialPrompt in front of the prompt", text(seen[-1]))

@@ -92,6 +92,33 @@ static char *told(ProcMgr *pm, int settled, char **shown) {
     return NULL;
 }
 
+static void count(void *n) { ++*(int *)n; }
+
+/* What a command needs is there until it is over, also when its output is
+ * closed long before; and its end is told once. */
+static void test_end_with_output_closed(void) {
+    ProcMgr *pm = pm_new();
+    char err[256] = "", *shown = NULL, *none = NULL;
+    const char *const av[] = { "/bin/sh", "-c", "exec >&- 2>&-; sleep 0.5; exit 6", NULL };
+    int over = 0, late = 0;
+    int id = pm_start_argv(pm, "/tmp", av, "it", "lead", NULL, 0, -1, count, &over, err, sizeof err);
+    pm_tell_end(pm, id, 1);
+    for (int i = 0; i < 10; i++) { pm_pump(pm); msleep(20); }
+    CHECK(id > 0 && over == 0 && pm_running_count(pm) == 1 && !pm_watch_take(pm, "lead", 0, &none));
+    char *t = told(pm, 1, &shown);
+    CHECK(t && strstr(t, "exit code 6") && over == 1);
+    free(t); free(shown);
+    for (int i = 0; i < 70; i++) { pm_pump(pm); msleep(20); }
+    CHECK(!pm_watch_take(pm, "lead", 0, &none));
+    pm_on_end(pm, id, count, &late);            /* it is over already */
+    CHECK(late == 1);
+    id = pm_start(pm, "/tmp", "sleep 60", "lead", err, sizeof err);
+    pm_on_end(pm, id, count, &late);
+    CHECK(late == 1 && pm_stop(pm, id) == 0 && late == 2);
+    pm_free(pm);
+    CHECK(over == 1 && late == 2);
+}
+
 /* The end of a command is told once, to the agent that started it. */
 static void test_end_told(void) {
     ProcMgr *pm = pm_new();
@@ -370,6 +397,7 @@ int main(void) {
     signal(SIGPIPE, SIG_IGN);
     test_procmgr_lifecycle();
     test_end_told();
+    test_end_with_output_closed();
     test_watch();
     test_terminal_tools();
     test_task_view();

@@ -48,6 +48,7 @@ typedef struct TuiSession {
     char *terminal_sequence;  /* a hook's, to be written to the terminal */
     JVal *run_calls;          /* for `fdx -p`: agent.tool_call and agent.hook_stopped */
     int appr_by_rule;          /* an ask rule wants the person's own answer */
+    int appr_unsandboxed;      /* as that, but an allow rule may answer */
     int appr_no_bypass;        /* the session's settings turn bypass mode off */
     int appr_no_auto;          /* and auto mode */
     int appr_pending;
@@ -187,6 +188,8 @@ int  tui_set_mode(TuiSession *t, const char *mode);
 /* Add a "deny" or "ask" rule to a running session, attached or not, which
  * decides on its own about calls it never asks for. 0 when it took the rule. */
 int  tui_add_rule(TuiSession *t, const char *socket_path, const char *list, const char *rule);
+/* The session reads "sandbox" of the settings files again. */
+int  tui_reload_sandbox(TuiSession *t, const char *socket_path);
 /* Set the effort of the attached session, a level or "auto"; NULL: only ask. */
 int  tui_effort(TuiSession *t, const char *level, TuiEffort *out);
 /* Alt+T: thinking off or on again for the session, where the model allows it. */

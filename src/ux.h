@@ -139,8 +139,9 @@ const char *ux_perm_label(UxPermOption o);
 /* Fill out[] with the options shown for one approval and return the count:
  * exec dialogs add the project-allow and switch-to-auto choices, file edits
  * keep the three-option set. exec covers "run"/"test.run" approvals. */
-/* exec: 0 no command, 1 a command, 2 a command where auto mode is turned off,
- * 3 a question that is asked each time: yes or no */
+/* exec: 0 no command, 1 a command, 2 a command where auto mode is turned off */
+#define UX_PERM_ONLY_ONCE 3     /* in place of exec: a question that is asked each time: yes or no */
+#define UX_PERM_FOR_HOST 4      /* and one about a host that a command wants to reach */
 int ux_perm_options(int exec, UxPermOption *out);
 /* True when this approval is an exec-class one (command/Bash). */
 int ux_perm_is_exec(const char *tool, const char *title);

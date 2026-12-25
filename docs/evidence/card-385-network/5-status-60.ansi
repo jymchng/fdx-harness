@@ -1,0 +1,34 @@
+
+[1m[36m● [0mANSWER to hello
+[1m> [0mrun: curl -sS --noproxy '' http://localhost:8088/
+[1m[36m⏺ [39mRan `curl -sS --noproxy '' http://localhost:8088/`[0;2m[32m  ✓ 1s[0m
+
+[1m[36m● [0mANSWER to allowedDomains, and it was not approved
+[1m> [0mrun: curl -sSf https://evil.example/
+[1m[31m⏺ Ran curl -sSf https://evil.example/ · exit 22  ✗[0m
+[31m  ⎿ Error: exit 22[39m
+[31m    curl: (22) The requested URL returned error: 403[39m
+[31m    [sandbox] no connection to evil.example:443: host i...[39m
+[2m[90m    … +1 lines (ctrl+o to expand)[0m
+
+[1m[36m● [0mANSWER to :443: host is on the deny list
+  (exit 22)
+[1m> [0mrun: curl -sS --noproxy '' http://localhost:8088/
+[1m[36m⏺ [39mRan `curl -sS --noproxy '' http://localhost:8088/`[0;2m[32m  ✓ 1s[0m
+
+[1m[36m● [0mANSWER to the page
+[2m[90m· session-648235a2 · ✓ Completed[0m
+[2m[90m  Task: hello[0m
+[2m[90m  Current: -[0m
+[2m[90m  Session state: READY[0m
+[2m[90m  Project: /home/user/proj[0m
+[2m[90m  Mode: manual[0m
+[2m[90m  Settings files: ~/.claude/settings.json[0m
+[2m[90m  Sandbox: on, commands in it run without a question; hosts:
+  registry.npmjs.org, *.pythonhosted.org, asks about others;
+  weaker: commands see all processes[0m
+[2m[90m  (enableWeakerNestedSandbox)[0m
+[90m────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m
