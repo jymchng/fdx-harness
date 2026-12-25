@@ -46,9 +46,11 @@ typedef struct TuiSession {
     char *appr_tool, *appr_title, *appr_target, *appr_reason, *appr_preview;
     int appr_destructive;
     char *terminal_sequence;  /* a hook's, to be written to the terminal */
+    JVal *run_denied;         /* the same: agent.tool_denied */
     JVal *run_calls;          /* for `fdx -p`: agent.tool_call and agent.hook_stopped */
     JVal *run_retries;        /* and agent.api_retry, until it has been given out */
     int appr_by_rule;          /* an ask rule wants the person's own answer */
+    int appr_once;            /* no "don't ask again" */
     int appr_unsandboxed;      /* as that, but an allow rule may answer */
     int appr_no_bypass;        /* the session's settings turn bypass mode off */
     int appr_no_auto;          /* and auto mode */
@@ -140,6 +142,10 @@ int  tui_pump(TuiSession *t, int timeout_ms);
 int  tui_send(TuiSession *t, const char *text, JVal *attachments, int *queued);
 /* Run a skill as the person: /name args. */
 int  tui_run_skill(TuiSession *t, const char *name, const char *args, char *err, size_t errn);
+/* The MCP tool of --permission-prompt-tool answers the open question. 1 = it was
+ * told to, 0 = there is no such tool: *available names those that are there, or
+ * *starting, its server is not ready yet. -1 failed. */
+int  tui_ask_host(TuiSession *t, const char *tool, int *starting, char **available);
 int  tui_interrupt(TuiSession *t);
 /* What the agent waits for goes to the background: 1, 0 = nothing can, -1 failed. */
 int  tui_move_work(TuiSession *t);

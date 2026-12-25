@@ -63,7 +63,7 @@
 #define HEADLESS_MAX_RULES 64
 #define HEADLESS_MAX_DENIALS 64
 
-typedef struct { char *tool; char *target; char *id; JVal *input; } Denial;
+typedef struct { char *tool; char *id; JVal *input; } Denial;
 
 typedef struct {
     const HeadlessOpts *o;
@@ -72,6 +72,8 @@ typedef struct {
     UxMode mode;            /* the permission mode in force, which the session has too */
     char style[FDX_STYLE_NAME_MAX];     /* the output style */
     Config *cfg;             /* provider and model that /model starts from */
+    const char *host;        /* the MCP tool that is asked in place of a person, or NULL */
+    int none;                /* nobody is asked: --permission-prompts none, denyInsteadOfPrompting */
     const char *command;     /* the command that ends without the model, or NULL */
     TuiSession *t;
     int stream_out;
@@ -95,6 +97,7 @@ typedef struct {
     int one_result;          /* --output-format json: */
     JVal *held;              /* the last result, while another may follow, or NULL */
     JVal *earlier;           /* and what the ones before said */
+    int no_host;             /* the tool `host` is not there: the run has ended */
     int out_lost;            /* nobody can read the output any more */
     char session_id[FDX_SESSION_ID_LEN + 1];
     char *allow[HEADLESS_MAX_RULES]; size_t nallow;
@@ -215,15 +218,6 @@ static int approval_rule_decision(Run *r) {
         return 1;
     if (t->appr_unsandboxed) return 2;        /* no mode answers that */
     return -1;   /* no explicit rule: fall back to the permission mode */
-}
-
-static void record_denial(Run *r) {
-    if (r->ndenial >= HEADLESS_MAX_DENIALS) return;
-    TuiSession *t = r->t;
-    Denial *d = &r->denials[r->ndenial++];
-    *d = (Denial){ 0 };
-    d->tool = xstrdup(hooks_tool_name(t->appr_tool ? t->appr_tool : ""));
-    d->target = xstrdup(t->appr_target ? t->appr_target : "");
 }
 
 /* ------------------------------------------------------------------ */
@@ -521,6 +515,102 @@ static void emit_calls(Run *r, int id) {
     emit_line(r, o, 0);
 }
 
+/* ------------------------------------------------------------------ */
+/* questions                                                           */
+/* ------------------------------------------------------------------ */
+
+/* The calls that were not allowed, as the session tells of them: each is in
+ * the result and, as documented, a line of its own, though not with a
+ * --permission-prompt-tool. */
+static void take_denials(Run *r) {
+    JVal *all = r->t->run_denied;
+    if (!j_arr_len(all)) return;
+    r->t->run_denied = j_arr();
+    for (size_t i = 0; i < j_arr_len(all); i++) {
+        JVal *d = j_arr_get(all, i), *input = j_obj_take(d, "input");
+        const char *id = j_as_str(j_obj_get(d, "id"), ""), *name = j_as_str(j_obj_get(d, "name"), "");
+        const char *agent = j_as_str(j_obj_get(d, "agent_id"), ""), *why = j_as_str(j_obj_get(d, "reason"), "");
+        if (r->ndenial < HEADLESS_MAX_DENIALS)
+            r->denials[r->ndenial++] = (Denial){ .tool = xstrdup(name), .id = xstrdup(id), .input = input };
+        else j_free(input);
+        if (!r->stream_out || r->host || j_as_bool(j_obj_get(d, "by_hook"), 0)) continue;
+        JVal *o = j_obj();
+        j_obj_set(o, "type", j_str("system"));
+        j_obj_set(o, "subtype", j_str("permission_denied"));
+        j_obj_set(o, "tool_name", j_str(name));
+        j_obj_set(o, "tool_use_id", j_str(id));
+        if (*agent) j_obj_set(o, "agent_id", j_str(agent));
+        j_obj_set(o, "decision_reason_type", j_str(j_as_str(j_obj_get(d, "type"), "other")));
+        if (*why) j_obj_set(o, "decision_reason", j_str(why));
+        j_obj_set(o, "message", j_str(j_as_str(j_obj_get(d, "message"), "")));
+        emit_line(r, o, 0);
+    }
+    j_free(all);
+}
+
+/* Nobody sits here: the tool of --permission-prompt-tool is asked, or the
+ * answer is no. 1 = the tool is asked, -1 = there is no such tool. */
+static int nobody_answers(Run *r, const char *no) {
+    TuiSession *t = r->t;
+    if (r->none) {
+        char *why = xstrdupf("nobody can approve anything in this run (%s). Do not try it again; find another way or go on "
+                             "without it.", no);
+        tui_reject_ex(t, why);
+        free(why);
+        return 0;
+    }
+    if (!r->host) { tui_reject_ex(t, no); return 0; }
+    for (int64_t end = now_ms() + mcp_start_timeout(FDX_MCP_PRINT_TIMEOUT_MS); ; tui_pump(t, HEADLESS_PUMP_MS)) {
+        int starting = 0;
+        char *there = NULL;
+        int told = tui_ask_host(t, r->host, &starting, &there);
+        if (told > 0) return 1;
+        if (told == 0 && starting && now_ms() < end && !g_interrupted) { free(there); continue; }
+        if (told < 0) { tui_reject_ex(t, no); return 0; }
+        fprintf(stderr, "Error: MCP tool %s (passed via --permission-prompt-tool) not found. Available MCP tools: %s\n",
+                r->host, there);
+        free(there);
+        return -1;
+    }
+}
+
+/* The question that is open: explicit tool rules first, then the permission
+ * mode (bypass/acceptEdits may approve, dontAsk declines). What is left is for
+ * a person. As nobody_answers(). */
+static int answer_question(Run *r) {
+    TuiSession *t = r->t;
+    if (r->mode == UX_MODE_PLAN && t->mode[0] && strcmp(t->mode, "plan")) {     /* the plan was approved */
+        int now = ux_mode_from_name(t->mode);
+        if (now >= 0) r->mode = (UxMode)now;
+    }
+    int rule = approval_rule_decision(r);
+    /* no rule and no mode stands in for a person here */
+    if (!strcmp(t->appr_kind, "plan"))
+        return nobody_answers(r, "nobody can approve a plan in this run; give it as your answer and stop");
+    if (!strcmp(t->appr_kind, "question") && rule != 0 && r->mode != UX_MODE_DONT_ASK)
+        return nobody_answers(r, "nobody is here to answer");
+    if (rule == 2) {
+        char *why = xstrdupf("this needs the answer of a person, and nobody is here: %s", t->appr_reason ? t->appr_reason : "");
+        int told = 0;
+        if (r->mode == UX_MODE_DONT_ASK) tui_reject_ex(t, why);
+        else told = nobody_answers(r, why);
+        free(why);
+        return told;
+    }
+    if (rule == 1) { tui_approve_ex(t, 0, "allowed by headless policy"); return 0; }
+    if (rule == 0) { tui_reject_ex(t, "denied by headless policy"); return 0; }
+    UxMode pm = (r->mode == UX_MODE_BYPASS && t->appr_no_bypass) ||
+                (r->mode == UX_MODE_AUTO && t->appr_no_auto) ? UX_MODE_MANUAL : r->mode;
+    int is_edit = perm_accept_edits(t->appr_tool, t->appr_target, r->project);
+    int guarded = pm != UX_MODE_BYPASS && pm != UX_MODE_DONT_ASK &&
+                  perm_writes_protected(t->appr_tool, t->appr_target, r->project);
+    int dec = guarded ? UX_DECIDE_ASK : ux_mode_decide(pm, is_edit, t->appr_destructive);
+    if (dec == UX_DECIDE_APPROVE) { tui_approve(t, 0); return 0; }
+    if (dec == UX_DECIDE_DECLINE) { tui_reject_ex(t, "declined by permission mode"); return 0; }
+    if (pm == UX_MODE_AUTO && !r->host) { tui_reject_ex(t, UX_AUTO_REFUSED); return 0; }
+    return nobody_answers(r, "headless mode: approval not available");
+}
+
 /* Tokens of this turn, tokens and cost of the whole session. What nobody
  * told us is null: a 0 would look like a number. */
 static void add_usage(Run *r, JVal *o) {
@@ -548,6 +638,7 @@ static void add_usage(Run *r, JVal *o) {
 
 static void emit_result(Run *r, const char *subtype, const char *text,
                         int is_error, int num_turns) {
+    take_denials(r);
     if (run_options()->init_only) return;
     if (!strcmp(r->o->format, "text")) {
         if (text && *text) {
@@ -587,11 +678,10 @@ static void emit_result(Run *r, const char *subtype, const char *text,
     for (size_t i = 0; i < r->ndenial; i++) {
         JVal *d = j_obj();
         j_obj_set(d, "tool_name", j_str(r->denials[i].tool));
-        if (r->denials[i].id) j_obj_set(d, "tool_use_id", j_str(r->denials[i].id));
+        j_obj_set(d, "tool_use_id", j_str(r->denials[i].id));
         char *same = r->denials[i].input ? j_dump(r->denials[i].input) : NULL;
         JVal *in = same ? j_parse(same, strlen(same)) : j_obj();
         free(same);
-        if (r->denials[i].target) j_obj_set(in, "target", j_str(r->denials[i].target));
         j_obj_set(d, "tool_input", in);
         j_arr_add(pd, d);
     }
@@ -857,7 +947,7 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
         headless_command_free(&cmd);
     }
 
-    int done = 0, failed = 0, interrupted = 0, timed_out = 0, lost = 0;
+    int done = 0, failed = 0, interrupted = 0, timed_out = 0, lost = 0, no_host = 0;
     if (send_rc != 0) {
         failed = 1;
     } else {
@@ -877,45 +967,12 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
                 tui_interrupt(t);
                 break;
             }
-            /* headless mode has no human to ask: explicit tool rules first,
-             * then the permission mode (bypass/acceptEdits may approve,
-             * dontAsk declines) */
             if (t->appr_pending) {
-                int rule = approval_rule_decision(r);
-                if (!strcmp(t->appr_kind, "plan")) {
-                    /* no rule and no mode stands in for a person here */
-                    record_denial(r);
-                    tui_reject_ex(t, "nobody can approve a plan in this run; give it as your answer and stop");
-                } else if (rule == 2) {
-                    char *why = xstrdupf("this needs the answer of a person, and nobody is here: %s",
-                                         t->appr_reason ? t->appr_reason : "");
-                    record_denial(r);
-                    tui_reject_ex(t, why);
-                    free(why);
-                } else if (rule == 1) {
-                    tui_approve_ex(t, 0, "allowed by headless policy");
-                } else if (rule == 0) {
-                    record_denial(r);
-                    tui_reject_ex(t, "denied by headless policy");
-                } else {
-                    UxMode pm = (r->mode == UX_MODE_BYPASS && t->appr_no_bypass) ||
-                                (r->mode == UX_MODE_AUTO && t->appr_no_auto) ? UX_MODE_MANUAL : r->mode;
-                    int is_edit = perm_accept_edits(t->appr_tool, t->appr_target, r->project);
-                    int guarded = pm != UX_MODE_BYPASS && pm != UX_MODE_DONT_ASK &&
-                                  perm_writes_protected(t->appr_tool, t->appr_target, r->project);
-                    int dec = guarded ? UX_DECIDE_ASK
-                                      : ux_mode_decide(pm, is_edit, t->appr_destructive);
-                    if (dec == UX_DECIDE_APPROVE) {
-                        tui_approve(t, 0);
-                    } else {
-                        record_denial(r);
-                        tui_reject_ex(t, dec == UX_DECIDE_DECLINE
-                                             ? "declined by permission mode"
-                                             : pm == UX_MODE_AUTO ? UX_AUTO_REFUSED
-                                             : "headless mode: approval not available");
-                    }
-                }
+                int told = answer_question(r);
+                if (told < 0) { no_host = 1; tui_interrupt(t); break; }
+                if (told && !limit) deadline = INT64_MAX;       /* a person may take their time */
             }
+            take_denials(r);
             /* until ours has begun, an end is that of the turn before: a
              * resumed session still reports how it was left */
             if (t->turns_begun == begun && !queued && t->responds) continue;
@@ -924,10 +981,11 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
             if (t->status == AG_STOPPED) { interrupted = 1; break; }
             if (!t->responds) { lost = 1; break; }
         }
-        if (!done && !failed && !interrupted && !lost) timed_out = 1;
+        if (!done && !failed && !interrupted && !lost && !no_host) timed_out = 1;
     }
 
     /* flush the final deltas after an interrupt/timeout before reading text */
+    if (no_host) { r->no_host = 1; return 1; }      /* as documented: no answer */
     if (interrupted || timed_out) {
         for (int i = 0; i < 10; i++) tui_pump(t, 0);
         if (timed_out) tui_interrupt(t);
@@ -999,6 +1057,41 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
     return done && !r->out_lost ? 0 : 1;
 }
 
+/* Between two turns a subagent may still work, and ask. -1: the run ends. */
+static int look_after(Run *r, int ms) {
+    tui_pump(r->t, ms);
+    if (r->t->appr_pending && answer_question(r) < 0) r->no_host = 1;
+    take_denials(r);
+    return r->no_host ? -1 : 0;
+}
+
+/* The next line of stdin (malloc'd) without its end; NULL: there is none. */
+static char *next_line(Run *r, Sb *in) {
+    for (int over = 0; !g_interrupted; ) {
+        char *nl = in->len ? memchr(in->s, '\n', in->len) : NULL;
+        if (nl || (over && in->len)) {
+            size_t n = nl ? (size_t)(nl - in->s) : in->len, gone = nl ? n + 1 : n;
+            char *line = xstrndup(in->s, n);
+            memmove(in->s, in->s + gone, in->len - gone);
+            in->len -= gone;
+            in->s[in->len] = 0;
+            return line;
+        }
+        if (over) break;
+        struct pollfd pfd = { .fd = STDIN_FILENO, .events = POLLIN };
+        if (poll(&pfd, 1, HEADLESS_PUMP_MS) <= 0) {
+            if (look_after(r, 0) < 0) break;
+            continue;
+        }
+        char buf[65536];
+        ssize_t n = read(STDIN_FILENO, buf, sizeof buf);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) over = 1;
+        else sb_addn(in, buf, (size_t)n);
+    }
+    return NULL;
+}
+
 /* As documented, the run stays while commands of the main agent are in the
  * background, each until its time limit, and up to 10 minutes for a Monitor.
  * The model answers once more when one ends. */
@@ -1019,7 +1112,8 @@ static int wait_background(Run *r, int rc) {
         long commands = j_as_long(j_obj_get(owed, "commands"), 0), watches = j_as_long(j_obj_get(owed, "watches"), 0);
         int working = j_as_bool(j_obj_get(owed, "working"), 0);
         j_free(owed);
-        for (int i = 0; i < 5 && t->turns_begun == r->begun && !g_interrupted; i++) tui_pump(t, HEADLESS_PUMP_MS);
+        for (int i = 0; i < 5 && t->turns_begun == r->begun && !g_interrupted; i++)
+            if (look_after(r, HEADLESS_PUMP_MS) < 0) return 1;
         if (t->turns_begun != r->begun) {
             r->by_itself = 1;
             rc = run_turn(r, NULL, ++r->turns);
@@ -1463,6 +1557,8 @@ int headless_main(const char *project, const char *prompt_arg,
             fprintf(stderr, "fdx: warning: not started from .mcp.json: %s\n", unasked);
         free(unasked);
         r.mode = run_mode(opts, &eff);
+        r.none = eff.perm_deny_prompts;
+        r.host = r.none ? NULL : run_options()->prompt_tool;
         model = eff;
         if (opts->model) {
 #define TAKE(f) memcpy(model.f, opts->model->f, sizeof model.f)
@@ -1569,6 +1665,7 @@ int headless_main(const char *project, const char *prompt_arg,
     }
 
     r.t->max_turns = opts->max_turns;
+    r.t->run_denied = j_arr();
     emit_init(&r);
 
     if (g_interrupted) {
@@ -1583,11 +1680,10 @@ int headless_main(const char *project, const char *prompt_arg,
         rc = 0;
         int turns = 0, limited = 0;
         char *line = NULL;
-        size_t cap = 0;
-        ssize_t len;
-        while (!g_interrupted && (len = getline(&line, &cap, stdin)) >= 0) {
-            while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r'))
-                line[--len] = 0;
+        Sb in; sb_init(&in);
+        for (; (line = next_line(&r, &in)); free(line)) {
+            size_t len = strlen(line);
+            while (len > 0 && line[len - 1] == '\r') line[--len] = 0;
             if (len == 0) continue;
             char *text = NULL;
             int kind = user_text_from_line(line, &text);
@@ -1607,6 +1703,8 @@ int headless_main(const char *project, const char *prompt_arg,
             limited |= r.limited;
         }
         free(line);
+        sb_free(&in);
+        if (r.no_host) rc = 1;
         if (rc == 0 && turns && !g_interrupted && !r.out_lost) rc = wait_background(&r, rc);
         if (rc == 0 && turns == 0) {
             fprintf(stderr, "fdx: empty prompt\n");
@@ -1629,7 +1727,6 @@ int headless_main(const char *project, const char *prompt_arg,
     rules_free(r.deny, r.ndeny);
     for (size_t i = 0; i < r.ndenial; i++) {
         free(r.denials[i].tool);
-        free(r.denials[i].target);
         free(r.denials[i].id);
         j_free(r.denials[i].input);
     }

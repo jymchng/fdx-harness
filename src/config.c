@@ -1938,6 +1938,11 @@ JVal *config_enabled_plugins(const char *project_root, int project_counts) {
     return out;
 }
 
+AsksWhom config_asks(const Config *c) {
+    if (c->perm_deny_prompts) return ASKS_NOBODY;
+    return !c->print_mode ? ASKS_PERSON : run_options()->prompt_tool ? ASKS_HOST : ASKS_NOBODY;
+}
+
 void config_load_settings(Config *c, const char *project_root, int project_level) {
     c->project_held = 0;
     c->project_sends[0] = 0;
@@ -1990,6 +1995,7 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     managed_end(c, managed);
     managed_rules_hold(c);
     if (run->safe) c->ncustom_themes = c->nworkspace_themes = c->nboard_themes = c->nkeybindings = 0;
+    if (run->no_prompts) c->perm_deny_prompts = 1;
     if (c->permissions_only || c->ui_only) return;
     /* environment variables keep their per-key precedence (Claude: a paired
      * env var overrides the settings key) */

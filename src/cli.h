@@ -41,6 +41,8 @@ typedef struct {
     double max_budget;            /* USD, 0 = none */
     const char *json_schema, *fallback;
     int partial, no_save;
+    const char *prompt_tool;      /* --permission-prompt-tool */
+    int no_prompts;               /* --permission-prompts none */
     const char *setup;                  /* --init, --maintenance */
     int init_only;
     const char *agent, *agents;   /* a name; JSON, or with -p also a file */

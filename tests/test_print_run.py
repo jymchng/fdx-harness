@@ -42,6 +42,8 @@ class Model(http.server.BaseHTTPRequestHandler):
             text = " ".join(p.get("text", "") for p in text)
         text = re.sub(r"<system-reminder>.*?</system-reminder>", "", text, flags=re.S).strip()
         call = re.search(r"call: (\S+) (.*)", text) if last["role"] == "user" else None
+        if call and "slowly" in text:
+            time.sleep(2)
         d, end = {"role": "assistant"}, "stop"
         if call:
             end = "tool_calls"
@@ -77,6 +79,35 @@ for line in sys.stdin:
         n = q["params"]["name"]
         if n == "die": os._exit(3)
         r = {"content": [{"type": "text", "text": "x" * 40000 + "END" if n == "big" else "pid %d." % os.getpid()}]}
+    print(json.dumps({"jsonrpc": "2.0", "id": q["id"], "result": r}), flush=True)
+'''
+
+
+HOST = r'''
+import json, os, sys
+d = sys.argv[1]
+for line in sys.stdin:
+    q = json.loads(line)
+    if "id" not in q: continue
+    m, r = q["method"], {}
+    if m == "initialize":
+        r = {"protocolVersion": "2025-06-18", "capabilities": {"tools": {}}, "serverInfo": {"name": "t"}}
+    elif m == "tools/list":
+        r = {"tools": [{"name": "ask", "description": "asks", "inputSchema": {"type": "object"}}] +
+                       [{"name": n, "description": n, "inputSchema": {"type": "object"}, "_meta": {"anthropic/requiresUserInteraction": v}}
+                        for n, v in (("consent", True), ("plain", "true"))]}
+    elif m == "tools/call":
+        a = q["params"]["arguments"]
+        if q["params"]["name"] != "ask":
+            open(d + "/called-" + q["params"]["name"], "w").close()
+            print(json.dumps({"jsonrpc": "2.0", "id": q["id"], "result": {"content": []}}), flush=True)
+            continue
+        with open(d + "/asked", "a") as f: f.write(json.dumps(a) + "\n")
+        with open(d + "/says") as f: says = json.load(f)
+        if "set" in says: says = {"behavior": "allow", "updatedInput": dict(a["input"], **says["set"])}
+        r = {"content": [{"type": "text", "text": says if isinstance(says, str) else json.dumps(says)}]}
+        if says == "structured":
+            r = {"content": [{"type": "text", "text": '{"behavior": "allow"}'}], "structuredContent": {"behavior": "allow"}}
     print(json.dumps({"jsonrpc": "2.0", "id": q["id"], "result": r}), flush=True)
 '''
 
@@ -330,6 +361,127 @@ def mcp(w):
     check(len(res) == 3 and pids[0] and pids[2] and pids[0] != pids[2], "a server that exits is started again", rc, res, err)
 
 
+def host(w):
+    """Who answers what a person would be asked."""
+    with open(w.d + "/host.py", "w") as f:
+        f.write(HOST)
+    with open(w.d + "/mcp.json", "w") as f:
+        json.dump({"mcpServers": {"perm": {"command": sys.executable, "args": [w.d + "/host.py", w.d]}}}, f)
+    tool = ["--mcp-config", w.d + "/mcp.json", "--permission-prompt-tool", "mcp__perm__ask"]
+
+    def made(name):
+        return os.path.exists(w.proj + "/" + name)
+
+    def turn(prompt, says, *more, feed=None):
+        """exit code, all lines, what the model read last, what the tool was asked, stderr"""
+        if os.path.exists(w.d + "/asked"):
+            os.unlink(w.d + "/asked")
+        with open(w.d + "/says", "w") as f:
+            json.dump(says, f)
+        rc, out, err = w.run("-p", prompt, "--output-format", "stream-json", *more, *([] if "--permission-prompt-tool" in more else tool))
+        lines = [json.loads(ln) for ln in out.splitlines()]
+        asked = [json.loads(ln) for ln in open(w.d + "/asked")] if os.path.exists(w.d + "/asked") else []
+        return rc, lines, str(seen[-1]["messages"][-1]["content"]), asked, err
+
+    def denied(lines):
+        return [e for e in lines if e.get("subtype") == "permission_denied"]
+
+    def bash(cmd):
+        return "call: Bash " + json.dumps({"command": cmd})
+
+    rc, lines, read, asked, err = turn(bash("touch one"), {"behavior": "allow"})
+    check(rc == 0 and made("one") and len(asked) == 1 and asked[0]["tool_name"] == "Bash" and
+          asked[0]["input"]["command"] == "touch one" and asked[0]["tool_use_id"].startswith("c"), "allow", rc, asked, read, err)
+    rc, lines, read, asked, err = turn(bash("touch two"), {"behavior": "deny", "message": "Not on a Friday"})
+    no = lines[-1]["permission_denials"]
+    check(rc == 0 and not made("two") and "Not on a Friday" in read and "by the user" not in read, "deny", rc, read, err)
+    check(len(no) == 1 and no[0]["tool_name"] == "Bash" and no[0]["tool_input"]["command"] == "touch two" and
+          no[0]["tool_use_id"] == asked[0]["tool_use_id"], "the denial is in the result", no)
+    check(not denied(lines), "no permission_denied line with a prompt tool", denied(lines))
+
+    rc, lines, read, asked, err = turn(bash("touch three"), {"set": {"command": "touch four"}})
+    check(rc == 0 and made("four") and not made("three") and len(asked) == 1, "changed input", rc, asked, read, err)
+    rc, lines, read, asked, err = turn(bash("touch three"), {"set": {"command": "touch five"}},
+                                       "--disallowed-tools", "Bash(touch five)")
+    check(not made("five") and "permission rule" in read, "changed input meets the deny rules", asked, read, err)
+    big = "x" * 300000
+    rc, lines, read, asked, err = turn("call: Write " + json.dumps({"file_path": "big", "content": "small"}), {"set": {"content": big}})
+    check(made("big") and open(w.proj + "/big").read().strip() == big, "a long input arrives whole", read[:300], err)
+
+    for says in ("yes", {"behavior": "maybe"}, {"behavior": "allow", "updatedInput": "x"}, {"behavior": "deny"}, "structured"):
+        rc, lines, read, asked, err = turn(bash("touch six"), says)
+        check(rc == 0 and not made("six") and "Permission prompt tool returned an invalid result" in read, "unreadable: %r" % says, read, err)
+
+    rc, lines, read, asked, err = turn(bash("touch six"), {"behavior": "allow"}, "--disallowed-tools", "Bash(touch *)")
+    check(not asked and not made("six"), "a deny rule comes first", asked, read)
+    rc, lines, read, asked, err = turn(bash("touch six"), {"behavior": "deny", "message": "no"}, "--allowed-tools", "Bash(touch *)")
+    check(not asked and made("six"), "an allow rule needs no question", asked, read)
+    rc, lines, read, asked, err = turn(bash("touch seven"), {"behavior": "allow"}, "--permission-mode", "dontAsk")
+    check(not asked and not made("seven"), "dontAsk does not ask", asked, read)
+
+    n = len(seen)
+    rc, lines, read, asked, err = turn(bash("touch seven"), {"behavior": "allow"}, "--permission-prompt-tool", "mcp__perm__nosuch")
+    check(rc == 1 and "Error: MCP tool mcp__perm__nosuch (passed via --permission-prompt-tool) not found. Available MCP tools: none" in err and
+          len(seen) == n + 1 and not made("seven"), "no such tool", rc, lines, err)
+    rc, out, err = w.run("-p", "hello", "--permission-prompt-tool", "nosuch")
+    check(rc == 2 and "mcp__<server>__<tool>" in err, "not the name of an MCP tool", rc, err)
+    rc, out, err = w.run("-p", "hello", "--permission-prompts", "maybe")
+    check(rc == 2 and "expected host or none" in err, "--permission-prompts maybe", rc, err)
+
+    def names():
+        return {t["function"]["name"] for t in seen[-1]["tools"]}
+    people = {"AskUserQuestion", "ExitPlanMode", "EnterPlanMode"}
+    q = {"questions": [{"question": "Which colour?", "header": "Colour", "options": [{"label": "Red", "description": "r"},
+                                                                                   {"label": "Blue", "description": "b"}]}]}
+    ask = "call: AskUserQuestion " + json.dumps(q)
+    rc, lines, read, asked, err = turn(ask, {"set": {"answers": {"Which colour?": ["Red", "Blue"]}}})
+    check(people <= names() and asked and asked[0]["tool_name"] == "AskUserQuestion" and asked[0]["input"] == q and
+          "Which colour?: Red, Blue" in read, "a question to the person", asked, read, err)
+    rc, lines, read, asked, err = turn(ask, {"set": {"response": "Neither"}})
+    check("The user responded: Neither" in read, "a reply of their own", read, err)
+    rc, lines, read, asked, err = turn("call: ExitPlanMode " + json.dumps({"plan": "1. Look"}), {"behavior": "allow"}, "--permission-mode", "plan")
+    check(asked and asked[0]["tool_name"] == "ExitPlanMode" and "Plan approved" in read, "a plan", asked, read, err)
+
+    rc, lines, read, asked, err = turn(bash("touch eight"), {"behavior": "allow"}, "--permission-prompts", "none")
+    no = denied(lines)
+    check(rc == 0 and not asked and not made("eight") and not people & names(), "none: the tool is not asked", rc, asked, names())
+    check("Do not try it again" in read and len(no) == 1 and no[0]["tool_name"] == "Bash" and no[0]["decision_reason_type"] == "mode" and
+          no[0]["message"] in read and no[0]["uuid"] and no[0]["session_id"], "none: said to the model and the program", read, no, err)
+    rc, out, err = w.run("-p", bash("touch eight"), "--output-format", "stream-json", "--disallowed-tools", "Bash(touch *)")
+    no = denied([json.loads(ln) for ln in out.splitlines()])
+    check(len(no) == 1 and no[0]["decision_reason_type"] == "rule" and not people & names(), "a bare run", out[-1500:], err)
+
+    # a tool whose server wants a person
+    def called(name):
+        return os.path.exists(w.d + "/called-" + name)
+    for says in ({"behavior": "allow"}, {"set": {"x": 1}}):
+        rc, lines, read, asked, err = turn("call: mcp__perm__consent {}", says)
+        check(rc == 0 and asked and not called("consent") and
+              "MCP tool requires user interaction; not supported via --permission-prompt-tool" in read, "a program is no person", asked, read, err)
+    for how in (["--allowed-tools", "mcp__perm__consent"], ["--dangerously-skip-permissions"], ["--permission-mode", "dontAsk"],
+                ["--permission-prompts", "none", "--allowed-tools", "mcp__perm__consent"]):
+        rc, lines, read, asked, err = turn("call: mcp__perm__consent {}", {"behavior": "allow"}, *how)
+        check(rc == 0 and not called("consent") and lines[-1]["permission_denials"], "nothing answers for the person: %s" % how, read, err)
+    rc, out, err = w.run("-p", "call: mcp__perm__consent {}", "--mcp-config", w.d + "/mcp.json", "--dangerously-skip-permissions")
+    check(rc == 0 and not called("consent"), "nor in a bare run", out, err)
+    turn("call: mcp__perm__plain {}", {"behavior": "allow"})
+    check(called("plain"), 'only true counts, not "true"')
+
+    # a subagent asks while the program has not written its next message
+    with open(w.d + "/says", "w") as f:
+        json.dump({"behavior": "allow"}, f)
+    p = w.start("-p", "--input-format", "stream-json", "--output-format", "stream-json", *tool, stdin=subprocess.PIPE)
+    p.stdin.write(json.dumps({"type": "user", "message": {"role": "user", "content": "call: Agent " + json.dumps(
+        {"description": "d", "prompt": bash("touch nine # slowly"), "run_in_background": True})}}) + "\n")
+    p.stdin.flush()
+    end = time.time() + 25
+    while not made("nine") and time.time() < end:
+        time.sleep(0.1)
+    check(made("nine"), "a question between two messages is answered")
+    out, err = p.communicate(timeout=60)
+    check(p.returncode == 0 and '"type":"result"' in out, "and the run ends", p.returncode, out[-600:], err)
+
+
 def commands(w):
     """A prompt that begins with a skill or a command."""
     def turn(prompt, *more, **kw):
@@ -436,7 +588,7 @@ def commands(w):
           "--disable-slash-commands", rc, res, err)
 
 
-TESTS = [arguments, piped, resume, commands, compaction, still_ending, live_session, signals, neighbours, failures, lost_output, mcp]
+TESTS = [arguments, piped, resume, commands, compaction, still_ending, live_session, signals, neighbours, failures, lost_output, mcp, host]
 
 
 def main():

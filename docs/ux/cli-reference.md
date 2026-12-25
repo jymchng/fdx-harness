@@ -69,7 +69,7 @@ Print mode in detail: `headless-sdk-reference.md`.
 | `--init-only` | run the `Setup` and `SessionStart` [hooks](hooks-reference.md#events) and end, without a conversation |
 | `-v`, `--version`; `-h`, `--help` | |
 | `--verbose` | tool calls with all their input and output, as the setting `verbose`; with `-p` accepted, `stream-json` output is complete without it |
-| `--output-format`, `--input-format`, `--max-turns`, `--allowed-tools`, `--disallowed-tools`, `--max-budget-usd`, `--json-schema`, `--include-partial-messages`, `--no-session-persistence`, `--init`, `--maintenance` | only with `-p` ([print mode](headless-sdk-reference.md)): an error in the TUI, where they would do nothing |
+| `--output-format`, `--input-format`, `--max-turns`, `--allowed-tools`, `--disallowed-tools`, `--max-budget-usd`, `--json-schema`, `--include-partial-messages`, `--permission-prompt-tool`, `--permission-prompts`, `--no-session-persistence`, `--init`, `--maintenance` | only with `-p` ([print mode](headless-sdk-reference.md)): an error in the TUI, where they would do nothing |
 
 `--option value` and `--option=value` are the same.
 
@@ -216,8 +216,7 @@ an option without its value, and one used where it has no effect. (`-p --verbose
 without `stream-json` prints a note.)
 
 Options of Claude Code that fdx does not have yet are named as such. For those
-that restrict a run (`--restricted`,
-`--permission-prompts`, ...) this is a matter of safety: running without them
+that restrict a run (`--restricted`, ...) this is a matter of safety: running without them
 would do more than was allowed.
 
 | Exit code | |

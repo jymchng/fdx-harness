@@ -40,7 +40,8 @@ enum {
     O_INPUT_FORMAT, O_MAX_TURNS, O_ALLOWED, O_DISALLOWED, O_VERBOSE, O_ADD_DIR,
     O_SYSTEM, O_SYSTEM_FILE, O_APPEND, O_APPEND_FILE, O_SNAPSHOT, O_SETTINGS, O_SOURCES,
     O_MCP, O_STRICT_MCP, O_TOOLS, O_NO_COMMANDS, O_BARE, O_DEBUG, O_DEBUG_FILE, O_SAFE,
-    O_BUDGET, O_SCHEMA, O_FALLBACK, O_PARTIAL, O_NO_SAVE, O_AGENT, O_AGENTS, O_WORKTREE, O_EFFORT, O_PLUGIN_DIR, O_AUTOCOMPACT, O_INIT, O_INIT_ONLY, O_MAINTENANCE, O_COUNT
+    O_BUDGET, O_SCHEMA, O_FALLBACK, O_PARTIAL, O_NO_SAVE, O_AGENT, O_AGENTS, O_WORKTREE, O_EFFORT, O_PLUGIN_DIR, O_AUTOCOMPACT, O_INIT, O_INIT_ONLY, O_MAINTENANCE, O_PROMPTS, O_PROMPT_TOOL,
+    O_COUNT
 };
 
 typedef struct {
@@ -89,6 +90,8 @@ static const Option OPTIONS[] = {
     { O_BUDGET,            "--max-budget-usd",    NULL,                ARG_VALUE,    IN_PRINT },
     { O_SCHEMA,            "--json-schema",       NULL,                ARG_VALUE,    IN_PRINT },
     { O_PARTIAL,           "--include-partial-messages", NULL,         ARG_NONE,     IN_PRINT },
+    { O_PROMPTS,           "--permission-prompts", NULL,               ARG_VALUE,    IN_PRINT },
+    { O_PROMPT_TOOL,       "--permission-prompt-tool", NULL,           ARG_VALUE,    IN_PRINT },
     { O_NO_SAVE,           "--no-session-persistence", NULL,           ARG_NONE,     IN_PRINT },
     { O_INIT,              "--init",              NULL,                ARG_NONE,     IN_PRINT },
     { O_MAINTENANCE,       "--maintenance",       NULL,                ARG_NONE,     IN_PRINT },
@@ -106,7 +109,6 @@ static const Option OPTIONS[] = {
  * more than the person allowed. */
 static const struct { const char *name; int limits; } NOT_YET[] = {
     { "--restricted", 1 },
-    { "--permission-prompts", 1 }, { "--permission-prompt-tool", 1 },
     { "--no-chrome", 1 },
     { "--append-subagent-system-prompt", 0 },
     { "--append-subagent-system-prompt-file", 0 },
@@ -240,6 +242,23 @@ static int set_option(CliArgs *a, const Option *o, const char *v) {
         case O_FALLBACK:         a->fallback = v; break;
         case O_PARTIAL:          a->partial = 1; break;
         case O_AGENT:            a->agent = v; break;
+        case O_PROMPTS:
+            if (strcmp(v, "host") && strcmp(v, "none")) {
+                fprintf(stderr, "fdx: unknown --permission-prompts '%s' (expected host or none)\n", v);
+                return 2;
+            }
+            a->no_prompts = !strcmp(v, "none");
+            break;
+        case O_PROMPT_TOOL: {
+            const char *sep = strncmp(v, "mcp__", 5) ? NULL : strstr(v + 5, "__");
+            if (!sep || sep == v + 5 || !sep[2]) {
+                fprintf(stderr, "fdx: --permission-prompt-tool: '%s' is not the full name of an MCP tool "
+                                "(mcp__<server>__<tool>)\n", v);
+                return 2;
+            }
+            a->prompt_tool = v;
+            break;
+        }
         case O_WORKTREE:
             a->worktree = 1;
             if (v && *v) a->worktree_name = v;
@@ -678,6 +697,8 @@ int cli_run_options(const CliArgs *a) {
     if (a->max_budget > 0) j_obj_set(doc, "maxBudgetUsd", j_num(a->max_budget));
     if (a->effort) j_obj_set(doc, "effort", j_str(a->effort));
     if (a->compact_window) j_obj_set(doc, "compactWindow", j_num((double)a->compact_window));
+    if (a->prompt_tool) j_obj_set(doc, "promptTool", j_str(a->prompt_tool));
+    if (a->no_prompts) j_obj_set(doc, "noPrompts", j_bool(1));
     if (a->no_save) j_obj_set(doc, "noSave", j_bool(1));
     if (a->setup) j_obj_set(doc, "setup", j_str(a->setup));
     if (a->init_only) j_obj_set(doc, "initOnly", j_bool(1));

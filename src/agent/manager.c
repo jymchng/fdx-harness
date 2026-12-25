@@ -308,6 +308,19 @@ void agent_resolve_approval_ex(Agent *a, int allow, int always,
     agent_unlock(a);
 }
 
+void agent_ask_host(Agent *a, const char *tool) {
+    if (!a) return;
+    agent_lock(a);
+    if (a->req && !a->req->resolved) {
+        a->req->resolved = a->req->to_host = 1;
+        a->req->allow = 0;
+        free(a->req->comment);
+        a->req->comment = xstrdup(tool);
+        pthread_cond_broadcast(&a->cv);
+    }
+    agent_unlock(a);
+}
+
 void mgr_reap_finished(AgentMgr *m) {
     for (size_t i = 0; i < m->n; i++) {
         Agent *a = m->a[i];

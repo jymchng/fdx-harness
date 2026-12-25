@@ -1,0 +1,34 @@
+✻ fdx / Permission Required
+ MCP tool · perm · consent
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ {}
+  {}
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ The agent wants to call this MCP tool with the arguments below. Its server wants a person to
+ │ decide each time: approve once or deny with a note.
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No, tell fdx what to do differently (esc)
+ Tab to add a comment
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                                    notices paused
+                                                                    ! session-c90ac942 needs input
+
+  Esc to cancel · Tab to amend · Enter to confirm

@@ -47,6 +47,8 @@ int run_options_set(const char *json) {
         n.fallback = j_obj_get(n.doc, "fallbackModel");
         n.agents = j_obj_get(n.doc, "agents");
         n.agent = text_of(n.doc, "agent");
+        n.prompt_tool = text_of(n.doc, "promptTool");
+        n.no_prompts = j_as_bool(j_obj_get(n.doc, "noPrompts"), 0);
         n.plugin_dirs = j_obj_get(n.doc, "pluginDirs");
         n.effort = effort_parse(j_as_str(j_obj_get(n.doc, "effort"), ""));
         n.compact_window = j_as_long(j_obj_get(n.doc, "compactWindow"), 0);

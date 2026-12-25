@@ -1200,6 +1200,7 @@ static int mcp_next_line(McpServer *s, char **line, int timeout_ms,
     }
 }
 
+static _Thread_local int take_whole;
 static _Thread_local McpPicture take_picture;
 static _Thread_local void *take_picture_ud;
 void mcp_take_pictures(McpPicture take, void *ud) {
@@ -1651,6 +1652,8 @@ static int mcp_add_tool(McpSet *m, McpServer *s, JVal *t) {
     JVal *schema = j_obj_get(t, "inputSchema");
     if (schema) mt->schema_json = j_dump(schema);
     mt->always_load = tri(j_obj_get(j_obj_get(t, "_meta"), "anthropic/alwaysLoad"));
+    const JVal *person = j_obj_get(j_obj_get(t, "_meta"), "anthropic/requiresUserInteraction");
+    mt->needs_person = person && person->t == J_BOOL && j_as_bool(person, 0);     /* as documented, nothing else counts */
     m->ntool++;
     return 1;
 }
@@ -2426,7 +2429,10 @@ const McpTool *mcp_find_tool(const McpSet *m, const char *full_name) {
 
 /* In characters: MAX_MCP_OUTPUT_TOKENS, at about four a token, else what
  * Claude Code shows of a result before it goes to a file. */
+void mcp_take_whole(int on) { take_whole = on; }
+
 static long mcp_result_max(void) {
+    if (take_whole) return FDX_MCP_MAX_MSG;
     long tokens = env_number("MAX_MCP_OUTPUT_TOKENS", 0);
     if (tokens > 1000000) tokens = 1000000;
     return !tokens ? FDX_MCP_MAX_RESULT : tokens < 100 ? 400 : tokens * 4;
@@ -2471,6 +2477,15 @@ int mcp_call_tool_cancel(McpSet *m, const char *full_name, const char *args_json
     if (--m->calls == 0) pthread_cond_broadcast(&m->idle);
     pthread_mutex_unlock(&m->mx);
     return rc;
+}
+
+int mcp_needs_person(McpSet *m, const char *full_name) {
+    if (!m) return 0;
+    pthread_mutex_lock(&m->mx);
+    const McpTool *t = mcp_find_tool(m, full_name);
+    int needs = t && t->needs_person;
+    pthread_mutex_unlock(&m->mx);
+    return needs;
 }
 
 /* One request on behalf of the model or the person, on a new connection if the
