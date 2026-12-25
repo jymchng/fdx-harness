@@ -1,0 +1,24 @@
+────────────────────────────────────────────────────────────────────────────────
+  Resume session
+  ⌕ formxyz
+
+    proj
+
+    No match for 'formxyz'.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  Ctrl+A to show all projects · Ctrl+W to show all worktrees · Ctrl+B to only
+  show current branch · Ctrl+R to rename · Ctrl+E to archive · Ctrl+S to show
+  archived · Tab for the agents view · Enter to resume · Esc to end the search

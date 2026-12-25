@@ -1,0 +1,20 @@
+────────────────────────────────────────────────────────────
+  Resume session (5 of 10)
+  ⌕ type to search
+
+    All projects
+
+    hello
+    50 seconds ago · trunk · 2 messages · /tmp/fdx_day_hkq…
+
+  ❯ Why does the build need the network, and which of the …
+    52 seconds ago · trunk · 2 messages · /tmp/fdx_day_hkq…
+    ↓ 5 more
+
+
+
+  Ctrl+A to show this folder · Ctrl+W to show all
+  worktrees · Ctrl+B to only show current branch · Space
+  to preview · Ctrl+R to rename · Ctrl+E to archive ·
+  Ctrl+S to show archived · Tab for the agents view ·
+  Enter to resume · Esc to close
