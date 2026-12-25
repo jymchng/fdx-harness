@@ -10,6 +10,9 @@
 
 #define CODEX_BASE_URL "https://chatgpt.com/backend-api/codex"
 
+/* Asked when no model is chosen and the list of the plan cannot be read. */
+#define CODEX_GUESS "gpt-5-codex"
+
 /* A chat completions request as a Responses one, owned. cache_key: one for the
  * conversation, NULL or "" for none. */
 JVal *codex_request(const JVal *chat, const char *cache_key);
@@ -28,6 +31,10 @@ long codex_window(const char *model);
 
 /* " The limit ends at 17:30 (in 2 h 5 min)." when the error says so, else "" */
 void codex_limit_ends(const JVal *error, char *out, size_t n);
+
+/* What an answer says that is an error (the message of any of the known forms,
+ * else the beginning of it); malloc'd, without `token`. NULL: `body` is empty. */
+char *codex_said(const char *body, const char *token);
 
 /* What to say of an answer that is no JSON: the title of a web page, else the
  * beginning of the text. malloc'd. */

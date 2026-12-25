@@ -56,10 +56,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path.endswith("/deviceauth/token"):
             if state["pending"]:
                 state["pending"] -= 1
-                return self.answer(403, {"code": "deviceauth_authorization_pending"})
+                return self.answer(403, {"error": {"message": "wait", "type": "invalid_request_error", "param": None, "code": "deviceauth_authorization_pending"}})
             return self.answer(200, {"authorization_code": "the code/+", "code_verifier": "the-verifier"})
         if state["refused"]:
-            return self.answer(400, {"error": "invalid_grant", "secret": "never-shown"})
+            return self.answer(401, {"error": {"message": "never-shown", "type": "invalid_request_error", "param": None, "code": "token_expired"}})
         if body["grant_type"] == "refresh_token":
             time.sleep(0.5)
             n = sum(1 for p, b in asked if b.get("grant_type") == "refresh_token")
@@ -130,7 +130,7 @@ def main(tmp):
     assert rc == 1 and "the ChatGPT session expired; run `fdx auth login codex`" in err and "never-shown" not in out + err, (out, err)
     assert entry() == kept
     rc, out, err = run("login", "codex", "--device-auth")
-    assert rc == 1 and "token endpoint: HTTP 400 invalid_grant" in err and entry() == kept, err
+    assert rc == 1 and "token endpoint: HTTP 401 token_expired" in err and entry() == kept, err
     state["refused"] = False
 
     # an account without ChatGPT

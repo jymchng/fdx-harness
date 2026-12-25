@@ -1702,6 +1702,16 @@ static JVal *jwt_claims(const char *token) {
 }
 
 /* 0, 1 = the session is over and only a new sign-in helps, -1. */
+/* {"error": "code"}, {"error": {"code"}} or {"code"}: all three are met */
+static const char *error_code(const JVal *v) {
+    const JVal *e = j_obj_get(v, "error");
+    const char *code = j_as_str(j_obj_get(v, "error_code"), "");
+    if (!*code) code = j_as_str(j_obj_get(v, "code"), "");
+    if (!*code && e && e->t == J_OBJ) code = j_as_str(j_obj_get(e, "code"), "");
+    if (!*code && e && e->t == J_OBJ) code = j_as_str(j_obj_get(e, "type"), "");
+    return *code ? code : j_as_str(e, "");
+}
+
 static int chatgpt_tokens(const char *form, const char *old_refresh, AuthCredential *c, char *msg, size_t n) {
     int status = 0;
     char *url = xstrdupf("%s/oauth/token", chatgpt_origin());
@@ -1709,12 +1719,11 @@ static int chatgpt_tokens(const char *form, const char *old_refresh, AuthCredent
     free(url);
     if (!status) { j_free(v); return -1; }
     const char *access = j_as_str(j_obj_get(v, "access_token"), ""), *refresh = j_as_str(j_obj_get(v, "refresh_token"), "");
-    const char *id = j_as_str(j_obj_get(v, "id_token"), ""), *code = j_as_str(j_obj_get(v, "error_code"), "");
-    if (!*code) code = j_as_str(j_obj_get(v, "error"), "");
+    const char *id = j_as_str(j_obj_get(v, "id_token"), ""), *code = error_code(v);
     if (!*refresh) refresh = old_refresh;
     int rc = -1;
     if (status != 200 || !*access) {
-        if (*old_refresh && (strstr(code, "refresh_token") || !strcmp(code, "invalid_grant"))) {
+        if (*old_refresh && *code && (status == 400 || status == 401)) {
             snprintf(msg, n, "the ChatGPT session expired; run `fdx auth login codex`");
             rc = 1;
         } else snprintf(msg, n, "token endpoint: HTTP %d %.80s", status, code);     /* never the body: it may hold a token */
@@ -2015,7 +2024,7 @@ static int chatgpt_device(int64_t end, AuthCredential *c, char *msg, size_t n) {
             if (cancelled) { snprintf(msg, n, "cancelled, nothing was stored"); break; }
             if (time(NULL) > until || now_ms() > end) { snprintf(msg, n, "the device code expired; run the login again"); break; }
             v = post_json("/api/accounts/deviceauth/token", POLL, 2, &status, msg, n);
-            const char *code = j_as_str(j_obj_get(v, "authorization_code"), ""), *why = j_as_str(j_obj_get(v, "code"), "");
+            const char *code = j_as_str(j_obj_get(v, "authorization_code"), ""), *why = error_code(v);
             int over = 1;
             if (cancelled || status == 403 || !strcmp(why, "deviceauth_authorization_pending")) over = 0;
             else if (status == 200 && *code)

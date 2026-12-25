@@ -773,7 +773,8 @@ static void codex_error(Stream *s, JVal *v) {
     JVal *e = j_obj_get(v, "error"), *r = j_obj_get(v, "response");
     if (!e || e->t == J_NULL) e = j_obj_get(r, "error");
     if (!e || e->t != J_OBJ) e = v;
-    char *all = j_dump(v), ends[120];
+    /* of a whole response only its error counts: it may repeat what was asked */
+    char *all = r && e == v ? xstrdupf("the answer failed without a reason (%s)", jstr(r, "status", "")) : j_dump(e), ends[120];
     if (s->h->auth.token) codex_hide(all, s->h->auth.token);        /* before it is cut */
     const char *said = jstr(e, "message", "");
     s->error = 1;
@@ -1967,10 +1968,22 @@ static int codex_look(HttpCtx *h, char *why, size_t n) {
     size_t count = 0;
     int first = !strcmp(h->cfg.default_model, "default");
     if (!codex_known(h->url, &one)) {       /* side questions and subagents ask the same */
-        int rc = model_discovery_fetch(&h->cfg, &ids, &count, why, n);
+        int status = 0, rc = model_discovery_ask(&h->cfg, &ids, &count, why, n, &status);
+        if (rc && status == 401) {
+            load_key(h, 1);
+            rc = model_discovery_ask(&h->cfg, &ids, &count, why, n, &status);
+            if (rc && status == 401) {
+                snprintf(why, n, "ChatGPT refused the session. Sign in again with: fdx auth login codex");
+                return -1;
+            }
+        }
         model_discovery_free(ids, count);
-        if (rc && first) return -1;
         if (!rc) codex_known(h->url, &one);
+        else if (!h->auth.has_key || strstr(why, "is not sent there")) return -1;
+        else if (first) {               /* an answer with a guess is better than none; a refusal names /model */
+            log_msg(LOG_WARN, "provider %s: no list of models (%s), using " CODEX_GUESS, h->cfg.provider, why);
+            one = xstrdup(CODEX_GUESS);
+        }
     }
     if (first && !one) {
         snprintf(why, n, "it lists none");
@@ -2249,7 +2262,7 @@ static Answer judge(HttpCtx *h, int rc, Stream *s, const CurlResult *cr, FailKin
     if (cr->status && (cr->status < 200 || cr->status >= 300)) {
         int again = cr->should_retry >= 0 ? cr->should_retry : status_retryable(cr->status);
         /* a subscription that is used up stays so for hours */
-        if (h->dialect == PROV_DIALECT_CODEX && !strcmp(s->errtype, "usage_limit_reached")) again = 0;
+        if (h->dialect == PROV_DIALECT_CODEX && (!strcmp(s->errtype, "usage_limit_reached") || !strcmp(s->errtype, "usage_not_included"))) again = 0;
         if (again) *why = cr->status == 429 || cr->status == 529 ? FAIL_BUSY : FAIL_SERVER;
         return ANSWER_NONE;
     }
@@ -3099,7 +3112,8 @@ static int http_run(AgentOps *ops, const char *prompt) {
     if (h->dialect == PROV_DIALECT_CODEX) {
         char why[300], *msg;
         if (codex_look(h, why, sizeof why) != 0) {
-            msg = xstrdupf("%s%s", strncmp(why, "ChatGPT", 7) ? "ChatGPT did not say which models your plan has: " : "", why);
+            msg = strncmp(why, "ChatGPT", 7) ? xstrdupf("ChatGPT did not say which models your plan has: %s\n"
+                                                        "You can name one: /model codex/NAME", why) : xstrdup(why);
             if (ops->failed) ops->failed(ops->ud, h->auth.has_key ? "unknown" : "authentication_failed", "", msg);
             ops->text(ops->ud, msg, strlen(msg));
             free(msg);

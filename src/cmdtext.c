@@ -72,6 +72,8 @@ void cmdtext_model_split(const Config *c, const char *spec, char *prov, size_t p
         /* "vendor/model" is a model id unless the vendor is a provider */
         char vendor[FDX_PROVIDER_ID_MAX];
         snprintf(vendor, sizeof vendor, "%.*s", (int)(slash - spec), spec);
+        const char *name = provider_own_name(vendor);
+        if (name != vendor) snprintf(vendor, sizeof vendor, "%s", name);
         if (!strcmp(vendor, c->provider) || auth_provider_valid(vendor) ||
             config_provider_find(c, vendor)) {
             snprintf(prov, pn, "%s", vendor);
