@@ -1,0 +1,40 @@
+ ▟██████▙  fdx 4.0.171
+ █  ✻   █  session-f62fe021 ✓ · stand-in
+ ▜██████▛  /home/user/proj
+
+> hello
+
+● ANSWER to hello
+✗ These settings restrict something and have no effect in
+  fdx:
+  deniedModels (managed settings): every model can be chosen
+✗ About the managed settings of this machine:
+  allowManagedHooksOnly: was present but invalid: it counts
+  as true
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ✗ These settings restrict something and have no effect...
+  ✗ About the managed settings of this machine: allowMana..
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

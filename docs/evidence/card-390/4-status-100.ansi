@@ -1,0 +1,40 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.171[0m
+[1m[36m █  ✻   █  [0m[90msession-f5286137 ✓ · stand-in[39m
+[1m[36m ▜██████▛  [0;2m[90m/home/user/proj[0m
+
+[1m> [0mhello
+
+[1m[36m● [0mANSWER to hello
+[1m[31m✗ [0m[31mThese settings restrict something and have no effect in fdx:[39m
+[31m  deniedModels (managed settings): every model can be chosen[39m
+[1m[31m✗ [0m[31mAbout the managed settings of this machine:[39m
+[31m  allowManagedHooksOnly: was present but invalid: it counts as true[39m
+[1m> [0mrun: touch made
+[1m[31m⏺ Denied Execute command · touch made  ✗[0m
+
+[1m[36m● [0mANSWER to Error: Operation denied by the user.
+[1m[31m✗ [0m[31mNot added: on this machine only the allow rules of the managed settings count[39m
+[31m  (allowManagedPermissionRulesOnly).[39m
+[2m[90m· session-f5286137 · ✓ Completed[0m
+[2m[90m  Task: hello[0m
+[2m[90m  Current: -[0m
+[2m[90m  Session state: READY[0m
+[2m[90m  Project: /home/user/proj[0m
+[2m[90m  Mode: manual[0m
+[2m[90m  Setting sources: Enterprise managed settings (file + drop-ins)[0m
+[2m[90m  Managed settings:[0m
+[2m[90m  allowManagedHooksOnly: was present but invalid: it counts as true[0m
+[2m[90m  Sandbox: off[0m
+
+
+
+
+
+
+
+
+ [7m[31m ✗ Not added: on this machine only the allow rules of the managed settings count (allowManagedP...[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m
