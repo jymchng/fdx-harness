@@ -160,6 +160,7 @@ void agent_free(Agent *a) {
     free(a->queue);
     free(a->last_error);
     free(a->hook_context);
+    free(a->first);
     free(a->summary);
     if (a->prov && a->prov->free) a->prov->free(a->prov);
     pthread_mutex_destroy(&a->mx);

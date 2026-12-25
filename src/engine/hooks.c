@@ -255,6 +255,7 @@ const char *hooks_tool_name(const char *t) {
         { "list", "Glob" }, { "fs.list", "Glob" }, { "glob", "Glob" },
         { "search", "Grep" }, { "fs.search", "Grep" }, { "grep", "Grep" },
         { "spawn_agent", "Agent" }, { "stop_agent", "TaskStop" },
+        { "send_message", "SendMessage" }, { "list_agents", "ListAgents" },
         { "todo.write", "TodoWrite" }, { "web.fetch", "WebFetch" },
         { "web.search", "WebSearch" }, { "question", "AskUserQuestion" },
         { "plan.exit", "ExitPlanMode" }, { NULL, NULL }

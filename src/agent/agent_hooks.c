@@ -371,6 +371,7 @@ static const struct { const char *model, *name; } TOOLS[] = {
     { "Grep", "Grep" }, { "Glob", "Glob" }, { "LS", "Glob" }, { "NotebookEdit", "NotebookEdit" },
     { "BashOutput", "BashOutput" }, { "KillShell", "KillShell" }, { "TodoWrite", "TodoWrite" },
     { "TaskStop", "TaskStop" }, { "Agent", "Agent" }, { "Task", "Agent" }, { "spawn_agent", "Agent" },
+    { "SendMessage", "SendMessage" }, { "ListAgents", "ListAgents" },
     { "TaskOutput", "TaskOutput" }, { "wait_agent", "TaskOutput" }, { "WebFetch", "WebFetch" },
     { "WebSearch", "WebSearch" }, { "Skill", "Skill" }, { "AskUserQuestion", "AskUserQuestion" },
     { "ExitPlanMode", "ExitPlanMode" }, { "EnterPlanMode", "EnterPlanMode" }, { "TaskCreate", "TaskCreate" },

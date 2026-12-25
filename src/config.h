@@ -207,6 +207,7 @@ typedef struct Config {
 
     /* Phase 3: coding agent execution engine (PRD section 16) */
     int  agents_max_concurrent;        /* [agents] max_concurrent */
+    int  agents_max_subagents;         /* the same for the Agent tool; CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS */
     int  agents_dynamic_spawn;         /* [agents] dynamic_spawn */
     int  agents_max_delegation_depth;  /* [agents] max_delegation_depth */
     char orch_strategy[24];            /* [orchestration] strategy:

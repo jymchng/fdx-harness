@@ -245,7 +245,7 @@ Claude Code specifics `[DOCS]`:
 | `allowed-tools` | Permission rules that hold until the prompt ends. A deny or an ask rule wins. For a project's skill it takes a trusted directory; `fdx -p` applies it, as documented for Claude Code, unless you said no to the folder. When the model picks a project's skill with this field, fdx asks first, unless a `Skill(name)` rule allows it. |
 | `disallowed-tools` | Deny rules until the prompt ends, also for agents started meanwhile. |
 | `model` | For the prompt a person starts with `/name`, and for the agent of `context: fork`. A model of another provider is named and the session's stays. |
-| `context: fork`, `agent`, `background` | The skill's text is the task of a new agent. `Explore` is the role researcher, `Plan` planner, `general-purpose` (the default) coder; fdx's own role names work too. In the background a skill the person ran sends its report to the session as a message; one the model ran is collected with `wait_agent`. `background: false`, and always in `fdx -p`: the prompt waits. |
+| `context: fork`, `agent`, `background` | The skill's text is the task of a new agent. The kinds are those of [subagents](subagents.md), `general-purpose` without `agent`. In the background a skill the person ran sends its report to the session as a message; one the model ran is collected with `wait_agent`. `background: false`, and always in `fdx -p`: the prompt waits. |
 | `paths` | Globs relative to the project (`*`, `**`, `?`, `{a,b}`), not in command files. |
 | `` !`command` ``, ` ```! ` | See below. |
 | `${CLAUDE_SKILL_DIR}`, `${CLAUDE_PROJECT_DIR}`, `${CLAUDE_SESSION_ID}`, `${CLAUDE_EFFORT}` | In the body; also in the two fields with rules. |

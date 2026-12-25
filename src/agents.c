@@ -122,7 +122,8 @@ static void set_effort(AgentDef *d, const char *v) {
 }
 
 static void set_model(AgentDef *d, const char *v) {
-    if (v && *v && strcasecmp(v, "inherit")) d->model = xstrdup(v);
+    d->inherit = v && !strcasecmp(v, "inherit");
+    if (v && *v && !d->inherit) d->model = xstrdup(v);
 }
 
 static const char *name_problem(const char *name) {
@@ -347,7 +348,7 @@ JVal *agentdef_json(const AgentDef *d) {
     if (d->denied.n) j_obj_set(o, "disallowedTools", json_list(&d->denied));
     if (d->skills.n) j_obj_set(o, "skills", json_list(&d->skills));
     if (d->mcp.n) j_obj_set(o, "mcpServers", json_list(&d->mcp));
-    if (d->model) j_obj_set(o, "model", j_str(d->model));
+    if (d->model || d->inherit) j_obj_set(o, "model", j_str(d->model ? d->model : "inherit"));
     if (d->mode >= 0) j_obj_set(o, "permissionMode", j_str(ux_mode_ipc_name((UxMode)d->mode)));
     if (d->effort) j_obj_set(o, "effort", j_str(effort_name(d->effort)));
     if (d->max_turns) j_obj_set(o, "maxTurns", j_num(d->max_turns));
@@ -748,7 +749,8 @@ static int in_entries(const FmList *l, const char *tool, int denies) {
 int agentdef_offers(const AgentDef *d, const char *tool) {
     /* what only serves another tool comes and goes with it */
     static const char *const WITH[][2] = { { "BashOutput", "Bash" }, { "KillShell", "Bash" },
-                                           { "TaskOutput", "Agent" }, { "TaskStop", "Agent" }, { "LS", "Glob" } };
+                                           { "TaskOutput", "Agent" }, { "TaskStop", "Agent" }, { "LS", "Glob" },
+                                           { "SendMessage", "Agent" }, { "ListAgents", "Agent" } };
     if (!strcasecmp(tool, "Task")) tool = "Agent";
     const char *with = NULL;
     for (size_t i = 0; i < sizeof WITH / sizeof *WITH; i++) if (!strcasecmp(WITH[i][0], tool)) with = WITH[i][1];

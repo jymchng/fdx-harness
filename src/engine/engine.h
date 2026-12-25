@@ -546,7 +546,13 @@ int  engine_agent_spawn(Engine *e, Agent *parent, const char *prompt,
 int  engine_agent_spawn_item(Engine *e, Agent *parent, const JVal *item,
                              const char *role, const char *label,
                              char *name_out, size_t n, char *err, size_t errn);
-/* `role` is a kind of agent (agents.h), one of the seven roles or "" (coder).
+/* What one call wants: the alias of a model and a level (0 = none); `above` is
+ * the level of who starts it. A call counts before the agent's file. */
+typedef struct { const char *model; int effort, above; } SpawnAsk;
+int  engine_agent_spawn_asked(Engine *e, Agent *parent, const char *prompt, const JVal *item,
+                              const char *role, const char *label, const SpawnAsk *ask,
+                              char *name_out, size_t n, char *err, size_t errn);
+/* `role` is a kind of agent (agents.h), one of the seven roles or "" (general-purpose).
  * What the kind asks for and does not get is said in agent->def->problems. */
 /* wait for a subagent (name, numeric id, or "all" = the caller's children)
  * and retrieve its status + last result message. timeout_ms 0 = poll only.
@@ -558,6 +564,14 @@ int  engine_agent_message(Engine *e, const char *to, const char *text,
 int  engine_agent_pause(Engine *e, const char *name, char *err, size_t errn);
 int  engine_agent_resume(Engine *e, const char *name, char *err, size_t errn);
 int  engine_agent_stop(Engine *e, const char *name, char *err, size_t errn);
+/* The person stops it: from then on it takes messages from the person alone. */
+int  engine_agent_stop_by_user(Engine *e, const char *name, char *err, size_t errn);
+/* A message of one agent to a subagent (its name or number): one at work reads it
+ * at its next step, one that has ended goes on with all it knows. *said: which. */
+int  engine_agent_send(Engine *e, Agent *from, const char *to, const char *text,
+                       char **said, char *err, size_t errn);
+/* The subagents of the session as text (malloc'd). */
+char *engine_agent_list(Engine *e, const Agent *caller);
 
 /* tool execution from IPC (controller only; goes through the same
  * permission gate as agent tool calls, PRD 6/14.2) */

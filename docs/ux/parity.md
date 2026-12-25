@@ -214,9 +214,9 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `Grep` | same | with ripgrep when it is installed, else a search of its own (`src/agent/grep.c`); `test_tools_exec` |
 | `WebFetch` | partly | gives the text of the page as it is, `prompt` is not used |
 | `WebSearch` | partly | needs a search address of your own ([guide](../searxng-user-guide.md)) |
-| `Agent` | partly | own agents, Explore, Plan, general-purpose and seven roles; no `model` or `isolation` for a single call; without a type it is `coder` (`test_own_agents.py`, `test_subagents`) |
+| `Agent` | partly | own agents, Explore, Plan, general-purpose and seven roles; `model` and `effort` for one call; no `isolation` for one; its result is collected with `TaskOutput` (`test_own_agents.py`, `tests/test_agent_messages.py`, `test_subagents`) |
 | `TaskStop` | partly | subagents; a background command has `KillShell` |
-| `SendMessage`, `ListAgents` | partly | `LocalFDXSession` and `RemoteFDXSession` talk to other sessions; nothing for a running subagent |
+| `SendMessage`, `ListAgents` | partly | the subagents of the session, also after `--resume`; a subagent cannot write to the main conversation; other sessions have `LocalFDXSession` and `RemoteFDXSession`; `tests/test_agent_messages.py` |
 | `AskUserQuestion` | same | `test_agent_loop`, [captures](../evidence/card-389/README.md) |
 | `ExitPlanMode` | same | golden 32, `test_plan_mode`, `test_agent_loop` |
 | `EnterPlanMode` | same | asks you, then plan mode is on; not with `fdx -p` and not for subagents; `tests/pty_tasks.py`, [captures](../evidence/card-382/README.md) |
@@ -303,7 +303,10 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | Fields `name`, `description`, `tools`, `disallowedTools`, `model`, `permissionMode`, `maxTurns`, `autoCompactWindow`, `skills`, `mcpServers`, `hooks`, `memory`, `background`, `omitClaudeMd`, `effort`, `isolation`, `color`, `initialPrompt`, `experimental` | partly | without effect, and said so: `autoCompactWindow`, `memory`, `experimental`, servers defined in `mcpServers`; every subagent runs in the background; [captures](../evidence/card-368/README.md) |
 | Built-in agents Explore, Plan, general-purpose | same | and planner, researcher, architect, coder, tester, debugger, reviewer |
 | Running in the background, result later | same | `test_subagents` |
-| Nested subagents | same | golden 46 |
+| Nested subagents | same | three levels, `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`; golden 46, `tests/test_agent_messages.py` |
+| Limit of 64 (32) subagents at once, `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` | same | `tests/test_agent_messages.py` limits |
+| Order of the model: call, file, `CLAUDE_CODE_SUBAGENT_MODEL`, agent above; `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` | same | `tests/test_agent_messages.py` model_and_effort |
+| Going on with a finished subagent | same | `SendMessage`; one that you stopped refuses; `test_subagents`, `tests/test_agent_messages.py` |
 | Watching, messaging, stopping | same | goldens 47 to 55 |
 | Agent teams | missing | |
 

@@ -186,7 +186,8 @@ outside `.claude/worktrees/` always asks first) and `ExitWorktree`.
   silently dropping an agent from the state.
 - **Subagents.** Agents delegate with the `spawn_agent` tool and collect
   results with `wait_agent`; a child gets its own workspace and inherits its
-  parent's capabilities, and nesting is capped by `max_delegation_depth`.
+  parent's capabilities, and nesting is capped by `max_delegation_depth`. `SendMessage` goes on with
+  one that has finished ([subagents](docs/ux/subagents.md)).
 - **Approvals.** Destructive operations and non-allowlisted commands raise
   requests in the approval center (risk + expiry) that survive TUI
   disconnects; capability tiers deny outright and cannot be bypassed by
@@ -513,7 +514,7 @@ heartbeat_interval_seconds = 10
 [agents]
 max_concurrent = 5
 dynamic_spawn = true
-max_delegation_depth = 4
+max_delegation_depth = 3
 
 [orchestration]
 strategy = "dynamic"          # dynamic | lead_workers | specialized | parallel

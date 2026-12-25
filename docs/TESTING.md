@@ -73,6 +73,7 @@ python3 tests/pty_daily_use.py [name…]  # a day of real use: crash, hang, 429,
 python3 tests/hooks_events.py [name…]  # every hook event in the real program: what it is told, what its answer does (part of smoke)
 python3 tests/test_run_options.py [name…]  # system prompt, settings, MCP, tools, --bare and --max-turns of one run (part of smoke)
 python3 tests/test_own_agents.py [name…]  # kinds of subagents: files, --agents, --agent, never more than the parent (part of smoke)
+python3 tests/test_agent_messages.py [name…]  # SendMessage, ListAgents, model and effort of one Agent call, limits (part of smoke)
 python3 tests/test_plugin_parts.py [name…]  # plugins: each part of one in the real program, and what keeps it out
 python3 tests/test_plugin_store.py [name…]  # marketplaces and installed plugins, with local git repositories
 python3 tests/pty_plugins.py [name…]        # /plugin, /reload-plugins, and the question about plugins of Claude Code

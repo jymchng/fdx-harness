@@ -45,6 +45,7 @@
 #include "../shellwords.h"
 #include "prompt_cache.h"
 #include "provider_registry.h"
+#include "effort.h"
 #include "tasks.h"
 #include "tool_schema.h"
 #include "tool_search.h"
@@ -525,6 +526,8 @@ static void classify_tool(const char *name, PermClass *cls, const char **verb,
     else if (!strcmp(name, "spawn_agent")) { *cls = PC_READ; *verb = "Spawned"; *title = "Spawn subagent"; *single_line = 1; }
     else if (!strcmp(name, "wait_agent")) { *cls = PC_READ; *verb = "Waited"; *title = "Wait for subagent"; *single_line = 1; }
     else if (!strcmp(name, "stop_agent")) { *cls = PC_READ; *verb = "Stopped"; *title = "Stop subagent"; *single_line = 1; }
+    else if (!strcmp(name, "send_message")) { *cls = PC_READ; *verb = "Messaged"; *title = "Message to subagent"; *single_line = 1; }
+    else if (!strcmp(name, "list_agents")) { *cls = PC_READ; *verb = "Listed"; *title = "Subagents"; *single_line = 1; }
     else if (!strcmp(name, "todo.write")) { *cls = PC_READ; *verb = "Updated"; *title = "Todo list"; *single_line = 1; }
     else if (!strcmp(name, "TaskCreate")) { *cls = PC_READ; *verb = "Created"; *title = "Task"; *single_line = 1; }
     else if (!strcmp(name, "TaskUpdate")) { *cls = PC_READ; *verb = "Updated"; *title = "Task"; *single_line = 1; }
@@ -691,7 +694,7 @@ static int tool_known_read_only(const char *name) {
         "fs.read", "fs.list", "fs.search", "fs.stat", "fs.diff",
         "git.status", "git.diff", "git.log", "git.branch", "git.worktree",
         "ci.symbols", "ci.definition", "ci.references", "test.discover",
-        "spawn_agent", "wait_agent", "terminal.list", "terminal.read",
+        "spawn_agent", "wait_agent", "send_message", "list_agents", "terminal.list", "terminal.read",
         "web.fetch", "web.search", "ListMcpResourcesTool", "ReadMcpResourceTool",
         NULL
     };
@@ -1004,6 +1007,25 @@ static JVal *prompt_item(const char *text, const PermRuleSet *allow, const PermR
     return item;
 }
 
+/* `model` and `effort` of an Agent call, and the level the new agent has without
+ * one: that of the subagent above it, or of a skill for this prompt. */
+static int spawn_ask(EngCtx *c, SpawnAsk *ask, char *err, size_t errn) {
+    const char *model = j_as_str(j_obj_get(c->ops.input, "model"), "");
+    const char *effort = j_as_str(j_obj_get(c->ops.input, "effort"), "");
+    memset(ask, 0, sizeof *ask);
+    ask->above = is_lead(c) ? c->effort : c->ops.effort;
+    if (*model && !provider_model_alias(model)) {
+        snprintf(err, errn, "model: \"%.60s\" is not one of sonnet, opus, haiku, fable", model);
+        return -1;
+    }
+    if (*effort && !(ask->effort = effort_parse(effort))) {
+        snprintf(err, errn, "effort: \"%.60s\" is not one of low, medium, high, xhigh, max", effort);
+        return -1;
+    }
+    ask->model = *model ? model : NULL;
+    return 0;
+}
+
 static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
                              const char *q, const char *r, char **out,
                              size_t *outlen, int *fail) {
@@ -1018,7 +1040,7 @@ static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
         return 0;
     }
 
-    if (!strcmp(name, "spawn_agent") && run_options()->max_budget > 0 && usage_spent(run_options()->max_budget)) {
+    if ((!strcmp(name, "spawn_agent") || !strcmp(name, "send_message")) && run_options()->max_budget > 0 && usage_spent(run_options()->max_budget)) {
         *fail = 1;
         *out = xstrdup("Budget limit reached");
         *outlen = strlen(*out);
@@ -1033,6 +1055,10 @@ static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
     else if (!strcmp(name, "stop_agent"))
         snprintf(summary, sizeof summary, "Stopping subagent %s",
                  p && *p ? p : "");
+    else if (!strcmp(name, "send_message"))
+        snprintf(summary, sizeof summary, "Message to subagent %.80s", p ? p : "");
+    else if (!strcmp(name, "list_agents"))
+        snprintf(summary, sizeof summary, "Listing subagents");
     else
         snprintf(summary, sizeof summary, "Waiting for subagent %s",
                  p && *p ? p : "all");
@@ -1049,8 +1075,9 @@ static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
         char nm[32] = "";
         /* what a skill forbids for this prompt is not to be had through an agent */
         JVal *item = c->rules && c->rules->deny.n && p && *p ? prompt_item(p, NULL, &c->rules->deny) : NULL;
-        int rc = item ? engine_agent_spawn_item(e, a, item, q, r, nm, sizeof nm, err, sizeof err)
-                      : engine_agent_spawn(e, a, p, q, r, nm, sizeof nm, err, sizeof err);
+        SpawnAsk ask;
+        int rc = spawn_ask(c, &ask, err, sizeof err) ? -1
+                      : engine_agent_spawn_asked(e, a, p, item, q, r, &ask, nm, sizeof nm, err, sizeof err);
         j_free(item);
         if (rc == 0) {
             Agent *child = mgr_by_name(c->mgr, nm);
@@ -1068,7 +1095,8 @@ static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
                 unused = all;
             }
             result = xstrdupf("spawned %s (workspace %s) - running in the background; "
-                              "use wait_agent to collect its result", nm, ws);
+                              "use TaskOutput to collect its result. Agent id: %s. SendMessage to that id "
+                              "goes on with this agent, also after it has finished.", nm, ws, nm);
             ok = 1;
         }
     } else if (!strcmp(name, "stop_agent")) {
@@ -1076,6 +1104,11 @@ static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
             result = xstrdupf("stopped %s", p && *p ? p : "");
             ok = 1;
         }
+    } else if (!strcmp(name, "send_message")) {
+        ok = engine_agent_send(e, a, p, q, &result, err, sizeof err) == 0;
+    } else if (!strcmp(name, "list_agents")) {
+        result = engine_agent_list(e, a);
+        ok = 1;
     } else {
         int timeout = q && *q ? atoi(q) : 30000;
         int may = moving_allowed(c);
@@ -1478,7 +1511,7 @@ static const struct { const char *name, *desc; } ROLE_KINDS[] = {
     { "planner", "breaks an objective into an ordered plan" },
     { "researcher", "gathers the context a task needs, in a copy of the project" },
     { "architect", "designs the approach before code is written" },
-    { "coder", "writes and edits code in a copy of the project (default)" },
+    { "coder", "writes and edits code in a copy of the project" },
     { "tester", "runs tests, in a copy of the project" },
     { "debugger", "finds the cause of a failure and fixes it, in a copy of the project" },
     { "reviewer", "reviews changes critically" },
@@ -2447,8 +2480,8 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
 
     /* --- subagent delegation (PRD 3.2D): no filesystem target, handled by
      * the execution engine; permissions are inherited by the child --- */
-    if (!strcmp(name, "spawn_agent") || !strcmp(name, "wait_agent") ||
-        !strcmp(name, "stop_agent")) {
+    if (!strcmp(name, "spawn_agent") || !strcmp(name, "wait_agent") || !strcmp(name, "stop_agent") ||
+        !strcmp(name, "send_message") || !strcmp(name, "list_agents")) {
         char *feedback = NULL;
         if (pd == PERM_ASK && !rule_asks(c, name, title, p, &feedback))
             return user_refused(c, name, title, p, feedback, out, outlen, fail);
@@ -3513,7 +3546,7 @@ static JVal *tool_input(const char *name, const char *p, const char *q, const ch
         { "Bash", { "command", NULL, NULL } }, { "Read", { "file_path", NULL, NULL } },
         { "Write", { "file_path", "content", NULL } },
         { "Edit", { "file_path", "old_string", "new_string" } },
-        { "Agent", { "prompt", "subagent_type", "description" } },
+        { "Agent", { "prompt", "subagent_type", "description" } }, { "SendMessage", { "to", "message", NULL } },
         { "Grep", { "pattern", NULL, NULL } }, { "Glob", { "path", NULL, NULL } },
         { "TaskOutput", { "task_id", "timeout", NULL } }, { "TaskStop", { "task_id", NULL, NULL } },
         { "WebFetch", { "url", NULL, NULL } }, { "WebSearch", { "query", NULL, NULL } },
@@ -4353,6 +4386,13 @@ static void *engine_main(void *arg) {
     }
 
     int run_rc = 0;
+    if (c.a->restore_due) {
+        eng_lock(c.a);
+        size_t waiting = c.a->nq;
+        c.a->restore_due = 0;
+        eng_unlock(c.a);
+        agent_restore_model(c.a, waiting);
+    }
     agent_hooks_of_kind(c.a);
     AgentHook born;
     if (!is_lead(&c) && !c.a->prompt_id[0] &&
@@ -4429,7 +4469,12 @@ next_prompt:
         }
         c.ops.model = c.model ? c.model : c.a->model;
         c.ops.no_tool_search = perm_evaluate(c.cfg, TOOL_SEARCH, "") == PERM_DENY;
-        c.ops.effort = c.effort ? c.effort : c.a->def ? c.a->def->effort : 0;
+        c.ops.effort = c.effort ? c.effort : c.a->effort ? c.a->effort : c.a->def ? c.a->def->effort : 0;
+        if (!is_lead(&c) && !c.a->first) {
+            eng_lock(c.a);
+            c.a->first = xstrdup(prompt);
+            eng_unlock(c.a);
+        }
         c.ops.ultrathink = ultra > 1 && c.cfg->print_mode ? 1 : ultra;
         int stop_active = 0;
         c.stop_rounds = 0;
@@ -4500,13 +4545,92 @@ next_prompt:
      * counts as running, so a message sent in between would never start */
     c.a->thread_state = 2;
     pthread_cond_broadcast(&c.a->cv);
-    int id = c.a->id;
+    int id = c.a->id, again = c.a->again;
+    c.a->again = 0;
     eng_unlock(c.a);
+    if (again) engine_start(c.mgr, c.a);
+    if (!is_lead(&c) && id >= 0) storage_save_agent(c.a);
     ev_post(EV_STATUS, id);
     call_reset(&c);
     j_free(c.batch);
     free(c.fail_type); free(c.fail_details); free(c.fail_text); free(c.held_prompt);
     return NULL;
+}
+
+/* ---- a saved conversation ---- */
+
+#define RESTORED_DETAIL_MAX 2000
+
+void agent_restore_model(Agent *a, size_t skip) {
+    if (!a->prov || !a->prov->restore) return;
+    JVal *turns = j_arr();
+    Sb cur;
+    sb_init(&cur);
+    const char *role = NULL;              /* role of the text in `cur` */
+    int first = 0;                        /* message it begins with */
+    pthread_mutex_lock(&a->mx);
+    /* lost in a crash, a message gives its id to a new one: that one is not summarized */
+    if (a->summary_from > a->conv.next_msg_id) a->summary_from = a->conv.next_msg_id;
+    if (a->summary) {                     /* compacted: it stands for the messages before */
+        char *clean = utf8_sanitize(a->summary, strlen(a->summary));
+        JVal *o = j_obj();
+        j_obj_set(o, "role", j_str("user"));
+        j_obj_set(o, "content", j_str(clean));
+        j_arr_add(turns, o);
+        free(clean);
+    } else if (a->first) {                /* of a subagent, whose rows begin with its answer */
+        role = "user";
+        sb_add(&cur, a->first);
+    }
+    size_t end = a->conv.n;
+    while (skip && end && a->conv.msgs[end - 1]->type == MSG_USER) end--, skip--;
+    for (size_t i = 0; i <= end; i++) {
+        const Msg *m = i < end ? a->conv.msgs[i] : NULL;
+        const char *want = NULL;
+        /* the text of a skill was the user's or a tool's, never the model's */
+        int skill = m && m->type == MSG_ACTIVITY && m->act.summary && m->act.detail &&
+                    !strncmp(m->act.summary, SKILL_ROW, strlen(SKILL_ROW));
+        int summed = m && m->type == MSG_SYSTEM && m->act.detail && m->text &&
+                     !strcmp(m->text, FDX_SUMMARIZED_NOTE);
+        if (m && (m->type == MSG_USER || skill || summed)) want = "user";
+        else if (m && (m->type == MSG_AGENT || m->type == MSG_ACTIVITY)) want = "assistant";
+        if (m && a->summary && m->id < a->summary_from) continue;
+        if (m && !want) continue;         /* notices and errors are for the person */
+        /* one message for each change of role; empty ones are not allowed */
+        if (cur.len && (!m || !role || strcmp(want, role) != 0)) {
+            char *clean = utf8_sanitize(cur.s, cur.len);
+            JVal *o = j_obj();
+            j_obj_set(o, "role", j_str(role));
+            j_obj_set(o, "content", j_str(clean));
+            j_obj_set(o, "msg", j_num(first));
+            j_arr_add(turns, o);
+            free(clean);
+            sb_clear(&cur);
+        }
+        if (!m) break;
+        role = want;
+        const char *text = skill || summed ? m->act.detail : m->type == MSG_ACTIVITY ? m->act.summary : m->text;
+        if (!text || !*text) continue;
+        if (cur.len) sb_add(&cur, "\n\n");
+        else first = m->id;
+        if (m->type == MSG_ACTIVITY && !skill) {
+            const char *d = m->act.detail;
+            sb_addf(&cur, "[Tool use, from the saved session] %s", text);
+            if (d && *d) {
+                size_t n = strlen(d);
+                sb_addch(&cur, '\n');
+                sb_addn(&cur, d, n > RESTORED_DETAIL_MAX ? RESTORED_DETAIL_MAX : n);
+                if (n > RESTORED_DETAIL_MAX) sb_add(&cur, "\n[shortened]");
+            }
+        } else {
+            sb_add(&cur, text);
+        }
+    }
+    pthread_mutex_unlock(&a->mx);
+    sb_free(&cur);
+    size_t n = j_arr_len(turns);
+    if (a->prov->restore(a->prov, turns) == 0)
+        log_msg(LOG_INFO, "model history restored: %zu message(s)", n);
 }
 
 void engine_start(AgentMgr *m, Agent *a) {

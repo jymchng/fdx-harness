@@ -171,7 +171,6 @@ JVal *sagent_rewind_points(FdxSession *s, int msg_id);
  * were put back (code_reverted) and which were not (skipped). Returns 0 ok,
  * -1 no such message, -2 the agent is busy, -3 no checkpoint for the files. */
 int  sagent_rewind(FdxSession *s, int to_msg_id, int what, JVal *out);
-#define FDX_SUMMARIZED_NOTE  "Summarized conversation (ctrl+o to see the summary)."
 /* The messages from to_msg_id on became `summary`, which the model has. */
 void sagent_summarized(FdxSession *s, int to_msg_id, const char *summary);
 /* engine internal-event bridge: publishes engine events via sess_publish */

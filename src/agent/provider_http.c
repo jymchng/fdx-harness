@@ -948,6 +948,11 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
                        j_as_str(j_obj_get(in, "agent"),
                                 j_as_str(j_obj_get(in, "task_id"), "all")),
                        tb, NULL, out, &outlen, fail);
+    } else if (!strcasecmp(name, "SendMessage")) {
+        rc = ops->tool(ops->ud, "send_message", j_as_str(j_obj_get(in, "to"), ""),
+                       j_as_str(j_obj_get(in, "message"), ""), NULL, out, &outlen, fail);
+    } else if (!strcasecmp(name, "ListAgents")) {
+        rc = ops->tool(ops->ud, "list_agents", "", NULL, NULL, out, &outlen, fail);
     } else if (!strcasecmp(name, "RemoteFDXSession")) {
         char *args = j_dump(in);
         if (ops->tool_json)

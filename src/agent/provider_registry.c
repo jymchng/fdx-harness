@@ -86,6 +86,9 @@ const char *provider_alias_model(const char *provider, const char *alias) {
     const ProviderModel *c = provider_catalog(&n);
     for (size_t i = 0; i < n; i++)
         if (!strcmp(c[i].provider, provider) && strcasestr(c[i].model, alias)) return c[i].model;
+    /* aliases whose models are not among the suggestions */
+    if (!strcmp(provider, "anthropic") && !strcasecmp(alias, "haiku")) return "claude-haiku-5-5";
+    if (!strcmp(provider, "anthropic") && !strcasecmp(alias, "fable")) return "claude-fable-5-2";
     return NULL;
 }
 

@@ -58,8 +58,9 @@ void config_defaults(Config *c) {
 
     /* Phase 3: execution engine defaults (PRD section 16, illustrative defaults) */
     c->agents_max_concurrent = 5;
+    c->agents_max_subagents = sysconf(_SC_PHYS_PAGES) / 1024 * (sysconf(_SC_PAGESIZE) / 1024) > 4096 ? 64 : 32;
     c->agents_dynamic_spawn = 1;
-    c->agents_max_delegation_depth = 4;
+    c->agents_max_delegation_depth = 3;
     snprintf(c->orch_strategy, sizeof c->orch_strategy, "dynamic");
     c->orch_continuous = 1;
     snprintf(c->ws_strategy, sizeof c->ws_strategy, "hybrid");
@@ -168,6 +169,13 @@ static void rule_add(Config *c, const char *list, const char *rule, int source) 
         rule_refused(c, list, rule, source, config_perm_valid(rule));
 }
 
+/* A positive whole number in plain digits; anything else is ignored. */
+static void env_whole(const char *name, int *to) {
+    const char *v = getenv(name);
+    size_t n = v ? strspn(v, "0123456789") : 0;
+    if (n && n < 9 && !v[n] && atoi(v) > 0) *to = atoi(v);
+}
+
 static void apply(Config *c, const char *section, const char *key, const char *val) {
     int bval = strcmp(val, "true") == 0 || strcmp(val, "1") == 0;
     int ival = atoi(val);
@@ -250,9 +258,12 @@ static void apply(Config *c, const char *section, const char *key, const char *v
         else if (!strcmp(key, "shutdown_timeout_seconds")) c->shutdown_timeout_seconds = ival > 0 ? ival : 5;
         else if (!strcmp(key, "heartbeat_interval_seconds")) c->heartbeat_interval_seconds = ival > 0 ? ival : 10;
     } else if (!strcmp(section, "agents")) {
-        if (!strcmp(key, "max_concurrent")) c->agents_max_concurrent = ival > 0 && ival <= 32 ? ival : 5;
+        if (!strcmp(key, "max_concurrent")) {
+            c->agents_max_concurrent = ival > 0 && ival <= 32 ? ival : 5;
+            if (ival > 0) c->agents_max_subagents = ival;
+        }
         else if (!strcmp(key, "dynamic_spawn")) c->agents_dynamic_spawn = bval;
-        else if (!strcmp(key, "max_delegation_depth")) c->agents_max_delegation_depth = ival > 0 && ival <= 16 ? ival : 4;
+        else if (!strcmp(key, "max_delegation_depth")) c->agents_max_delegation_depth = ival > 0 && ival <= 16 ? ival : 3;
     } else if (!strcmp(section, "orchestration")) {
         if (!strcmp(key, "strategy")) {
             if (!strcmp(val, "dynamic") || !strcmp(val, "lead_workers") ||
@@ -1696,6 +1707,8 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     const char *chosen = getenv("ANTHROPIC_MODEL");     /* before the settings, behind fdx's own name */
     if (chosen && *chosen) snprintf(c->claude_model, sizeof c->claude_model, "%s", chosen);
     if (c->autocompact_off || env_bool(getenv("DISABLE_AUTO_COMPACT"), 0)) c->autocompact_pct = 0;
+    env_whole("CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS", &c->agents_max_subagents);
+    env_whole("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH", &c->agents_max_delegation_depth);
     c->autocompact_fixed = run->compact_window;
     const char *full = getenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW");
     if (full && *full) {

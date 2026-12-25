@@ -1171,7 +1171,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
     } else if (!strcmp(method, "agent.stop")) {
         const char *name = j_as_str(j_obj_get(pl, "agent"), "");
         char eerr[256];
-        if (engine_agent_stop(s->eng, name, eerr, sizeof eerr) != 0) {
+        if (engine_agent_stop_by_user(s->eng, name, eerr, sizeof eerr) != 0) {
             ok = 0;
             j_free(resp);
             resp = NULL;

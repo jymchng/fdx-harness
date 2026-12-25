@@ -91,6 +91,8 @@ stable message and current message.
 | LS | `path` | `list` |
 | Agent | `description`, `prompt`, `subagent_type` | `spawn_agent` |
 | TaskOutput | `agent`/`task_id`, `block`, `timeout` | `wait_agent` |
+| SendMessage | `to`, `message` | `send_message` |
+| ListAgents | | `list_agents` |
 | TaskStop | `agent`/`task_id` | `stop_agent`, for `proc-N` `terminal.stop` |
 
 Background and delegation notes:

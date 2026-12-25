@@ -114,6 +114,9 @@ static JVal *engine_state_doc(Engine *e) {
         if (a->model) j_obj_set(o, "model", j_str(a->model));
         if (a->own_mode >= 0) j_obj_set(o, "mode", j_num(a->own_mode));
         if (a->max_turns) j_obj_set(o, "max_turns", j_num(a->max_turns));
+        if (a->effort) j_obj_set(o, "effort", j_num(a->effort));
+        if (a->by_user) j_obj_set(o, "by_user", j_bool(1));
+        if (a->first) j_obj_set(o, "first", j_str(a->first));
         j_obj_set(o, "restarts", j_num(a->restarts));
         j_obj_set(o, "primary", j_bool(i == 0));
         j_obj_set(o, "depth", j_num(a->delegation_depth));
@@ -261,12 +264,11 @@ static int engine_state_apply(Engine *e, JVal *doc) {
         JVal *o = j_arr_get(agents, i);
         if (j_as_bool(j_obj_get(o, "primary"), 0)) continue;   /* restored by storage */
         const char *name = j_as_str(j_obj_get(o, "name"), "");
-        if (mgr_by_name(e->mgr, name)) continue;
         AgentRole role = ROLE_CODER;
         agent_role_from_str(j_as_str(j_obj_get(o, "role"), "coder"), &role);
         unsigned caps = (unsigned)j_as_long(j_obj_get(o, "caps"), CAP_DEFAULT);
-        Agent *a = mgr_create_idle(e->mgr, NULL);
-        snprintf(a->name, sizeof a->name, "%s", name);
+        Agent *a = mgr_by_name(e->mgr, name);       /* its conversation came with the storage */
+        if (!a) a = mgr_create_idle(e->mgr, NULL);
         mgr_set_role(a, role, caps);
         a->caps = caps;
         snprintf(a->name, sizeof a->name, "%s", name);
@@ -276,6 +278,11 @@ static int engine_state_apply(Engine *e, JVal *doc) {
         if (a->own_mode >= AGM_COUNT) a->own_mode = AGM_PLAN;
         a->mode = agent_mode_under(a->mode, a->own_mode);
         a->max_turns = (int)j_as_long(j_obj_get(o, "max_turns"), 0);
+        a->effort = (int)j_as_long(j_obj_get(o, "effort"), 0);
+        a->by_user = j_as_bool(j_obj_get(o, "by_user"), 0);
+        const char *first = j_as_str(j_obj_get(o, "first"), "");
+        if (*first) a->first = xstrdup(first);
+        a->restore_due = 1;
         a->restarts = (int)j_as_long(j_obj_get(o, "restarts"), 0);
         a->delegation_depth = (int)j_as_long(j_obj_get(o, "depth"), 0);
         snprintf(a->ws_id, sizeof a->ws_id, "%s", j_as_str(j_obj_get(o, "ws"), ""));
