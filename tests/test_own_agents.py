@@ -129,16 +129,16 @@ def taken_names(w):
         agent(w, name, body="THEIRS")
     agent(w, "reviewer", "tools: Read\n", body="MINE", home=True)
     rc, out, err = w.run("-p", "hi")
-    check(rc == 0 and "is not used" not in err, "nothing is said while none is started", err)
+    check(rc == 0 and "counts, not" not in err, "nothing is said while none is started", err)
     subs, r = child(w, "reviewer", "JOB-1 x", *BYPASS)
     check(subs and system(subs[0]).startswith("MINE") and names(subs[0]) == {"Read"}, "one's own one runs, with its limits", r)
-    check("reviewer.md is not used: the folder is not trusted, so your own 'reviewer'" in r, "and it says so", r)
+    check("your own 'reviewer' counts, not" in r and "reviewer.md: the folder is not trusted" in r, "and it says so", r)
     subs, r = child(w, "Explore", "JOB-2 x", *BYPASS)
     check(subs and "You only look" in system(subs[0]) and "the built-in 'Explore'" in r, "the built-in one, too", r)
     subs, r = child(w, "coder", "JOB-3 x", *BYPASS)
     check(subs and "You are fdx" in system(subs[0]) and "the built-in 'coder'" in r, "and a role", r)
     subs, r = child(w, "helper", "JOB-4 x", *BYPASS)
-    check(subs and system(subs[0]).startswith("THEIRS") and "is not used" not in r, "a name that is free", r)
+    check(subs and system(subs[0]).startswith("THEIRS") and "counts, not" not in r, "a name that is free", r)
     rc, out, err = w.run("-p", "hi", "--agent", "reviewer")
     check(system().startswith("MINE") and err.count("your own 'reviewer'") == 1, "--agent", err)
     write(w.home + "/.config/fdx/settings.json", {"agent": "reviewer"})
@@ -146,12 +146,14 @@ def taken_names(w):
     check(system().startswith("MINE") and err.count("your own 'reviewer'") == 1, "the setting agent", err)
     os.unlink(w.home + "/.config/fdx/settings.json")
     # a session of the interface
+    n = len(seen)
     rc, out, err = w.run("session", "create", "--task", spawn("reviewer", "JOB-5 x"), "--permission-mode", "bypassPermissions", "--json")
     end = time.time() + 30
-    mine = lambda: [q for q in seen if "JOB-5" in json.dumps(q["messages"][1]) and "call: Agent" not in text(q)]
+    mine = lambda: [q for q in seen[n:] if "JOB-5" in json.dumps(q["messages"][1]) and "call: Agent" not in text(q)]
     while not mine() and time.time() < end:
         time.sleep(.1)
-    check(mine() and system(mine()[0]).startswith("MINE"), "the interface", rc, out, err)
+    check(mine() and system(mine()[0]).startswith("MINE"), "the interface", rc, out, err,
+          [(system(q)[:40], text(q)[:700]) for q in seen[n:] if "JOB-5" in text(q)])
 
     def saved(text):                     # the transcript of that session
         for d, _, files in os.walk(w.home + "/.local"):
@@ -159,12 +161,12 @@ def taken_names(w):
                 with open(d + "/" + f, "rb") as h:
                     if text in h.read():
                         return True
-    while not saved(b"so your own 'reviewer' counts") and time.time() < end:
+    while not saved(b"your own 'reviewer' counts, not") and time.time() < end:
         time.sleep(.2)
-    check(saved(b"so your own 'reviewer' counts"), "says so in the row of the start")
+    check(saved(b"your own 'reviewer' counts, not"), "says so in the row of the start")
     trust(w)
     subs, r = child(w, "reviewer", "JOB-6 x", *BYPASS)
-    check(subs and system(subs[0]).startswith("THEIRS") and "is not used" not in r, "a trusted project comes first", r)
+    check(subs and system(subs[0]).startswith("THEIRS") and "counts, not" not in r, "a trusted project comes first", r)
 
 
 def rules(w):

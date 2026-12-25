@@ -464,8 +464,8 @@ char *agents_passed_over(const AgentSet *s, const char *name) {
     for (size_t i = 0; name && i < s->npassed; i++) {
         const AgentPassed *p = &s->passed[i];
         if (strcasecmp(p->name, name) != 0) continue;
-        char *path = path_tilde(p->path), *line = xstrdupf("%s is not used: the folder is not trusted, so %s '%.60s' "
-            "counts (fdx trust grant)", path, p->builtin ? "the built-in" : "your own", p->name);
+        char *path = path_tilde(p->path), *line = xstrdupf("%s '%.60s' counts, not %s: the folder is not trusted "
+            "(fdx trust grant)", p->builtin ? "the built-in" : "your own", p->name, path);
         char *shown = utf8_visible(line);
         free(path);
         free(line);

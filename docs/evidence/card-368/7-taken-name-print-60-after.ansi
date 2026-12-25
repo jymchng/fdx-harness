@@ -1,0 +1,24 @@
+$ cd ../work; fdx -p --agent reviewer 'who are you'; echo co
+de $?
+fdx: warning: /work/.cl
+aude/agents/reviewer.md is not used: the folder is not trust
+ed, so your own 'reviewer' counts (fdx trust grant)
+answer to <who are you>
+code 0
+$
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

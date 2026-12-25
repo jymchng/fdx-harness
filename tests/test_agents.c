@@ -218,7 +218,7 @@ static void test_taken_names(void) {
         CHECK(strstr(body_of(&s, "newone"), "THEIRS"));
         CHECK(bad.s && strstr(bad.s, "/r.md: it has the name of an agent of yours") && strstr(bad.s, "/c.md: it has the name of a built-in"));
         char *said = agents_passed_over(&s, "reviewer"), *none = agents_passed_over(&s, "newone");
-        CHECK(said && strstr(said, "/r.md is not used") && strstr(said, "your own 'reviewer'") && !none);
+        CHECK(said && strstr(said, "/r.md: the folder is not trusted") && strstr(said, "your own 'reviewer'") && !none);
         free(said);
         sb_free(&bad);
         agents_free(&s);
