@@ -1,15 +1,15 @@
  ▟██████▙  fdx 4.0.172
- █  ✻   █  session-7a313685 ● · stand-in
+ █  ✻   █  session-b0e0ffe7 ● · stand-in
  ▜██████▛  /home/user/proj
 
 > are you crowded
 
 ● The whole answer.
-· Worked for 9s · done 08:28
+· Worked for 10s · done 08:36
 > in a tunnel
 
 ● The whole answer.
-· Worked for 3s · done 08:28
+· Worked for 3s · done 08:36
 > only half please
 
 ∴ Thinking (ctrl+o to expand)
@@ -18,11 +18,11 @@
 
   (This answer is incomplete: the connection was lost in the
   middle of it. Send a message to go on.)
-· Worked for 2s · done 08:29
+· Worked for 2s · done 08:36
 > far away
 
 
-✢ Pondering… (51s) · waiting for API response · will retry i
+✶ Waiting for API response · will retry in 4m 12s · check yo
 ────────────────────────────────────────────────────────────
 > Try "how does this project work?"
 ────────────────────────────────────────────────────────────
