@@ -231,6 +231,9 @@ ApprovalRec *ac_raise(struct Engine *e, Agent *a, const char *action,
 /* approve|reject|cancel by id; also resolves the agent's blocking gate.
  * 0 ok, -1 unknown id, -2 not pending. */
 int  ac_respond(struct Engine *e, const char *id, const char *action, const char *by);
+/* the agent has its answer, however it was given: its record is no longer
+ * pending, so it cannot expire on a later request of the agent */
+void ac_settle(ApprovalCenter *c, int agent_id, ApprovalState st);
 /* expire stale pending requests (agent gate resolves as denial) */
 void ac_expire(struct Engine *e, time_t now);
 ApprovalRec *ac_get(ApprovalCenter *c, const char *id);

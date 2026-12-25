@@ -259,6 +259,29 @@ int main(void) {
         ipc_client_free(c2);
     }
 
+    /* ---- events that wait while the ring grows stay whole and in order, also
+     * when some were read before and it goes round its end ---- */
+    {
+        char *name = NULL; JVal *pl2 = NULL; long seq;
+        while (ipc_client_poll_event(c, 20, &name, &pl2, &seq) == 1) { free(name); j_free(pl2); }
+        static const int bursts[] = { 10, 15, 40, 100 };
+        for (int b = 0; b < 4; b++) {
+            for (int i = 0; i < bursts[b]; i++) {
+                JVal *pl = j_obj();
+                j_obj_set(pl, "n", j_num(i));
+                CHECK(ipc_client_request(c, "test.emit", pl, 5000, &ok, &resp) == 0);
+                j_free(resp);
+            }
+            int whole = 0;
+            for (int i = 0; i < bursts[b]; i++) {
+                if (ipc_client_poll_event(c, 500, &name, &pl2, &seq) != 1) break;
+                whole += !strcmp(name, "test.event") && j_as_long(j_obj_get(pl2, "n"), -1) == i;
+                free(name); j_free(pl2);
+            }
+            CHECK(whole == bursts[b]);
+        }
+    }
+
     /* ---- a large event may cost others, never the one that says how a turn
      * stands: behind a 3 MB prompt `fdx -p` missed agent.started and waited for
      * ever ---- */

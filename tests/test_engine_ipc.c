@@ -161,6 +161,81 @@ static void test_side_agents(SessionManager *m, const char *id) {
     tui_free(t);
 }
 
+static int agent_status_is(FdxIpcClient *c, const char *want) {
+    JVal *o = NULL;
+    if (rpc(c, "agent.get_status", j_obj(), &o) != 0) return 0;
+    int is = !strcmp(j_as_str(j_obj_get(o, "status"), ""), want);
+    j_free(o);
+    return is;
+}
+
+/* With nobody in control the permission mode answers by itself; what only a
+ * person can answer waits for one. */
+static void test_mode_with_nobody_attached(SessionManager *m, const char *id) {
+    fprintf(stderr, "== permission modes with nobody attached ==\n");
+    enum { RUNS, WAITS, DECLINED };
+    static const struct { const char *mode, *prompt; int then, stay; } T[] = {
+        { "default",     "run sh -c 'touch alone.md'", WAITS, 0 },
+        { "acceptEdits", "create alone.md", RUNS, 0 },
+        { "acceptEdits", "run sh -c 'touch alone.md'", WAITS, 0 },
+        { "auto",        "run sh -c 'touch alone.md'", RUNS, 0 },
+        { "auto",        "run touch alone.md; rm -r alone.d", WAITS, 0 },   /* destructive */
+        { "dontAsk",     "run sh -c 'touch alone.md'", DECLINED, 0 },
+        { "auto",        "run sh -c 'touch alone.md'", WAITS, 1 },          /* the controller answers */
+    };
+    char *f = path_join(PROJ, "alone.md");
+    char sock[700], err[256];
+    session_socket_path(&m->rt, id, sock, sizeof sock);
+    for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) {
+        unlink(f);
+        FdxIpcClient *c = connect_controller(m, id);
+        JVal *pl = j_obj();
+        j_obj_set(pl, "mode", j_str(T[i].mode));
+        CHECK(rpc(c, "session.set_mode", pl, NULL) == 0);
+        pl = j_obj();
+        j_obj_set(pl, "text", j_str(T[i].prompt));
+        CHECK(rpc(c, "agent.send_message", pl, NULL) == 0);
+        if (!T[i].stay) { ipc_client_free(c); c = NULL; }
+
+        FdxIpcClient *o = ipc_client_new(sock, FDX_DEFAULT_MAX_MSG);
+        CHECK(ipc_client_connect(o, 3000) == 0);
+        CHECK(ipc_client_hello(o, "watcher", "observer", NULL, err, sizeof err) == 0);
+        const char *want = T[i].then == WAITS ? "Awaiting approval" : "Completed";
+        int there = 0;
+        for (int k = 0; k < 150 && !(there = agent_status_is(o, want)); k++) msleep(100);
+        if (T[i].then == WAITS) {                       /* and goes on waiting */
+            msleep(400);
+            there = agent_status_is(o, want);
+        }
+        if (!there || fs_exists(f) != (T[i].then == RUNS)) {
+            fprintf(stderr, "FAIL %s: %s: %s\n", T[i].mode, T[i].prompt,
+                    !there ? "not in the state expected" : "the file is there or is not");
+            fails++;
+        }
+        /* an answered request is not pending any more: it would expire later
+         * and take the answer to another one with it */
+        JVal *list = NULL;
+        pl = j_obj();
+        j_obj_set(pl, "pending_only", j_bool(1));
+        CHECK(rpc(o, "approval.list", pl, &list) == 0);
+        CHECK(j_arr_len(j_obj_get(list, "approvals")) == (T[i].then == WAITS));
+        j_free(list);
+
+        if (!c) c = connect_controller(m, id);
+        if (T[i].then == WAITS) CHECK(rpc(c, "agent.reject", j_obj(), NULL) == 0);
+        for (int k = 0; k < 100 && !agent_status_is(o, "Completed"); k++) msleep(100);
+        CHECK(agent_status_is(o, "Completed"));
+        pl = j_obj();
+        j_obj_set(pl, "mode", j_str("default"));
+        CHECK(rpc(c, "session.set_mode", pl, NULL) == 0);
+        ipc_client_free(c);
+        ipc_client_free(o);
+        msleep(100);
+    }
+    unlink(f);
+    free(f);
+}
+
 /* A folder added in one client is there in the other, and gone in both. */
 static void test_added_dirs(SessionManager *m, const char *id) {
     fprintf(stderr, "== added folders ==\n");
@@ -707,6 +782,7 @@ int main(void) {
 
     ipc_client_free(c);
     test_side_agents(&mgr, id);
+    test_mode_with_nobody_attached(&mgr, id);
     test_added_dirs(&mgr, id);
     c = connect_controller(&mgr, id);
     CHECK(c != NULL);
