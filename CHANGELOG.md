@@ -166,6 +166,8 @@ Every merge is a release of its own; the number in brackets is the pull request.
 - `fdx -p --input-format stream-json` answers a subagent that asks for a permission
   between two messages; it waited for the next message. `permission_denials` has the
   id and the whole input of every call.
+- Conversations in a folder with an apostrophe in its name, or with a very long
+  path, are saved.
 - The model learns that it can start a session on another machine over SSH
   (`spawn_ssh`), which its tool could do without saying so. (#368)
 - `/rewind` could go back to a later prompt than the chosen one, or fail, when
