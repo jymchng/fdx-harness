@@ -12,6 +12,7 @@
 #include "mcp_http.h"
 #include "mcp_oauth.h"
 #include "weburl.h"
+#include "../pluginset.h"
 #include "../runopts.h"
 #include "../compat.h"
 #include "../config.h"
@@ -693,7 +694,7 @@ int mcp_config_load(McpSet *m, const char *project_root) {
     }
     /* the settings files in their order, .mcp.json after the person's own, and
      * what the command line gives */
-    enum { MAX_FILES = FDX_SETTINGS_FILES + 4 };
+    enum { MAX_FILES = FDX_SETTINGS_FILES + 6 };
     static const char *const SCOPE[] = { [HOOK_SRC_USER] = "user", [HOOK_SRC_PROJECT] = "project",
                                          [HOOK_SRC_LOCAL] = "local", [HOOK_SRC_EXPLICIT] = "local" };
     static const unsigned SOURCE[] = { [HOOK_SRC_USER] = SETTINGS_USER, [HOOK_SRC_PROJECT] = SETTINGS_PROJECT,
@@ -717,7 +718,14 @@ int mcp_config_load(McpSet *m, const char *project_root) {
     files[mine_at] = (Settings){ .scope = "local", .source = SETTINGS_USER };   /* in the person's file, for this project */
     files[named++] = (Settings){ .scope = "--settings", .root = run->settings };
     files[named] = (Settings){ .scope = "--mcp-config" };
-    const int nfiles = named + 1;
+    /* those of plugins; what a repository brings needs a yes for each one */
+    const int plugin = named + 1, nfiles = named + 3;
+    int only_session = run->bare && !j_as_bool(j_obj_get(run->doc, "strictMcp"), 0);
+    int with_plugins = only_session || !run->strict_mcp;
+    files[plugin] = (Settings){ .scope = "plugin" };
+    files[plugin + 1] = (Settings){ .scope = "plugin", .project = 1, .shared = 1 };
+    for (int i = 0; i < 2 && with_plugins; i++)
+        files[plugin + i].root = files[plugin + i].read = plugins_servers(project ? project_root : NULL, i, only_session);
     /* Of the project's shared files nothing counts when they are left out; of the
      * others what they forbid does. */
     for (int i = 0; i < nfiles; i++) {
@@ -734,6 +742,7 @@ int mcp_config_load(McpSet *m, const char *project_root) {
     for (int i = 0; i < named && !run->strict_mcp; i++)
         if (!files[i].left_out && !files[i].claude)
             load_servers(m, files, nfiles, i, j_obj_get(i == mine_at ? mine : files[i].root, "mcpServers"));
+    for (int i = plugin; i < nfiles; i++) load_servers(m, files, nfiles, i, files[i].root);
     /* The lists come after every mcpServers entry is known, in the same order. */
     ServerLists l = { 0, 0, 0 };
     for (int i = 0; i < named; i++) {
@@ -1672,6 +1681,80 @@ static int blocked(const McpServer *s, char *err, size_t errn) {
     return -1;
 }
 
+static int same_cfg(const McpServerCfg *a, const McpServerCfg *b) {
+    if (strcmp(a->name, b->name) || strcmp(a->command, b->command) || a->nargs != b->nargs || a->nenv != b->nenv ||
+        a->nheaders != b->nheaders || !a->url != !b->url || (a->url && strcmp(a->url, b->url)) || a->blocked != b->blocked ||
+        a->off != b->off || (a->pending || a->rejected) != (b->pending || b->rejected)) return 0;
+    for (int i = 0; i < a->nargs; i++) if (strcmp(a->args[i], b->args[i])) return 0;
+    for (int i = 0; i < a->nenv; i++) if (strcmp(a->env[i], b->env[i])) return 0;
+    for (int i = 0; i < a->nheaders; i++) if (strcmp(a->headers[i], b->headers[i])) return 0;
+    return 1;
+}
+
+int mcp_reload_plugins(McpSet *m, int apply, Sb *changed, char *err, size_t errn) {
+    McpSet *now = mcp_set_new();
+    int stays[FDX_MCP_MAX_SERVERS] = { 0 }, comes[FDX_MCP_MAX_SERVERS] = { 0 }, n = 0, rc = 0;
+    now->untrusted = m->untrusted;
+    now->print_mode = m->print_mode;
+    mcp_config_load(now, m->root);
+    for (int i = 0; i < now->n; i++) {
+        if (strcmp(now->srv[i].cfg.scope, "plugin")) continue;
+        n++;
+        comes[i] = 1;
+        for (int k = 0; k < m->n; k++)
+            if (!strcmp(m->srv[k].cfg.scope, "plugin") && same_cfg(&m->srv[k].cfg, &now->srv[i].cfg)) { stays[k] = 1; comes[i] = 0; }
+        if (comes[i]) sb_addf(changed, "%s%s", changed->len ? ", " : "", now->srv[i].cfg.name);
+    }
+    int held[FDX_MCP_MAX_SERVERS] = { 0 };
+    for (int k = 0; k < m->n && rc == 0; k++) {
+        McpServer *s = &m->srv[k];
+        if (strcmp(s->cfg.scope, "plugin") || stays[k]) continue;
+        int again = 0;                       /* named above already */
+        for (int i = 0; i < now->n; i++) again |= comes[i] && !strcmp(now->srv[i].cfg.name, s->cfg.name);
+        if (!again) sb_addf(changed, "%s%s", changed->len ? ", " : "", s->cfg.name);
+        if (!apply) continue;
+        rc = mcp_server_claim(s, err, errn);
+        held[k] = rc == 0;
+    }
+    for (int k = 0; k < m->n; k++) {
+        if (!held[k]) continue;
+        McpServer *s = &m->srv[k];
+        if (rc == 0) {
+            pthread_mutex_lock(&m->mx);
+            mcp_server_stop(s);
+            mcp_server_clear_catalog(s);
+            cfg_clear(&s->cfg);
+            s->cfg.name[0] = 0;              /* the place is free */
+            s->cfg.disabled = 1;
+            s->err[0] = 0;
+            mcp_recount(m);
+            pthread_mutex_unlock(&m->mx);
+        }
+        pthread_mutex_unlock(&s->io);
+    }
+    for (int i = 0; apply && rc == 0 && i < now->n; i++) {
+        if (!comes[i]) continue;
+        int at = 0;
+        while (at < m->n && m->srv[at].cfg.name[0]) at++;
+        if (at == FDX_MCP_MAX_SERVERS) {
+            log_msg(LOG_WARN, "mcp: no room for '%s'", now->srv[i].cfg.name);
+            continue;
+        }
+        McpServer *s = &m->srv[at];
+        if (s->has_th) pthread_join(s->th, NULL);       /* it was stopped above */
+        s->has_th = 0;
+        pthread_mutex_lock(&m->mx);
+        s->cfg = now->srv[i].cfg;
+        memset(&now->srv[i].cfg, 0, sizeof s->cfg);
+        s->rbuf.len = 0;
+        if (at == m->n) m->n++;
+        pthread_mutex_unlock(&m->mx);
+    }
+    mcp_set_free(now);
+    if (apply && rc == 0) mcp_discover(m, 0);
+    return rc ? -1 : n;
+}
+
 int mcp_reconnect(McpSet *m, const char *server, int timeout_ms,
                   char *err, size_t errn) {
     if (err && errn) err[0] = 0;
@@ -2500,6 +2583,7 @@ JVal *mcp_status_json(McpSet *m) {
     pthread_mutex_lock(&m->mx);
     for (int i = 0; i < m->n; i++) {
         const McpServer *s = &m->srv[i];
+        if (!s->cfg.name[0]) continue;       /* a plugin took it with it */
         JVal *o = j_obj();
         char sname[64];
         mcp_sanitize_name(s->cfg.name, sname, sizeof sname);

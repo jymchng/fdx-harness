@@ -1,0 +1,34 @@
+[1m[36m✻ fdx[0m[32m · session-261efb40 ✓[39m                                [90m/work
+[39m
+  [1mPlugins[0m  [1m[36mDiscover[0m  [90mInstalled[39m  [90mMarketplaces[39m  [90mErrors[39m
+
+  [32mSuccessfully installed plugin: deploy-tools@acme (scope: user)[39m
+  [32mThese run with your rights:[39m
+  [32m  hook PostToolUse: "${CLAUDE_PLUGIN_ROOT}/format.sh" || true[39m
+  [32m  programs in bin/: deploy[39m
+
+  [90mNo plugins to install. Add a marketplace on the Marketplaces tab (Tab), or: fdx plugin[39m
+  [90mmarketplace add <source>[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2m[90m  ↑↓ select · enter details · type to filter · tab next · esc close[0m
