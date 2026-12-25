@@ -67,9 +67,9 @@ warning; its name takes letters, digits, `.`, `_` and `-`.
   yes each time, in every mode: no rule, hook, mode or earlier answer gives it.
   Where nobody can be asked, as with `fdx -p`, it does not run. The same holds for
   the sign-in of Claude Code. fdx goes by what the line says. It does not see
-  through a program that makes up the name of the file itself, or a search that
-  meets a second name (a hard link) of the file in your project. The
-  [sandbox](../sandbox.md) closes the file for a program, too.
+  through a program that makes up the name of the file itself, or a search or a
+  pipe of names that meets a link to the file in your project; making such a link
+  needs your yes. The [sandbox](../sandbox.md) closes the file for a program, too.
 - Commands in the [sandbox](../sandbox.md) cannot read it, also not when it is
   replaced while they run.
 - `FDX_AUTH_FILE` names another file. Give it a folder of its own and
