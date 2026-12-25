@@ -422,6 +422,20 @@ def test_instruction_files(w):
     c.see("asks again)")
 
 
+def test_instruction_files_after_cd(w):
+    """Bash keeps the folder of a cd: a relative name after it is one from there."""
+    write(w.proj, "sub/CLAUDE.md", "SUB-TEXT\n")
+    write(w.proj, "sub/x.c", "int x;\n")
+    a = w.app("run: cd sub")
+    a.until("the first turn", lambda: len(day.Model.requests) == 2)
+    a.gone("esc to interrupt")
+    assert "SUB-TEXT" not in json.dumps(day.Model.requests), "told before a file was used"
+    a.say("run: cat x.c")
+    a.until("the second turn", lambda: len(day.Model.requests) == 4)
+    told = [m["content"] for m in day.Model.requests[-1] if m["role"] == "tool"][-1]
+    assert "int x;" in told and "SUB-TEXT" in told, told
+
+
 def test_project_mcp_server(w):
     """A remote MCP server of the project is not contacted before the person says so."""
     port, log = os.path.join(w.base, "port"), os.path.join(w.base, "http.log")
