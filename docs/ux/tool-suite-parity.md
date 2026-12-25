@@ -10,16 +10,36 @@ says how the ones that exist work. Code: `src/agent/tool_schema.c`
 
 ### Bash
 
-- One `command` string, run with `/bin/sh -c` in the project root.
-- `timeout` is milliseconds, capped at 600 s (default 60 s). The process
-  group is killed on timeout or cancel.
-- stdout and stderr are merged. The first 256 KB are kept and a truncation
-  line reports the total.
+- One `command` string, run with your bash or zsh: `CLAUDE_CODE_SHELL`, else
+  `$SHELL`, else the first zsh or bash that is found; `/bin/sh` when there is
+  none. The aliases, functions and shell options of `~/.bashrc` or `~/.zshrc`
+  hold in it. fdx reads that file once, in a shell of its own that is not
+  interactive; variables from it are not taken over.
+- `timeout` is in milliseconds: 2 minutes by default, at most 10.
+  `BASH_DEFAULT_TIMEOUT_MS` and `BASH_MAX_TIMEOUT_MS` change that; the larger
+  of the two is the limit. The process group is killed on timeout or cancel.
+- A `cd` of the main agent holds for its next commands when the command ends
+  with exit code 0 in the project or a folder added to it. Anywhere else the
+  result says `Shell cwd was reset to <dir>`.
+  `CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR=1` switches this off, and subagents
+  never keep a folder. Such a command is checked and shown as
+  `cd '<dir>' && <command>`, so a rule for a path means the same file as before.
+  The file tools still start from the project.
+- stdout and stderr are merged. Up to 30,000 bytes come back
+  (`BASH_MAX_OUTPUT_LENGTH`, at most 150,000). A longer output goes to
+  `~/.local/share/fdx/tool-results/<session>/`, up to 64 MiB, and the model gets
+  the path and the first 2,000 bytes; Read and Grep may open files there. Of a
+  failed command the model gets 10,000 bytes, head and tail, and no file. More
+  than 5 GB of output ends the command.
+- Exit code 1 is no failure of `grep`, `rg`, `egrep`, `fgrep`, `find`, `diff`,
+  `test`, `[`, `git diff` and `git grep`.
 - Background children that keep the pipe open do not block the call; their
   later output is discarded (see `tests/test_tools_exec.c`).
 - `description` is accepted and ignored (fdx derives the activity label).
-- `run_in_background` starts the command as a background process and returns its
-  id at once; `BashOutput` reads its output, `KillShell` stops it.
+- `run_in_background` starts the command as a background process, with
+  `/bin/sh`, and returns its id at once; `BashOutput` reads its output,
+  `KillShell` stops it.
+- Gaps: `bashOutputMaxChars`; fdx does not clear out `tool-results`.
 
 ### Read
 
@@ -47,8 +67,8 @@ says how the ones that exist work. Code: `src/agent/tool_schema.c`
 
 ### Glob
 
-- Supports `*`, `?`, `[...]` (with `!`/`^` negation and ranges), `\` escapes
-  and `**` crossing directory boundaries.
+- Supports `*`, `?`, `[...]` (with `!`/`^` negation and ranges), `{a,b}`, `\`
+  escapes and `**` crossing directory boundaries.
 - A pattern with no `/` is matched against the file name at any depth
   (ripgrep behaviour); otherwise it matches the path relative to `path`.
 - `path` selects the base directory (default: project root).
@@ -57,15 +77,25 @@ says how the ones that exist work. Code: `src/agent/tool_schema.c`
 
 ### Grep
 
-- POSIX extended regular expressions (`regcomp`), case-sensitive by default.
-- `path` (directory), `glob` (file filter), `-i` (case-insensitive),
-  `-n` (line numbers, on by default in content mode),
-  `output_mode` = `content` / `files_with_matches` / `count`, and
-  `head_limit` (default 250).
-- Skips binary and files over 256 KB, validates every path (no symlink
-  escape), and reports an invalid regex as a tool error.
-- Gaps: no multiline mode, context lines (`-A`/`-B`/`-C`), `type` filters,
-  only-matching output or PCRE lookarounds.
+- Searches with `rg` when it is installed, else with a search of its own that
+  gives the same output. A program inside the project is never taken for `rg`,
+  and ripgrep's configuration file is not read.
+- The regular expressions are those of ripgrep. The built-in search knows the
+  common part of them (`\d`, `\w`, `\s`, `\b`, `(?:...)`, `(?i)` at the start) and
+  says when a pattern needs ripgrep.
+- `output_mode`: `files_with_matches` (default), `content`, or `count` with a
+  total at the end. `head_limit` (default 250) and `offset` page through the
+  result; past the end it says `No entries at this offset`.
+- `-A`, `-B`, `-C` or `context`, `-i`, `-n` (on by default), `-o`, `multiline`,
+  `glob` (with `{a,b}`), `type` (the names of ripgrep; the built-in search knows
+  the usual ones), and `path`, a folder or one file.
+- Files that a `.gitignore` names are skipped, also outside a git repository;
+  one that `path` names is searched. `.git/info/exclude`, a global ignore file
+  and `.ignore` do not count. `Glob` does not look at
+  `.gitignore`.
+- Skips binary files, files over 16 MB, links, and what a Read rule denies.
+  Lines over 2,000 bytes are cut. A search ends after 20 seconds
+  (`CLAUDE_CODE_GLOB_TIMEOUT_SECONDS`).
 
 ### Web tool notes
 

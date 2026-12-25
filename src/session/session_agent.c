@@ -925,6 +925,43 @@ JVal *sagent_pending_approval_json(FdxSession *s) {
     return pl;
 }
 
+/* The permission mode answers while no client controls the session, as the
+ * terminal does while it is attached: otherwise a session in auto mode would
+ * wait for somebody to attach. What only a person can answer goes on waiting.
+ * An `fdx -p` answers by itself and may be between two connections. */
+static void answer_for_mode(FdxSession *s) {
+    pthread_mutex_lock(&s->mx);
+    int controlled = s->controller_cid >= 0;
+    pthread_mutex_unlock(&s->mx);
+    if (controlled || s->print_mode) return;
+    for (size_t i = 0; i < s->mgr.n; i++) {
+        Agent *a = s->mgr.a[i];
+        pthread_mutex_lock(&a->mx);
+        Approval *req = a->req;
+        if (req && !req->resolved) {
+            int mode = ux_mode_from_name(agent_mode_str(a->mode));
+            if ((mode == UX_MODE_BYPASS && s->cfg.perm_disable_bypass) ||
+                (mode == UX_MODE_AUTO && s->cfg.perm_disable_auto)) mode = UX_MODE_MANUAL;
+            /* the engine has looked at the rules: one that asks is in by_rule */
+            int decision = agent_mode_answers(mode, PERM_NONE, a->root && a->root[0] ? a->root : s->project,
+                                              req->tool, req->target, req->kind,
+                                              req->destructive, req->by_rule);
+            if (decision != UX_DECIDE_ASK) {
+                req->resolved = 1;
+                req->allow = decision == UX_DECIDE_APPROVE;
+                if (!req->allow) {
+                    free(req->comment);
+                    req->comment = xstrdup("declined by don't ask mode");
+                }
+                pthread_cond_broadcast(&a->cv);
+                log_msg(LOG_INFO, "approval %s by %s mode, nobody attached",
+                        req->allow ? "granted" : "denied", ux_mode_label((UxMode)mode));
+            }
+        }
+        pthread_mutex_unlock(&a->mx);
+    }
+}
+
 static void pump_approval(FdxSession *s) {
     /* every agent can wait for approval (PRD 6.4/8.3). A client shows one
      * question; the next is published when that one is answered. The approval
@@ -974,5 +1011,6 @@ void sagent_pump(FdxSession *s) {
         }
     }
     if (text_dirty) pump_deltas(s, INT_MAX);   /* one coalesced tail frame per burst */
+    answer_for_mode(s);
     pump_approval(s);
 }

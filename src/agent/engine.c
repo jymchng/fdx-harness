@@ -22,6 +22,7 @@
 #include "usage.h"
 #include "provider_http.h"
 #include "../runopts.h"
+#include "bash.h"
 #include "tools.h"
 #include "mcp.h"
 #include "events.h"
@@ -47,6 +48,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <limits.h>
 #include <stdio.h>
 #include <unistd.h>
 #include <signal.h>
@@ -104,6 +106,8 @@ typedef struct {
     int effort;        /* EFFORT_*, 0 = the session's */
     SkillSet skills;   /* as found at the start of the prompt */
     int skills_new;    /* one more is available since the model was told */
+    const char *typed; /* the command of a Bash call that runs in a->cwd, else NULL */
+    char *results;     /* the folder of long results */
 } EngCtx;
 
 static void eng_lock(Agent *a) { pthread_mutex_lock(&a->mx); }
@@ -593,6 +597,11 @@ static void wait_for_answer(EngCtx *c, Approval *ap) {
     eng_unlock(a);
 }
 
+/* The approval center's record of a question that has its answer. */
+static void settle_record(Agent *a, int allow) {
+    if (a->mgr->eng) ac_settle(&a->mgr->eng->ac, a->id, allow ? AR_APPROVED : AR_REJECTED);
+}
+
 static int request_approval(EngCtx *c, const char *tool, const char *title,
                             const char *target, const char *reason,
                             const char *preview, int destructive, int by_rule,
@@ -626,6 +635,7 @@ static int request_approval(EngCtx *c, const char *tool, const char *title,
         *comment_out = ap->comment && ap->comment[0] ? xstrdup(ap->comment) : NULL;
     eng_unlock(a);
 
+    settle_record(a, allow);
     if (allow && always) mgr_always_add(c->mgr, remember_key ? remember_key : target);
 
     eng_lock(a);
@@ -751,6 +761,7 @@ static int eng_plan_tool(EngCtx *c, const char *p, char **out, size_t *outlen,
     eng_unlock(a);
     ev_post(EV_STATUS, a->id);
     approval_free(ap);
+    settle_record(a, allow);
 
     if (allow) {
         AgentMode next = choice == 2 ? AGM_MANUAL : AGM_ACCEPT_EDITS;
@@ -831,6 +842,7 @@ static int eng_question_tool(EngCtx *c, const char *p, char **out, size_t *outle
     eng_unlock(a);
     ev_post(EV_STATUS, a->id);
     approval_free(ap);
+    settle_record(a, allow);
 
     Sb reply; sb_init(&reply);
     if (allow && answer && answer[0]) sb_add(&reply, answer);
@@ -1650,6 +1662,9 @@ static int rule_asks(EngCtx *c, const char *name, const char *title, const char 
     return ok;
 }
 
+static const char *bash_cwd(EngCtx *c);
+static ToolResult run_bash(EngCtx *c, const char *cmd, const char *ms);
+
 static int eng_tool_inner(void *ud, const char *name, const char *p, const char *q,
                     const char *r, char **out, size_t *outlen, int *fail) {
     EngCtx *c = ud;
@@ -1938,6 +1953,9 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     }
 
     /* --- execute --- */
+    if (c->typed) p = c->typed;
+    if (!c->results) c->results = agent_results_dir(c->mgr);
+    tools_set_results(c->results);
     ProcMgr *pm = a->mgr->eng ? engine_procmgr(a->mgr->eng) : NULL;
     ToolResult tr = { 0 };
     tools_set_hidden(c->cfg->perm_deny.n || (c->rules && c->rules->deny.n) ? eng_hidden : NULL, c);
@@ -1969,18 +1987,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     else if (!strcmp(name, "notebook.edit")) tr = notebook_tool(root, p, q);
     else if (!strcmp(name, "delete")) tr = tool_delete_file(root, p);
     else if (!strcmp(name, "run")) {
-        int tmo = q && *q ? atoi(q) / 1000 : 60;   /* Bash timeout is in ms */
-        if (tmo < 1) tmo = 1;
-        if (tmo > 600) tmo = 600;
-        /* what the hooks of this session wrote into $CLAUDE_ENV_FILE */
-        char *env = agent_hooks_env_file(c->mgr), *cmd = NULL;
-        const char *effort = effort_name(provider_effort_now(c->a->prov));
-        if (env || *effort)
-            cmd = xstrdupf("%s%s%s%s%s%s%s", *effort ? "export CLAUDE_EFFORT=" : "", effort, *effort ? "\n" : "",
-                           env ? ". '" : "", env ? env : "", env ? "'\n" : "", p);
-        tr = tool_run_command(root, cmd ? cmd : p, tmo, &a->cancel, NULL);
-        free(cmd);
-        free(env);
+        tr = run_bash(c, p ? p : "", q);
     }
     else if (!strcmp(name, "glob")) {
         JVal *args = p ? j_parse(p, strlen(p)) : NULL;
@@ -1998,16 +2005,24 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
             memset(&o, 0, sizeof o);
             o.path = j_as_str(j_obj_get(args, "path"), NULL);
             o.glob = j_as_str(j_obj_get(args, "glob"), NULL);
+            o.type = j_as_str(j_obj_get(args, "type"), NULL);
             o.case_insensitive = j_as_bool(j_obj_get(args, "-i"), 0);
-            const char *mode = j_as_str(j_obj_get(args, "output_mode"), "content");
-            o.mode = !strcmp(mode, "files_with_matches") ? 1
-                   : !strcmp(mode, "count") ? 2 : 0;
-            o.line_numbers = j_obj_get(args, "-n")
-                            ? (j_as_bool(j_obj_get(args, "-n"), 1) ? 1 : 0) : -1;
-            o.head_limit = (int)j_as_long(j_obj_get(args, "head_limit"), 0);
+            o.only_matching = j_as_bool(j_obj_get(args, "-o"), 0);
+            o.multiline = j_as_bool(j_obj_get(args, "multiline"), 0);
+            const char *mode = j_as_str(j_obj_get(args, "output_mode"), "");
+            o.mode = !strcmp(mode, "content") ? GREP_CONTENT : !strcmp(mode, "count") ? GREP_COUNT : GREP_FILES;
+            o.line_numbers = j_as_bool(j_obj_get(args, "-n"), 1);
+            const struct { const char *key; int *to; } NUM[] = {
+                { "-A", &o.after }, { "-B", &o.before }, { "context", &o.context }, { "-C", &o.context },
+                { "head_limit", &o.head_limit }, { "offset", &o.offset } };
+            for (size_t i = 0; i < sizeof NUM / sizeof NUM[0]; i++) {
+                long v = j_as_long(j_obj_get(args, NUM[i].key), 0);
+                if (v > 0) *NUM[i].to = v < 1000000 ? (int)v : 1000000;
+            }
+            o.cancel = &a->cancel;
             tr = tool_grep(root, j_as_str(j_obj_get(args, "pattern"), ""), &o, NULL);
         } else {
-            tr = tool_grep(root, p, NULL, NULL);
+            tr = tool_grep(root, p, &(GrepOpts){ .mode = GREP_FILES, .cancel = &a->cancel }, NULL);
         }
         j_free(args);
     }
@@ -2042,7 +2057,8 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         if (!pm) tr = tr_err("terminal tools require the execution engine");
         else {
             char err[256];
-            int id = pm_start(pm, root, p ? p : "", a->name, err, sizeof err);
+            const char *cwd = bash_cwd(c);
+            int id = pm_start(pm, cwd ? cwd : root, p ? p : "", a->name, err, sizeof err);
             if (id >= 0) {
                 char buf[32];
                 snprintf(buf, sizeof buf, "proc-%d", id);
@@ -2625,6 +2641,23 @@ static void apply_permission_updates(EngCtx *c, const JVal *list) {
     }
 }
 
+int agent_mode_answers(int mode, PermDecision pd, const char *root, const char *tool,
+                       const char *target, const char *kind, int destructive, int by_rule) {
+    if (!strcmp(kind, "plan")) return UX_DECIDE_ASK;
+    int declines = mode == UX_MODE_DONT_ASK;
+    if (pd == PERM_DENY) return UX_DECIDE_DECLINE;
+    if (pd == PERM_ASK || by_rule)                      /* ask always prompts */
+        return declines ? UX_DECIDE_DECLINE : UX_DECIDE_ASK;
+    /* a question to the user has no answer but the user's */
+    if (!strcmp(kind, "question") && !declines) return UX_DECIDE_ASK;
+    /* what runs later or holds settings (.git/hooks, shell start files):
+     * neither a rule nor auto mode answers for the user */
+    if (mode != UX_MODE_BYPASS && !declines && perm_writes_protected(tool, target, root))
+        return UX_DECIDE_ASK;
+    if (pd == PERM_ALLOW && !destructive) return UX_DECIDE_APPROVE;
+    return ux_mode_decide((UxMode)mode, perm_accept_edits(tool, target, root), destructive);
+}
+
 /* PermissionRequest: 1 = allowed, 0 = denied, -1 = ask the user. Only where a
  * person would be asked, or the mode would refuse for him. */
 static int permission_hook(EngCtx *c, int destructive, const char *name, const char *target,
@@ -2699,9 +2732,61 @@ static JVal *tool_input(const char *name, const char *p, const char *q, const ch
     return in;
 }
 
+/* ---- the folder that a `cd` of the main agent left behind ---- */
+
+/* Kept while it is a folder of the project or one added to it. */
+static const char *bash_cwd(EngCtx *c) {
+    const char *off = getenv("CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR");
+    if (!is_lead(c) || c->answer || !c->a->cwd) return NULL;
+    if (!(off && !strcmp(off, "1")) && fs_is_dir(c->a->cwd) && perm_path_inside(a_root(c), c->a->cwd)) return c->a->cwd;
+    free(c->a->cwd);
+    c->a->cwd = NULL;
+    return NULL;
+}
+
+/* The line as it is judged and shown: with the `cd` that has already happened,
+ * so that rules and paths are looked at from the folder it really runs in. */
+static char *line_there(EngCtx *c, const char *cmd) {
+    const char *cwd = bash_cwd(c);
+    if (!cwd || !cmd) return NULL;
+    char *q = bash_quote(cwd), *line = xstrdupf("cd %s && %s", q, cmd);
+    free(q);
+    return line;
+}
+
+static ToolResult run_bash(EngCtx *c, const char *cmd, const char *ms) {
+    const char *root = a_root(c), *off = getenv("CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR");
+    const char *cwd = bash_cwd(c);
+    char *env = agent_hooks_env_file(c->mgr);       /* what the hooks wrote into $CLAUDE_ENV_FILE */
+    BashCall b = { .root = root, .cwd = cwd ? cwd : root, .cmd = cmd, .env_file = env, .results = c->results,
+                   .timeout_ms = ms ? atol(ms) : 0, .effort = effort_name(provider_effort_now(c->a->prov)), .cancel = &c->a->cancel };
+    ToolResult t = tool_bash(&b);
+    free(env);
+    if (b.ended_in && is_lead(c) && !c->answer && !(off && !strcmp(off, "1"))) {
+        char real[PATH_MAX];
+        free(c->a->cwd);
+        c->a->cwd = NULL;
+        if (!perm_path_inside(root, b.ended_in)) {
+            char *all = xstrdupf("%s%sShell cwd was reset to %s", t.out ? t.out : "",
+                                 t.out && t.out[0] && t.out[strlen(t.out) - 1] != '\n' ? "\n" : "", root);
+            free(t.out);
+            t.out = all;
+        } else if (realpath(root, real) && strcmp(real, b.ended_in)) {
+            c->a->cwd = b.ended_in;
+            b.ended_in = NULL;
+        }
+    }
+    free(b.ended_in);
+    return t;
+}
+
 static int run_call(EngCtx *c, const char *name, const char *p, const char *q,
                     const char *r, char **out, size_t *outlen, int *fail) {
-    int rc = eng_tool_inner(c, name, p, q, r, out, outlen, fail);
+    char *there = strcmp(name, "run") && strcmp(name, "terminal.start") ? NULL : line_there(c, p);
+    c->typed = there ? p : NULL;
+    int rc = eng_tool_inner(c, name, there ? there : p, q, r, out, outlen, fail);
+    c->typed = NULL;
+    free(there);
     if (rc == 0 && !*fail) skills_note_path(c, name, p);
     return rc;
 }
@@ -3378,6 +3463,8 @@ next_prompt:
     bucket_flush(&c, (ActStatus)-1);
     turn_reset(&c);
     skills_free(&c.skills);
+    tools_set_results(NULL);
+    free(c.results);
 
     eng_lock(c.a);
     /* A message queued since the queue was found empty was accepted as "queued"

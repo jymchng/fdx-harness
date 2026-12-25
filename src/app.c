@@ -9376,26 +9376,15 @@ int app_run(App *ap) {
                                    ? pending->appr_tool
                                    : approval_tool_name(pending->appr_title);
             tui_use_dirs(pending);
-            int is_edit = perm_accept_edits(tool, pending->appr_target, pending->project);
             PermDecision pd = perm_evaluate_in(&ap->cfg, pending->project, tool,
                                                pending->appr_target);
-            /* what runs later or holds settings (.git/hooks, shell start files):
-             * neither a rule nor auto mode answers for the user */
             /* the settings of the session's project can turn bypass mode off */
             UxMode mode = ap->mode;
             if ((mode == UX_MODE_BYPASS && pending->appr_no_bypass) ||
                 (mode == UX_MODE_AUTO && pending->appr_no_auto)) mode = UX_MODE_MANUAL;
-            int guarded = mode != UX_MODE_BYPASS && mode != UX_MODE_DONT_ASK &&
-                          perm_writes_protected(tool, pending->appr_target, pending->project);
-            /* a question to the user has no answer but the user's */
-            if (!strcmp(pending->appr_kind, "question") && mode != UX_MODE_DONT_ASK) guarded = 1;
-            int decision;
-            if (pd == PERM_DENY) decision = UX_DECIDE_DECLINE;
-            else if (pd == PERM_ASK || pending->appr_by_rule)   /* ask always prompts */
-                decision = mode == UX_MODE_DONT_ASK ? UX_DECIDE_DECLINE : UX_DECIDE_ASK;
-            else if (guarded) decision = UX_DECIDE_ASK;
-            else if (pd == PERM_ALLOW && !pending->appr_destructive) decision = UX_DECIDE_APPROVE;
-            else decision = ux_mode_decide(mode, is_edit, pending->appr_destructive);
+            int decision = agent_mode_answers(mode, pd, pending->project, tool, pending->appr_target,
+                                              pending->appr_kind, pending->appr_destructive,
+                                              pending->appr_by_rule);
             int unasked = decision == UX_DECIDE_ASK && ap->cfg.perm_deny_prompts;
             if (unasked) decision = UX_DECIDE_DECLINE;
             if (decision == UX_DECIDE_APPROVE) {
