@@ -842,13 +842,13 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
     } else if (!strcasecmp(name, "Bash")) {
         const char *cmd = j_as_str(j_obj_get(in, "command"), "");
         const char *outside = j_as_bool(j_obj_get(in, "dangerouslyDisableSandbox"), 0) ? "unsandboxed" : NULL;
+        char tbuf[32];
+        long tmo = j_as_long(j_obj_get(in, "timeout"), 0);
+        snprintf(tbuf, sizeof tbuf, "%ld", tmo);
         if (j_as_bool(j_obj_get(in, "run_in_background"), 0)) {
-            rc = ops->tool(ops->ud, "terminal.start", cmd, NULL, outside,
+            rc = ops->tool(ops->ud, "terminal.start", cmd, tmo > 0 ? tbuf : NULL, outside,
                            out, &outlen, fail);
         } else {
-            char tbuf[32];
-            long tmo = j_as_long(j_obj_get(in, "timeout"), 0);
-            snprintf(tbuf, sizeof tbuf, "%ld", tmo);
             rc = ops->tool(ops->ud, "run", cmd, tmo > 0 ? tbuf : NULL, outside,
                            out, &outlen, fail);
         }
@@ -956,6 +956,11 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
                        j_as_str(j_obj_get(in, "agent"),
                                 j_as_str(j_obj_get(in, "task_id"), "all")),
                        tb, NULL, out, &outlen, fail);
+    } else if (!strcasecmp(name, "SendMessage")) {
+        rc = ops->tool(ops->ud, "send_message", j_as_str(j_obj_get(in, "to"), ""),
+                       j_as_str(j_obj_get(in, "message"), ""), NULL, out, &outlen, fail);
+    } else if (!strcasecmp(name, "ListAgents")) {
+        rc = ops->tool(ops->ud, "list_agents", "", NULL, NULL, out, &outlen, fail);
     } else if (!strcasecmp(name, "RemoteFDXSession")) {
         char *args = j_dump(in);
         if (ops->tool_json)

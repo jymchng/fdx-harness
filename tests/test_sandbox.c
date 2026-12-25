@@ -150,12 +150,12 @@ static void test_net_settings(void) {
     CHECK(cfg->box.nhosts == 2 && cfg->box.http_port == 8080 && !cfg->box.socks_port && cfg->box.local_binding && cfg->box.npaths == 1);
     CHECK(sandbox_problem(cfg) || own_port());
     /* a person who closed something keeps it closed */
-    static const char *const CLOSED[] = { "\"network\":{\"strictAllowlist\":true}", "\"network\":{\"allowManagedDomainsOnly\":true}",
+    static const char *const CLOSED[] = { "\"network\":{\"strictAllowlist\":true}",
         "\"network\":{\"deniedDomains\":[\"c.test\"]}", "\"allowUnsandboxedCommands\":false" };
     for (size_t i = 0; i < sizeof CLOSED / sizeof *CLOSED; i++) {
         char *user = xstrdupf("{\"sandbox\":{\"enabled\":true,%s}}", CLOSED[i]);
         settings(user, all, PROJECT_TRUSTED);
-        CHECK(!own_port() && (cfg->box.only_listed == (i < 2)));
+        CHECK(!own_port() && (cfg->box.only_listed == (i == 0)));
         free(user);
     }
     settings(on, "{\"sandbox\":{\"network\":{\"strictAllowlist\":true}}}", PROJECT_TRUSTED);
@@ -394,7 +394,7 @@ static void test_started_outside(void) {
     CHECK(in_box("echo y > tools/lint.sh") == 0 && in_box("echo y > srv/server.js") != 0);
 }
 
-static int adopt(void *pm, pid_t pid, int fd, const char *out, size_t n) { return pm_adopt(pm, "it", "lead", pid, fd, out, n); }
+static int adopt(void *pm, pid_t pid, int fd, const char *out, size_t n, const char *file) { return pm_adopt(pm, "it", "lead", pid, fd, out, n, file); }
 
 /* All that an agent is told until `last` and shortly after it. */
 static char *told(ProcMgr *pm, const char *last) {

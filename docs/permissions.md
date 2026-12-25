@@ -86,7 +86,7 @@ one, never lift yours:
 | `disabledMcpjsonServers` | these servers of a `.mcp.json` never start; wins over every approval |
 
 The `sandbox` settings are in [sandbox.md](sandbox.md). A setting that fdx knows and
-does not follow, such as `availableModels` or `skillOverrides`, is named with its
+does not follow, such as `availableModels` or `deniedModels`, is named with its
 file and what to do instead: when a session opens, in `/doctor`, and on stderr by
 `fdx -p`.
 

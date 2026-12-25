@@ -20,7 +20,7 @@ struct Config;
 #define MEMORY_LATE_MAX 40000               /* characters of a file that is loaded later */
 #define MEMORY_BIG      40000               /* /memory warns from here on */
 
-typedef enum { MEMORY_USER, MEMORY_PROJECT, MEMORY_LOCAL } MemoryType;
+typedef enum { MEMORY_USER, MEMORY_PROJECT, MEMORY_LOCAL, MEMORY_MANAGED } MemoryType;
 
 typedef struct {
     char *path;                /* as it was found, absolute */

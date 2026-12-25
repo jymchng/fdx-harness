@@ -48,6 +48,7 @@ void tui_free(TuiSession *t) {
     free(t->appr_plan);
     free(t->appr_plan_diff);
     free(t->goal);
+    free(t->skill_dirs);
     free(t->dirs);
     free(t->tree);
     j_free(t->todos);
@@ -308,6 +309,8 @@ int tui_attach(TuiSession *t, const char *socket_path, char *err, size_t errn) {
     mirror_tree(t, j_as_str(j_obj_get(hello, "tree"), ""));
     j_free(t->todos);
     t->todos = j_obj_take(hello, "todos");
+    free(t->skill_dirs);
+    t->skill_dirs = xstrdup(j_as_str(j_obj_get(hello, "skill_dirs"), ""));
     mirror_goal(t, j_obj_get(hello, "goal"));
     if (hello_model && hello_model[0]) snprintf(t->model, sizeof t->model, "%s", hello_model);
     long hello_window = j_as_long(j_obj_get(hello, "context_window"), 0);
@@ -556,6 +559,10 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             changed = 1;
         } else if (!strcmp(ev, "session.tree_changed")) {
             mirror_tree(t, j_as_str(j_obj_get(pl, "tree"), ""));
+            changed = 1;
+        } else if (!strcmp(ev, "session.skills_changed")) {
+            free(t->skill_dirs);
+            t->skill_dirs = xstrdup(j_as_str(j_obj_get(pl, "skill_dirs"), ""));
             changed = 1;
         } else if (!strcmp(ev, "todo.updated")) {
             j_free(t->todos);
@@ -1135,6 +1142,15 @@ int tui_style(TuiSession *t, const char *style, char *now, size_t n) {
     if (style) j_obj_set(pl, "style", j_str(style));
     int ok = 0, rc = ipc_client_request(t->cl, "session.set_style", pl, 1500, &ok, &resp);
     if (rc == 0 && ok) snprintf(now, n, "%s", j_as_str(j_obj_get(resp, "style"), ""));
+    j_free(resp);
+    return rc == 0 && ok ? 0 : -1;
+}
+
+int tui_set_skills(TuiSession *t, const char *states) {
+    if (!t || !t->cl || !t->attached) return -1;
+    JVal *pl = j_obj(), *resp = NULL;
+    j_obj_set(pl, "states", j_str(states));
+    int ok = 0, rc = ipc_client_request(t->cl, "session.set_skills", pl, 1500, &ok, &resp);
     j_free(resp);
     return rc == 0 && ok ? 0 : -1;
 }

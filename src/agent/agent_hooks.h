@@ -25,6 +25,7 @@ typedef struct AgentHook {
 
 /* 0 when nobody configured a hook for this event: nothing to do, nothing to
  * free. `a` NULL: the session's own agent. */
+int  agent_hooks_wanted(const AgentMgr *m, const Agent *a, HookEvent ev);
 int  agent_hook_begin(AgentHook *h, AgentMgr *m, Agent *a, HookEvent ev, const char *match);
 void agent_hook_set(AgentHook *h, const char *key, JVal *v);        /* takes v over */
 void agent_hook_str(AgentHook *h, const char *key, const char *v);  /* NULL = null */
@@ -35,6 +36,17 @@ int  agent_hook_fire(AgentHook *h);
 void agent_hook_end(AgentHook *h);
 /* Run them without waiting; ends h. */
 void agent_hook_send(AgentHook *h);
+
+/* The hooks of a skill that `a` (NULL: the session's agent) begins to use run
+ * from now on: in the session until the conversation is left, in a subagent as
+ * long as it works. The caller has asked for trust. Text about what is wrong
+ * with them (malloc'd), or NULL. */
+char *agent_hooks_of_skill(AgentMgr *m, Agent *a, const char *name, const JVal *hooks, HookSource src,
+                           const char *const plugin[3]);
+/* The conversation is left: those of its skills end. */
+void agent_hooks_forget_skills(AgentMgr *m);
+/* The hooks in the file of its kind, once before it works. */
+void agent_hooks_of_kind(Agent *a);
 
 /* A line in the agent's transcript; detail may be NULL. */
 void agent_hook_note(Agent *a, const char *summary, const char *detail, int failed);

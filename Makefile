@@ -35,7 +35,7 @@ override CFLAGS += $(SAN)
 
 # ---- shared core (conversation, agent engine, tools, persistence) ----
 CORE = src/util.c src/runopts.c src/text.c src/conversation.c src/contextview.c src/diffutil.c src/permissions.c src/shellwords.c \
-       src/input.c src/ux.c src/skills.c src/frontmatter.c src/agents.c src/plugins.c src/pluginset.c src/styles.c src/config.c src/shellstate.c src/events.c src/log.c \
+       src/input.c src/ux.c src/skills.c src/frontmatter.c src/yaml.c src/agents.c src/plugins.c src/pluginset.c src/styles.c src/config.c src/managed.c src/shellstate.c src/events.c src/log.c \
        src/auth.c src/mention.c src/notebook.c \
        src/agent/manager.c src/agent/checkpoint.c src/agent/engine.c src/agent/agent_hooks.c src/agent/elicit.c src/agent/tools.c src/agent/grep.c src/agent/bash.c src/agent/sandbox.c src/agent/boxnet.c src/agent/media.c src/agent/weburl.c src/agent/mcp.c src/agent/mcp_http.c src/agent/mcp_oauth.c src/sha256.c src/agent/provider_mock.c \
        src/agent/provider_registry.c \
@@ -93,11 +93,11 @@ TESTS = tests/test_util tests/test_text tests/test_diff tests/test_config \
 	tests/test_approvals tests/test_orchestrator tests/test_subagents \
 	tests/test_background tests/test_plan_mode \
 	tests/test_engine_ipc tests/test_recovery2 tests/test_ux tests/test_input \
-	tests/test_skills \
+	tests/test_skills tests/test_yaml \
 	tests/test_prompt_cache tests/test_mcp tests/test_hooks tests/test_provider_retry \
 	tests/test_tools_exec tests/test_media tests/test_fileindex tests/test_sweep tests/test_headless tests/test_agent_loop \
 	tests/test_resume tests/test_rewind tests/test_checkpoint tests/test_contextview tests/test_tool_search tests/test_auth tests/test_model_discovery \
-	tests/test_notebook tests/test_trust tests/test_update tests/test_cli tests/test_agents tests/test_plugins tests/test_effort tests/test_goal tests/test_statusline tests/test_keymap tests/test_form tests/test_memory tests/test_worktree tests/test_tasks tests/test_schedule tests/test_sandbox tests/test_boxnet tests/test_automem
+	tests/test_notebook tests/test_trust tests/test_update tests/test_cli tests/test_agents tests/test_plugins tests/test_effort tests/test_goal tests/test_statusline tests/test_keymap tests/test_form tests/test_memory tests/test_worktree tests/test_tasks tests/test_schedule tests/test_sandbox tests/test_boxnet tests/test_managed tests/test_automem
 
 tests: $(TESTS)
 
@@ -118,10 +118,10 @@ tests/test_text: tests/test_text.c src/text.c src/util.c
 	$(CC) $(CFLAGS) -o $@ tests/test_text.c src/text.c src/util.c $(LDLIBS)
 tests/test_diff: tests/test_diff.c src/diffutil.c src/util.c
 	$(CC) $(CFLAGS) -o $@ tests/test_diff.c src/diffutil.c src/util.c $(LDLIBS)
-tests/test_config: tests/test_config.c src/config.c src/engine/hooks.c src/trust.c src/util.c src/runopts.c src/ipc/json.c src/ux.c src/text.c
-	$(CC) $(CFLAGS) -o $@ tests/test_config.c src/config.c src/engine/hooks.c src/trust.c src/util.c src/runopts.c src/ipc/json.c src/ux.c src/text.c $(LDLIBS)
-tests/test_permissions: tests/test_permissions.c src/config.c src/engine/hooks.c src/trust.c src/ux.c src/text.c src/permissions.c src/shellwords.c src/util.c src/runopts.c src/ipc/json.c
-	$(CC) $(CFLAGS) -o $@ tests/test_permissions.c src/config.c src/engine/hooks.c src/trust.c src/ux.c src/text.c src/permissions.c src/shellwords.c src/util.c src/runopts.c src/ipc/json.c $(LDLIBS)
+tests/test_config: tests/test_config.c src/config.c src/managed.c src/engine/hooks.c src/trust.c src/util.c src/runopts.c src/ipc/json.c src/ux.c src/text.c
+	$(CC) $(CFLAGS) -o $@ tests/test_config.c src/config.c src/managed.c src/engine/hooks.c src/trust.c src/util.c src/runopts.c src/ipc/json.c src/ux.c src/text.c $(LDLIBS)
+tests/test_permissions: tests/test_permissions.c src/config.c src/managed.c src/engine/hooks.c src/trust.c src/ux.c src/text.c src/permissions.c src/shellwords.c src/util.c src/runopts.c src/ipc/json.c
+	$(CC) $(CFLAGS) -o $@ tests/test_permissions.c src/config.c src/managed.c src/engine/hooks.c src/trust.c src/ux.c src/text.c src/permissions.c src/shellwords.c src/util.c src/runopts.c src/ipc/json.c $(LDLIBS)
 tests/test_conversation: tests/test_conversation.c src/conversation.c src/text.c src/util.c src/ux.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_conversation.c src/conversation.c src/text.c src/util.c src/ux.c src/ipc/json.c $(LDLIBS)
 tests/test_ux: tests/test_ux.c src/ux.c src/input.c src/conversation.c src/text.c src/util.c src/ipc/json.c
@@ -132,8 +132,10 @@ tests/test_form: tests/test_form.c src/form.c src/text.c src/util.c src/ipc/json
 	$(CC) $(CFLAGS) -o $@ tests/test_form.c src/form.c src/text.c src/util.c src/ipc/json.c $(LDLIBS)
 tests/test_input: tests/test_input.c src/input.c src/term.c src/text.c src/util.c
 	$(CC) $(CFLAGS) -o $@ tests/test_input.c src/input.c src/term.c src/text.c src/util.c $(LDLIBS)
-AGENTS_SRC = src/agents.c src/plugins.c src/pluginset.c src/sha256.c src/frontmatter.c src/permissions.c src/shellwords.c src/config.c src/engine/hooks.c \
+AGENTS_SRC = src/agents.c src/plugins.c src/pluginset.c src/sha256.c src/frontmatter.c src/yaml.c src/permissions.c src/shellwords.c src/config.c src/managed.c src/engine/hooks.c \
 	src/trust.c src/ux.c src/text.c src/util.c src/runopts.c src/ipc/json.c
+tests/test_yaml: tests/test_yaml.c src/yaml.c src/util.c src/ipc/json.c
+	$(CC) $(CFLAGS) -o $@ tests/test_yaml.c src/yaml.c src/util.c src/ipc/json.c $(LDLIBS)
 tests/test_skills: tests/test_skills.c src/skills.c $(AGENTS_SRC)
 	$(CC) $(CFLAGS) -o $@ tests/test_skills.c src/skills.c $(AGENTS_SRC) $(LDLIBS)
 # what mcp.c needs, here and for its fuzz program
@@ -144,7 +146,7 @@ tests/test_statusline: tests/test_statusline.c src/statusline.c src/engine/hooks
 	$(CC) $(CFLAGS) -o $@ tests/test_statusline.c src/statusline.c src/engine/hooks.c src/text.c src/util.c src/ipc/json.c $(LDLIBS)
 tests/test_hooks: tests/test_hooks.c src/engine/hooks.c src/util.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_hooks.c src/engine/hooks.c src/util.c src/ipc/json.c $(LDLIBS)
-MEMORY_NEEDS = src/config.c src/engine/hooks.c src/trust.c src/ux.c src/text.c src/frontmatter.c src/permissions.c src/shellwords.c
+MEMORY_NEEDS = src/config.c src/managed.c src/engine/hooks.c src/trust.c src/ux.c src/text.c src/frontmatter.c src/permissions.c src/shellwords.c
 tests/test_provider_retry: tests/test_provider_retry.c src/agent/provider_http.c \
 		src/agent/provider_registry.c src/agent/prompt_cache.c \
 		src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/effort.c src/agent/sysprompt.c src/agent/memory.c src/agent/automem.c src/agent/tasks.c src/agent/tool_schema.c src/agent/tool_search.c \
@@ -160,10 +162,10 @@ tests/test_auth: tests/test_auth.c src/auth.c src/agent/provider_registry.c \
 	$(CC) $(CFLAGS) -o $@ tests/test_auth.c src/auth.c \
 		src/agent/provider_registry.c src/ipc/json.c src/util.c $(LDLIBS)
 tests/test_model_discovery: tests/test_model_discovery.c src/agent/model_discovery.c src/agent/effort.c \
-		src/agent/provider_registry.c src/config.c src/engine/hooks.c src/trust.c src/ux.c src/text.c \
+		src/agent/provider_registry.c src/config.c src/managed.c src/engine/hooks.c src/trust.c src/ux.c src/text.c \
 		src/auth.c src/ipc/json.c src/util.c src/runopts.c src/log.c
 	$(CC) $(CFLAGS) -o $@ tests/test_model_discovery.c src/agent/model_discovery.c src/agent/effort.c \
-		src/agent/provider_registry.c src/config.c src/engine/hooks.c src/trust.c src/ux.c src/text.c \
+		src/agent/provider_registry.c src/config.c src/managed.c src/engine/hooks.c src/trust.c src/ux.c src/text.c \
 		src/auth.c src/ipc/json.c src/util.c src/runopts.c src/log.c $(LDLIBS)
 tests/test_fileindex: tests/test_fileindex.c src/fileindex.c src/mention.c src/util.c
 	$(CC) $(CFLAGS) -o $@ tests/test_fileindex.c src/fileindex.c src/mention.c src/util.c $(LDLIBS)
@@ -196,27 +198,41 @@ tests/test_framing: tests/test_framing.c src/ipc/framing.c src/ipc/json.c src/lo
 	$(CC) $(CFLAGS) -o $@ tests/test_framing.c src/ipc/framing.c src/ipc/json.c src/log.c src/util.c $(LDLIBS)
 tests/test_ipc: tests/test_ipc.c $(IPC) src/log.c src/util.c
 	$(CC) $(CFLAGS) -o $@ tests/test_ipc.c $(IPC) src/log.c src/util.c $(LDLIBS)
-tests/test_sessions: tests/test_sessions.c $(RUNTIME) $(IPC) src/session/manager.c src/session/respawn.c src/session/actions.c src/session/fdxsession.c src/log.c src/util.c src/runopts.c src/config.c src/shellstate.c src/engine/hooks.c src/trust.c src/ux.c src/text.c
-	$(CC) $(CFLAGS) -o $@ tests/test_sessions.c $(RUNTIME) $(IPC) src/session/manager.c src/session/respawn.c src/session/actions.c src/session/fdxsession.c src/log.c src/util.c src/runopts.c src/config.c src/shellstate.c src/engine/hooks.c src/trust.c src/ux.c src/text.c $(LDLIBS)
-tests/test_spawn: tests/test_spawn.c $(RUNTIME) $(IPC) src/session/manager.c src/log.c src/util.c src/runopts.c src/config.c src/engine/hooks.c src/trust.c src/ux.c src/text.c $(BIN) $(BIN_SESSION)
-	$(CC) $(CFLAGS) -o $@ tests/test_spawn.c $(RUNTIME) $(IPC) src/session/manager.c src/session/actions.c src/log.c src/util.c src/runopts.c src/config.c src/engine/hooks.c src/trust.c src/ux.c src/text.c $(LDLIBS)
+tests/test_sessions: tests/test_sessions.c $(RUNTIME) $(IPC) src/session/manager.c src/session/respawn.c src/session/actions.c src/session/fdxsession.c src/log.c src/util.c src/runopts.c src/config.c src/managed.c src/shellstate.c src/engine/hooks.c src/trust.c src/ux.c src/text.c
+	$(CC) $(CFLAGS) -o $@ tests/test_sessions.c $(RUNTIME) $(IPC) src/session/manager.c src/session/respawn.c src/session/actions.c src/session/fdxsession.c src/log.c src/util.c src/runopts.c src/config.c src/managed.c src/shellstate.c src/engine/hooks.c src/trust.c src/ux.c src/text.c $(LDLIBS)
+tests/test_spawn: tests/test_spawn.c $(RUNTIME) $(IPC) src/session/manager.c src/log.c src/util.c src/runopts.c src/config.c src/managed.c src/engine/hooks.c src/trust.c src/ux.c src/text.c $(BIN) $(BIN_SESSION)
+	$(CC) $(CFLAGS) -o $@ tests/test_spawn.c $(RUNTIME) $(IPC) src/session/manager.c src/session/actions.c src/log.c src/util.c src/runopts.c src/config.c src/managed.c src/engine/hooks.c src/trust.c src/ux.c src/text.c $(LDLIBS)
 tests/test_headless: tests/test_headless.c src/util.c src/ipc/json.c $(BIN) $(BIN_SESSION)
 	$(CC) $(CFLAGS) -o $@ tests/test_headless.c src/util.c src/ipc/json.c $(LDLIBS)
-tests/test_recovery: tests/test_recovery.c $(RUNTIME) $(IPC) src/session/manager.c src/session/respawn.c src/session/actions.c src/log.c src/util.c src/runopts.c src/config.c src/engine/hooks.c src/trust.c src/ux.c src/text.c
-	$(CC) $(CFLAGS) -o $@ tests/test_recovery.c $(RUNTIME) $(IPC) src/session/manager.c src/session/respawn.c src/session/actions.c src/log.c src/util.c src/runopts.c src/config.c src/engine/hooks.c src/trust.c src/ux.c src/text.c $(LDLIBS)
-tests/test_security: tests/test_security.c $(RUNTIME) $(IPC) src/session/manager.c src/session/respawn.c src/session/actions.c src/log.c src/util.c src/runopts.c src/config.c src/engine/hooks.c src/trust.c src/ux.c src/text.c
-	$(CC) $(CFLAGS) -o $@ tests/test_security.c $(RUNTIME) $(IPC) src/session/manager.c src/session/respawn.c src/session/actions.c src/log.c src/util.c src/runopts.c src/config.c src/engine/hooks.c src/trust.c src/ux.c src/text.c $(LDLIBS)
-tests/test_stress: tests/test_stress.c $(RUNTIME) $(IPC) src/session/manager.c src/session/respawn.c src/session/actions.c src/log.c src/util.c src/runopts.c src/config.c src/engine/hooks.c src/trust.c src/ux.c src/text.c
-	$(CC) $(CFLAGS) -o $@ tests/test_stress.c $(RUNTIME) $(IPC) src/session/manager.c src/session/respawn.c src/session/actions.c src/log.c src/util.c src/runopts.c src/config.c src/engine/hooks.c src/trust.c src/ux.c src/text.c $(LDLIBS)
+tests/test_recovery: tests/test_recovery.c $(RUNTIME) $(IPC) src/session/manager.c src/session/respawn.c src/session/actions.c src/log.c src/util.c src/runopts.c src/config.c src/managed.c src/engine/hooks.c src/trust.c src/ux.c src/text.c
+	$(CC) $(CFLAGS) -o $@ tests/test_recovery.c $(RUNTIME) $(IPC) src/session/manager.c src/session/respawn.c src/session/actions.c src/log.c src/util.c src/runopts.c src/config.c src/managed.c src/engine/hooks.c src/trust.c src/ux.c src/text.c $(LDLIBS)
+tests/test_security: tests/test_security.c $(RUNTIME) $(IPC) src/session/manager.c src/session/respawn.c src/session/actions.c src/log.c src/util.c src/runopts.c src/config.c src/managed.c src/engine/hooks.c src/trust.c src/ux.c src/text.c
+	$(CC) $(CFLAGS) -o $@ tests/test_security.c $(RUNTIME) $(IPC) src/session/manager.c src/session/respawn.c src/session/actions.c src/log.c src/util.c src/runopts.c src/config.c src/managed.c src/engine/hooks.c src/trust.c src/ux.c src/text.c $(LDLIBS)
+tests/test_stress: tests/test_stress.c $(RUNTIME) $(IPC) src/session/manager.c src/session/respawn.c src/session/actions.c src/log.c src/util.c src/runopts.c src/config.c src/managed.c src/engine/hooks.c src/trust.c src/ux.c src/text.c
+	$(CC) $(CFLAGS) -o $@ tests/test_stress.c $(RUNTIME) $(IPC) src/session/manager.c src/session/respawn.c src/session/actions.c src/log.c src/util.c src/runopts.c src/config.c src/managed.c src/engine/hooks.c src/trust.c src/ux.c src/text.c $(LDLIBS)
 
 SWEEP_TEST_SRC = $(RUNTIME) $(IPC) src/session/manager.c src/session/sweep.c src/session/actions.c src/session/respawn.c src/tui_client.c src/form.c \
-	src/conversation.c src/input.c src/ux.c src/text.c src/config.c src/engine/hooks.c src/trust.c src/log.c src/util.c src/runopts.c
+	src/conversation.c src/input.c src/ux.c src/text.c src/config.c src/managed.c src/engine/hooks.c src/trust.c src/log.c src/util.c src/runopts.c
 tests/test_sweep: tests/test_sweep.c src/session/sweep.h $(SWEEP_TEST_SRC)
 	$(CC) $(CFLAGS) -o $@ tests/test_sweep.c $(SWEEP_TEST_SRC) $(LDLIBS)
 
 # ---- Phase 3: execution engine tests ----
 # The program's own list, so that a new source file is in both.
 ENGINE_CORE = $(filter-out src/agent/model_discovery.c src/mention.c src/shellstate.c,$(CORE)) src/ipc/json.c
+
+# The folder of the managed settings is fixed in fdx. The suite has the reader in
+# it, and these two programs are fdx with one that looks where the test says.
+tests/test_managed: tests/test_managed.c src/managed.h src/plugin_store.c $(ENGINE_CORE)
+	$(CC) $(CFLAGS) -o $@ tests/test_managed.c src/plugin_store.c $(filter-out src/managed.c,$(ENGINE_CORE)) $(LDLIBS)
+src/managed_test.o: src/managed.c
+	$(CC) $(CFLAGS) -DFDX_MANAGED_TEST -c -o $@ $<
+tests/managed/fdx: $(OBJ) src/managed_test.o
+	mkdir -p tests/managed
+	$(CC) $(CFLAGS) -o $@ $(filter-out src/managed.o,$^) $(LDLIBS)
+tests/managed/fdx-session: $(SESSION_OBJ) src/managed_test.o
+	mkdir -p tests/managed
+	$(CC) $(CFLAGS) -o $@ $(filter-out src/managed.o,$^) $(LDLIBS)
+managed-test: tests/managed/fdx tests/managed/fdx-session
 
 tests/test_boxnet: tests/test_boxnet.c tests/net_standin.h src/agent/boxnet.h $(ENGINE_CORE)
 	$(CC) $(CFLAGS) -o $@ tests/test_boxnet.c $(ENGINE_CORE) $(LDLIBS)
@@ -252,12 +268,12 @@ tests/test_tasks: tests/test_tasks.c src/agent/tasks.c src/ux.c src/text.c src/u
 	$(CC) $(CFLAGS) -o $@ tests/test_tasks.c src/agent/tasks.c src/ux.c src/text.c src/util.c src/ipc/json.c $(LDLIBS)
 tests/test_notebook: tests/test_notebook.c src/notebook.c src/ipc/json.c src/util.c src/log.c
 	$(CC) $(CFLAGS) -o $@ tests/test_notebook.c src/notebook.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
-AUTOMEM_SRC = src/agent/automem.c src/config.c src/permissions.c src/shellwords.c src/engine/hooks.c \
+tests/test_goal: tests/test_goal.c src/engine/goal.c src/util.c src/log.c src/ipc/json.c
+	$(CC) $(CFLAGS) -o $@ tests/test_goal.c src/engine/goal.c src/util.c src/log.c src/ipc/json.c $(LDLIBS)
+AUTOMEM_SRC = src/agent/automem.c src/config.c src/managed.c src/permissions.c src/shellwords.c src/engine/hooks.c \
 	src/trust.c src/ux.c src/text.c src/util.c src/runopts.c src/ipc/json.c
 tests/test_automem: tests/test_automem.c $(AUTOMEM_SRC)
 	$(CC) $(CFLAGS) -o $@ tests/test_automem.c $(AUTOMEM_SRC) $(LDLIBS)
-tests/test_goal: tests/test_goal.c src/engine/goal.c src/util.c src/log.c src/ipc/json.c
-	$(CC) $(CFLAGS) -o $@ tests/test_goal.c src/engine/goal.c src/util.c src/log.c src/ipc/json.c $(LDLIBS)
 tests/test_schedule: tests/test_schedule.c src/engine/schedule.c src/util.c src/log.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_schedule.c src/engine/schedule.c src/util.c src/log.c src/ipc/json.c $(LDLIBS)
 tests/test_plugins: tests/test_plugins.c $(AGENTS_SRC)
@@ -305,12 +321,15 @@ SMOKE = tests/pty_smoke.py \
         tests/pty_mcp_json.py \
         tests/pty_thinking.py \
         tests/pty_tasks.py \
+        tests/pty_skills.py \
         tests/pty_schedule.py \
         tests/pty_automem.py \
         tests/test_print_run.py \
         tests/test_tool_search.py \
         tests/test_run_options.py \
         tests/test_own_agents.py \
+        tests/test_skill_scope.py \
+        tests/test_agent_messages.py \
         tests/test_output_styles.py \
         tests/test_unknown_project.py \
         tests/test_plugin_parts.py \
@@ -324,12 +343,13 @@ $(SMOKE:%=run-%): run-%: $(BIN) $(BIN_SESSION)
 # mock Anthropic Messages API: SSE sequence, tool blocks, validation; and the
 # permission modes of `fdx -p` and what a resume keeps of a compaction, with a
 # stand-in model
-mock-check: $(BIN) $(BIN_SESSION)
+mock-check: $(BIN) $(BIN_SESSION) managed-test
 	python3 tests/test_mock_api.py
 	python3 tests/test_print_mode.py
 	python3 tests/test_thinking.py
 	python3 tests/test_documented_settings.py
 	python3 tests/test_sandbox_run.py
+	python3 tests/test_managed_run.py
 	python3 tests/test_resume_compacted.py
 	python3 tests/test_codex_oauth_e2e.py
 
@@ -358,9 +378,10 @@ milestone3: $(BIN) $(BIN_SESSION)
 
 clean:
 	rm -f $(OBJ) $(DEP) $(SESSION_OBJ) $(BIN) $(BIN_SESSION) $(TESTS)
+	rm -f src/managed_test.o src/managed_test.d tests/managed/fdx tests/managed/fdx-session
 	rm -f tests/*.o tests/*.d
 
-.PHONY: $(SMOKE:%=run-%) all test tests smoke milestone clean mock-check docs-check install-check asan fuzz
+.PHONY: managed-test $(SMOKE:%=run-%) all test tests smoke milestone clean mock-check docs-check install-check asan fuzz
 -include $(DEP)
 
 shell-check: ## PTY regression: Ctrl+L during a running ! shell must not crash
@@ -390,10 +411,10 @@ asan:
 FUZZ_SECONDS ?= 20
 FUZZ_SEED    ?= 1
 FUZZ_FMT  = src/ipc/json.c src/util.c src/runopts.c src/log.c
-FUZZ_CONF = src/config.c src/trust.c src/engine/hooks.c src/ux.c src/text.c src/permissions.c src/shellwords.c
+FUZZ_CONF = src/config.c src/managed.c src/trust.c src/engine/hooks.c src/ux.c src/text.c src/permissions.c src/shellwords.c
 FUZZ_HTTP = src/agent/provider_registry.c src/agent/prompt_cache.c src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/effort.c \
 	src/agent/sysprompt.c src/agent/memory.c src/agent/automem.c src/agent/tasks.c src/agent/tool_schema.c src/agent/tool_search.c src/agent/media.c src/agent/tools.c src/agent/grep.c src/agent/weburl.c src/diffutil.c src/auth.c
-FUZZ = json sse ipc mcp config keys shell
+FUZZ = json sse ipc mcp config keys shell yaml
 
 fuzz_src_json   = $(FUZZ_FMT)
 fuzz_src_sse    = $(FUZZ_FMT) $(FUZZ_HTTP) $(MEMORY_NEEDS)
@@ -401,6 +422,7 @@ fuzz_src_ipc    = $(FUZZ_FMT) src/ipc/framing.c src/ipc/protocol.c
 fuzz_src_mcp    = $(MCP_NEEDS)
 fuzz_src_config = $(FUZZ_FMT) $(FUZZ_CONF)
 fuzz_src_shell  = $(FUZZ_FMT) $(FUZZ_CONF)
+fuzz_src_yaml   = $(FUZZ_FMT) src/yaml.c
 fuzz_src_keys   = src/input.c src/text.c src/util.c
 
 fuzz:

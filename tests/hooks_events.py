@@ -948,7 +948,7 @@ def claude_loosens(w):
     return h
 
 
-BRINGS = "5 hooks, 1 allow rule, 1 permission mode, 1 variable (CLAUDE_T_NAME), 1 skill with commands or rules"
+BRINGS = "5 hooks, 1 allow rule, 1 permission mode, 1 variable (CLAUDE_T_NAME), 1 skill with commands, rules or hooks"
 
 
 def test_old_trust_and_claude_settings(w):

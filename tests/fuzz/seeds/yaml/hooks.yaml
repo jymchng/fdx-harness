@@ -1,0 +1,9 @@
+PreToolUse:
+  - matcher: "Bash"
+    hooks:
+      - type: command
+        command: |
+          a
+          b
+        once: true
+Stop: [{hooks: [{type: prompt, prompt: "x\n"}]}]

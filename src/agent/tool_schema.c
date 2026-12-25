@@ -56,8 +56,8 @@ static const ToolDecl TOOLS[] = {
     { "Bash",
       "Run a command with the user's shell and return its combined output. A cd "
       "stays for later commands while it ends in the project or a folder added to "
-      "it; variables do not stay. Commands are stopped after the timeout (default "
-      "2 minutes). The whole of a long output goes to a file that is named. "
+      "it; variables do not stay. A command that reaches its timeout (default "
+      "2 minutes) goes on in the background. The whole of a long output goes to a file that is named. "
       "Set run_in_background to keep a long command running while you do other "
       "work; read it with BashOutput and stop it with KillShell.",
       "{\"type\":\"object\",\"properties\":{"
@@ -115,11 +115,15 @@ static const ToolDecl TOOLS[] = {
       "\"path\":{\"type\":\"string\",\"description\":\"Directory path, relative to the project directory (default: the project directory)\"}}}" },
     { "Agent",
       "Start a subagent that works on a separate task in the background. Returns "
-      "the subagent's name at once; collect its result with TaskOutput.",
+      "the subagent's id at once; collect its result with TaskOutput. Each call "
+      "starts a new agent that knows only its prompt; SendMessage goes on with "
+      "one that is there.",
       "{\"type\":\"object\",\"properties\":{"
       "\"description\":{\"type\":\"string\",\"description\":\"Short label for the task\"},"
       "\"prompt\":{\"type\":\"string\",\"description\":\"Complete instructions for the subagent\"},"
-      "\"subagent_type\":{\"type\":\"string\",\"description\":\"Kind of agent (default: coder)\"}},"
+      "\"subagent_type\":{\"type\":\"string\",\"description\":\"Kind of agent (default: general-purpose)\"},"
+      "\"model\":{\"type\":\"string\",\"enum\":[\"sonnet\",\"opus\",\"haiku\",\"fable\"],\"description\":\"Model for this agent, before the one of its kind (default: that of its kind, else yours)\"},"
+      "\"effort\":{\"type\":\"string\",\"enum\":[\"low\",\"medium\",\"high\",\"xhigh\",\"max\"],\"description\":\"Effort level for this agent; only when the user asks for one\"}},"
       "\"required\":[\"description\",\"prompt\"]}" },
     { "TaskOutput",
       "Wait for subagents started with Agent and return their results. Set "
@@ -260,6 +264,19 @@ static const ToolDecl TOOLS[] = {
       "\"skill\":{\"type\":\"string\",\"description\":\"Skill name, without a leading slash\"},"
       "\"args\":{\"type\":\"string\",\"description\":\"Arguments substituted into the skill\"}},"
       "\"required\":[\"skill\"]}" },
+    { "SendMessage",
+      "Send a message to a subagent of this session. One at work reads it at its "
+      "next step. One that has finished, failed or was stopped with TaskStop goes "
+      "on in the background with its whole conversation; collect its new result "
+      "with TaskOutput. One that the user stopped takes no message.",
+      "{\"type\":\"object\",\"properties\":{"
+      "\"to\":{\"type\":\"string\",\"description\":\"Agent id, as Agent or ListAgents gives it\"},"
+      "\"message\":{\"type\":\"string\",\"description\":\"What it is to know or do\"}},"
+      "\"required\":[\"to\",\"message\"]}" },
+    { "ListAgents",
+      "List the subagents of this session that SendMessage reaches: id, kind, "
+      "state and task.",
+      "{\"type\":\"object\",\"properties\":{}}" },
     { "TaskStop",
       "Stop a subagent started with Agent. Its descendants are stopped too.",
       "{\"type\":\"object\",\"properties\":{"

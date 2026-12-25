@@ -238,7 +238,7 @@ def main_agent(w):
     r = ask(w, "hi", "--agent", "lead")
     s, sid = system(), r["session_id"]
     check(s.startswith("OWN-PROMPT") and "You are fdx" not in s and "PROJECT-MEMORY" in s, "its prompt", s[:200])
-    check(names(seen[-1]) == {"Read", "Agent", "TaskOutput", "TaskStop"} & names(seen[-1]) and "Agent" in names(seen[-1]),
+    check(names(seen[-1]) == {"Read", "Agent", "TaskOutput", "TaskStop", "SendMessage", "ListAgents"} & names(seen[-1]) and "Agent" in names(seen[-1]),
           "its tools", names(seen[-1]))
     check(seen[-1]["model"] == "lead-model" and kinds(seen[-1]) == ["worker"], "its model and its agents", kinds(seen[-1]))
     check("FIRST-THIS\\n\\nhi" in text(seen[-1]), "initialPrompt in front of the prompt", text(seen[-1]))
@@ -312,8 +312,20 @@ def skills_and_turns(w):
     check(subs and "SKILL-TEXT" not in text(subs[0]), "a denied skill is not among them", r)
 
 
+def waits_for_its_command(w):
+    """A subagent whose command went to the background at its limit answers again at the end of it."""
+    w.env["BASH_DEFAULT_TIMEOUT_MS"] = "1500"
+    slow = {"command": "sleep 4; echo made-late", "timeout": 1500}
+    subs, r = child(w, "general-purpose", "JOB-1 call: Bash " + json.dumps(slow), *BYPASS,
+                    "--settings", json.dumps({"permissions": {"allow": ["Bash"]}}), want=3)
+    check(len(subs) == 3, "one more answer", len(subs), r)
+    check(len(subs) > 1 and "background" in text(subs[1]) and "made-late" not in json.dumps(subs[1]["messages"][-1]),
+          "told that it goes on", subs and text(subs[-1])[-900:])
+    check(len(subs) > 2 and "exit code 0" in text(subs[2]) and "WAKE" not in text(subs[2]), "and of its end", subs and text(subs[-1])[-900:])
+
+
 base.TESTS = [of_a_file, model_of_all, built_in, not_more, taken_names, rules, no_tools, flag_agents, main_agent, project_setting, doctor, mentions,
-              skills_and_turns]
+              skills_and_turns, waits_for_its_command]
 
 if __name__ == "__main__":
     sys.exit(base.main())

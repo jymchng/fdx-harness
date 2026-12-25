@@ -61,9 +61,12 @@ Limits are configurable (`[sessions]`, `[ipc]`, `[process]`). See
   reason, detects stuck agents (repeated identical failures → nudge →
   reassign), restarts crashed agents and reassigns their tasks - never
   silently dropping an agent from the state.
-- **Subagents.** Agents delegate with the `spawn_agent` tool and collect
-  results with `wait_agent`; a child gets its own workspace and inherits its
-  parent's capabilities, and nesting is capped by `max_delegation_depth`.
+- **Subagents.** Agents delegate with the `Agent` tool, if they want with a
+  `model` and an `effort` for that call, and collect results with `TaskOutput`.
+  Without a type it is `general-purpose`, which works in the project itself; a
+  child inherits its parent's capabilities. `SendMessage` goes on with one that
+  has finished. 64 may work at once (32 with 4 GB of memory or less), three
+  levels deep ([subagents](ux/subagents.md)).
 - **Approvals.** Destructive operations and non-allowlisted commands raise
   requests in the approval center that survive TUI
   disconnects; capability tiers deny outright and cannot be bypassed by
@@ -101,7 +104,7 @@ dialect in `src/agent/provider_http.c`, or a new module behind
 | `src/session/`, `src/runtime/` | session processes, runtime folder, discovery, sessions over SSH |
 | `src/agent/` | model providers, tools, Bash, sandbox, MCP, memory files and notes, compaction, checkpoints |
 | `src/engine/` | task board, workspaces, hooks, schedule, approvals, review, integration, persistence |
-| `src/config.c`, `permissions.c`, `trust.c`, `auth.c` | settings, rules, trusted folders, credentials |
+| `src/config.c`, `managed.c`, `permissions.c`, `trust.c`, `auth.c` | settings, those of the organization, rules, trusted folders, credentials |
 | `src/skills.c`, `agents.c`, `plugins.c`, `plugin_store.c`, `styles.c` | what you and projects bring along |
 | `src/storage_sqlite.c`, `storage_flat.c` | saved conversations, with SQLite or without |
 | `tests/`, `tools/` | [tests](TESTING.md), the stand-in model `tools/mock_anthropic_server.py` |

@@ -13,6 +13,9 @@ typedef enum { PERM_NONE = 0, PERM_ALLOW, PERM_ASK, PERM_DENY } PermDecision;
 
 /* 1 = this class of operation may run without prompting (per config) */
 int perm_allows(const Config *cfg, PermClass cls);
+/* Does this allow rule approve calls? With allowManagedPermissionRulesOnly
+ * only one of the organization does. */
+int perm_allow_counts(const Config *cfg, const PermRule *r);
 
 /* Does `pattern` (a rule's tool part, e.g. "Bash", "mcp__*") match this fdx
  * tool name? Both the fdx name and its Claude Code alias are considered. */

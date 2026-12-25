@@ -88,7 +88,7 @@ events `src/engine/hooks.c`. What is still open stands in
 | `/security-review` | partly | a prompt about the working tree, not about the branch (`app_do_command()` in `src/app.c`) |
 | `/simplify`, `/batch` | missing | run: unknown command |
 | `/skill-doctor` | missing | |
-| `/skills` | partly | a list with the source, the restrictions and the fields without effect; no sorting, no switching off (`pty_daily_use skills`) |
+| `/skills` | partly | Space changes who sees a skill, Esc saves it in `.fdx/settings.local.json`; one list in the order of the folders, no sorting by tokens (`tests/pty_skills.py`) |
 | `/status` | partly | session, task, state, mode; no version, model or account (`app_do_command()` in `src/app.c`) |
 | `/statusline` | same | the model writes `~/.config/fdx/statusline.sh`; text with `{model}` `{mode}` `{cwd}` `{session}` `{project}` stays a template; `test_status_line` |
 | `/stop` | same | `app_do_command()` in `src/app.c` |
@@ -210,14 +210,14 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `Read` | partly | pictures, PDF files with `pages`, notebooks; `test_media`, `docs/evidence/card-375`. A picture over 3.75 MB is refused with a hint, not made smaller; a longer text file is cut at 256 KB (`MAX_READ_SIZE` in `src/agent/tools.c`), a notebook refused from 60 KB of cells on; no `allow_large` |
 | `Write`, `Edit` | same | `test_tools_exec` |
 | `NotebookEdit` | same | `test_notebook` |
-| `Bash` | partly | no `bashOutputMaxChars`; background commands run with `/bin/sh` and without a time limit (`src/engine/procmgr.c`); `tests/test_tools_exec.c`, `tests/test_print_mode.py` |
+| `Bash` | partly | background commands run with `/bin/sh` (`src/engine/procmgr.c`); `tests/test_tools_exec.c`, `tests/test_print_mode.py` |
 | `Glob` | partly | passes over `node_modules`, `build`, `dist` and the like (`src/util.c`); `CLAUDE_CODE_GLOB_NO_IGNORE` and `CLAUDE_CODE_GLOB_HIDDEN` have no effect |
 | `Grep` | same | with ripgrep when it is installed, else a search of its own (`src/agent/grep.c`); `test_tools_exec` |
 | `WebFetch` | partly | gives the text of the page as it is, `prompt` is not used |
 | `WebSearch` | partly | needs a search address of your own ([guide](../searxng-user-guide.md)) |
-| `Agent` | partly | own agents, Explore, Plan, general-purpose and seven roles; no `model` or `isolation` for a single call; without a type it is `coder` (`test_own_agents.py`, `test_subagents`) |
+| `Agent` | partly | own agents, Explore, Plan, general-purpose and seven roles; `model` and `effort` for one call; no `isolation` for one; its result is collected with `TaskOutput` (`test_own_agents.py`, `tests/test_agent_messages.py`, `test_subagents`) |
 | `TaskStop` | partly | subagents; a background command has `KillShell` |
-| `SendMessage`, `ListAgents` | partly | `LocalFDXSession` and `RemoteFDXSession` talk to other sessions; nothing for a running subagent |
+| `SendMessage`, `ListAgents` | partly | the subagents of the session, also after `--resume`; a subagent cannot write to the main conversation; other sessions have `LocalFDXSession` and `RemoteFDXSession`; `tests/test_agent_messages.py` |
 | `AskUserQuestion` | same | `test_agent_loop`, [captures](../evidence/card-389/README.md) |
 | `ExitPlanMode` | same | golden 32, `test_plan_mode`, `test_agent_loop` |
 | `EnterPlanMode` | same | asks you, then plan mode is on; not with `fdx -p` and not for subagents; `tests/pty_tasks.py`, [captures](../evidence/card-382/README.md) |
@@ -249,7 +249,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | Matchers, exit codes, JSON answers, `if`, `async`, `onFailure` | same | `tests/hooks_events.py`, `test_hooks` |
 | Type `command` | same | `test_hooks` |
 | Types `http`, `mcp_tool`, `prompt`, `agent` | partly | without a `model` the last two use Haiku at Anthropic's own address or as set, elsewhere the model of the session; `tests/hooks_events.py` |
-| Hooks in skills and subagents | missing | `/skills` and `/doctor` name the field as without effect |
+| Hooks in skills and subagents | same | a skill's from its use to `/clear`, `once` too; an agent's while it works; `test_hooks`, `tests/test_skill_scope.py`, `tests/pty_skills.py` |
 | Hooks of a project only after trust | same | trust from before it covered hooks asks once more; `test_trust`, `tests/hooks_events.py` |
 
 ## Permission modes and rules
@@ -266,7 +266,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | Wrappers before a command (`timeout`, `sudo`, `xargs`, ...), exec wrappers and `find` actions | same | `test_permissions`; deny and ask also see `find -exec`, `eval` and every option of `xargs`, which the documentation leaves open. As documented not `/bin/rm`, `sh -c`, `npx`, `docker exec` |
 | `Read(...)`, `Edit(...)` with `//`, `~/`, `/` and `**` | same | `file_tool_path()` in `src/permissions.c`; run as above |
 | `WebFetch(...)`, `WebSearch`, `mcp__server`, `Agent(...)`, `Skill(...)`, `Cd(...)`, `Tool(param:value)` | partly | a bare `deny` of a built-in tool refuses its calls, but the model still sees the tool; `test_permissions`, `test_agent_loop`, `docs/evidence/card-373` |
-| Rules by scope: person, project, local, command line | partly | no managed scope; `test_permissions` |
+| Rules by scope: person, project, local, command line, managed | partly | `test_permissions`, `test_managed` |
 | "Yes, and don't ask again", a comment with the answer | same | goldens 10 and 10b |
 | Protected paths (`.git`, settings, shell start files) | same | `component_protected()` in `src/permissions.c` |
 | Working folders outside the project | same | `test_added_folder`, `test_added_folders` |
@@ -307,10 +307,13 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | Feature | Status | Difference, and proof |
 | --- | --- | --- |
 | Files in `.claude/agents/`, `~/.claude/agents/`, `--agents` | same | also `.fdx/agents`; [Subagents](subagents.md), `test_agents`, `test_own_agents.py` |
-| Fields `name`, `description`, `tools`, `disallowedTools`, `model`, `permissionMode`, `maxTurns`, `autoCompactWindow`, `skills`, `mcpServers`, `hooks`, `memory`, `background`, `omitClaudeMd`, `effort`, `isolation`, `color`, `initialPrompt`, `experimental` | partly | without effect, and said so: `autoCompactWindow`, `hooks`, `memory`, `experimental`, servers defined in `mcpServers`; every subagent runs in the background; [captures](../evidence/card-368/README.md) |
+| Fields `name`, `description`, `tools`, `disallowedTools`, `model`, `permissionMode`, `maxTurns`, `autoCompactWindow`, `skills`, `mcpServers`, `hooks`, `memory`, `background`, `omitClaudeMd`, `effort`, `isolation`, `color`, `initialPrompt`, `experimental` | partly | without effect, and said so: `autoCompactWindow`, `memory`, `experimental`, servers defined in `mcpServers`; every subagent runs in the background; [captures](../evidence/card-368/README.md) |
 | Built-in agents Explore, Plan, general-purpose | same | and planner, researcher, architect, coder, tester, debugger, reviewer |
 | Running in the background, result later | same | `test_subagents` |
-| Nested subagents | same | golden 46 |
+| Nested subagents | same | three levels, `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH`; golden 46, `tests/test_agent_messages.py` |
+| Limit of 64 (32) subagents at once, `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` | same | `tests/test_agent_messages.py` limits |
+| Order of the model: call, file, `CLAUDE_CODE_SUBAGENT_MODEL`, agent above; `CLAUDE_CODE_SUBAGENT_MODEL_FORCE` | same | `tests/test_agent_messages.py` model_and_effort |
+| Going on with a finished subagent | same | `SendMessage`; one that you stopped refuses; `test_subagents`, `tests/test_agent_messages.py` |
 | Watching, messaging, stopping | same | goldens 47 to 55 |
 | Agent teams | missing | |
 
@@ -318,13 +321,14 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 
 | Feature | Status | Difference, and proof |
 | --- | --- | --- |
-| `SKILL.md` and command files | partly | `.claude`, `~/.claude`, `.fdx` and `~/.config/fdx`, commands in subfolders too (`test_skills`); not from the folders above or below the project |
+| `SKILL.md` and command files | partly | `.claude`, `~/.claude`, `.fdx` and `~/.config/fdx`, commands in subfolders too; also from the folders above up to the repository root, and from one below once a file there is used, as `/folder:name` when the name is taken (`test_skills`, `tests/test_skill_scope.py`); not from added folders outside the project |
 | The model knows names and descriptions | partly | 1% of the context window, as documented; beyond it the last descriptions go first, not the least used (`test_agent_loop`) |
 | `name`, `description`, `argument-hint`, `arguments`, `user-invocable` | same | `test_skills` |
 | `disable-model-invocation`, `allowed-tools`, `disallowed-tools` | partly | a `/name` in the middle of a message does not let the model run a skill that is only for the user |
 | `when_to_use`, `model`, `context`, `agent`, `background`, `paths` | same | `test_skills`, `test_agent_loop`, `test_own_agents.py` |
 | `effort` | same | `test_thinking.py` commands_hooks_and_skills |
-| `hooks`, `shell: powershell` | missing | named as without effect where the skill is used and in `/skills` |
+| `hooks` | same | see Hooks; `tests/test_skill_scope.py` |
+| `shell: powershell` | missing | named as without effect where the skill is used and in `/skills` |
 | `metadata`, `license`, `compatibility` | same | information only |
 | `$ARGUMENTS`, `$ARGUMENTS[N]`, `$N`, `$name` | same | `test_skills` |
 | `${CLAUDE_SESSION_ID}`, `${CLAUDE_SKILL_DIR}`, `${CLAUDE_PROJECT_DIR}` | same | `test_skills` |
@@ -383,8 +387,8 @@ A `#` at the start of a message is fdx's own: a note for the session.
 
 Places: fdx reads `~/.claude/settings.json`, `.claude/settings.json` and
 `.claude/settings.local.json`, each just before its own file of the same scope,
-which wins (`config_settings_files()` in `src/config.c`): **partly**, there are no
-managed settings, and `/doctor` names the keys without effect.
+which wins (`config_settings_files()` in `src/config.c`). The managed settings come
+last (`src/managed.c`). `/doctor` names the keys without effect.
 
 | Setting | Status | Difference, and proof |
 | --- | --- | --- |
@@ -399,19 +403,20 @@ managed settings, and `/doctor` names the keys without effect.
 | `permissions.additionalDirectories` | partly | read when a session starts, not again while it runs; `test_added_folder_of_a_project` |
 | `disableAutoMode`, `permissions.denyInsteadOfPrompting`, `permissions.blockReadsOutsideWorkingDirectories`, `permissions.blockWritesOutsideWorkingDirectories` | partly | added folders count as working directories; a refusal in place of a question needs an open interface; `tests/test_print_mode.py`, `tests/pty_daily_use.py` |
 | `allowedMcpServers`, `deniedMcpServers` | partly | no variables in the entries; `serverUrl` with the documented patterns; `test_server_lists`, `test_url_patterns` |
+| `skillOverrides` | same | a project nobody trusted cannot show what you hid; `test_config`, `tests/test_skill_scope.py` |
 | `sandbox` | partly | see the README; not followed: `network.tlsTerminate`, `network.allowMachLookup` (macOS leaves these lookups open), `enableWeakerNetworkIsolation`, the command parameter `allowed_domains` of auto mode, `credentials` with `"mask"` (taken for `"deny"`), `filesystem.ask` (closed), `ignoreViolations`; `tests/test_sandbox.c` |
-| `availableModels`, `availableModelsMatch`, `deniedModels`, `enforceAvailableModels`, `skillOverrides` | missing | named with a warning when set (`UNREAD` in `src/config.c`) |
+| `availableModels`, `availableModelsMatch`, `deniedModels`, `enforceAvailableModels` | missing | named with a warning when set (`UNREAD` in `src/config.c`) |
 | `disabledMcpjsonServers` | same | from any settings file; `test_mcp` |
 | `enableAllProjectMcpServers`, `enabledMcpjsonServers` | same | from your own settings only; `test_mcp`, `tests/pty_mcp_json.py` |
 | `effortLevel`, `maxEffortLevel`, `alwaysThinkingEnabled` | same | `test_thinking.py` order_of_levels, thinking_off |
 | `modelSettings` | partly | `effortLevel` and `maxEffortLevel` |
 | `showThinkingSummaries` | same | `tests/pty_thinking.py` folded |
 | `fallbackModel` | same | `test_print_mode.py` fallback |
-| `modelPricing` | partly | read from the settings of the person, fdx has no managed ones (`test_config`, `test_prompt_cache`) |
+| `modelPricing` | partly | read from the managed settings and, without it there, from those of the person (`test_config`, `test_prompt_cache`) |
 | `outputStyle` | same | `test_output_styles.py` |
 | `autoMemoryEnabled` | same | `test_automem.c` |
 | `autoMemoryDirectory` | partly | fdx writes to the one in fdx's own settings files, and only reads the one in those of Claude Code; no folder that holds the home folder or the project, or settings |
-| `claudeMd` | missing | |
+| `claudeMd` | same | in managed settings; `test_managed` |
 | `claudeMdExcludes` | same | `take_settings()` in `src/agent/memory.c` |
 | `agent` | same | in a project only when it is trusted; `test_own_agents.py` |
 | `subagentPromptCacheTtl` | missing | |
@@ -428,14 +433,22 @@ managed settings, and `/doctor` names the keys without effect.
 | `language`, `spinnerVerbs`, `terminalProgressBarEnabled`, `verbose` | same | from a project once it is trusted (the first two); `test_documented_settings.py`, `test_config` |
 | `showTurnDuration` | same | shown from one second on |
 | `spinnerTipsEnabled`, `spinnerTipsOverride` | not for fdx | it shows no tips |
-| `bashOutputMaxChars`, `respectGitignore`, `defaultShell`, `taskOutputMaxChars` | missing | no card |
+| `bashOutputMaxChars` | same | `tests/test_print_mode.py` |
+| `respectGitignore`, `defaultShell`, `taskOutputMaxChars` | missing | no card |
 | `askUserQuestionTimeout`, `autoContinueAtUsageLimit`, `awaySummaryEnabled`, `axScreenReader`, `bashEditDiffEnabled`, `companyAnnouncements`, `copyFullResponse`, `copyOnSelect`, `crossSessionInbound`, `customHeadersHelper`, `defaultToAgentsView`, `dialogExpiry`, `diffTool`, `disableAgentView`, `disableBundledSkills`, `emojiCompletionEnabled`, `externalEditorContext`, `fileCheckpointingEnabled`, `fileSuggestion`, `footerLinksRegexes`, `idleCompaction`, `includeGitInstructions`, `inputNeededNotifEnabled`, `isolatePeerMachines`, `keybindingFlavor`, `leftArrowOpensAgents`, `maxProseWidth`, `modelOverrides`, `modelPicker`, `permissionExplainerEnabled`, `plansDirectory`, `precomputeCompactionEnabled`, `processWrapper`, `promptCacheTtl`, `promptSuggestionEnabled`, `prStatusFooterEnabled`, `prUrlTemplate`, `respondToBashCommands`, `showClearContextOnPlanAccept`, `showNotificationPreviews`, `skipDangerousModePermissionPrompt`, `spellcheck`, `syntaxHighlightingDisabled`, `teammateDefaultModel`, `teammateMode`, `terminalTitleFromRename`, `timeFormat`, `timeZone`, `tui`, `viewMode`, `vimInsertModeRemaps`, `wheelScrollAccelerationEnabled` | missing | |
 | `autoUpdatesChannel`, `minimumVersion`, `requiredMinimumVersion`, `requiredMaximumVersion` | missing | `[update] auto` in `config.toml` |
 | Workflows: `disableWorkflows`, `enableWorkflows`, `workflowKeywordTriggerEnabled`, `workflowSizeGuideline`, `ultracode` | missing | |
 | `enabledPlugins` | same | [Plugins](plugins.md) |
 | `extraKnownMarketplaces` | partly | written by `fdx plugin marketplace add`; one that a project declares is not offered |
-| Plugins: `pluginConfigs`, `prependPlugins`, `appendPlugins`, `allowedChannelPlugins`, `blockedMarketplaces`, `disableCommandPluginSources`, `pluginSuggestionMarketplaces`, `pluginTrustMessage`, `strictKnownMarketplaces`, `strictPluginOnlyCustomization`, `disableSideloadFlags` | missing | the two that limit marketplaces are reported as without effect |
-| Managed settings: `allowManagedPermissionRulesOnly`, `allowManagedHooksOnly`, `allowManagedMcpServersOnly`, `managedMcpServers`, `forceRemoteSettingsRefresh`, `managedSourcesBehavior`, `parentSettingsBehavior`, `policyHelper` | missing | |
+| Plugins: `pluginConfigs`, `prependPlugins`, `appendPlugins`, `allowedChannelPlugins`, `pluginSuggestionMarketplaces`, `pluginTrustMessage` | missing | |
+| Managed files: `managed-settings.json`, `managed-settings.d/`, `managed-mcp.json`, `CLAUDE.md` | same | in the documented folders of Linux and macOS, only when root alone can change them (stricter); a file for which that is not so is left out and named. Read again when a session loads its settings, not at every change. `test_managed`, `tests/test_managed_run.py` |
+| `allowManagedPermissionRulesOnly`, `allowManagedMcpServersOnly`, `managedMcpServers` | same | also over `autoApprove...` of fdx; `test_managed` |
+| `allowManagedHooksOnly`, `disableSideloadFlags`, `strictPluginOnlyCustomization` | same | with `mcp` locked `--mcp-config` brings nothing either (stricter); `test_managed`, `tests/test_managed_run.py` |
+| `strictKnownMarketplaces` (`allowedMarketplaces`), `blockedMarketplaces`, `enabledPlugins`, `disableCommandPluginSources` in managed settings | partly | on adding, updating, installing and loading; the marketplaces of a managed `extraKnownMarketplaces` are not added by themselves; `test_managed` |
+| `sandbox.network.allowManagedDomainsOnly`, `sandbox.filesystem.allowManagedReadPathsOnly`, `sandbox.bwrapPath` | same | `test_managed` |
+| Skills and agents in the folder of the managed settings | missing | |
+| `sandbox.socatPath` | not for fdx | its proxy needs no socat |
+| Settings from a server, MDM profiles, `policyHelper`, `forceRemoteSettingsRefresh`, `managedSourcesBehavior`, `parentSettingsBehavior` | not for fdx | only files are read |
 
 Not for fdx, because they belong to Anthropic's services, its apps, other
 providers' sign-in or Windows: `advisorModel`, `autoMode`,
@@ -471,7 +484,8 @@ is likely to set.
 | `ANTHROPIC_API_KEY` | same | `CATALOG` in `src/agent/provider_registry.c` |
 | `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL` | same | for the provider `anthropic`; `FDX_BASE_URL` and `FDX_MODEL` go first |
 | `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_CUSTOM_HEADERS`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL` | same | for the provider `anthropic`; `test_documented_settings.py` |
-| `BASH_DEFAULT_TIMEOUT_MS`, `BASH_MAX_TIMEOUT_MS`, `BASH_MAX_OUTPUT_LENGTH`, `CLAUDE_ENV_FILE` | same | `src/agent/bash.c` |
+| `BASH_DEFAULT_TIMEOUT_MS`, `BASH_MAX_TIMEOUT_MS`, `BASH_MAX_OUTPUT_LENGTH`, `CLAUDE_ENV_FILE`, `CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS`, `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` | same | `src/agent/bash.c` |
+| `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` | partly | for Monitors; `fdx -p` does not wait for subagents (`src/headless.c`) |
 | `CLAUDE_CONFIG_DIR` | partly | settings, skills and commands; fdx writes nothing there |
 | `CLAUDE_CODE_DISABLE_AUTO_MEMORY` | same | `test_automem.c`, `tests/pty_automem.py` off |
 | `CLAUDE_CODE_EFFORT_LEVEL`, `CLAUDE_CODE_SUBAGENT_EFFORT`, `MAX_THINKING_TOKENS`, `CLAUDE_CODE_DISABLE_THINKING`, `CLAUDE_CODE_MAX_OUTPUT_TOKENS` | same | `test_thinking.py` |
@@ -513,9 +527,7 @@ Each line is one pull request.
 | --- | --- |
 | Commands, skills and prompts of MCP servers in `fdx -p` | Output of -p |
 | Rest of the options and messages of `-p`: hook events, replayed messages, the permission tool | Command line, Output of -p |
-| A command at its time limit goes on in the background | Tools |
-| Managed settings | Settings |
-| `Agent` with `model` and `isolation` for one call, messages to a running subagent | Tools, Subagents |
+| `Agent` with `isolation` for one call | Tools, Subagents |
 | `auto`: a classifier decides instead of fixed rules; until it has been tried with a real model it is not the default mode, which it is in Claude Code | Permission modes and rules |
 | `opusplan`: Opus in plan mode, Sonnet otherwise | Everything else |
 
