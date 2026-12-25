@@ -1,7 +1,7 @@
-✻ fdx / Transcript (ctrl+o to close)            lines 66-86 of 86 · ↑↓ PgUp/PgDn
-● I'll read the referenced files and summarise what I find.
-[HH:MM] ⏺ Read README.md  ✓
-  ⎿ Reading README.md
+✻ fdx / Transcript (ctrl+o to close)            lines 73-93 of 93 · ↑↓ PgUp/PgDn
+
+[HH:MM] ● Read(README.md)
+  ⎿  Reading README.md
   ⇒ args: read README.md
     result:
     # sample

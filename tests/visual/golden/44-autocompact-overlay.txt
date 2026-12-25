@@ -1,15 +1,15 @@
-  - read @path/file.c — read and outline a file
-  - search term — find text across the project
-  - create notes.txt — create a file (with approval)
-  - add a comment to @src/main.c — edit a file (with approval)
-  - run make — execute a command (with approval)
-  - git status / git diff / git log
 
   Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
-> add a comment to @src/main.c
+
+❯ add a comment to @src/main.c
 
 ● I'll add a review comment to the top of src/main.c. This needs your approval.
-⏺ Read src/main.c  ✓
+
+  Read 1 file
+
+● Update(src/main.c)
+  ⎿  Added 1 line
+         1 +// Reviewed by fdx agent on <TIMESTAMP>
     off                              window · no automatic compaction
     50%                              window · compact at 50% of the window
     60%                              window · compact at 60% of the window
@@ -19,6 +19,6 @@
                                      window
     Auto-compact · now 85% · context window unknown · ←/→ choose · enter apply ·
 ────────────────────────────────────────────────────────────────────────────────
-> Try "how does this project work?"
+❯
 ────────────────────────────────────────────────────────────────────────────────
-  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab/enter accept · esc ...
+  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab/enter accept · esc cl…

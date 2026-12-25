@@ -3470,6 +3470,7 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
             bucket_flush(c, (ActStatus)-1);
         } else {
             bucket_add_target(&c->bucket, name, p);
+            if (c->bucket.server[0]) bucket_set_detail(&c->bucket, preview_output(tr.out, 0), ACT_DETAIL_TEXT);
             char *summary = bucket_summary(c);
             eng_lock(a);
             if (c->bucket.live) {
@@ -3515,7 +3516,9 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
          * command printed, bounded. It used to be dropped here, so a failed
          * command showed a red row with no explanation anywhere. */
         Sb d; sb_init(&d);
-        if (tr.err) sb_addf(&d, "Error: %s\n", tr.err);
+        int code = 0;
+        if (tr.err && sscanf(tr.err, "exit %d", &code) == 1) sb_addf(&d, "Error: Exit code %d\n", code);
+        else if (tr.err) sb_addf(&d, "Error: %s\n", tr.err);
         if (tr.out && tr.out[0]) sb_add(&d, tr.out);
         if (d.len > ACT_PREVIEW_MAX_BYTES) {
             d.len = ACT_PREVIEW_MAX_BYTES;

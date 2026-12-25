@@ -1,0 +1,20 @@
+     - another bullet
+
+  ▎ A block quote with some text.
+
+  int main(void) {
+      return 0;
+  }
+
+  ┌───────┬───────┐
+  │ col a │ col b │
+  ├───────┼───────┤
+  │ 1     │ 2     │
+  └───────┴───────┘
+
+✻ Worked for 1s · done 9:45 AM
+
+────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

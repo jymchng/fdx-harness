@@ -1,0 +1,24 @@
+  │ 1     │ 2     │                                                             
+  [90m└───────┴───────┘[39m                                                             
+[2m[90m· Worked for 1s · done 09:49[0m                                                    
+[1m> [0mLOOK                                                                          
+                                                                                
+[1m[36m● [0mLet me look around.                                                           
+[1m[36m⏺ [39mRead README.md[0;2m[32m  ✓[0m                                                             
+[1m[36m⏺ [39mSearched {"pattern":"TODO"}[0;2m[32m  ✓[0m                                                
+[1m[36m⏺ [39mRead src/main.c[0;2m[32m  ✓[0m                                                            
+[1m[36m⏺ [39mSearched **/*.c[0;2m[32m  ✓[0m                                                            
+                                                                                
+[1m[36m● [0mThat is done.                                                                 
+[2m[90m· Worked for 3s · done 09:49[0m                                                    
+[1m> [0mMISS                                                                          
+[1m[31m⏺ Read missing.txt · 1 failed  ✗[0m                                                
+[31m  ⎿ Error: cannot read file: missing.txt[39m                                        
+[2m[90m    … +1 lines (ctrl+o to expand)[0m                                               
+                                                                                
+[1m[36m● [0mThat is done.                                                                 
+[2m[90m· Worked for 3s · done 09:49[0m                                                    
+[90m────────────────────────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m                                             
+[90m────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m                       

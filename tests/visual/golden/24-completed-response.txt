@@ -1,9 +1,8 @@
-    … +3 lines (ctrl+o to expand)
-
 ● Created report.md.
 
   Type /diff to review the change, or ask me to edit it further.
-> hi
+
+❯ hi
 
 ● Hi — I'm an fdx agent working in this project.
 
@@ -18,7 +17,8 @@
   - git status / git diff / git log
 
   Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
+
 ────────────────────────────────────────────────────────────────────────────────
-> Try "how does this project work?"
+❯
 ────────────────────────────────────────────────────────────────────────────────
   ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

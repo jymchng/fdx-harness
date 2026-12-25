@@ -1,0 +1,20 @@
+
+  Here is what you can ask me to show:
+
+  - a Markdown sample (say MARKDOWN)
+  - a tool call (say TOOL)
+  - a slow stream (say SLOW)
+
+  Everything you see in the terminal comes from the real
+  Claude Code UI.
+· Worked for 3s · done 09:49
+> SLOW
+
+● This is a deliberately slow stream used to capture
+  animation frames and to test
+* Cogitating… (2s) · ↓ 20 tokens
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+
+  ⏸ manual mode on (shift+tab to cycle) · esc to interrup...

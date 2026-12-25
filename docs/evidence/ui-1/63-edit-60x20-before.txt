@@ -1,0 +1,20 @@
+    … +1 lines (ctrl+o to expand)
+> WAIT
+· Message queued — the agent reads it after its current
+  step.
+⏺ Ran echo no such target >&2; exit 2 · exit 2  ✗
+  ⎿ Error: exit 2
+    no such target
+    … +1 lines (ctrl+o to expand)
+⏺ Ran `sleep 6`  ✓ 7s
+> EDIT
+
+● That is done.
+> EDIT
+· Worked for 12s · done 09:51
+✢ Noodling… (0s)
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+
+  ⏸ manual mode on (shift+tab to cycle) · esc to interrup...

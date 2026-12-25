@@ -1,0 +1,24 @@
+  - a tool call (say TOOL)
+  - a slow stream (say SLOW)
+
+  Everything you see in the terminal comes from the real Claude Code UI.
+
+✻ Cogitated for 2s · done 9:43 AM
+
+❯ SLOW
+
+● This is a deliberately slow stream used to capture animation frames and to
+  test interruption. This is a deliberately slow stream used to capture
+  animation frames and to
+
+❯ and then hello
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+· Thinking… (4s · ↓ 43 tokens)
+  ⎿  Tip: Use plan mode to prepare for a complex request before making changes.
+     Press shift+tab to get there.
+
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · esc to interrupt

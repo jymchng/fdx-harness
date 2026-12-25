@@ -1,0 +1,32 @@
+
+● int main(void) {
+      return 0;
+  }
+
+  ┌───────┬───────┐
+  │ col a │ col b │
+  ├───────┼───────┤
+  │ 1     │ 2     │
+  └───────┴───────┘
+· Worked for 1s · done 09:48
+> LOOK
+
+● Let me look around.
+⏺ Read README.md  ✓
+⏺ Searched {"pattern":"TODO"}  ✓ 1s
+⏺ Read src/main.c  ✓
+⏺ Searched **/*.c  ✓
+
+● That is done.
+· Worked for 3s · done 09:48
+> MISS
+⏺ Read missing.txt · 1 failed  ✗
+  ⎿ Error: cannot read file: missing.txt
+    … +1 lines (ctrl+o to expand)
+
+● That is done.
+· Worked for 3s · done 09:48
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

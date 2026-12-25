@@ -162,7 +162,7 @@ def behaviour():
         check("@ works mid-prompt", app.wait(lambda t: "❯ + docs/my notes.txt" in t, 3), app)
         app.send("\t")
         check("a path with a space is quoted",
-              app.input_line() == '> open @"docs/my notes.txt"', app)
+              app.input_line() == '❯ open @"docs/my notes.txt"', app)
 
         app.send("\x15")
         write(proj + "/src/later.c")
