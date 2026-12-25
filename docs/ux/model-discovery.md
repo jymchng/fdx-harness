@@ -79,7 +79,7 @@ configured base URL; selecting a catalog row applies that entry's default
 endpoint. `/model <name>` still sets the model directly.
 
 `Enter` (or Tab) applies the choice to this process (new sessions) and to the
-attached session when it is idle. `Ctrl+S` applies it to the attached session
+attached session when it is idle. `s` (or `Ctrl+S`) applies it to the attached session
 only, leaving the process default alone; the conversation notes which one
 happened (`session updated`, `applies to new sessions (...)`, `session only`).
 In the Agents Hub, `Alt+P` opens the same picker with a

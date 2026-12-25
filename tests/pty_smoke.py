@@ -166,9 +166,9 @@ def run_session(steps, final_wait=1.5):
         "help":       "independent processes",
         "list":       "README.md",
         "read":       "README.md",
-        "approval":   "Permission required",
+        "approval":   "Do you want to proceed?",
         "created2":   "Write(notes.txt)",
-        "runapproval":"Permission required",
+        "runapproval":"Bash command",
         "ran":        "Bash(touch src)",
         "longapproval": "Do you want to proceed?",
         "hugeapproval": "Do you want to proceed?",
@@ -285,15 +285,15 @@ def main():
     expect("permmanual", "manual mode on")
     expect("help", "Sessions are independent processes")
     expect("list", "README.md")
-    expect("approval", "Permission Required")
+    expect("approval", "Create file")
     expect("created2", "Write(notes.txt)")
-    expect("runapproval", "Permission Required")
+    expect("runapproval", "Bash command")
     expect("ran", "Bash(touch src)")
     expect("longapproval", "Do you want to proceed?")
     expect("longapproval", "last-word")
     expect("hugeapproval", "Do you want to proceed?")
     expect("hugeapproval", "more lines not shown here")
-    expect("hugeapproval", "No, tell fdx what to do differently")
+    expect("hugeapproval", "5. No")
     expect("bang", "\u23bf  hi there")
     expect("bangpipe", "X  Y")                      # quotes and pipe intact
     expect("bangpipe", "oops")                      # stderr is captured

@@ -301,10 +301,10 @@ int ux_command_ghost_extra(const char *token) {
 const char *ux_perm_label(UxPermOption o) {
     switch (o) {
         case UX_PERM_YES:         return "Yes";
-        case UX_PERM_YES_SESSION: return "Yes, and don't ask again (session)";
-        case UX_PERM_YES_PROJECT: return "Yes, and don't ask again (this project)";
+        case UX_PERM_YES_SESSION: return "Yes, and don't ask again this session";
+        case UX_PERM_YES_PROJECT: return "Yes, and don't ask again in this project";
         case UX_PERM_YES_AUTO:    return "Yes, and switch to auto mode";
-        case UX_PERM_NO:          return "No, tell fdx what to do differently (esc)";
+        case UX_PERM_NO:          return "No";
         default:                  return "?";
     }
 }

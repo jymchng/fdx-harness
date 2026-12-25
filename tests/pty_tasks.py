@@ -96,7 +96,7 @@ def test_enter_plan_mode(w):
     assert "plan mode on" not in a.text(), a.text()
     assert "ask again" not in a.text(), a.text()
     a.keys("2\r")
-    a.see("feedback:")
+    a.see("tell fdx what to do differently")
     a.keys("not now\r")
     a.until("an answer", lambda: len(w.api.requests) > n + 1)
     assert "does not want plan mode" in str(results(w)[-1]) and "not now" in str(results(w)[-1]), results(w)[-1]

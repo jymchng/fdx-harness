@@ -278,14 +278,14 @@ def test_views(w):
     a.keys("\x1bv\x1b[1;2B\x1b[1;2F\x1b[99;6u")
     a.see("selection")
     a.keys("/theme\r")
-    a.see("Gallery")
+    a.see("Choose the text style")
     first = a.text()
     a.keys("\x1b[F")
     a.until("another part of the list", lambda: a.text() != first)
     a.keys("\x1b[H")
     a.until("the top again", lambda: a.text() == first)
     a.keys("\x1b")
-    a.gone("Gallery")
+    a.gone("Choose the text style")
     # half of what is shown, and with a binding all of it
     bind(w, "Scroll", {"meta+u": "scroll:fullPageUp"})
     for i in range(8):

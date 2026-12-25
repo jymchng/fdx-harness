@@ -54,6 +54,7 @@ typedef struct TuiSession {
     int appr_no_bypass;        /* the session's settings turn bypass mode off */
     int appr_no_auto;          /* and auto mode */
     int appr_pending;
+    unsigned appr_seq;         /* counts the questions of this session */
     char appr_kind[16];        /* "tool" or "plan" */
     struct Form *form;        /* the question of an MCP server, kinds "form" and "link" */
     char *appr_plan;          /* plan text for plan approvals */

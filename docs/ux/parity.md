@@ -269,7 +269,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | `Read(...)`, `Edit(...)` with `//`, `~/`, `/` and `**` | same | `file_tool_path()` in `src/permissions.c`; run as above |
 | `WebFetch(...)`, `WebSearch`, `mcp__server`, `Agent(...)`, `Skill(...)`, `Cd(...)`, `Tool(param:value)` | partly | a bare `deny` of a built-in tool refuses its calls, but the model still sees the tool; `test_permissions`, `test_agent_loop`, `docs/evidence/card-373` |
 | Rules by scope: person, project, local, command line, managed | partly | `test_permissions`, `test_managed` |
-| "Yes, and don't ask again", a comment with the answer | same | goldens 10 and 10b |
+| "Yes, and don't ask again", a comment with the answer | same | goldens 10, 10b and 10c |
 | Protected paths (`.git`, settings, shell start files) | same | `component_protected()` in `src/permissions.c` |
 | Working folders outside the project | same | `test_added_folder`, `test_added_folders` |
 | Sandbox for commands | partly | bubblewrap and `sandbox-exec` (this one not tried on a Mac). The network goes through a proxy in fdx (`allowedDomains`, `deniedDomains`, a question for other hosts). Stricter: auto and plan mode ask about a host, a name that leads into a private network is refused like one that leads to loopback, all of `.claude` is read-only, a bare `Bash` ask rule still asks with auto-allow, no `/tmp/claude` and `~/.npm/_logs`; `tests/test_sandbox.c` |
