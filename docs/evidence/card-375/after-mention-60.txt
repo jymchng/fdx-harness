@@ -1,0 +1,40 @@
+ ▟██████▙  fdx 4.0.151
+ █  ✻   █  session-014c528e ✓ · standin-1
+ ▜██████▛  /data/workspace/wt/tmp-fdx-375/cap/demo
+
+> what is in @screen.png and @secret.png ?
+⏺ Attached screen.png  ✓
+⏺ Did not attach secret.png: a permission rule denies readin
+
+● Pictures in this request: image/png 320x200
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

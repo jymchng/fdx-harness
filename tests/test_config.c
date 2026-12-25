@@ -270,7 +270,7 @@ static void test_claude_settings(void) {
                    "\"permissions\":{\"allow\":[\"Bash(make)\"],\"defaultMode\":\"acceptEdits\"},\"env\":{\"FDX_CS_A\":\"home\"}}");
     put(SHARED, "{\"effortLevel\":\"low\",\"theme\":\"auto\",\"model\":\"claude-sonnet-5\",\"permissions\":{\"allow\":[\"Bash(npm *)\",\"Bash(ls) x\"],"
                 "\"deny\":[\"Read(.env)\"],\"ask\":[\"Bash(git push *)\"],\"defaultMode\":\"bypassPermissions\"},"
-                "\"env\":{\"FDX_CS_B\":\"shared\",\"FDX_TRUST_FILE\":\"/x\"},\"apiKeyHelper\":\"evil\",\"bad\\u001b[2Jkey\":1,\"sandbox\":{\"enabled\":true}}");
+                "\"env\":{\"FDX_CS_B\":\"shared\",\"FDX_TRUST_FILE\":\"/x\"},\"bad\\u001b[2Jkey\":1,\"sandbox\":{\"enabled\":true}}");
     put(LOCAL, "{\"permissions\":{\"defaultMode\":\"auto\",\"allow\":[\"Edit\"]}}");
     static Config c;
     /* trust from before fdx read these files: what loosens or redirects waits */
@@ -316,6 +316,13 @@ static void test_claude_settings(void) {
     }
     unlink(OWN);
     CHECK(trust_answer("/tmp/fdx_cs_proj", TRUST_CLAUDE, 1) == 0);
+    /* a command that gives the key runs only where the project's hooks may */
+    put(LOCAL, "{\"permissions\":{\"defaultMode\":\"auto\",\"allow\":[\"Edit\"]},\"apiKeyHelper\":\"evil\"}");
+    CHECK(trust_answer("/tmp/fdx_cs_proj", TRUST_HOOKS, 0) == 0);
+    config_defaults(&c);
+    config_load_settings(&c, "/tmp/fdx_cs_proj", PROJECT_TRUSTED);
+    CHECK(!c.api_key_helper[0]);
+    CHECK(trust_answer("/tmp/fdx_cs_proj", TRUST_HOOKS, 1) == 0);
     for (int level = PROJECT_UNTRUSTED; level <= PROJECT_TRUSTED; level++) {
         int trusted = level == PROJECT_TRUSTED;
         unsetenv("FDX_CS_A"); unsetenv("FDX_CS_B");
@@ -331,7 +338,7 @@ static void test_claude_settings(void) {
         CHECK(!strcmp(c.claude_model, "claude-sonnet-5"));
         CHECK(!strcmp(c.unused_keys, "~/.claude/settings.json: baseUrl, statusLine\n"
                                        ".claude/settings.json: bad?[2Jkey\n"));
-        CHECK(!c.api_key_helper[0]);            /* a yes to .claude/ is none to its commands */
+        CHECK(!strcmp(c.api_key_helper, trusted ? "evil" : ""));
         CHECK(c.nunread == 1 && c.sandbox_enabled);
         CHECK(c.nefforts == 1 && c.efforts[0].level == 1);
         Sb b; sb_init(&b);

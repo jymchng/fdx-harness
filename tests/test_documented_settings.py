@@ -13,6 +13,7 @@ import socket
 import subprocess
 import sys
 import threading
+import traceback
 import time
 
 import pty_daily_use as day
@@ -226,7 +227,7 @@ def test_screen(w):
         w.settings(**keys)
         a = w.app(*args, "run: seq 1 9; sleep 1.2")
         a.see("Do you want to proceed?")
-        a.keys("1")
+        a.keys("\r")
         a.see("ANSWER to")
         a.pump(0.5)
         text = a.text()
@@ -246,6 +247,7 @@ def test_screen(w):
     w.env.pop("TMUX", None)
     text, typed, raw = one(editorMode="vim", showTurnDuration=False, verbose=True,
                            spinnerVerbs={"mode": "replace", "verbs": ["Frobnicating"]})
+    assert "to expand)" not in text and not re.search(r"^\[\d\d:\d\d\]", text, re.M), text
     assert "Worked for" not in text and re.search(r"^ +8$", text, re.M), text
     assert "abcx" not in typed and re.search(r"> ab\b", typed), typed
     assert b"\x1b]9;4;3\x07" in raw and b"\x1b]9;4;0\x07" in raw
@@ -318,6 +320,7 @@ if __name__ == "__main__":
         except Exception as e:
             failed += 1
             print("FAIL %s: %s" % (name[5:], e if isinstance(e, AssertionError) else repr(e)), flush=True)
+            traceback.print_exc()
         finally:
             world.close()
     if failed:

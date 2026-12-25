@@ -610,8 +610,6 @@ void ux_duration(long seconds, char *buf, size_t n);
 /* Detects a pasted/dropped image file path (png/jpg/jpeg/gif/webp/bmp),
  * trimming whitespace and matching quotes. Copies the path into out. */
 int ux_image_path(const char *s, char *out, size_t n);
-/* MIME type for a recognised image path (falls back to image/png). */
-const char *ux_image_media_type(const char *path);
 
 /* Whether the terminal understands OSC 8 hyperlinks. FDX_HYPERLINKS=0/1
  * overrides; otherwise common terminal programs and tmux are accepted. */

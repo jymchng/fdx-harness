@@ -1,0 +1,40 @@
+
+[1m[36m● [0mThe tool said: screen.png (image/png, 665 bytes)
+
+  Pictures in this request: image/png 320x200
+[1m> [0mread sales.ipynb
+[1m[36m⏺ [39mRead sales.ipynb[0;2m[32m  ✓[0m
+
+[1m[36m● [0mThe tool said: <cell index="0" id="a" type="markdown">
+
+[1m  Sales[0m
+
+  </cell>
+  <cell index="1" id="b" type="code">
+  plot(sales)
+  </cell>
+  <output>
+  12 rows
+  [picture 1, shown below]
+  </output>
+
+  Pictures in this request: image/png 320x200, image/png
+  64x48
+[1m> [0mread report.pdf
+[1m[31m⏺ Read report.pdf · 1 failed  ✗[0m
+[31m  ⎿ Error: report.pdf has 14 pages, too much to read at...[39m
+[2m[90m    … +1 lines (ctrl+o to expand)[0m
+
+● The tool said: Error: report.pdf has 14 pages, too much to
+  read at once. Read a part with pages, such as "1-5", at
+  most 20 pages at a time.
+
+  Pictures in this request: image/png 320x200, image/png
+  64x48
+[1m[31m⏺ Read report.pdf · 1 failed  ✗[0m
+[31m  ⎿ Error: report.pdf has 14 pages, too much to read at...[39m
+[2m[90m    … +1 lines (ctrl+o to expand)[0m
+[90m────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

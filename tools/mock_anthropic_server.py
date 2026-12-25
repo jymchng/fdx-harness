@@ -438,7 +438,9 @@ def scripted_step(messages):
     """MOCK_STEPS: the calls of the next step, [] when done, None if unused."""
     start = None
     for i, message in enumerate(messages):
-        if message.get("role") == "user" and not blocks_of(message, "tool_result"):
+        if (message.get("role") == "user" and not blocks_of(message, "tool_result")
+                and not (i and messages[i - 1].get("role") == "tool"
+                         and "From the tool result" in json.dumps(message))):  # its pictures
             start = i
     if start is None:
         return None
@@ -762,6 +764,14 @@ class H(BaseHTTPRequestHandler):
                 # pretty-printed over several lines, like OpenAI's own errors
                 return self._raw(json.dumps(
                     {"error": {"message": message}}, indent=2).encode(), 400)
+
+        # model names with a view on pictures: *-blind takes none, *-picky
+        # refuses one that holds the bytes "BAD"
+        if model.endswith("-blind") and re.search(r'"type": ?"image(_url)?"', raw):
+            return self._error(404 if openai else 400, "No endpoints found that support image input"
+                               if openai else "This model does not support image input.")
+        if model.endswith("-picky") and "QkFE" in raw:
+            return self._error(400, "messages.2.content.0: Could not process image")
 
         fault = injected_fault(messages)
         if fault:

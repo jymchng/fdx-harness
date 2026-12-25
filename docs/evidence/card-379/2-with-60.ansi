@@ -1,0 +1,44 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.156[0m
+[1m[36m █  ✻   █  [0m[90msession-80c8e2f8 ✓ · stand-in[39m
+[1m[36m ▜██████▛  [0;2m[90m/home/user/proj[0m
+
+[1m[01:32] > [0mrun: seq 1 9; sleep 2
+[1m[31m✗ [0m[31mThese settings restrict something and have no effect in[39m
+[31m  fdx:[39m
+[31m  sandbox.enabled (~/.claude/settings.json): fdx has no[39m
+[31m  sandbox, commands run without one; use deny rules, or run[39m
+[31m  fdx in a container[39m
+[2m[90m[01:32] [0;1m[31m⏺ Ran seq 1 9; sleep 2 · command timed out after 2 s
+[0m[31m  ⎿ Error: command timed out after 2 s[39m
+[31m    1[39m
+[31m    2[39m
+[31m    3[39m
+[31m    4[39m
+[31m    5[39m
+[31m    6[39m
+[31m    7[39m
+[31m    8[39m
+[31m    9[39m
+[2m[90m    … +1 lines (ctrl+o to expand)[0m
+
+[1m[36m● [0mThe command said: Error: 1
+  2
+  3
+  4
+  5
+  6
+  7
+  8
+  9
+  (command timed out after 2 s)
+[2m[90m[01:32] Worked for 2s · done 01:32[0m
+
+
+
+
+
+ [7m[31m ✗ These settings restrict something and have no effect...[0m
+[90m────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────
+[2m  -- INSERT -- · ⏸ manual mode on (shift+tab to cycle) · ...

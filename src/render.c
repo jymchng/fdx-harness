@@ -380,7 +380,7 @@ static void draw_conversation(App *ap, int y0, int rows) {
 
     /* the mirror is owned by the UI thread: no locking needed */
     SegLine **lines = NULL;
-    size_t total = conv_build_lines(view, W, spin, ap->cfg.verbose, &lines);
+    size_t total = conv_build_lines(view, W, spin, ap->cfg.verbose ? CONV_VERBOSE : 0, &lines);
     SegLine hdr[5];
     int nh = build_header_lines(ap, hdr, 5);
     size_t gtotal = total + (size_t)nh;
@@ -965,7 +965,8 @@ static void draw_help(App *ap, int y0, int rows) {
         { "Up/Down",         "move cursor, then history" },
         { "PgUp/PgDn",       "scroll conversation" },
         { "/",               "commands (Tab mid-prompt lists all)" },
-        { "@",               "mention a project file" },
+        { "@",               "mention a project file, attach a picture" },
+        { "Ctrl+V",          "paste a picture" },
         { "!",               "shell mode" },
         { "#",               "note (saved to session memory)" },
         { "?",               "this help" },
