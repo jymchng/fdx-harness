@@ -494,6 +494,18 @@ static int sess_print_run_gone(FdxSession *s, int64_t now) {
     return s->print_gone && now > s->print_gone;
 }
 
+/* The files that the commands of the servers name cannot be written in the
+ * sandbox from now on. */
+static void keep_server_files(const McpSet *m, const char *project_root) {
+    for (int i = 0; i < m->n; i++) {
+        const McpServerCfg *c = &m->srv[i].cfg;
+        if (c->helper) sandbox_keep(c->helper_dir ? c->helper_dir : project_root, c->helper);
+        if (strcmp(c->type, "stdio")) continue;
+        sandbox_keep(project_root, c->command);
+        for (int k = 0; k < c->nargs; k++) sandbox_keep(project_root, c->args[k]);
+    }
+}
+
 int sess_run(FdxSession *s) {
     /* lifecycle: CREATE -> INITIALIZING (PRD 5.3) */
     sess_set_state(s, SS_INITIALIZING);
@@ -606,7 +618,7 @@ int sess_run(FdxSession *s) {
     s->mcp->print_mode = s->print_mode;
     /* a server is a command to start: not from a directory nobody trusted */
     mcp_config_load(s->mcp, s->cfg.project_level >= PROJECT_PRINT ? s->project : NULL);
-    mcp_keep_files(s->mcp, s->project);
+    keep_server_files(s->mcp, s->project);
     {
         /* as documented: a run without a person waits longer for a slow server,
          * and starts one that has exited again when it is needed */
@@ -801,7 +813,7 @@ JVal *sess_reload_plugins(FdxSession *s, int force) {
     if (changed.len) {
         sb_clear(&changed);
         servers = mcp_reload_plugins(s->mcp, 1, &changed, err, sizeof err);
-        mcp_keep_files(s->mcp, project);
+        keep_server_files(s->mcp, project);
     }
     sb_free(&changed);
     if (servers < 0) {
