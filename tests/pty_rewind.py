@@ -178,6 +178,29 @@ def test_summaries(w):
     assert "remember alpha" not in asked and "after that" in asked, asked
 
 
+def test_which_prompt(w):
+    """notices of the terminal do not shift the prompts"""
+    a = start(w)
+    a.say("/undo")
+    a.see("1 file changed")
+    a.keys(ESC)
+    a.see("the last words")
+    for _ in range(3):
+        a.say("/debug")
+    turn(a, "one after the notices")
+    a.say("/rewind")
+    a.see("Rewind")
+    a.keys(ENTER)
+    a.see("Restore conversation")
+    a.keys("1")
+    a.see("Restored the conversation")
+    a.see("> one after the notices")
+    a.keys("\x15")
+    turn(a, "who am I")
+    assert "the last words" in last_request("who am I")
+    assert "after the notices" not in last_request("who am I")
+
+
 def test_previous_session(w):
     a = start(w)
     a.say("/clear")
@@ -187,7 +210,7 @@ def test_previous_session(w):
     a.keys(ENTER)
     a.see("the last words")
     a.say("/rewind")
-    a.see("1 file changed")
+    a.see("No code restore")            # the files are known while a session runs
     assert "previous session" not in a.text()
 
 

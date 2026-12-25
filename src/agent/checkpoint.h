@@ -44,7 +44,7 @@ typedef struct {
 } RestoreFile;
 
 void steps_free(FileSteps *s);
-/* The prompt msg starts a turn. */
+/* The prompt msg starts a turn; one without a message belongs to the turn before. */
 void steps_turn(FileSteps *s, int msg);
 int  steps_is_turn(const FileSteps *s, int msg);
 /* A file tool changed path in the present turn. */

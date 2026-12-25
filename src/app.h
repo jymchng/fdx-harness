@@ -483,6 +483,7 @@ typedef struct {
     int rewind_sel;
     int rewind_open;                 /* the actions of the selected one are shown */
     int rewind_act[RW_N], rewind_nact, rewind_at;   /* RW_* shown, and the selected row */
+    char *rewind_text;               /* the chosen prompt */
     JVal *rewind_files;              /* what restoring the code does (sagent_rewind_points) */
     Editor rewind_ed;                /* instructions for a summary */
     char rewind_note[256];

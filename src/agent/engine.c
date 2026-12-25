@@ -3691,6 +3691,13 @@ next_prompt:
         }
         if (c.a->cancel) { free(prompt); break; }
         c.ops.root = a_root(&c);
+        if (!c.a->parent_id) {      /* a checkpoint for /rewind */
+            int id = eng_prompt_msg(&c);
+            eng_lock(c.a);
+            steps_sync(&c.a->steps, 0);     /* what the prompt before did, in this thread */
+            steps_turn(&c.a->steps, id);
+            eng_unlock(c.a);
+        }
         c.tool_calls = 0;   /* the call budget is per prompt */
         c.ops.turns = c.ops.turn_limit = 0;
         eng_lock(c.a);

@@ -240,26 +240,21 @@ void app_open_rewind(App *ap) {
         rewind_add(ap, 0, "/resume  (previous session)");
     size_t top = ap->rewind_n;
     /* newest checkpoint first: rewinding usually targets the last turn */
-    for (size_t i = t->conv.n; i > 0; i--) {
-        Msg *m = t->conv.msgs[i - 1];
-        if (m->type == MSG_USER) rewind_add(ap, m->id, m->text ? m->text : "");
+    JVal *got = tui_rewind_points(t, 0), *points = j_obj_get(got, "points");
+    if (!got) { sys_msg_error(ap, "The session did not say what it can go back to."); return; }
+    for (size_t i = j_arr_len(points); i > 0; i--) {
+        const JVal *p = j_arr_get(points, i - 1);
+        rewind_add(ap, (int)j_as_long(j_obj_get(p, "msg_id"), 0), j_as_str(j_obj_get(p, "label"), ""));
+        RewindItem *it = &ap->rewind_v[ap->rewind_n - 1];
+        it->turn = j_as_bool(j_obj_get(p, "turn"), 0);
+        it->files = (int)j_as_long(j_obj_get(p, "files"), 0);
     }
+    j_free(got);
     if (ap->rewind_n == 0) {
         sys_msg(ap, "Nothing to rewind to yet.");
         return;
     }
     if (ap->rewind_n > top) ap->rewind_sel = (int)top;
-    JVal *got = tui_rewind_points(t, 0), *points = j_obj_get(got, "points");
-    for (size_t i = 0; i < j_arr_len(points); i++) {
-        const JVal *p = j_arr_get(points, i);
-        for (size_t k = top; k < ap->rewind_n; k++) {
-            RewindItem *it = &ap->rewind_v[k];
-            if (it->msg_id != (int)j_as_long(j_obj_get(p, "msg_id"), -1)) continue;
-            it->turn = j_as_bool(j_obj_get(p, "turn"), 0);
-            it->files = (int)j_as_long(j_obj_get(p, "files"), 0);
-        }
-    }
-    j_free(got);
     ap->state = ST_REWIND;
     ap->dirty = 1;
 }
@@ -278,6 +273,8 @@ static void rewind_choose(App *ap) {
     j_free(ap->rewind_files);
     JVal *got = tui_rewind_points(ap->cur, it->msg_id);
     ap->rewind_files = j_obj_take(got, "files");
+    free(ap->rewind_text);
+    ap->rewind_text = xstrdup(j_as_str(j_obj_get(got, "text"), it->label));
     j_free(got);
     int restorable = 0;
     for (size_t i = 0; i < j_arr_len(ap->rewind_files); i++)
@@ -306,14 +303,6 @@ char *app_rewind_file(const App *ap, const JVal *f) {
     return xstrdupf("%s  +%ld -%ld", path, j_as_long(j_obj_get(f, "add"), 0), j_as_long(j_obj_get(f, "del"), 0));
 }
 
-static char *prompt_text(TuiSession *t, int msg_id) {
-    for (size_t i = 0; i < t->conv.n; i++) {
-        const Msg *m = t->conv.msgs[i];
-        if (m->type == MSG_USER && m->id == msg_id) return xstrdup(m->text ? m->text : "");
-    }
-    return xstrdup("");
-}
-
 /* "Restored the code (2 files), but left 1 file alone: src/a.c (changed outside of fdx)" */
 static char *restored_text(App *ap, const JVal *got, int conversation) {
     const JVal *skipped = j_obj_get(got, "skipped");
@@ -337,7 +326,6 @@ static void rewind_do(App *ap, int act, const char *focus) {
     RewindItem *it = &ap->rewind_v[ap->rewind_sel];
     char err[256] = "";
     if (act == RW_NEVER || !t) { ap->rewind_open = 0; return; }
-    char *draft = prompt_text(t, it->msg_id);     /* the mirror drops it when the rewind lands */
     int summary = act == RW_SUM_LATER || act == RW_SUM_EARLIER;
     int code = act == RW_BOTH || act == RW_CODE, conversation = act != RW_CODE && act != RW_SUM_EARLIER;
     JVal *got = summary ? tui_summarize(t, focus, it->msg_id, act == RW_SUM_LATER, err, sizeof err)
@@ -353,12 +341,11 @@ static void rewind_do(App *ap, int act, const char *focus) {
         ap->state = ST_CONVERSATION;
         ap->rewind_open = 0;
         /* put the prompt back in the editor, like Claude Code */
-        if (conversation) ed_set_text(&t->ed, draft);
+        if (conversation) ed_set_text(&t->ed, ap->rewind_text);
         if (code) sys_msg_owned(ap, restored_text(ap, got, conversation));
         else if (!summary) sys_msg(ap, "Restored the conversation; the files stay as they are.");
     }
     j_free(got);
-    free(draft);
 }
 
 /* One key for a field of one line. */

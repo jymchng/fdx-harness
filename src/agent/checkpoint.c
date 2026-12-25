@@ -58,6 +58,7 @@ static void drop_steps(FileSteps *s, const char *path, int msg, int older) {
 }
 
 void steps_turn(FileSteps *s, int msg) {
+    if (msg <= 0 || (s->nturns && s->turns[s->nturns - 1] >= msg)) return;    /* no message of its own */
     if (s->nturns == CHECKPOINTS_MAX) {
         drop_steps(s, NULL, s->turns[0], 1);
         memmove(s->turns, s->turns + 1, (CHECKPOINTS_MAX - 1) * sizeof *s->turns);

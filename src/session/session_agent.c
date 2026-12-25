@@ -354,6 +354,8 @@ static void change_restored(FdxSession *s, const RestoreFile *f) {
     }
 }
 
+#define POINT_LABEL_MAX 200
+
 JVal *sagent_rewind_points(FdxSession *s, int msg_id) {
     Agent *a = s->agent;
     JVal *out = j_obj(), *points = j_arr(), *files = j_arr();
@@ -363,6 +365,11 @@ JVal *sagent_rewind_points(FdxSession *s, int msg_id) {
         if (m->type != MSG_USER) continue;
         JVal *o = j_obj();
         j_obj_set(o, "msg_id", j_num(m->id));
+        char *line = xstrncut(m->text, POINT_LABEL_MAX);
+        line[strcspn(line, "\n")] = 0;
+        j_obj_set(o, "label", j_str(line));
+        free(line);
+        if (m->id == msg_id) j_obj_set(out, "text", j_str(m->text ? m->text : ""));
         j_obj_set(o, "turn", j_bool(steps_is_turn(&a->steps, m->id)));
         j_obj_set(o, "files", j_num(steps_changed(&a->steps, m->id)));
         j_arr_add(points, o);
@@ -540,7 +547,6 @@ static void accept_prompt(FdxSession *s, const char *display, const char *prompt
     pthread_mutex_lock(&a->mx);
     Msg *m = conv_add_user(&a->conv, display, NULL, 0);
     int busy = (a->status == AG_WORKING || a->status == AG_WAITING);
-    if (!busy) steps_turn(&a->steps, m->id);     /* what waits belongs to the turn before */
     if (item) agent_push_item(a, item);
     else agent_push_queue(a, prompt);
     if (!a->task) a->task = xstrdup(text);

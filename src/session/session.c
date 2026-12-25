@@ -347,7 +347,6 @@ static void sess_spawn_initial_task(FdxSession *s) {
     if (!text || !s->agent) return;
     pthread_mutex_lock(&s->agent->mx);
     Msg *m = conv_add_user(&s->agent->conv, text, NULL, 0);
-    steps_turn(&s->agent->steps, m->id);
     pthread_mutex_unlock(&s->agent->mx);
     storage_save_message(s->agent, m);
     sagent_flush(s);

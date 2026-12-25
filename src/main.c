@@ -1385,6 +1385,7 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
     ed_free(&ap.resume_rename_ed);
     ed_free(&ap.rewind_ed);
     j_free(ap.rewind_files);
+    free(ap.rewind_text);
     free(ap.resume_v);
     free(ap.resume_idx);
     free(ap.rewind_v);

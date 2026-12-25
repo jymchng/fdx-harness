@@ -146,8 +146,9 @@ Agent *sagent_asking(FdxSession *s);
 /* The unanswered permission request or question, or NULL; owned payload. */
 JVal *sagent_pending_approval_json(FdxSession *s);
 /* The prompts of the conversation that /rewind can go back to, newest last:
- * {msg_id, turn: it has a checkpoint of its own, files: changed by its turn};
- * for msg_id also what going back there does to the files. */
+ * {msg_id, label, turn: it has a checkpoint of its own, files: changed by its turn};
+ * for msg_id also its whole text and what going back there does to the files.
+ * The terminal has ids of its own, so it takes these. */
 JVal *sagent_rewind_points(FdxSession *s, int msg_id);
 #define REWIND_CONVERSATION 1    /* drop that message and everything after it */
 #define REWIND_CODE         2    /* take back what was done to files since */
