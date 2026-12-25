@@ -41,10 +41,10 @@ CORE = src/util.c src/runopts.c src/text.c src/conversation.c src/diffutil.c src
        src/agent/provider_registry.c \
        src/agent/provider_http.c \
        src/agent/model_discovery.c \
-       src/agent/prompt_cache.c src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/effort.c src/agent/sysprompt.c src/agent/tool_schema.c \
+       src/agent/prompt_cache.c src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/effort.c src/agent/sysprompt.c src/agent/memory.c src/agent/tool_schema.c \
        src/engine/task_board.c src/engine/workspace.c src/engine/toolreg.c \
        src/engine/procmgr.c src/engine/codeintel.c src/engine/approvals.c \
-       src/engine/hooks.c src/trust.c \
+       src/engine/hooks.c src/trust.c src/worktree.c \
        src/engine/comm.c src/engine/review.c src/engine/integration.c \
        src/engine/persist.c src/engine/core.c src/engine/orchestrator.c \
 	$(STORAGE_SRC)
@@ -56,11 +56,11 @@ IPC     = src/ipc/json.c src/ipc/framing.c src/ipc/socket.c src/ipc/server.c \
 
 # ---- session process (PRD 5) ----
 SESSION_SRC = src/session/session.c src/session/session_ipc.c \
-	      src/session/session_agent.c src/session/session_main.c
+	      src/session/session_agent.c src/session/session_main.c src/session/sidecar.c
 
 # ---- TUI + manager + CLI (PRD 6, 13, 14, 20) ----
 UI_SRC = src/main.c src/cli.c src/mcp_cli.c src/app.c src/fileindex.c src/headless.c src/render.c src/statusbar.c src/statusline.c src/term.c src/tui_client.c src/update.c \
-	 src/session/manager.c src/session/persisted.c src/session/sweep.c src/session/respawn.c src/session/actions.c src/session/fdxsession.c
+	 src/session/manager.c src/session/persisted.c src/session/sidecar.c src/session/sweep.c src/session/respawn.c src/session/actions.c src/session/fdxsession.c
 
 SRC = $(UI_SRC) $(CORE) $(RUNTIME) $(IPC)
 SESSION_OBJ = $(SESSION_SRC:.c=.o) $(CORE:.c=.o) $(RUNTIME:.c=.o) $(IPC:.c=.o)
@@ -97,7 +97,7 @@ TESTS = tests/test_util tests/test_text tests/test_diff tests/test_config \
 	tests/test_prompt_cache tests/test_mcp tests/test_hooks tests/test_provider_retry \
 	tests/test_tools_exec tests/test_media tests/test_fileindex tests/test_sweep tests/test_headless tests/test_agent_loop \
 	tests/test_resume tests/test_rewind tests/test_auth tests/test_model_discovery \
-	tests/test_notebook tests/test_trust tests/test_update tests/test_cli tests/test_agents tests/test_effort tests/test_statusline
+	tests/test_notebook tests/test_trust tests/test_update tests/test_cli tests/test_agents tests/test_effort tests/test_statusline tests/test_memory tests/test_worktree
 
 tests: $(TESTS)
 
@@ -136,14 +136,17 @@ tests/test_statusline: tests/test_statusline.c src/statusline.c src/engine/hooks
 	$(CC) $(CFLAGS) -o $@ tests/test_statusline.c src/statusline.c src/engine/hooks.c src/text.c src/util.c src/ipc/json.c $(LDLIBS)
 tests/test_hooks: tests/test_hooks.c src/engine/hooks.c src/util.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_hooks.c src/engine/hooks.c src/util.c src/ipc/json.c $(LDLIBS)
+MEMORY_NEEDS = src/config.c src/engine/hooks.c src/trust.c src/ux.c src/text.c src/frontmatter.c src/permissions.c src/shellwords.c
 tests/test_provider_retry: tests/test_provider_retry.c src/agent/provider_http.c \
 		src/agent/provider_registry.c src/agent/prompt_cache.c \
-		src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/effort.c src/agent/sysprompt.c src/agent/tool_schema.c \
-		src/agent/media.c src/agent/tools.c src/agent/grep.c src/agent/weburl.c src/text.c src/diffutil.c src/auth.c src/ipc/json.c src/util.c src/runopts.c src/log.c
+		src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/effort.c src/agent/sysprompt.c src/agent/memory.c src/agent/tool_schema.c \
+		src/agent/media.c src/agent/tools.c src/agent/grep.c src/agent/weburl.c src/diffutil.c src/auth.c src/ipc/json.c src/util.c src/runopts.c src/log.c $(MEMORY_NEEDS)
 	$(CC) $(CFLAGS) -o $@ tests/test_provider_retry.c src/agent/provider_http.c \
 		src/agent/provider_registry.c src/agent/prompt_cache.c \
-		src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/effort.c src/agent/sysprompt.c src/agent/tool_schema.c \
-		src/agent/media.c src/agent/tools.c src/agent/grep.c src/agent/weburl.c src/text.c src/diffutil.c src/auth.c src/ipc/json.c src/util.c src/runopts.c src/log.c $(LDLIBS)
+		src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/effort.c src/agent/sysprompt.c src/agent/memory.c src/agent/tool_schema.c \
+		src/agent/media.c src/agent/tools.c src/agent/grep.c src/agent/weburl.c src/diffutil.c src/auth.c src/ipc/json.c src/util.c src/runopts.c src/log.c $(MEMORY_NEEDS) $(LDLIBS)
+tests/test_memory: tests/test_memory.c src/agent/memory.c src/util.c src/runopts.c src/ipc/json.c $(MEMORY_NEEDS)
+	$(CC) $(CFLAGS) -o $@ tests/test_memory.c src/agent/memory.c src/util.c src/runopts.c src/ipc/json.c $(MEMORY_NEEDS) $(LDLIBS)
 tests/test_auth: tests/test_auth.c src/auth.c src/agent/provider_registry.c \
 		src/ipc/json.c src/util.c
 	$(CC) $(CFLAGS) -o $@ tests/test_auth.c src/auth.c \
@@ -160,14 +163,14 @@ tests/test_storage: tests/test_storage.c $(CORE) src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_storage.c $(CORE) src/ipc/json.c $(LDLIBS)
 
 tests/test_resume: tests/test_resume.c $(CORE) $(RUNTIME) $(IPC) \
-                   src/session/manager.c src/session/persisted.c
+                   src/session/manager.c src/session/persisted.c src/session/sidecar.c
 	$(CC) $(CFLAGS) -o $@ tests/test_resume.c $(CORE) $(RUNTIME) $(IPC) \
-	      src/session/manager.c src/session/persisted.c $(LDLIBS)
+	      src/session/manager.c src/session/persisted.c src/session/sidecar.c $(LDLIBS)
 
 tests/test_rewind: tests/test_rewind.c $(CORE) $(RUNTIME) $(IPC) \
-                   src/session/manager.c src/session/persisted.c
+                   src/session/manager.c src/session/persisted.c src/session/sidecar.c
 	$(CC) $(CFLAGS) -o $@ tests/test_rewind.c $(CORE) $(RUNTIME) $(IPC) \
-	      src/session/manager.c src/session/persisted.c $(LDLIBS)
+	      src/session/manager.c src/session/persisted.c src/session/sidecar.c $(LDLIBS)
 
 tests/test_runtime_dir: tests/test_runtime_dir.c src/runtime/runtime_dir.c src/log.c src/util.c
 	$(CC) $(CFLAGS) -o $@ tests/test_runtime_dir.c src/runtime/runtime_dir.c src/log.c src/util.c $(LDLIBS)
@@ -200,11 +203,11 @@ tests/test_sweep: tests/test_sweep.c src/session/sweep.h $(SWEEP_TEST_SRC)
 # ---- Phase 3: execution engine tests ----
 ENGINE_CORE = src/engine/task_board.c src/engine/workspace.c src/engine/toolreg.c \
 	src/engine/procmgr.c src/engine/codeintel.c src/engine/approvals.c \
-	src/engine/hooks.c src/trust.c \
+	src/engine/hooks.c src/trust.c src/worktree.c \
 	src/engine/comm.c src/engine/review.c src/engine/integration.c \
 	src/engine/persist.c src/engine/core.c src/engine/orchestrator.c \
 	src/agent/manager.c src/agent/engine.c src/agent/agent_hooks.c src/agent/tools.c src/agent/grep.c src/agent/bash.c src/agent/media.c src/agent/weburl.c src/agent/mcp.c src/agent/mcp_http.c src/agent/provider_mock.c src/agent/provider_http.c src/agent/provider_registry.c \
-	src/agent/prompt_cache.c src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/effort.c src/agent/sysprompt.c src/agent/tool_schema.c \
+	src/agent/prompt_cache.c src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/effort.c src/agent/sysprompt.c src/agent/memory.c src/agent/tool_schema.c \
 	src/util.c src/runopts.c src/text.c src/conversation.c src/diffutil.c src/permissions.c src/shellwords.c src/ux.c \
 	src/input.c src/config.c src/events.c src/log.c src/auth.c src/notebook.c src/ipc/json.c src/skills.c src/frontmatter.c src/agents.c $(STORAGE_SRC)
 
@@ -247,10 +250,12 @@ tests/test_effort: tests/test_effort.c src/agent/effort.c src/util.c src/runopts
 
 tests/test_trust: tests/test_trust.c src/trust.c src/ipc/json.c src/util.c src/log.c
 	$(CC) $(CFLAGS) -o $@ tests/test_trust.c src/trust.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
+tests/test_worktree: tests/test_worktree.c src/worktree.c src/trust.c src/ipc/json.c src/util.c src/log.c
+	$(CC) $(CFLAGS) -o $@ tests/test_worktree.c src/worktree.c src/trust.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
 IPC_NOJSON = src/ipc/framing.c src/ipc/socket.c src/ipc/server.c \
 	src/ipc/client.c src/ipc/protocol.c src/ipc/events.c
 ENGINE_IPC_SRC = $(RUNTIME) $(IPC_NOJSON) src/session/manager.c src/session/respawn.c src/tui_client.c \
-	src/session/session.c src/session/session_ipc.c src/session/session_agent.c src/shellstate.c $(ENGINE_CORE)
+	src/session/session.c src/session/session_ipc.c src/session/session_agent.c src/session/sidecar.c src/shellstate.c $(ENGINE_CORE)
 tests/test_engine_ipc: tests/test_engine_ipc.c src/session/session.h $(ENGINE_IPC_SRC)
 	$(CC) $(CFLAGS) -o $@ tests/test_engine_ipc.c $(ENGINE_IPC_SRC) $(LDLIBS)
 tests/test_recovery2: tests/test_recovery2.c $(RUNTIME) $(IPC_NOJSON) src/session/manager.c $(ENGINE_CORE)
@@ -338,7 +343,7 @@ asan:
 	@mkdir -p $(ASAN_LOGS); fail=0; for t in $(TESTS); do \
 	    log=$(ASAN_LOGS)/$$(basename $$t).log; \
 	    ASAN_OPTIONS=detect_leaks=$(ASAN_LEAKS) UBSAN_OPTIONS=print_stacktrace=1 \
-	        ./$$t >$$log 2>&1 || { echo "ASAN FAIL $$t ($$log)"; fail=1; }; done; \
+	        ./$$t >$$log 2>&1 || { echo "ASAN FAIL $$t, exit code $$? ($$log)"; tail -n 40 $$log; fail=1; }; done; \
 	[ $$fail = 0 ] && echo "ASAN/UBSAN CLEAN ($(words $(TESTS)) suites)"; exit $$fail
 
 # ---- fuzz runs of what reads text from outside (docs/TESTING.md) ----
@@ -348,11 +353,11 @@ FUZZ_SEED    ?= 1
 FUZZ_FMT  = src/ipc/json.c src/util.c src/runopts.c src/log.c
 FUZZ_CONF = src/config.c src/trust.c src/engine/hooks.c src/ux.c src/text.c src/permissions.c src/shellwords.c
 FUZZ_HTTP = src/agent/provider_registry.c src/agent/prompt_cache.c src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/effort.c \
-	src/agent/sysprompt.c src/agent/tool_schema.c src/agent/media.c src/agent/tools.c src/agent/grep.c src/agent/weburl.c src/text.c src/diffutil.c src/auth.c
+	src/agent/sysprompt.c src/agent/memory.c src/agent/tool_schema.c src/agent/media.c src/agent/tools.c src/agent/grep.c src/agent/weburl.c src/diffutil.c src/auth.c
 FUZZ = json sse ipc mcp config keys shell
 
 fuzz_src_json   = $(FUZZ_FMT)
-fuzz_src_sse    = $(FUZZ_FMT) $(FUZZ_HTTP)
+fuzz_src_sse    = $(FUZZ_FMT) $(FUZZ_HTTP) $(MEMORY_NEEDS)
 fuzz_src_ipc    = $(FUZZ_FMT) src/ipc/framing.c src/ipc/protocol.c
 fuzz_src_mcp    = $(FUZZ_FMT) $(FUZZ_CONF) src/agent/mcp_http.c src/agent/weburl.c
 fuzz_src_config = $(FUZZ_FMT) $(FUZZ_CONF)

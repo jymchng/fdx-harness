@@ -242,6 +242,8 @@ typedef struct Config {
     EffortSetting efforts[FDX_MAX_EFFORTS];
     int thinking_off;              /* alwaysThinkingEnabled: false */
     int thinking_summaries;        /* showThinkingSummaries */
+    int wt_from_head;              /* worktree.baseRef is "head" */
+    char wt_links[2048];           /* worktree.symlinkDirectories, a line for each */
     double rate_multiplier;        /* modelPricing.multiplier, 0 = 1 */
     double skill_budget;           /* skillListingBudgetFraction, 0 = 0.01 */
     int project_held;
@@ -314,6 +316,11 @@ typedef struct {
     int claude;                 /* one of Claude Code's: only the keys both have */
     int index;
 } SettingsFile;
+/* Where the settings.local.json of a project is: a worktree has none of its
+ * own, it uses that of the main checkout, so that an answer given in it holds
+ * in every worktree and outlives it. */
+const char *config_local_root(const char *project_root, char *buf, size_t n);
+
 /* Fill `out` in that order and return how many there are. Without a project
  * its four files are left out. Says nothing about whether a file exists or
  * may be believed: that is settings_may() and hooks_trusted(). */

@@ -16,14 +16,18 @@
 #include "trust.h"
 #include "session/manager.h"
 #include "agent/mcp.h"
+#include "agent/memory.h"
 #include "agent/provider_registry.h"
 #include "session/session.h"
 #include "util.h"
+#include "worktree.h"
+#include "session/sidecar.h"
 #include "log.h"
 #include "version.h"
 #include "update.h"
 
 #include <stdio.h>
+#include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -47,6 +51,8 @@ static void usage(void) {
         "                               with both, stdin is added to the prompt)\n"
         "\n"
         "Options (an unknown one is an error):\n"
+        "  -w, --worktree [name]        work in a git worktree of its own, under\n"
+        "                               .claude/worktrees/, made when it is not there\n"
         "      --model <model>          model for this run (provider/model works too)\n"
         "  -n, --name <name>            name of the session\n"
         "      --session-id <id>        id to start under: a UUID or 8 hex characters\n"
@@ -1011,6 +1017,33 @@ static void mcp_prompt(App *ap) {
     mcp_set_free(set);
 }
 
+/* Instruction files of the project that import from outside of it: the answer
+ * is kept for the project. Esc leaves it open until the next start. */
+static void import_prompt(App *ap) {
+    ap->import_ask = memory_outside(&ap->cfg, ap->root);
+    if (!ap->import_ask) return;
+    ap->state = ST_IMPORT_ASK;
+    ap->import_sel = 0;
+    msleep(300);                    /* keys typed ahead are no answer, as for trust */
+    term_discard_input();
+    int choice = -1;
+    while (choice < 0) {
+        ap->dirty = 1;
+        ui_render(ap);
+        Key k;
+        if (!term_read_key(&k, -1)) { if (term_eof()) break; continue; }
+        if (k.code == K_UP || k.code == K_DOWN || k.code == K_TAB) ap->import_sel = !ap->import_sel;
+        else if (k.code == K_ESC || k.code == CTRL_KEY('c')) break;
+        else if (k.code == K_ENTER) choice = ap->import_sel;
+    }
+    if (choice >= 0 && trust_set_imports(ap->root, choice) != 0) {
+        snprintf(ap->hub_note, sizeof ap->hub_note, "your answer about imports could not be stored");
+        ap->hub_note_err = 1;
+    }
+    free(ap->import_ask);
+    ap->import_ask = NULL;
+}
+
 /* Sessions outlive the TUI on purpose. Say which ones do and how to end them,
  * so that no process stays behind without the person knowing. */
 static void print_running_sessions(SessionManager *m, const Config *cfg) {
@@ -1079,6 +1112,117 @@ static int start_failed(const char *what, const char *name) {
     if (name) fprintf(stderr, "fdx: %s '%s'\n", what, name);
     else fprintf(stderr, "fdx: %s\n", what);
     return 1;
+}
+
+/* ---- worktrees ---- */
+
+/* --worktree: make or open it and go there; what follows takes it for the
+ * project. 0, or the exit status. */
+static int worktree_start(CliArgs *a) {
+    char cwd[PATH_MAX], made_up[40], err[500];
+    const char *name = a->worktree_name, *from = a->dir;
+    if (!from) from = getcwd(cwd, sizeof cwd) ? cwd : ".";
+    WtPlace p;
+    if (wt_place(from, &p) != 0) {
+        fprintf(stderr, "Can only use --worktree in a git repository\n");
+        return 1;
+    }
+    if (name && (*name == '#' || strstr(name, "://"))) {
+        fprintf(stderr, "fdx: --worktree from a pull request is not supported yet; nothing was started\n");
+        return 2;
+    }
+    int level = project_trust_level(from, a->print);
+    if (!a->print && level != PROJECT_TRUSTED) {
+        fprintf(stderr, "fdx: %s is not trusted yet. Start fdx there once without --worktree and accept the "
+                        "question, then try again.\n", p.main);
+        return 1;
+    }
+    static Config cfg;
+    config_load(&cfg, NULL);
+    config_load_settings(&cfg, from, level);
+    wt_careful(level == PROJECT_UNTRUSTED);
+    WtOptions o = { cfg.wt_from_head, cfg.wt_links };
+    if (!name) { wt_random_name(made_up, sizeof made_up); name = made_up; }
+    Worktree w;
+    if (wt_open(&w, from, name, &o, err, sizeof err) != 0) {
+        fprintf(stderr, "Error creating worktree: %s\n", err);
+        return 1;
+    }
+    if (chdir(w.path) != 0) {
+        fprintf(stderr, "fdx: cannot enter the worktree %s: %s\n", w.path, strerror(errno));
+        return 1;
+    }
+    if (a->print) fprintf(stderr, "fdx: working in the worktree %s\n", w.path);
+    a->dir = NULL;
+    return 0;
+}
+
+static int tree_ask(App *ap, const char *path, const char *work, const char *branch) {
+    ap->state = ST_TREE_ASK;
+    ap->tree_ask = path;
+    ap->tree_work = work;
+    ap->tree_branch = branch;
+    ap->tree_sel = 0;
+    int answer = -1;
+    msleep(300);                    /* keys typed ahead are no answer, as for trust */
+    term_discard_input();
+    while (answer < 0) {
+        ap->dirty = 1;
+        ui_render(ap);
+        Key k;
+        if (!term_read_key(&k, -1)) { if (term_eof()) answer = 0; continue; }
+        if (k.code == K_UP || k.code == K_DOWN || k.code == K_TAB) ap->tree_sel = !ap->tree_sel;
+        else if (k.code == K_ESC || k.code == CTRL_KEY('c')) answer = 0;
+        else if (k.code == K_ENTER) answer = ap->tree_sel;
+    }
+    ap->state = ST_EXIT;
+    return answer;
+}
+
+/* What becomes of the worktree when the user leaves: one with nothing in it
+ * goes, one with work goes only when the user says so. *said (malloc'd) is
+ * what to print then. 1: it is gone. */
+static int worktree_end(App *ap, int started_here, char **said) {
+    TuiSession *t = ap->cur;
+    const char *at = t ? t->tree ? t->tree : t->project : started_here ? ap->root : NULL;
+    const char *id = t ? t->id : NULL;
+    Worktree w;
+    WtWork k;
+    char what[120], err[400] = "";
+    *said = NULL;
+    wt_careful(ap->cfg.project_level == PROJECT_UNTRUSTED);
+    if (!at || wt_load(&w, at) != 0 || !wt_ours(w.main, w.path)) return 0;
+    char *back = xstrdupf("fdx --worktree %s%s%s", w.name, id ? " --resume " : "", id ? id : "");
+    for (char *c = back; *c; c++) if (*c == '+') *c = '/';
+    int busy = t && (!strcmp(t->state, "RUNNING") || !strcmp(t->state, "WAITING") || !strcmp(t->state, "APPROVAL"));
+    if (busy || smgr_tree_used(&ap->smgr.rt, w.path, id)) {
+        *said = xstrdupf("Worktree kept at %s: %s.", w.path, busy ? "the session is still working" : "another session is in it");
+        free(back);
+        return 0;
+    }
+    int work = wt_work(&w, &k), named = ap->start_name && *ap->start_name;
+    if (t && !named) {
+        Sidecar sc;
+        named = sidecar_read(t->project, t->id, &sc) == 0 && sc.title[0];
+    }
+    wt_work_text(&k, what, sizeof what);
+    int go = !work && !named;
+    if (!go) go = !term_eof() && tree_ask(ap, w.path, what, w.branch);
+    if (go) {
+        if (t) {
+            pthread_mutex_lock(&ap->smgr_mx);
+            if (smgr_stop(&ap->smgr, t->id, 5000) != 0) smgr_kill(&ap->smgr, t->id);
+            pthread_mutex_unlock(&ap->smgr_mx);
+        }
+        if (chdir(w.main) != 0) log_msg(LOG_WARN, "cannot go to %s", w.main);
+        go = wt_remove(&w, err, sizeof err) == 0;
+        *said = go ? xstrdupf("Worktree %s removed (%s).", w.name, what)
+                   : xstrdupf("Worktree kept at %s: %s.", w.path, err);
+    } else {
+        *said = xstrdupf("Worktree kept at %s\nReturn to it with: %s", w.path, back);
+    }
+    free(back);
+    return go;
 }
 
 static int tui_main(const CliArgs *args, const char *attach_id) {
@@ -1238,7 +1382,10 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
     snprintf(logpath, sizeof logpath, "%s/fdx.log", ap.smgr.rt.logs);
     if (log_set_file(logpath) != 0) log_set_level(LOG_ERROR);
     app_sync_sessions(&ap);
-    if (trust_ok && !ap.attach_id) mcp_prompt(&ap);
+    if (trust_ok && !ap.attach_id) {
+        import_prompt(&ap);
+        mcp_prompt(&ap);
+    }
 
     /* attach to a specific session (fdx session attach <id>) */
     if (trust_ok && ap.attach_id) {
@@ -1367,6 +1514,8 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
         ap.shell_thread_live = 0;
     }
     if (ap.pending_create) pthread_join(ap.create_thread, NULL);
+    char *tree_said = NULL;
+    if (trust_ok) worktree_end(&ap, args->worktree, &tree_said);
 
     ed_free(&ap.rename_ed);
     ed_free(&ap.hub_spawn_ed);
@@ -1411,6 +1560,8 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
                "Run fdx again and choose Yes, or run it in another folder.\n");
     else if (resume_hint_id[0])
         printf("Resume this session with: fdx --resume %s\n", resume_hint_id);
+    if (tree_said) printf("%s\n", tree_said);
+    free(tree_said);
     if (!ap.trust_declined) print_running_sessions(&ap.smgr, &ap.cfg);
     smgr_free(&ap.smgr);
     free(ap.root);
@@ -1547,6 +1698,7 @@ int main(int argc, char **argv) {
     if (a.permission_mode) setenv("FDX_PERMISSION_MODE", a.permission_mode, 1);
     /* the session takes these from it, see tui_add_env_dirs() */
     if (a.add_dirs.len) setenv("FDX_ADD_DIRS", a.add_dirs.s, 1);
+    if (a.worktree && (rc = worktree_start(&a)) != 0) { cli_args_free(&a); return rc; }
     rc = a.print ? print_main(&a) : tui_main(&a, NULL);
     cli_args_free(&a);
     return rc;
