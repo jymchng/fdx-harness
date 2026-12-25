@@ -21,6 +21,8 @@
 #define FDX_ENGINE_H
 
 #include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include <sys/types.h>
 #include "../config.h"
@@ -175,6 +177,39 @@ int  pm_signal(ProcMgr *m, int id, int sig);
 int  pm_stop(ProcMgr *m, int id);
 int  pm_running_count(ProcMgr *m);
 JVal *pm_list_json(ProcMgr *m);
+
+/* ------------------------------------------------------------------ */
+/* prompts for later: CronCreate and /loop                             */
+/* ------------------------------------------------------------------ */
+
+#define SCHED_MAX 50                 /* tasks of one session */
+
+typedef struct Sched Sched;
+static inline int sched_enabled(void) {
+    const char *e = getenv("CLAUDE_CODE_DISABLE_CRON");
+    return !(e && (!strcmp(e, "1") || !strcmp(e, "true")));
+}
+Sched *sched_new(void);
+void   sched_free(Sched *s);
+/* 0 and the new id, or -1 and err. `loop`: made by /loop */
+int    sched_add(Sched *s, const char *cron, const char *prompt, int recurring, int loop, time_t now,
+                 char id[9], char *err, size_t errn);
+int    sched_delete(Sched *s, const char *id);
+int    sched_stop_loops(Sched *s);   /* how many */
+int    sched_count(Sched *s);
+/* The prompt of the task that has waited longest (malloc'd), or NULL when none
+ * is due. Its next run is set, or the task is gone. */
+char  *sched_take_due(Sched *s, time_t now, char id[9]);
+/* [{id, schedule, recurring, prompt, loop, created, next}]; what is restored of
+ * it are the tasks that can still run. */
+JVal  *sched_list(Sched *s);
+void   sched_restore(Sched *s, const JVal *arr, time_t now);
+time_t sched_cron_next(const char *cron, time_t after);      /* 0 = not valid, or never */
+void   sched_when(time_t at, time_t now, char *out, size_t n);   /* "10:21", or with the date */
+/* What stands behind /loop: seconds (0 = no interval) and the prompt. */
+long   sched_loop_args(const char *arg, char **prompt);
+/* The nearest interval that cron can say, in seconds, and its expression. */
+long   sched_interval_cron(long seconds, time_t now, char *cron, size_t n);
 
 /* Presentation view over pm_list_json's processes array. */
 typedef struct {
@@ -425,6 +460,8 @@ typedef struct Engine {
     char *todos_json;             /* owned JSON array text, NULL when never set */
     pthread_mutex_t todos_mx;
 
+    Sched *sched;                 /* the lead agent's prompts for later */
+
     /* persistence handle (PRD 13) */
     struct EPersist *ep;
 } Engine;
@@ -497,7 +534,7 @@ int  engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
 
 /* persistence glue (PRD 12.5/13) */
 void engine_state_save(Engine *e);
-void engine_terms_save(Engine *e);          /* permission mode and todos; any thread */
+void engine_terms_save(Engine *e);          /* permission mode, todos, scheduled prompts; any thread */
 
 /* persistence backend (persist.c) */
 typedef struct EPersist EPersist;

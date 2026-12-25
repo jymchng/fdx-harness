@@ -1,0 +1,36 @@
+[1m[36m✻ fdx / Rewind[0m                                 [90m4 checkpoints
+[36m  ❯ [1m[39mand now the tests[0m
+[90m    [39mput: login.h int login(int tries)
+[90m    [39mput: login.c int login(void) { return 0; }
+[90m    [39mremember the login
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2m[90mRestore: conversation + code  ·  tab toggles  ·  enter rewin
+The selected prompt is put back in the input.[0m
+
+[2m[90m  ↑↓ checkpoint · tab code on/off · enter rewind · esc ca...

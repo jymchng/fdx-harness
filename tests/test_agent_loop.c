@@ -283,7 +283,7 @@ static void test_schema(void) {
         JVal *a = tool_schema_build(anthropic), *b = tool_schema_build(anthropic);
         char *sa = j_dump(a), *sb = j_dump(b);
         CHECK(!strcmp(sa, sb));
-        CHECK(j_arr_len(a) == 23);
+        CHECK(j_arr_len(a) == 26);
         for (size_t i = 0; i < j_arr_len(a); i++) {
             JVal *d = j_arr_get(a, i);
             if (!anthropic) d = j_obj_get(d, "function");
@@ -1740,6 +1740,40 @@ static void test_tools_of_the_talk(int anthropic) {
     free(dir);
 }
 
+/* The scheduled prompts of a session, by the tools of the model. */
+static void test_schedule_tools(int anthropic) {
+    static const char calls[] =
+        "MOCK_STEPS=[[[\"CronCreate\",{\"cron\":\"3 9 * * 1-5\",\"prompt\":\"look\"}],[\"CronList\",{}],"
+        "[\"CronCreate\",{\"cron\":\"soon\",\"prompt\":\"look\"}],[\"CronDelete\",{\"id\":\"0\"}]]]";
+    for (int deny = 0; deny < 2; deny++) {
+        Run r;
+        Engine eng;
+        char err[256] = "";
+        run_init(&r, anthropic);
+        if (deny) CHECK(config_perm_add(&r.cfg.perm_deny, "CronCreate", PERM_SRC_RUNTIME) == 0);
+        run_open(&r);
+        CHECK(engine_init(&eng, &r.mgr, &r.cfg, "cron0001", proj, err, sizeof err) == 0);
+        drain_requests();
+        CHECK(run_prompt(&r, calls, 1, NULL) == 0);
+        JVal *req = check_requests(&r, 2);
+        char *res = results_of(&r, req);
+        CHECK(strstr(res, "|1|CronDelete: no scheduled task '0'") != NULL);
+        if (deny) {
+            CHECK(count(res, "|1|Operation denied by a permission rule.") == 2 && strstr(res, "No scheduled prompts."));
+        } else {
+            CHECK(strstr(res, "3 9 * * 1-5, repeated for 30 days, next run ") != NULL);
+            CHECK(strstr(res, "3 9 * * 1-5 · repeated · next run ") != NULL);
+            CHECK(strstr(res, "|1|CronCreate: 'soon' is not a cron expression") != NULL);
+        }
+        free(res);
+        j_free(req);
+        r.mgr.eng = NULL;
+        r.a->eng = NULL;
+        engine_free(&eng);
+        mgr_free(&r.mgr);
+    }
+}
+
 /* A turn can be over before the one who started it goes on. It must not count
  * as running for ever: no later message would start. */
 static void test_turn_over_at_once(void) {
@@ -1832,6 +1866,7 @@ static const char *engine_name(const char *name) {
     static const char *const T[][2] = {
         { "TodoWrite", "todo.write" }, { "Skill", "Skill" },
         { "AskUserQuestion", "AskUserQuestion" }, { "ExitPlanMode", "ExitPlanMode" },
+        { "CronCreate", "CronCreate" },
     };
     for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) if (!strcmp(T[i][0], name)) return T[i][1];
     return NULL;
@@ -2127,7 +2162,9 @@ int main(int argc, char **argv) {
         test_every_tool(1);
         test_every_tool(0);
         test_tools_of_the_talk(1);
+        test_schedule_tools(1);
         test_tools_of_the_talk(0);
+        test_schedule_tools(0);
     }
     if (server > 0) { kill(server, SIGTERM); waitpid(server, NULL, 0); }
 

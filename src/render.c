@@ -16,6 +16,7 @@
 #include "trust.h"
 #include "version.h"
 
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -1698,7 +1699,8 @@ static void draw_tasks(App *ap, int y0, int rows) {
         }
         char rt[24], status[40];
         task_runtime(runtime, rt, sizeof rt);
-        if (running) snprintf(status, sizeof status, "running %s", rt);
+        if (j_as_bool(j_obj_get(p, "waiting"), 0)) snprintf(status, sizeof status, "scheduled");
+        else if (running) snprintf(status, sizeof status, "running %s", rt);
         else snprintf(status, sizeof status, "done");
         if (ap->tasks_hit_n < 64) {
             ap->tasks_hit_y[ap->tasks_hit_n] = y;
@@ -1707,7 +1709,7 @@ static void draw_tasks(App *ap, int y0, int rows) {
         }
         put_text(0, y, sel ? "› " : "  ", ux_color(UXC_ACCENT), sel ? AT_BOLD : 0, W);
         char rowbuf[700];
-        snprintf(rowbuf, sizeof rowbuf, "proc-%s  %-12s  %s  %s", pid, status,
+        snprintf(rowbuf, sizeof rowbuf, "%s%s  %-12s  %s  %s", isdigit((unsigned char)*pid) ? "proc-" : "", pid, status,
                  agent[0] ? agent : "-", cmd);
         if (sel) sb_add(&ap->pane_copy, rowbuf);
         put_text(2, y, rowbuf, running ? FG_DEFAULT : FG_GRAY, sel ? AT_REV : 0, W - 2);

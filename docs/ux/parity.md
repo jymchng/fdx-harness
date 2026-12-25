@@ -63,8 +63,8 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/insights` | same | HTML report of the sessions on this machine (`src/app.c:4118`) |
 | `/keybindings` | partly | prints the keys; there is no keybindings file; card 387 |
 | `/list-agents` | partly | alias of `/agents` |
-| `/loop` | partly | interval and prompt; not self-paced, no built-in prompt, no `loop.md` (`src/app.c:4265`); card 381 |
-| `/mcp` | partly | list, reconnect, enable, disable; no login (`src/app.c:2953`, goldens 41 and 42); card 386 |
+| `/loop` | partly | interval and prompt, kept by the session (`pty_schedule`); not self-paced, no built-in prompt, no `loop.md`; card 381 |
+| `/mcp` | partly | list, sign in and out, reconnect, enable, disable, as commands: no menu for one server; `mcp_login_in_session`, goldens 41 and 42 |
 | `/memory` | partly | lists what is loaded, what waits, what is not loaded and why, and the notes; no editing, no auto memory |
 | `/model` | partly | picker, also for this session only; no effort slider (goldens 13 and 37) |
 | `/notifications` | same | `src/app.c:4053` |
@@ -132,8 +132,8 @@ are set with `fdx auth`.
 | `claude rm`, `claude purge` | missing | |
 | `claude auth login`, `logout`, `status` | partly | `fdx auth set`, `login`, `remove`, `status`, for any provider (`test_auth`) |
 | `claude mcp list`, `get`, `reset-project-choices` | partly | `list` and `get` read the configuration and do not connect; `src/mcp_cli.c`, `tests/pty_mcp_json.py` |
-| `claude mcp add`, `add-json`, `remove` | partly | `--scope`, `--transport`, `--env`, `--header`; no OAuth options (card 386); `mcp_from_the_shell` |
-| `claude mcp login`, `logout` | missing | card 386 |
+| `claude mcp add`, `add-json`, `remove` | same | `--scope`, `--transport`, `--env`, `--header`, `--client-id`, `--client-secret`, `--callback-port`; `mcp_from_the_shell`, `mcp_client_id` |
+| `claude mcp login`, `logout` | same | also `--no-browser` and pasting the answer; `mcp_login`, `docs/evidence/card-386` |
 | `claude doctor` | partly | `fdx doctor` prints the facts of `/doctor`; no checks of settings, no repairs |
 | `claude import`, `claude plugin` | missing | |
 | `claude daemon ...` | not for fdx | there is no supervisor process; `fdx runtime info` |
@@ -220,7 +220,8 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `TaskCreate`, `TaskGet`, `TaskList`, `TaskUpdate` | missing | card 382 |
 | `Skill` | same | the list, the body on use, the rules (`test_agent_loop`, [captures](../evidence/card-367/README.md)) |
 | `EnterWorktree`, `ExitWorktree` | partly | the settings stay those of the folder the session was started in; the conversation stays listed there; only the main conversation has them; `test_print_mode.py` worktree_tools, worktree_rules |
-| `CronCreate`, `CronList`, `CronDelete`, `ScheduleWakeup`, `Monitor` | missing | card 381 |
+| `CronCreate`, `CronList`, `CronDelete` | same | `test_schedule`, `pty_schedule`; no `.claude/scheduled_tasks.json` |
+| `ScheduleWakeup`, `Monitor` | missing | card 381 |
 | `ToolSearch`, `WaitForMcpServers` | partly | `ToolSearch` also waits for a server that still connects; no `WaitForMcpServers` for when it is off (`test_tool_search.py`) |
 | `ListMcpResourcesTool`, `ReadMcpResourceTool` | partly | text only: an image or other data is named, not shown; `test_mcp_resources` |
 | `LSP`, `Workflow`, `REPL`, `PushNotification` | missing | |
@@ -275,7 +276,8 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | WebSocket | missing | named as not supported by `/mcp` and `fdx mcp list` |
 | Approval of a project's servers | partly | each server of `.mcp.json`, and each remote one of `.fdx`, is asked about: `tests/pty_mcp_json.py`, `test_http_approval`, `docs/evidence/card-371`; the question names a private address, which the documentation does not mention; commands in `.fdx`, a place that only fdx has, run once the folder is trusted |
 | `-p` loads a project's servers without asking | same | documented (mcp page, "Project scope"): "In `claude -p` runs … Claude Code can't show that prompt: it loads project-scoped servers without asking"; each one without a yes is named on stderr. In a folder never trusted no variable that looks like a secret is filled in for a remote one, which the documentation says of credential variables only; after a no to the folder none starts; `test_remote_server`, `test_mcpjson_print` |
-| OAuth, `headersHelper` | missing | card 386 |
+| OAuth | partly | discovery, registration, PKCE, `state`, issuer, renewal, `oauth` object; no Client ID Metadata Document (fdx has no public page for one), and no compatibility mode that turns the issuer check off; `mcp_login`, `server_with_sign_in` |
+| `headersHelper` | same | `headers_helper` |
 | Scopes: local, project (`.mcp.json`), person | same | `local` is `projects["<path>"].mcpServers` in the person's file, `test_own_local_scope`; the settings files of fdx have servers too; `tests/pty_mcp_json.py` |
 | `${VAR}` in the configuration | same | `test_variables`, `test_mcpjson_variables`; the names withheld from remote servers: `mcp-reference.md`, 1.3; fdx also says which |
 | Enabling and disabling a server | partly | see card 373 |
@@ -471,7 +473,7 @@ is likely to set.
 | Prompt cache | same | `test_prompt_cache` |
 | Output styles | partly | the five built-in ones in fdx's own words, own files with their three fields; none from plugins or managed settings; an untrusted project's file waits, also with `-p` ([Output styles](output-styles.md), `test_output_styles.py`, `docs/evidence/card-383`) |
 | Status line from a command | partly | not in the JSON: `prompt_cache`, `rate_limits`, `pr`, `worktree`, `agent`, `thinking`, `fast_mode`, `transcript_path`; cost and duration start again when a session is resumed |
-| Scheduled prompts | partly | `/loop` with an interval; card 381 |
+| Scheduled prompts | partly | cron tools and `/loop` with an interval, seen and stopped in `/tasks`, sent only while a window is attached or after `/background`; self-paced loops: card 381 |
 | Worktrees for sessions | partly | only for fdx's own workers (`src/engine/workspace.c:207`); card 380 |
 | Many sessions at once | same | the Agents Hub, goldens 25, 26 and 35 to 40 |
 | Images in a prompt | partly | Ctrl+V, the pasted path of the file, or `@picture.png` for one in the project; a PDF file is not attached by `@`, the model reads it; `test_agent_loop`, `docs/evidence/card-375` |

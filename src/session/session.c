@@ -424,10 +424,22 @@ static void sess_spawn_initial_task(FdxSession *s) {
     sess_publish(s, "agent.user_message", pl);
 }
 
+/* Is somebody there who sees what the session does, or did they send it to the
+ * background to go on without them? */
+int sess_attended(FdxSession *s) {
+    pthread_mutex_lock(&s->mx);
+    int yes = s->background || s->controller_cid >= 0;
+    if (s->leaving) { pthread_mutex_unlock(&s->mx); return 0; }      /* /clear: the person is in another one */
+    for (size_t i = 0; i < s->ncli && !yes; i++) yes = s->clients[i].subscribed;
+    pthread_mutex_unlock(&s->mx);
+    return yes;
+}
+
 /* A session whose work is finished does not keep its process for ever: after
  * [sessions] idle_stop_minutes without anybody attached it stops, and attaching or
  * resuming starts it again with its conversation. Work, a question to the
- * person, a background command or a mission always keeps it. */
+ * person, a background command or a mission always keeps it, a scheduled prompt
+ * only in a session that was sent to the background: elsewhere it waits. */
 static int sess_has_work(FdxSession *s) {
     int busy = s->state != SS_READY && s->state != SS_FAILED;
     if (s->agent) {
@@ -437,6 +449,7 @@ static int sess_has_work(FdxSession *s) {
     }
     if (mgr_working_count(&s->mgr) > 0) busy = 1;       /* subagents, too */
     if (s->eng && s->eng->pm && pm_running_count(s->eng->pm) > 0) busy = 1;
+    if (s->eng && s->eng->sched && sched_enabled() && s->background && sched_count(s->eng->sched)) busy = 1;
     return busy;
 }
 
@@ -659,6 +672,7 @@ int sess_run(FdxSession *s) {
             pm_pump(s->eng->pm);
         }
         agent_hooks_tick(&s->mgr);
+        sagent_scheduled(s);
         sess_sync_state(s);
         /* Crash durability for the flat backend: snapshot at turn
          * boundaries, and every few seconds while an agent works (below). */
@@ -675,6 +689,15 @@ int sess_run(FdxSession *s) {
         }
         if (now - last_meta > 4000) {
             last_meta = now;
+            char *closed = s->print_mode || !ipc_server_client_count(s->srv) ? NULL : mcp_tell_auth(s->mcp);
+            if (closed) {
+                char *text = xstrdupf("These MCP servers need you to sign in: %s. /mcp login <server> does it.", closed);
+                JVal *pl = j_obj();
+                j_obj_set(pl, "text", j_str(text));
+                sess_publish(s, "agent.report", pl);
+                free(text);
+                free(closed);
+            }
             pthread_mutex_lock(&s->agent->mx);
             s->agent->updated = time(NULL);
             pthread_mutex_unlock(&s->agent->mx);

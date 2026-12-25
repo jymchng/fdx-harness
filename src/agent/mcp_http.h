@@ -50,6 +50,19 @@ int mcp_http_status(const McpHttp *h);
  * new connection; 2: after that. */
 int mcp_http_lost(const McpHttp *h);
 
+/* What the last refusal (401, 403) says in WWW-Authenticate, or NULL. */
+const char *mcp_http_challenge(const McpHttp *h);
+
+/* One plain request and all of its answer, whatever the status: for signing in
+ * to a server (mcp_oauth.c). With a body or headers it follows a redirect only
+ * at the same origin.
+ * `body` goes with the type `ctype`. -1: there was no answer, err says why. */
+typedef struct { int status; char *body, *challenge; } McpReply;
+int mcp_http_fetch(const char *method, const char *url, char *const *headers, int nheaders,
+                   const char *ctype, const char *body, int public_only, int timeout_ms,
+                   volatile int *stop, McpReply *r, char *err, size_t errn);
+void mcp_reply_free(McpReply *r);
+
 /* "https://host:port" of an address, malloc'd; NULL when it is not http(s). */
 char *mcp_http_origin(const char *url);
 
