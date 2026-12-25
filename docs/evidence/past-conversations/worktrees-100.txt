@@ -1,12 +1,12 @@
-✻ fdx / Resume a conversation                                               3 saved in all worktrees
-    session-aba4bacb  /tmp/demo/tree · side
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Resume a conversation                                                   3 saved in all worktrees
+
+    session-6b0b12cd  /tmp/demo/tree · side
       Tests for the login form                                                     just now · 2 msgs
-    session-e338f498  /tmp/demo/proj · trunk
+    session-de5b48ed  /tmp/demo/proj · trunk
       Old attempt                                                       archived · just now · 2 msgs
-  ❯ session-94eb8b8d  /tmp/demo/proj · trunk
+  ❯ session-0c79084f  /tmp/demo/proj · trunk
       Repair the login form                                                        just now · 2 msgs
-
-
 
 
 
@@ -25,4 +25,4 @@
 enter resume · space show · ctrl+r rename · ctrl+e archive · ctrl+s hide archived
 ctrl+a all projects · ctrl+w this worktree · ctrl+b this branch
 
-  type to search · tab agents hub · esc cancel
+  type to search · tab agents view · esc cancel

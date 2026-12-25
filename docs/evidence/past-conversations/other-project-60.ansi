@@ -1,12 +1,12 @@
-[1m[38;5;173m✻ fdx / Resume a conversation[0m        [90m1 saved in all projects
-[39m [1mRelease notes[0m
+[38;5;147m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+[39m  [1m[38;5;147mResume a conversation[0m            [90m1 saved in all projects[39m
+
+ [1mRelease notes[0m
  This conversation belongs to another project. In a shell,
  this opens it, and it is sent to the clipboard:
 
  cd '/tmp/demo/it'\''s other' && fdx --resume
- 81480a99
-
-
+ 0c0faa39
 
 
 

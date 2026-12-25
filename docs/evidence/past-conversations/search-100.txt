@@ -1,8 +1,8 @@
-✻ fdx / Resume a conversation                                                1 saved in all projects
-  ❯ session-9cadbb2e  /tmp/demo/it's other
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Resume a conversation                                                    1 saved in all projects
+
+  ❯ session-40b3235b  /tmp/demo/it's other
       Release notes                                                                just now · 2 msgs
-
-
 
 
 
@@ -25,4 +25,4 @@ Search: release
 enter resume · ctrl+r rename · ctrl+e archive · ctrl+s hide archived · ctrl+a this folder
 ctrl+w worktrees · ctrl+b this branch · esc end search
 
-  type to search · tab agents hub · esc cancel
+  type to search · tab agents view · esc cancel
