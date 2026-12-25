@@ -11,6 +11,7 @@
 #include "fileindex.h"
 #include "input.h"
 #include "mention.h"
+#include "panel.h"
 #include "skills.h"
 #include "statusline.h"
 #include "ux.h"
@@ -36,6 +37,7 @@ typedef enum {
     ST_PLUGIN_ASK,         /* plugins that Claude Code installed: use them here, too? */
     ST_PLUGINS,            /* the /plugin panel */
     ST_TREE_ASK,           /* at the end: keep or remove the worktree */
+    ST_PANEL,              /* /help, /permissions, /mcp: panel.h */
     ST_SKILLS,             /* /skills: what the model and the menu see of each */
     ST_TRUST_MANAGER,      /* trusted directories: revoke/reset (settings view) */
     ST_AGENTS_HUB,
@@ -247,6 +249,7 @@ typedef struct {
     char **trust_v;                  /* trust manager: trusted directories (owned) */
     size_t trust_n;
     int skills_sel;
+    Panel panel;                    /* while ST_PANEL */
     unsigned char *skills_state;    /* of ap->skills, while /skills is open */
     int trustm_sel;
     int64_t trustm_reset_ms;         /* when trustm_ask was asked */

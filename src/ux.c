@@ -33,8 +33,8 @@ const UxCmd UX_COMMANDS[] = {
     { "/vim",         "[on|off]",  "Toggle vim editing mode", 0 },
     { "/status",      "",          "Show session and runtime status", 0 },
     { "/theme",       "[name]",    "Change the color theme", 0 },
-    { "/permissions", "",          "Show permission rules and mode", 0 },
-    { "/mcp",         "[login|logout|reconnect|enable|disable <server>]", "Show MCP servers, sign in, turn them on or off", 0 },
+    { "/permissions", "",          "Manage allow, ask and deny rules for tools", 0 },
+    { "/mcp",         "[login|logout|reconnect|enable|disable <server>]", "Manage MCP servers", 0 },
     { "/trust",       "",          "Show, revoke and reset trusted folders", 0 },
     { "/background",  "",          "Move this session to the background (it keeps running)", 0 },
     { "/agents",      "",          "Open the agents view: all sessions", 0 },
@@ -193,6 +193,8 @@ int ux_command_add_dynamic(const char *name, const char *args, const char *desc)
     c->hidden = 0;
     return 0;
 }
+
+size_t ux_command_builtin(void) { return static_command_count(); }
 
 size_t ux_command_count(void) {
     return static_command_count() + g_ndyn;

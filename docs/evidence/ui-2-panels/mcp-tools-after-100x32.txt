@@ -1,0 +1,32 @@
+ ▟██████▙  fdx 4.0.179
+ █  ✻   █  session-86b66cef ✓ · standin-1
+ ▜██████▛  /work/demo
+
+❯ hello
+
+● Hello from the stand-in. You said: hello
+
+
+
+
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  docs
+
+  ⌕ Search…
+
+    Tools
+  ❯ tool_0
+    tool_1
+    tool_2
+
+    Prompts
+    prompt_0
+
+  ↑/↓ to navigate · Enter to select · Type to search · Esc to go back

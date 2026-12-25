@@ -1,0 +1,24 @@
+ ▟██████▙  fdx 4.0.179
+ █  ✻   █  session-c9611363 ✓ · standin-1
+ ▜██████▛  /work/demo
+
+❯ hello
+
+● Hello from the stand-in. You said: hello
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Manage MCP servers
+
+  2 servers
+
+    User MCPs
+  ❯ docs · ✔ connected · 3 tools
+    tickets · ✘ failed
+
+  ↑/↓ to navigate · Enter to select · Esc to close

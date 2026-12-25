@@ -1,0 +1,24 @@
+❯ hello
+
+● Hello from the stand-in. You said: hello
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Help   General   Commands   Custom commands
+
+  fdx understands your project, makes edits with your permission, and runs
+  commands, right in your terminal. Sessions keep running when you exit.
+
+  Shortcuts
+  ! for shell mode                      ctrl+shift+_ to undo
+  / for commands                        ctrl+z to suspend
+  @ for file paths                      ctrl+v to paste images
+  /btw for side question                alt+p to switch model
+  esc esc to clear input                ctrl+s to stash prompt
+  shift+tab to cycle modes              ctrl+g to edit in $EDITOR
+  ctrl+x =/- to change effort           /keybindings to customize
+  ctrl+o to see full transcript
+  ctrl+t to toggle tasks
+  backslash (\) then enter for newline
+
+  For more help: https://github.com/jymchng/fdx-harness/tree/main/docs
+
+  ←/→ to switch tabs · Esc to close

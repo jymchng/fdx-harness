@@ -1,0 +1,32 @@
+ ▟██████▙  fdx 4.0.179
+ █  ✻   █  session-86b66cef ✓ · standin-1
+ ▜██████▛  /work/demo
+
+❯ hello
+
+● Hello from the stand-in. You said: hello
+
+
+
+
+
+
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Permissions:   Allow   Ask   Deny   Workspace
+
+  fdx won't ask before using allowed tools.
+  ⌕ Search…
+
+  ❯ Add a new rule…
+    Bash(git diff *)
+    Bash(npm run test *)
+    WebFetch(domain:example.com)
+
+  ↑/↓ to navigate · Enter to select · Type to search · ←/→ to switch tabs · Esc to close

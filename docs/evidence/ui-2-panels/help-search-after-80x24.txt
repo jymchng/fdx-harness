@@ -1,0 +1,24 @@
+ ▟██████▙  fdx 4.0.179
+ █  ✻   █  session-c9611363 ✓ · standin-1
+ ▜██████▛  /work/demo
+
+❯ hello
+
+● Hello from the stand-in. You said: hello
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Help   General   Commands   Custom commands
+
+  Browse the commands of fdx:
+  ⌕ com█
+
+  ❯ /help            Show help and available commands
+    /compact         Compact the model history and keep a summary
+    /autocompact     When to compact the context by itself
+    /sandbox         Keep the commands of the agent inside the project
+
+  ←/→ to switch tabs · Type to search · Esc to go back

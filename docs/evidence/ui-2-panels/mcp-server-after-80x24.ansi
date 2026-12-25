@@ -1,0 +1,24 @@
+[1m[38;5;173m ▟██████▙  [39mfdx 4.0.179[0m
+[1m[38;5;173m █  ✻   █  [0m[90msession-c9611363 ✓ · standin-1[39m
+[1m[38;5;173m ▜██████▛  [0m[90m/work/demo[39m
+
+[90m[48;5;237m❯ [39mhello
+[49m
+● Hello from the stand-in. You said: hello
+
+[38;5;147m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+[39m  [1m[38;5;147mdocs[0m
+
+  Status:        [32m✔ connected[39m
+  Command:       python3
+                 /work/fdx/tests/fixtures/mcp_test_serve
+                 r.py --prompts 1
+  Scope:         user
+  Capabilities:  3 tools · 1 prompt
+
+  [38;5;147m❯ View tools, resources and prompts[39m
+    Reconnect
+    Disable
+    Back
+
+  [90m↑/↓ to navigate · Enter to select · Esc to go back[39m

@@ -1452,7 +1452,7 @@ static JVal *prompt_item(const char *text, const PermRuleSet *allow, const PermR
     j_obj_set(item, "text", j_str(text));
     for (int s = 0; s < 2; s++) {
         JVal *l = j_arr();
-        for (int i = 0; sets[s] && i < sets[s]->n; i++) j_arr_add(l, j_str(sets[s]->v[i].text));
+        for (int i = 0; sets[s] && i < sets[s]->n; i++) if (sets[s]->v[i].text[0]) j_arr_add(l, j_str(sets[s]->v[i].text));
         j_obj_set(item, s ? "deny" : "allow", l);
     }
     return item;

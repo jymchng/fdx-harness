@@ -109,6 +109,10 @@ Every merge is a release of its own; the number in brackets is the pull request.
   and the kind of the session.
 - `/copy` offers the code blocks and quotes of a reply one by one; `w` writes the
   choice into a file. `/export` without a name asks: clipboard or file.
+- `/permissions`, `/mcp` and `/help` are dialogs below the conversation, with tabs
+  and a search. Rules can be deleted there, folders added and removed, and each MCP
+  server has a page of its own. `/permissions allow ...` refuses a rule that would do
+  nothing, and no rule is written over a settings file that cannot be read.
 - MCP servers that speak only protocol revision 2026-07-28, which has no
   handshake: tools, questions, prompts, resources and changed lists, over stdio
   and HTTP. fdx asks each server first and uses the handshake with the others;

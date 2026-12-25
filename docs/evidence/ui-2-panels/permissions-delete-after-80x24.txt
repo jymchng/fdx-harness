@@ -1,0 +1,24 @@
+ ▟██████▙  fdx 4.0.179
+ █  ✻   █  session-c9611363 ✓ · standin-1
+ ▜██████▛  /work/demo
+
+❯ hello
+
+● Hello from the stand-in. You said: hello
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Delete allowed tool?
+
+  Bash(git diff *)
+  From user settings, ~/.config/fdx/settings.json
+
+  Are you sure you want to delete this permission rule?
+
+    Yes
+  ❯ No
+
+  ↑/↓ to navigate · Enter to select · Esc to go back

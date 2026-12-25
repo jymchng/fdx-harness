@@ -252,6 +252,8 @@ def test_shown_as_it_is(w):
     a.keys("\x1b")
     a.see("ANSWER to")
     a.say("/mcp")
+    a.see("Manage MCP servers")
+    a.keys("\r")                                 # the page of the server shows its command
     a.see("<202E>gnp")
     assert "hunter2" not in a.text()
     listed = w.cli("mcp", "list")

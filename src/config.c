@@ -3062,6 +3062,42 @@ static int settings_put(const char *path, JVal *root) {
     return rc;
 }
 
+/* The rule as the lists of a Config have it. */
+static int same_rule(const char *written, const char *text) {
+    char tool[FDX_PERM_RULE_MAX], spec[FDX_PERM_RULE_MAX], is[FDX_PERM_RULE_MAX];
+    return config_perm_split(written, tool, sizeof tool, spec, sizeof spec) == 0 &&
+           rule_canonical(tool, spec, is, sizeof is) == 0 && !strcmp(is, text);
+}
+
+int config_perm_settings_remove(const char *path, const char *list, const char *rule) {
+    int missing = 0;
+    JVal *root = settings_read_root(path, &missing);
+    if (missing) return 1;
+    if (!root || root->t != J_OBJ) { j_free(root); return -1; }
+    JVal *arr = j_obj_get(j_obj_get(root, "permissions"), list);
+    size_t kept = 0, had = arr && arr->t == J_ARR ? arr->n : 0;
+    for (size_t i = 0; i < had; i++) {
+        if (same_rule(j_as_str(arr->items[i], ""), rule)) j_free(arr->items[i]);
+        else arr->items[kept++] = arr->items[i];
+    }
+    if (kept == had) { j_free(root); return 1; }
+    arr->n = kept;
+    return settings_put(path, root);
+}
+
+int config_perm_file(const char *project, const char *list, const char *rule, SettingsFile *out) {
+    SettingsFile files[FDX_SETTINGS_FILES];
+    for (int i = config_settings_files(project, files) - 1; i >= 0; i--) {
+        JVal *root = settings_read_root(files[i].path, NULL);
+        const JVal *arr = root && root->t == J_OBJ ? j_obj_get(j_obj_get(root, "permissions"), list) : NULL;
+        int here = 0;
+        for (size_t k = 0; arr && arr->t == J_ARR && k < arr->n; k++) here |= same_rule(j_as_str(arr->items[k], ""), rule);
+        j_free(root);
+        if (here) { *out = files[i]; return 1; }
+    }
+    return 0;
+}
+
 int config_sandbox_set(const char *path, int on, int auto_allow, int strict) {
     int missing = 0;
     JVal *root = settings_read_root(path, &missing);
@@ -3083,17 +3119,10 @@ int config_perm_settings_add(const char *path, const char *list, const char *rul
     char text[FDX_PERM_RULE_MAX];
     if (rule_canonical(tool, spec, text, sizeof text) != 0) return -1;
 
-    JVal *root = NULL;
-    FILE *f = fopen(path, "r");
-    if (f) {
-        Sb b; sb_init(&b);
-        char buf[4096]; size_t n;
-        while ((n = fread(buf, 1, sizeof buf, f)) > 0) sb_addn(&b, buf, n);
-        fclose(f);
-        if (b.len) root = j_parse(b.s, b.len);
-        sb_free(&b);
-    }
-    if (!root || root->t != J_OBJ) { j_free(root); root = j_obj(); }
+    int missing = 0;
+    JVal *root = settings_read_root(path, &missing);
+    if (!missing && (!root || root->t != J_OBJ)) { j_free(root); return -1; }      /* not a file to write over */
+    if (!root) root = j_obj();
     JVal *perms = j_obj_get(root, "permissions");
     if (!perms || perms->t != J_OBJ) {
         perms = j_obj();

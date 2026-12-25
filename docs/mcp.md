@@ -20,6 +20,9 @@
   approved. A variable that is held back is named by `/mcp`, `fdx mcp list` and,
   with `-p`, on stderr. `/mcp`, `fdx mcp list` and the log show a variable by its
   name and a header without its value.
+- `/mcp` lists the servers of the session with their state. Enter opens the page of
+  one: its command or address, what is wrong with it, its tools, and sign-in,
+  reconnect, disable or enable. `/mcp <action> <server>` does the same without it.
 - Servers that only you use in one project belong in your own
   `~/.config/fdx/settings.json`, under `"projects": { "/path/of/the/project": {
   "mcpServers": ... } }`.

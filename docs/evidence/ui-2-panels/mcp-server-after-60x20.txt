@@ -1,0 +1,20 @@
+
+❯ hello
+
+● Hello from the stand-in. You said: hello
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  docs
+
+  Status:        ✔ connected
+  Command:       python3
+                 /work/fdx/tests/fix
+                 tures/mcp_test_server.py --prompts 1
+  Scope:         user
+  Capabilities:  3 tools · 1 prompt
+
+  ❯ View tools, resources and prompts
+    Reconnect
+    Disable
+    Back
+
+  ↑/↓ to navigate · Enter to select · Esc to go back
