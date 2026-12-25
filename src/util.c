@@ -496,6 +496,13 @@ int fuzzy_match(const char *pattern, const char *text) {
 }
 
 /* ---- misc ---- */
+long env_number(const char *name, long dflt) {
+    const char *v = getenv(name);
+    char *end;
+    long n = v && *v ? strtol(v, &end, 10) : 0;
+    return n > 0 && !*end && n <= INT_MAX ? n : dflt;
+}
+
 int64_t now_ms(void) {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);

@@ -230,6 +230,7 @@ static int load_cb_msgs(void *ud, int argc, char **argv, char **col) {
             if (m->act.status == ACT_RUNNING) m->act.status = ACT_FAIL;
             break;
         case MSG_ERROR: m = conv_add_error(&a->conv, content); break;
+        case MSG_THINKING: m = conv_add_thinking(&a->conv, content); break;
         default: m = conv_add_system(&a->conv, content); msg_set_detail(m, detail); break;
     }
     if (m) { m->id = id; m->ts = (time_t)ts; }
@@ -398,8 +399,8 @@ int storage_list_sessions(const char *project_root, StoredSession **out, size_t 
         " GROUP BY project_path;",
         list_msgs_cb, &g, NULL);
     sqlite3_exec(db,
-        /* the last thing said; a notice (MSG_SYSTEM) is none */
-        "SELECT project_path, content FROM messages WHERE type != 5 ORDER BY project_path, id;",
+        /* the last thing said; a notice (MSG_SYSTEM) and a thought (MSG_THINKING) are none */
+        "SELECT project_path, content FROM messages WHERE type NOT IN (5, 6) ORDER BY project_path, id;",
         list_preview_cb, &g, NULL);
     sqlite3_close(db);
 

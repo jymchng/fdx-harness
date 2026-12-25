@@ -108,6 +108,8 @@ int self_exe_path(char *buf, size_t n);
 
 /* ---- misc ---- */
 int64_t now_ms(void);
+/* A variable that holds a number above 0, else dflt. */
+long env_number(const char *name, long dflt);
 void msleep(int ms);
 void now_str(char *buf, size_t n);         /* "%Y-%m-%d %H:%M" */
 uint64_t hash_str(const char *s);

@@ -95,6 +95,11 @@ Msg *conv_add_error(Conv *c, const char *text) {
     m->text = xstrdup(text ? text : "");
     return m;
 }
+Msg *conv_add_thinking(Conv *c, const char *text) {
+    Msg *m = conv_alloc_msg(c, MSG_THINKING);
+    m->text = xstrdup(text ? text : "");
+    return m;
+}
 Msg *conv_add_system(Conv *c, const char *text) {
     Msg *m = conv_alloc_msg(c, MSG_SYSTEM);
     m->text = xstrdup(text ? text : "");
@@ -1455,6 +1460,22 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
                       FG_RED, 0, &m->cache);
             break;
         }
+        case MSG_THINKING: {
+            /* folded to one line; the transcript has the text */
+            int any = m->text[strspn(m->text, " \t\r\n")] != 0;
+            SegLine l; memset(&l, 0, sizeof l);
+            if (sep) { push_line(&m->cache, l); memset(&l, 0, sizeof l); }
+            seg_add(&l, "∴ Thinking", FG_GRAY, AT_DIM | AT_ITALIC);
+            if (any && !expand_all) seg_add(&l, " (ctrl+o to expand)", FG_GRAY, AT_DIM);
+            push_line(&m->cache, l);
+            if (any && expand_all) {
+                SegLines text;                  /* wrap_text() begins a new list */
+                wrap_text(m->text, width, "  ", FG_GRAY, 0, "  ", FG_GRAY, 0, FG_GRAY, AT_ITALIC, &text);
+                for (size_t i = 0; i < text.n; i++) push_line(&m->cache, text.lines[i]);
+                free(text.lines);
+            }
+            break;
+        }
         case MSG_SYSTEM: case MSG_PASTED: {
             Sb fp, rp;
             sb_init(&fp); sb_init(&rp);
@@ -1505,7 +1526,7 @@ char *conv_copy_block(const Msg *m, const char **kind) {
             if (!m->text || !m->text[0]) return NULL;
             if (kind) *kind = strstr(m->text, "```") ? "code" : "message";
             return xstrdup(m->text);
-        case MSG_SYSTEM:
+        case MSG_SYSTEM: case MSG_THINKING:
             if (!m->text || !m->text[0]) return NULL;
             if (kind) *kind = "message";
             return xstrdup(m->text);
@@ -1718,7 +1739,8 @@ size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
          * activity that preceded it. */
         int sep = pv && m->type == MSG_AGENT &&
                   (pv->type == MSG_USER || pv->type == MSG_AGENT ||
-                   pv->type == MSG_ACTIVITY);
+                   pv->type == MSG_ACTIVITY || pv->type == MSG_THINKING);
+        if (m->type == MSG_THINKING) sep = pv && pv->type != MSG_THINKING;
         int ea = expand_all || m->force_expand;
         if (m->dirty || m->cache_w != width || m->act_expand != ea ||
             m->cache_cont != cont || m->cache_sep != sep) {
