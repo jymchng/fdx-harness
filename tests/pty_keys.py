@@ -277,23 +277,34 @@ def test_views(w):
     a.keys("\x1bv\x1b[1;2B\x1b[1;2F\x1b[99;6u")
     a.see("selection")
     a.keys("/theme\r")
-    a.see("Theme")
+    a.see("Gallery")
     first = a.text()
     a.keys("\x1b[F")
     a.until("another part of the list", lambda: a.text() != first)
     a.keys("\x1b[H")
     a.until("the top again", lambda: a.text() == first)
     a.keys("\x1b")
-    a.gone("Theme")
+    a.gone("Gallery")
     # half of what is shown, and with a binding all of it
     bind(w, "Scroll", {"meta+u": "scroll:fullPageUp"})
-    a.say("run: seq -f 'row %03g' 1 9; echo done")
-    a.see("ANSWER to")
-    a.gone("esc to interrupt")
+    for i in range(8):
+        a.say("number %d column" % i)
+        a.see("number %d column" % i)
+        a.until("the answer", lambda: "row8" in a.text().split("number %d column" % i)[-1])
+        a.gone("esc to interrupt")
+
+    def top():
+        """The first prompt on the screen."""
+        return int(a.text().split("number ")[1].split()[0])
+    last = top()
+    assert last >= 5, a.text()
     a.keys("\x1b[5~")
-    a.keys("\x1b[F")
+    half = top()
+    assert half < last, a.text()
+    a.keys("\x1b[6~")
+    a.until("the end again", lambda: top() == last)
     a.keys("\x1bu")
-    a.see("hello")
+    assert top() < half, a.text()
 
 
 if __name__ == "__main__":
