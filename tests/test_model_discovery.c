@@ -1,6 +1,6 @@
 /* fdx - tests/test_model_discovery.c
  * Live /models discovery: config parsing (settings key, alias, env), response
- * shapes, dedupe/sort, malformed/empty/error fallback, timeout, auth header
+ * shapes, the order of the provider, malformed/empty/error fallback, timeout, auth header
  * selection, no-key behaviour, the process cache and the /model picker rows.
  * The HTTP cases run against tools/mock_anthropic_server.py, scripted through
  * MOCK_MODELS_FILE, so they exercise the real curl path. */
@@ -182,7 +182,7 @@ static void test_config_parsing(void) {
     Config c;
 
     config_defaults(&c);
-    CHECK(c.discover_models == 0);
+    CHECK(c.discover_models == -1);          /* as each provider says */
 
     write_settings("{\"discoverModels\":true}");
     config_defaults(&c);
@@ -271,14 +271,14 @@ static void expect_parse(const char *body, const char *const *want, size_t n) {
 
 static void test_parse_shapes(void) {
     fprintf(stderr, "-- parse shapes\n");
-    static const char *const ab[] = { "a", "b" };
-    static const char *const xyz[] = { "x", "y", "z" };
+    static const char *const ba[] = { "b", "a" };
+    static const char *const zxy[] = { "z", "x", "y" };
     expect_parse("{\"data\":[{\"id\":\"b\"},{\"id\":\"a\"},{\"id\":\"a\"},"
-                 "{\"name\":\"no-id\"},{\"id\":\"\"}]}", ab, 2);
+                 "{\"name\":\"no-id\"},{\"id\":\"\"}]}", ba, 2);
     expect_parse("{\"models\":[{\"id\":\"z\"},{\"id\":\"x\"},{\"id\":\"y\"}]}",
-                 xyz, 3);
+                 zxy, 3);
     expect_parse("[{\"id\":\"b\"},{\"id\":\"a\"},42,\"x\",{\"id\":\"b\"}]",
-                 ab, 2);
+                 ba, 2);
     expect_parse("{\"data\":[]}", NULL, 0);
 
     char **v = NULL;
@@ -325,21 +325,21 @@ static void test_fetch_cases(void) {
     setenv("ANTHROPIC_API_KEY", "test-key", 1);
 
     model_discovery_reset_cache();
-    static const char *const ab[] = { "a", "b" };
+    static const char *const ba[] = { "b", "a" };
     script_models("{\"status\":200,\"body\":{\"data\":[{\"id\":\"b\"},"
                   "{\"id\":\"a\"},{\"id\":\"a\"}]}}");
-    expect_fetch(&c, ab, 2);
+    expect_fetch(&c, ba, 2);
 
     model_discovery_reset_cache();
-    static const char *const xyz[] = { "x", "y", "z" };
+    static const char *const yzx[] = { "y", "z", "x" };
     script_models("{\"status\":200,\"body\":{\"models\":[{\"id\":\"y\"},"
                   "{\"id\":\"z\"},{\"id\":\"x\"}]}}");
-    expect_fetch(&c, xyz, 3);
+    expect_fetch(&c, yzx, 3);
 
     model_discovery_reset_cache();
     script_models("{\"status\":200,\"body\":[{\"id\":\"q\"},{\"id\":\"p\"}]}");
-    static const char *const pq[] = { "p", "q" };
-    expect_fetch(&c, pq, 2);
+    static const char *const qp[] = { "q", "p" };
+    expect_fetch(&c, qp, 2);
 
     model_discovery_reset_cache();
     script_models("{\"status\":200,\"body\":\"{not json\"}");
@@ -493,7 +493,7 @@ static void test_popup_rows(void) {
     CHECK(strstr(descs[0], "https://openai-agt.wasmer.app") != NULL);
     int custom_desc = 0;
     for (size_t i = 0; i < n; i++)
-        if (!strncmp(descs[i], "custom", 6)) custom_desc = 1;
+        if (!strcmp(items[i], "gw/gpt-7") && strstr(descs[i], "https://openai-agt.wasmer.app")) custom_desc = 1;
     CHECK(custom_desc);
     model_discovery_free_rows(items, descs, n);
 

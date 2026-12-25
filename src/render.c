@@ -137,7 +137,7 @@ static void hub_count_text(App *ap, char *out, size_t n) {
 static const char *header_billing(const App *ap, const char *provider) {
     if (!strcmp(provider, "mock")) return ap->cfg.login == LOGIN_NONE ? "Not logged in" : "no provider";
     const char *key = getenv("CODEX_API_KEY");
-    return !strcmp(provider, "codex") && !(key && *key) ? "ChatGPT subscription" : "API Usage Billing";
+    return !strcmp(provider, "chatgpt") && !(key && *key) ? "ChatGPT subscription" : "API Usage Billing";
 }
 
 #define HEADER_MAX 7
@@ -3555,7 +3555,7 @@ static void draw_sign_in(App *ap) {
     } else if (ap->signin_step == 2) {
         const char *p = ap->signin_provider;
         snprintf(line, sizeof line, "Paste the API key of your %s account:", !strcmp(p, "anthropic") ? "Anthropic"
-                 : !strcmp(p, "openai") ? "OpenAI" : !strcmp(p, "google") ? "Google" : "xAI");
+                 : !strcmp(p, "openai") ? "OpenAI" : !strcmp(p, "gemini") ? "Google" : "xAI");
         dlg_text(&d, 1, line, FG_DEFAULT, AT_BOLD, DLG_KEEP);
         dlg_air(&d);
         int stars = (int)ap->signin_ed.buf.len, most = term_w() - 8;
@@ -3574,6 +3574,7 @@ static void draw_sign_in(App *ap) {
     } else {
         dlg_text(&d, 1, "fdx can be used with an API key, billed by use, or with a ChatGPT subscription.", FG_DEFAULT, 0, DLG_NOTE);
         dlg_air(&d);
+        if (ap->signin_several[0]) { dlg_text(&d, 1, ap->signin_several, ux_color(UXC_WARNING), 0, DLG_KEEP); dlg_air(&d); }
         dlg_text(&d, 1, ap->signin_step ? "Select a provider:" : "Select login method:", FG_DEFAULT, AT_BOLD, DLG_KEEP);
         dlg_air(&d);
         for (int i = 0; i < 3; i++) dlg_option(&d, 1, i, i + 1, ap->signin_sel == i, (ap->signin_step ? OTHER : FIRST)[i]);

@@ -13,10 +13,14 @@
 #include "provider_registry.h"
 #include "codex.h"
 #include "../auth.h"
+#include "../providers.h"
 #include "../ipc/json.h"
 #include "../util.h"
 
+#include "../log.h"
 #include <fcntl.h>
+#include <pthread.h>
+#include <stdatomic.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -45,8 +49,12 @@ typedef struct {
 
 static CacheEntry *g_cache;
 static size_t g_ncache;
+static pthread_mutex_t g_mx = PTHREAD_MUTEX_INITIALIZER;
+static atomic_int g_busy;
+static atomic_uint g_count;
 
 void model_discovery_reset_cache(void) {
+    pthread_mutex_lock(&g_mx);
     for (size_t i = 0; i < g_ncache; i++) {
         free(g_cache[i].key);
         model_discovery_free(g_cache[i].items, g_cache[i].n);
@@ -54,6 +62,7 @@ void model_discovery_reset_cache(void) {
     free(g_cache);
     g_cache = NULL;
     g_ncache = 0;
+    pthread_mutex_unlock(&g_mx);
 }
 
 static char **copy_list(char *const *v, size_t n) {
@@ -69,7 +78,16 @@ static CacheEntry *cache_find(const char *key) {
     return NULL;
 }
 
+static int cache_read(const char *key, char ***out, size_t *n) {
+    pthread_mutex_lock(&g_mx);
+    CacheEntry *e = cache_find(key);
+    if (e) { *out = copy_list(e->items, e->n); *n = e->n; }
+    pthread_mutex_unlock(&g_mx);
+    return e ? 0 : -1;
+}
+
 static void cache_store(const char *key, char *const *items, size_t n) {
+    pthread_mutex_lock(&g_mx);
     CacheEntry *e = cache_find(key);
     if (e) {
         model_discovery_free(e->items, e->n);
@@ -80,6 +98,7 @@ static void cache_store(const char *key, char *const *items, size_t n) {
     }
     e->items = copy_list(items, n);
     e->n = n;
+    pthread_mutex_unlock(&g_mx);
 }
 
 /* ---- parsing ---- */
@@ -93,10 +112,6 @@ static void push_id(char ***v, size_t *n, size_t *cap, const char *id) {
         *v = xrealloc(*v, *cap * sizeof **v);
     }
     (*v)[(*n)++] = xstrdup(id);
-}
-
-static int cmp_str(const void *a, const void *b) {
-    return strcmp(*(char *const *)a, *(char *const *)b);
 }
 
 void model_discovery_free(char **models, size_t n) {
@@ -134,7 +149,6 @@ int model_discovery_parse(const char *body, char ***out, size_t *n) {
         push_id(&v, &cnt, &cap, j_as_str(j_obj_get(e, "id"), NULL));
     }
     j_free(root);
-    if (cnt) qsort(v, cnt, sizeof *v, cmp_str);
     if (out) *out = v;
     else model_discovery_free(v, cnt);
     if (n) *n = cnt;
@@ -230,21 +244,9 @@ static const ProviderModel *catalog_for(const Config *cfg) {
     return provider_catalog_match(cfg->provider, cfg->default_model);
 }
 
-/* cfg->provider_base_url wins, then the catalog entry's default. */
-static void resolve_base(const Config *cfg, const ProviderModel *pm,
-                         char *out, size_t n) {
-    out[0] = 0;
-    const char *own = provider_env_base(cfg->provider);
-    const char *base = cfg->provider_base_url[0] ? cfg->provider_base_url
-                       : own ? own : pm && pm->base_url[0] ? pm->base_url : NULL;
-    if (!base) {
-        size_t cn = 0;
-        const ProviderModel *cat = provider_catalog(&cn);
-        for (size_t i = 0; i < cn && !base; i++)
-            if (!strcmp(cat[i].provider, cfg->provider) && cat[i].base_url[0])
-                base = cat[i].base_url;
-    }
-    if (base) snprintf(out, n, "%s", base);
+static void resolve_base(const Config *cfg, char *out, size_t n) {
+    const ProviderDef *d = provider_def(cfg, cfg->provider);
+    snprintf(out, n, "%s", d ? provider_base(cfg, d) : cfg->provider_base_url);
 }
 
 static void seterr(char *err, size_t errn, const char *fmt, ...) {
@@ -269,31 +271,26 @@ int model_discovery_ask(const Config *cfg, char ***out, size_t *n,
     if (err && errn) err[0] = 0;
     if (!cfg || !out || !n) { seterr(err, errn, "no configuration"); return -1; }
 
-    const ProviderModel *pm = catalog_for(cfg);
     ProviderDialect dialect = provider_dialect_resolve(cfg->provider,
                                                        cfg->default_model,
                                                        cfg->dialect);
     int anthropic = dialect == PROV_DIALECT_ANTHROPIC;
     const char *provider_id = cfg->provider;
-    const char *catalog_env = pm ? pm->key_env : NULL;
 
     char base[512];
-    resolve_base(cfg, pm, base, sizeof base);
+    resolve_base(cfg, base, sizeof base);
     if (!base[0]) {
         seterr(err, errn, "no base URL configured for %s", cfg->provider);
         return -1;
     }
 
     AuthHeaders auth;
-    auth_headers(&auth, provider_id, cfg->api_key_env, catalog_env, cfg->api_key_helper, anthropic, 0);
-    int has_key = auth.has_key && !auth.bad;
+    auth_headers(&auth, cfg, anthropic, 0);
+    int has_key = (auth.has_key || !auth.needs_key) && !auth.bad;
     char cache_key[600];
     snprintf(cache_key, sizeof cache_key, "%s|%d", base, has_key ? 1 : 0);
 
-    CacheEntry *hit = cache_find(cache_key);
-    if (hit) {
-        *out = copy_list(hit->items, hit->n);
-        *n = hit->n;
+    if (cache_read(cache_key, out, n) == 0) {
         auth_headers_free(&auth);
         return 0;
     }
@@ -307,6 +304,12 @@ int model_discovery_ask(const Config *cfg, char ***out, size_t *n,
     char url[640];
     size_t bl = strlen(base);
     while (bl && base[bl - 1] == '/') bl--;
+    if (anthropic) {        /* its address has no version in it */
+        char *more = xstrdupf("%santhropic-version: 2023-06-01\n", auth.lines);
+        memset(auth.lines, 0, strlen(auth.lines));
+        free(auth.lines);
+        auth.lines = more;
+    }
     int codex = dialect == PROV_DIALECT_CODEX;
     if (codex && auth.token && cfg->project_address[0] && strcmp(base, CODEX_BASE_URL)) {     /* nor is it asked there */
         auth_headers_free(&auth);
@@ -314,7 +317,9 @@ int model_discovery_ask(const Config *cfg, char ***out, size_t *n,
         return -1;
     }
     /* without a version of Codex the service lists nothing */
-    snprintf(url, sizeof url, "%.*s/models%s", (int)bl, base, codex ? "?client_version=0.177.3" : "");
+    int versioned = bl > 3 && !strncmp(base + bl - 3, "/v1", 3);
+    snprintf(url, sizeof url, codex ? "%.*s/models?client_version=0.177.3" : !anthropic ? "%.*s/models"
+             : versioned ? "%.*s/models?limit=1000" : "%.*s/v1/models?limit=1000", (int)bl, base);
 
     char *body = NULL;
     int status = 0, curl_rc = 0;
@@ -328,7 +333,13 @@ int model_discovery_ask(const Config *cfg, char ***out, size_t *n,
     }
     if (curl_rc != 0) {
         if (curl_rc == 28) seterr(err, errn, "request timed out");
-        else seterr(err, errn, "request failed (curl exit %d)", curl_rc);
+        else if (curl_rc == 7) {
+            const ProviderDef *d = provider_def(cfg, cfg->provider);
+            const char *host = strstr(base, "://");
+            host = host ? host + 3 : base;
+            seterr(err, errn, "Nothing answers at %.*s (connection refused). Start the server of %s%s%s, or pick another provider with /model",
+                   (int)strcspn(host, "/"), host, cfg->provider, d && *d->start ? ": " : "", d ? d->start : "");
+        } else seterr(err, errn, "request failed (curl exit %d)", curl_rc);
         free(body);
         return -1;
     }
@@ -367,6 +378,41 @@ int model_discovery_ask(const Config *cfg, char ***out, size_t *n,
     return 0;
 }
 
+int model_discovery_cached(const Config *cfg, char ***out, size_t *n) {
+    char base[512], key[600];
+    resolve_base(cfg, base, sizeof base);
+    for (int has_key = 1; has_key >= 0; has_key--) {
+        snprintf(key, sizeof key, "%s|%d", base, has_key);
+        if (cache_read(key, out, n) == 0) return 0;
+    }
+    return -1;
+}
+
+static void *fetch_thread(void *arg) {
+    Config *cfg = arg;
+    char **models = NULL, err[200];
+    size_t n = 0;
+    int rc = model_discovery_fetch(cfg, &models, &n, err, sizeof err);
+    if (rc) log_msg(LOG_INFO, "models of %s: %s", cfg->provider, err);
+    model_discovery_free(models, n);
+    free(cfg);
+    if (!rc) atomic_fetch_add(&g_count, 1);
+    atomic_store(&g_busy, 0);
+    return NULL;
+}
+
+void model_discovery_start(const Config *cfg) {
+    if (atomic_exchange(&g_busy, 1)) return;
+    Config *own = xmalloc(sizeof *own);
+    *own = *cfg;
+    pthread_t t;
+    if (pthread_create(&t, NULL, fetch_thread, own) == 0) { pthread_detach(t); return; }
+    free(own);
+    atomic_store(&g_busy, 0);
+}
+
+unsigned model_discovery_count(void) { return atomic_load(&g_count); }
+
 /* ---- picker rows ---- */
 
 void model_discovery_free_rows(char **items, char **descs, size_t n) {
@@ -392,8 +438,8 @@ size_t model_discovery_rows(const Config *cfg, char *const *live, size_t nlive,
     size_t cn = 0;
     const ProviderModel *cat = provider_catalog(&cn);
     size_t custom = 0;
-    for (int i = 0; i < cfg->nproviders; i++)
-        custom += (size_t)cfg->providers[i].nmodels;
+    const ProviderDef *cp;
+    for (size_t i = 0; (cp = provider_visible(cfg, i)); i++) custom += 1 + (cp->models ? cp->models->n : 0);
     size_t cap = nlive + cn + custom + 2;
     char **items = xmalloc(cap * sizeof *items);
     char **descs = xmalloc(cap * sizeof *descs);
@@ -403,7 +449,7 @@ size_t model_discovery_rows(const Config *cfg, char *const *live, size_t nlive,
     items[k] = xstrdupf("%s/%s ✔", cfg->provider, cfg->default_model);
     char base[512];
     const ProviderModel *cur = catalog_for(cfg);
-    resolve_base(cfg, cur, base, sizeof base);
+    resolve_base(cfg, base, sizeof base);
     char cur_ctx[24] = "";
     /* catalog_for() gives the provider's first entry for no model ("default"), and for an unknown one */
     const char *name = cur && !strcmp(cfg->default_model, "default") ? cur->model : cfg->default_model;
@@ -429,27 +475,25 @@ size_t model_discovery_rows(const Config *cfg, char *const *live, size_t nlive,
         k++;
     }
 
-    /* Custom "providers" definitions: their models are always offered, even
-     * without live discovery, and the current one is skipped (first row). */
-    for (int i = 0; i < cfg->nproviders; i++) {
-        const CustomProvider *cp = &cfg->providers[i];
-        for (int m = 0; m < cp->nmodels; m++) {
-            if (!strcmp(cp->id, cfg->provider) &&
-                !strcmp(cp->models[m], cfg->default_model)) continue;
-            char spec[FDX_PROVIDER_ID_MAX + 66];
-            snprintf(spec, sizeof spec, "%s/%s", cp->id, cp->models[m]);
+    /* What the settings list for a provider is always offered; one that can be
+     * used and of which no model is known here, with the first of its own list. */
+    for (size_t i = 0; (cp = provider_visible(cfg, i)); i++) {
+        size_t nm = cp->models ? cp->models->n : 0;
+        const ProviderModel *known = provider_catalog_match(cp->id, "default");
+        for (size_t m = 0; m <= nm; m++) {
+            const char *model = m < nm ? cp->models->items[m]->str : cp->model;
+            if (m == nm && !*model && !nm && cp->discover && strcmp(cp->id, cfg->provider) && !(known && !strcmp(known->provider, cp->id)) &&
+                (!cp->local || cp->own) && provider_configured(cfg, cp->id)) model = "default";
+            if (!*model || (!strcmp(cp->id, cfg->provider) && !strcmp(model, cfg->default_model))) continue;
+            char spec[FDX_PROVIDER_ID_MAX + 130];
+            snprintf(spec, sizeof spec, "%s/%s", cp->id, model);
             int seen = 0;
             for (size_t j = 0; j < k && !seen; j++)
                 seen = !strcmp(items[j], spec);
             if (seen) continue;
             items[k] = xstrdup(spec);
-            descs[k] = cp->base_url[0]
-                ? xstrdupf("custom · %s%s · %s",
-                           cp->dialect[0] ? cp->dialect : "auto",
-                           cp->dialect[0] ? " dialect" : "", cp->base_url)
-                : xstrdupf("custom · %s%s",
-                           cp->dialect[0] ? cp->dialect : "auto",
-                           cp->dialect[0] ? " dialect" : "");
+            descs[k] = xstrdupf("%s%s%s%s", cp->title, *cp->base_url ? " · " : "", cp->base_url,
+                                strcmp(model, "default") ? "" : " · the first model it lists");
             k++;
         }
     }
@@ -457,9 +501,9 @@ size_t model_discovery_rows(const Config *cfg, char *const *live, size_t nlive,
     /* first the ones that can be used now, then those without a key */
     for (size_t at = 0; at < 2 * cn; at++) {
         const ProviderModel *p = &cat[at % cn];
-        char *key = p->key_env ? auth_resolve_key(p->provider, p->key_env) : NULL;
-        int key_ok = !p->key_env || (key && *key);
-        free(key);
+        const ProviderDef *def = provider_def(cfg, p->provider);
+        if (!def) continue;                     /* "disabled" */
+        int key_ok = provider_configured(cfg, p->provider);
         if (key_ok != (at < cn)) continue;
         if (!strcmp(p->provider, cfg->provider) &&
             !strcmp(p->model, cfg->default_model)) continue;   /* current row */

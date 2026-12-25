@@ -287,7 +287,7 @@ def test_no_simulated_answer(w):
     bare(w)
     r = subprocess.run([day.BIN, "-p", "hello"], env=w.env, cwd=w.proj, stdin=subprocess.DEVNULL,
                        capture_output=True, text=True, timeout=30)
-    assert r.returncode == 1 and "Not logged in" in r.stderr and not r.stdout, r
+    assert r.returncode == 1 and "No model provider is set up" in r.stderr and not r.stdout, r
 
 
 if __name__ == "__main__":

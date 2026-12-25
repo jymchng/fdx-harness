@@ -1,0 +1,4 @@
+fdx: There is no provider "gww". To see them: fdx config providers · Did you mean: fdx auth login gw
+   PROVIDER  CREDENTIAL    SOURCE
+*  gw        key ••••••••  $GATEWAY_KEY
+$

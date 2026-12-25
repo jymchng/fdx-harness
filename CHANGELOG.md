@@ -9,6 +9,19 @@ Every merge is a release of its own; the number in brackets is the pull request.
 ## Unreleased
 
 ### Changed
+- **Providers are set up as in OnlyBash**: the same built-in ones with the same names,
+  addresses and variables (Mistral, DeepSeek, Groq, OpenRouter, Ollama, LM Studio
+  and others are new), and every field under `"providers"`
+  ([custom-providers.md](docs/ux/custom-providers.md)). `google` is now `gemini`
+  and `codex` is `chatgpt`; the old names still work.
+- **A key is looked for in OnlyBash's order**: `FDX_API_KEY`, `apiKey`,
+  `apiKeyHelper`, `apiKeyEnv`, `fdx auth login`. The helper now goes before the
+  variables. When that gives you another key, fdx says so once.
+- **The files of a project never say where requests go, what they carry or how a
+  key is found**, trusted or not. fdx names what it left out. Put it into
+  `.fdx/settings.local.json`, not committed, or into your own settings.
+- Without a chosen provider: `anthropic` if it has a key, else the only one with a
+  key. With several, fdx asks which.
 - A command typed at the prompt has a row of its own above what it says, as in
   Claude Code. `/compact` shows its row at once, then `Compacting conversation…`
   with the time, and row and result are there again after a resume.
@@ -132,6 +145,10 @@ Every merge is a release of its own; the number in brackets is the pull request.
   the last change at once. (#357)
 
 ### Added
+- `fdx config providers`, `add-provider`, `get`, `set`, `unset`, `check` and `path`,
+  as in OnlyBash. Wrong values are refused and nothing is written.
+- `/model` shows what the provider lists, without waiting for it, and without a
+  chosen model the first of that list is used.
 - The list of past conversations (`/resume`, `fdx --resume`): Space shows a
   conversation, Ctrl+A widens the list to all projects, Ctrl+W to the other
   worktrees of the repository, Ctrl+B narrows it to the current git branch. A

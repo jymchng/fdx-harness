@@ -1,0 +1,17 @@
+added provider gw to /tmp/demo/home/.config/fdx/settings.json
+gw is now the active provider
+✓ models: gpt-7, gpt-7-mini
+$ fdx config set providers.gw.bseUrl x; fdx config set providers.gw.api soap; fdx config get provide
+rs.gw
+fdx: providers.gw.bseUrl: unknown field providers.gw.bseUrl (see `fdx config help` for keys)
+fdx: providers.gw.api: "soap" is not valid (want openai, anthropic, codex) (nothing written)
+{
+  "headers": {
+    "X-A": "b"
+  },
+  "model": "gpt-7"
+}
+  from /tmp/demo/shop/.fdx/settings.json
+  overrides /tmp/demo/home/.config/fdx/settings.json: {"api":"o
+penai","baseUrl":"http://127.0.0.1:8000/v1","discoverModels":true,"apiKeyEnv":["GATEWAY_KEY"]}
+$

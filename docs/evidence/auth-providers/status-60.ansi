@@ -1,0 +1,7 @@
+fdx did not start because this folder isn't trusted.
+Run fdx again and choose Yes, or run it in another folder.
+$ /model
+bash: /model: No such file or directory
+$ .fdx/status
+bash: .fdx/status: No such file or directory
+$

@@ -1,0 +1,3 @@
+fdx did not start because this folder isn't trusted.
+Run fdx again and choose Yes, or run it in another folder.
+$

@@ -215,7 +215,8 @@ static void about(FdxSession *s, JVal *o) {
     size_t n = strcspn(host, "/?#");
     for (size_t i = n; i-- > 0; ) if (host[i] == '@') { host += i + 1; n -= i + 1; break; }
     char *at = xstrndup(host, n);
-    char *key = auth_key_source(c->provider, c->api_key_env, pm ? pm->key_env : NULL, c->api_key_helper);
+    char key[160];
+    provider_has_key(c, c->provider, key, sizeof key);
     j_obj_set(o, "version", j_str(FDX_VERSION));
     j_obj_set(o, "provider", j_str(c->provider));
     j_obj_set(o, "model", j_str(c->default_model));
@@ -224,7 +225,6 @@ static void about(FdxSession *s, JVal *o) {
     pthread_mutex_lock(&s->mx);
     j_obj_set(o, "background", j_bool(s->background));
     pthread_mutex_unlock(&s->mx);
-    free(key);
     free(at);
 }
 

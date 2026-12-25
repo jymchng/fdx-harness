@@ -9,6 +9,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "../auth.h"
 #include "provider.h"
 #include "config.h"
 #include "../util.h"
@@ -748,9 +749,10 @@ static int mock_run(AgentOps *ops, const char *prompt) {
     capture_prompt(prompt);
     const MockCtx *mock = ops->prov_ctx;
     if (mock && mock->cfg && mock->cfg->login == LOGIN_NONE) {      /* never an answer that looks real */
-        static const char NONE[] = "Not logged in: no model provider is connected. Start fdx to sign in, or set ANTHROPIC_API_KEY.";
-        if (ops->failed) ops->failed(ops->ud, "authentication_failed", NULL, NONE);
-        emit(ops, NONE);
+        char *problem = provider_problem(mock->cfg, mock->cfg->provider);
+        if (ops->failed) ops->failed(ops->ud, "authentication_failed", NULL, problem);
+        emit(ops, problem);
+        free(problem);
         return -1;
     }
     if (str_starts_ci(prompt, "@do:"))

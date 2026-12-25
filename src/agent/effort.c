@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #endif
 #include "effort.h"
+#include "../providers.h"
 #include "../runopts.h"
 #include "../util.h"
 
@@ -336,6 +337,16 @@ void effort_terms(const EffortAsk *q, EffortTerms *t) {
     if (env_on("CLAUDE_CODE_DISABLE_THINKING")) { t->think = THINK_NOT; t->stop = 0; }
     if (no & REFUSED_THINKING) { t->think = THINK_NOT; t->stop = 0; }
     if (no & REFUSED_EFFORT) t->level = EFFORT_NOT;
+    /* what the settings say that this provider takes: none at all, or these
+     * beside the three that everybody knows */
+    const ProviderDef *d = provider_def(q->cfg, q->cfg->provider);
+    const JVal *takes = d ? j_obj_get(d->reasoning, "efforts") : NULL;
+    if (takes && !takes->n) t->level = EFFORT_NOT;
+    else if (takes && q->openai) {
+        unsigned may = BIT(EFFORT_LOW) | BIT(EFFORT_MEDIUM) | BIT(EFFORT_HIGH);
+        for (size_t i = 0; i < takes->n; i++) may |= BIT(effort_parse(j_as_str(takes->items[i], "")));
+        t->level = at_most(may, t->level);
+    }
     t->summaries = q->cfg->thinking_summaries;
 
     long out = env_count("CLAUDE_CODE_MAX_OUTPUT_TOKENS");

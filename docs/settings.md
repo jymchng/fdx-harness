@@ -30,7 +30,7 @@ of it. `--setting-sources` leaves files out
 
 | Key | |
 | --- | --- |
-| `provider`, `model`, `baseUrl`, `dialect`, `apiKeyEnv`, `providers`, `discoverModels` | which model answers: [providers](ux/provider-reference.md), [your own](ux/custom-providers.md), [discovery](ux/model-discovery.md) |
+| `provider`, `model`, `baseUrl`, `dialect`, `apiKeyEnv`, `providers`, `discoverModels` | which model answers. `fdx config` lists the providers and changes these keys: [providers](ux/provider-reference.md), [your own](ux/custom-providers.md), [discovery](ux/model-discovery.md) |
 | `fallbackModel` | models to go on with when the first is overloaded ([options](ux/cli-reference.md#options-for-one-run)) |
 | `modelPricing` | prices of your own for `/cost` ([print mode](ux/headless-sdk-reference.md)) |
 | `env` | variables for the session and its commands |
@@ -62,7 +62,7 @@ name the files that were read and the keys in them that do nothing in fdx.
 | `attribution`, `includeCoAuthoredBy` | what the model writes under commits (`commit`) and pull requests (`pr`); `""` or `false`: nothing |
 | `language` | what the model answers in |
 | `editorMode` | `"vim"` |
-| `apiKeyHelper` | a command that prints the API key, for the provider `anthropic`. It runs again after five minutes (`CLAUDE_CODE_API_KEY_HELPER_TTL_MS`) and when the key is refused. From project files only once you agreed to run their hooks |
+| `apiKeyHelper` | a command that prints the API key, for the active provider; in a file of Claude Code for `anthropic`. It runs again after five minutes (`CLAUDE_CODE_API_KEY_HELPER_TTL_MS`) and when the key is refused. A provider can have one of its own. Never from the files of a project |
 | `autoMemoryEnabled`, `autoMemoryDirectory` | [auto memory](auto-memory.md) |
 | `preferredNotifChannel` | how fdx [calls you](#notifications) |
 | `autoMode` | what auto mode is told of your surroundings, and more rules for it: [auto mode](ux/auto-mode.md). Not from project files |
@@ -91,7 +91,8 @@ name the files that were read and the keys in them that do nothing in fdx.
 | `MCP_PROTOCOL_NEGOTIATION`, `MCP_SDK_GENERATION` | `legacy`, or `v1`: no MCP server is asked for protocol revision 2026-07-28; `auto`: every one is ([MCP](mcp.md)) |
 | `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS` | after how long an MCP call goes on in the background ([MCP](mcp.md)) |
 | `CLAUDE_CODE_DISABLE_1M_CONTEXT` | `1`: the window of every Claude model is 200,000 tokens |
-| `ANTHROPIC_AUTH_TOKEN` | sent as `Authorization: Bearer`; goes before `ANTHROPIC_API_KEY`, and that before `apiKeyHelper` |
+| `ANTHROPIC_AUTH_TOKEN` | sent as `Authorization: Bearer`; goes before every other key of `anthropic`, except `FDX_API_KEY` |
+| `FDX_API_KEY` | the key for the active provider, before [all others](ux/custom-providers.md#which-key-is-used) |
 | `ANTHROPIC_CUSTOM_HEADERS` | `Name: value`, one a line |
 | `ENABLE_TOOL_SEARCH` | `true`, `auto`, `auto:N` or `false`: whether the model loads MCP tools when it needs them |
 | `CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH` | where the description of an MCP tool and the instructions of a server are cut |
@@ -103,11 +104,11 @@ name the files that were read and the keys in them that do nothing in fdx.
 | `CLAUDE_CODE_SAFE_MODE` | `1`: as [`--safe-mode`](ux/cli-reference.md), without your and the project's additions |
 | `DISABLE_AUTO_COMPACT`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | as the two keys, before `--autocompact` and the settings; also `200k` or `1M` |
 
-From the files of a project the addresses, tokens, headers and proxies, and
-`apiKeyHelper`, count once you trusted it. `fdx -p` asks nothing and, like Claude
-Code, uses them in a folder that nobody decided about, too: **such a folder can
-have your key sent to an address that it names.** stderr shows the address. After
-a no to the folder, and with `--bare`, none of them counts. With `--bare`
+Addresses, tokens, headers, proxies, certificates and `apiKeyHelper` never count
+from the files of a project, trusted or not: **no folder can have your key sent to
+an address that it names.** fdx says what it left out. Claude Code takes them once
+you trust the folder; fdx has OnlyBash's rule here. A `settings.local.json` that git
+does not track is yours and counts in a folder that you trust. With `--bare`
 `apiKeyHelper` comes from `--settings` only.
 
 Effort and thinking (`effortLevel`, `maxEffortLevel`, `modelSettings`,
@@ -188,10 +189,7 @@ Code's documentation takes from a project.
 **In a folder you do not know, do not use `fdx -p`, or use `fdx -p --bare`.** `-p`
 cannot ask, so, like Claude Code, it uses what the project brings along, also in a
 folder you never trusted: hooks and the commands in its skills run, its MCP
-servers start, its `env` and base URL decide where requests and your key go.
-**Such a folder can have your API key sent to an address that it names**
-(`ANTHROPIC_BASE_URL`, `FDX_BASE_URL`, a proxy), and its `apiKeyHelper` runs;
-stderr shows the address. fdx names on stderr what it uses that nobody has
+servers start. Where requests and your key go is never up to it. fdx names on stderr what it uses that nobody has
 approved. With `--bare` nothing of such a folder is used but what it forbids.
 `--setting-sources user` leaves the project's settings and `.mcp.json` out,
 `--settings '{"disableAllHooks": true}'` the hooks. If you said no to a folder, at

@@ -141,7 +141,7 @@ def test_status(w):
     a.see("Session kind: interactive")
     shown = a.text()
     assert "Version: " in shown and "Model: stand-in" in shown, shown
-    assert "Provider: openai · 127.0.0.1:%d" % w.server.server_port in shown and "Key: OPENAI_API_KEY" in shown, shown
+    assert "Provider: openai · 127.0.0.1:%d" % w.server.server_port in shown and "Key: $OPENAI_API_KEY" in shown, shown
     assert "SECRET" not in shown and "Esc to close" in shown, shown
     a.keys("\x1b")
     a.gone("Session kind")

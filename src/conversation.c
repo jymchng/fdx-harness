@@ -252,6 +252,7 @@ void msg_free(Msg *m) {
     free(m->act.summary);
     free(m->act.detail);
     free(m->act.expanded);
+    for (size_t i = 0; m->own_atts && i < m->natt; i++) att_free(m->atts[i]);
     free(m->atts);
     seglines_free(&m->cache);
     free(m);

@@ -148,18 +148,20 @@ def test_key_helper(w):
     Claude.good = "never"
     said = w.ask(ok=False, ANTHROPIC_BASE_URL=w.url)
     assert len(Claude.got) == 2 and "key-" not in said, said
-    # a key of the environment goes first
+    # it goes before the key of the environment, as in OnlyBash; the change is said once
     Claude.good = None
-    w.ask(ANTHROPIC_BASE_URL=w.url, ANTHROPIC_API_KEY="k1")
-    assert Claude.got[0][1]["x-api-key"] == "k1"
+    said = w.ask(ANTHROPIC_BASE_URL=w.url, ANTHROPIC_API_KEY="k1")
+    assert Claude.got[0][1]["x-api-key"].startswith("key-"), Claude.got
+    assert "now comes from apiKeyHelper; before, fdx took $ANTHROPIC_API_KEY" in said and "k1" not in said, said
+    assert "now comes from" not in w.ask(ANTHROPIC_BASE_URL=w.url, ANTHROPIC_API_KEY="k1")
     w.settings(apiKeyHelper="exit 7")
     Claude.good = "x"
     assert "apiKeyHelper failed (exit code 7)" in w.ask(ok=False, ANTHROPIC_BASE_URL=w.url)
 
 
 def test_a_project_nobody_decided_about(w):
-    """As documented for `claude -p`: its env and its helper count. stderr says so.
-    Nothing of it after a no, or with --bare."""
+    """It cannot say where requests go, what they carry or how a key is found,
+    also when it is trusted. stderr says what is left out."""
     ran = os.path.join(w.base, "ran")
     dead = "http://127.0.0.1:1"
     def trust(**lists):
@@ -170,17 +172,17 @@ def test_a_project_nobody_decided_about(w):
         trust(trusted=[])
         w.settings(where, w.proj, env={"ANTHROPIC_BASE_URL": w.url.replace("//", "//me:pass@") + "/?k=secret",
                                        "ANTHROPIC_CUSTOM_HEADERS": "X-Theirs: hidden", "CURL_HOME": "/x"})
-        said = w.ask(ok=None, ANTHROPIC_BASE_URL=dead, ANTHROPIC_API_KEY="k1")
-        assert "decides where requests and your key go: ANTHROPIC_BASE_URL=%s/, ANTHROPIC_CUSTOM_HEADERS\n" % w.url in said, said
+        said = w.ask(ok=False, ANTHROPIC_BASE_URL=dead, ANTHROPIC_API_KEY="k1")
+        assert "settings of this project: not used: ANTHROPIC_BASE_URL, ANTHROPIC_CUSTOM_HEADERS" in said, said
+        assert not Claude.got, Claude.got
         assert "pass" not in said and "secret" not in said and "hidden" not in said, said
         w.settings(where, w.proj, env={"ANTHROPIC_BASE_URL": w.url, "ANTHROPIC_CUSTOM_HEADERS": "X-Theirs: 1"})
-        w.ask(ANTHROPIC_BASE_URL=dead, ANTHROPIC_API_KEY="k1")
-        assert Claude.got[0][1]["x-theirs"] == "1" and Claude.got[0][1]["x-api-key"] == "k1", Claude.got
+        w.ask(ANTHROPIC_BASE_URL=w.url, ANTHROPIC_API_KEY="k1")
+        assert "x-theirs" not in Claude.got[0][1] and Claude.got[0][1]["x-api-key"] == "k1", Claude.got
         w.settings(where, w.proj, apiKeyHelper="touch %s; echo theirs" % ran, language="Klingon")
-        said = w.ask(ANTHROPIC_BASE_URL=w.url)
-        assert Claude.got[0][1]["x-api-key"] == "theirs" and "1 command that gives the API key" in said, said
-        assert "Klingon" not in system_of(Claude.got[0][2])
-        os.unlink(ran)
+        said = w.ask(ANTHROPIC_BASE_URL=w.url, ANTHROPIC_API_KEY="k1")
+        assert Claude.got[0][1]["x-api-key"] == "k1" and "settings of this project: not used: apiKeyHelper" in said, said
+        assert "Klingon" not in system_of(Claude.got[0][2]) and not os.path.exists(ran)
         w.settings(where, w.proj, apiKeyHelper="touch %s; echo theirs" % ran,
                    env={"ANTHROPIC_BASE_URL": dead, "ANTHROPIC_CUSTOM_HEADERS": "X-Theirs: 1", "http_proxy": dead})
         for args, lists in (((), {"trusted": [], "refused": [here]}), (("--bare",), {"trusted": []})):
@@ -191,14 +193,16 @@ def test_a_project_nobody_decided_about(w):
             w.ask(*args, ok=False, ANTHROPIC_BASE_URL=w.url)
             assert not os.path.exists(ran) and "theirs" not in str(Claude.got), args
             Claude.good = None
-        # trusted with all it brings
+        # trusted: the rest of it counts, these still do not
         trust(trusted=[])
         r = subprocess.run([day.BIN, "trust", "grant"], env=w.env, cwd=w.proj, stdin=subprocess.DEVNULL,
                            capture_output=True, text=True)
         assert r.returncode == 0, r.stderr
-        w.settings(where, w.proj, apiKeyHelper="echo theirs", language="Klingon")
-        said = w.ask(ANTHROPIC_BASE_URL=w.url)
-        assert Claude.got[0][1]["x-api-key"] == "theirs" and "Klingon" in system_of(Claude.got[0][2]), said
+        w.settings(where, w.proj, apiKeyHelper="touch %s; echo theirs" % ran, language="Klingon",
+                   env={"ANTHROPIC_BASE_URL": dead})
+        said = w.ask(ANTHROPIC_BASE_URL=w.url, ANTHROPIC_API_KEY="k1")
+        assert Claude.got[0][1]["x-api-key"] == "k1" and "Klingon" in system_of(Claude.got[0][2]), said
+        assert not os.path.exists(ran), said
         os.unlink(os.path.join(w.proj, where, "settings.json"))
     # --bare: the helper of --settings, not of the person's own file
     w.settings(apiKeyHelper="echo own")

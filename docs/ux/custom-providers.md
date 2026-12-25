@@ -1,144 +1,133 @@
-# Custom providers and wire dialects
+# Providers
 
-Source of truth: `src/config.c` (settings), `src/auth.c` (credential store),
-`src/agent/provider_registry.c` (catalog + dialect resolution) and
-`src/agent/provider_http.c` (transport).
-
-A **provider id** is just a name. It is decoupled from the **wire dialect**
-(how requests are shaped): the same id can speak the Anthropic Messages API or
-an OpenAI-compatible chat-completions API. Any provider id is usable, not only
-the ones in the catalog.
-
-## Provider ids
-
-`fdx auth login` and `logout` accept any provider id. The id is trimmed,
-lowercased and validated as a slug:
+Every provider, built in or yours, is an entry under `"providers"` in a
+[settings file](../settings.md). The fields, the names of the built-in ones and
+the order in which a key is looked for are those of OnlyBash, so an entry can be
+copied from one program to the other. The files stay apart: fdx reads and writes
+nothing below `~/.onlybash`.
 
 ```
-[a-z0-9][a-z0-9._-]*
+$ fdx config providers
+  PROVIDER    API        READY                DEFAULT MODEL     TITLE
+* anthropic   anthropic  yes                  first of /models  Anthropic
+  deepseek    openai     $DEEPSEEK_API_KEY    first of /models  DeepSeek
+  ollama      openai     local server         first of /models  Ollama
 ```
 
-`gw`, `my-gateway`, `openai` and `9lives` are valid; `-gw`, `gw/key` and
-`gw key` are not. A valid id that is not in the catalog is stored with a
-warning, never rejected:
+`READY` is `yes`, or what is missing: a variable, an address, a login.
 
-```
-$ fdx auth login GW
-warning: provider 'gw' is not in the model catalog; storing the credential anyway
-API key for gw:
-✓ Stored key sk-…abcd for gw in ~/.fdx/auth.json
+## Add one
+
+```sh
+fdx config add-provider gw --api openai --base-url https://llm.example.com/v1 --key-env GATEWAY_KEY --use
 ```
 
-## Settings schema
+writes `providers.gw` into `~/.config/fdx/settings.json`, asks the address for its
+models and prints them, or why that failed. `--use` makes it the active provider.
+The options: `--auth none` for a server without a key, `--key-helper CMD` instead
+of `--key-env VAR`, `--model ID`, `--local` for a server on this machine,
+`--scope user|project|local`.
 
-All keys are optional. JSON settings (`settings.json`) and the TOML
-equivalent are shown side by side:
+By hand it is this entry:
 
 ```json
 {
   "provider": "gw",
-  "model": "gpt-6-luna",
-  "baseUrl": "https://gateway.example.com",
-  "dialect": "anthropic",
-  "apiKeyEnv": "GW_API_KEY",
   "providers": {
     "gw": {
-      "baseUrl": "https://gateway.example.com",
-      "dialect": "anthropic",
-      "apiKeyEnv": "GW_API_KEY",
-      "models": ["gpt-6-luna", "gpt-6-mini"]
+      "title": "Team gateway",
+      "api": "openai",
+      "baseUrl": "https://llm.example.com/v1",
+      "apiKeyEnv": ["GATEWAY_KEY"],
+      "discoverModels": true
     }
   }
 }
 ```
 
-```toml
-[agent]
-provider = "gw"
-default_model = "gpt-6-luna"
-base_url = "https://gateway.example.com"
-dialect = "anthropic"
-api_key_env = "GW_API_KEY"
-```
-
-- `dialect` is `"anthropic"`, `"openai"` or `"codex"` (the Responses API as a
-  ChatGPT subscription speaks it); empty/absent means auto.
-- `apiKeyEnv` names the environment variable that holds the key.
-- `providers.<id>` defines a provider once: `baseUrl`, `dialect`,
-  `apiKeyEnv` and a `models` list. When `<id>` is the selected provider, its
-  values fill `baseUrl`, `dialect` and `apiKeyEnv` if those are still unset.
-  Its models are merged into the `/model` picker (deduped; the current one is
-  the marked first row). Definitions merge by id across settings scopes, and
-  a later scope overrides only the fields it sets.
-- Environment aliases: `FDX_DIALECT`, `FDX_API_KEY_ENV` (plus the existing
-  `FDX_PROVIDER`, `FDX_MODEL`, `FDX_BASE_URL`).
-
-Which file wins over which: [settings.md](../settings.md).
-
-## Dialect precedence
-
-1. Explicit `dialect` (`[agent] dialect`, settings `"dialect"`, or
-   `FDX_DIALECT`), including a custom provider's `dialect`.
-2. The catalog entry matching the model, else the provider
-   (`src/agent/provider_registry.c`).
-3. Default: `openai`.
-
-So `provider: "anthropic"` with an unknown model still speaks Anthropic, and
-`provider: "gw", model: "claude-opus-5-6"` inherits the Anthropic dialect from
-the catalog unless `dialect` says otherwise.
-
-## Key resolution precedence
-
-1. The env var named by the explicit `apiKeyEnv`.
-2. The catalog entry's key env (`ANTHROPIC_API_KEY`, `XAI_API_KEY`, ...).
-3. `<PROVIDER>_API_KEY`, uppercased with non-alphanumerics replaced by `_`
-   (`gw` -> `GW_API_KEY`, `my-gateway` -> `MY_GATEWAY_API_KEY`).
-4. What `fdx auth login` stored in `~/.fdx/auth.json`.
-
-Empty environment values are skipped. The key is sent as `x-api-key` for the
-Anthropic dialect and `authorization: Bearer` for the OpenAI dialect. It is
-never printed: the prompt shows nothing, and listings show a masked form such as
-`sk-ant-…abcd`.
-
-## Examples
-
-### Anthropic-compatible gateway
-
-The gateway exposes `POST <base>/v1/messages` and takes the key in
-`x-api-key`:
+A gateway in Anthropic's format has `"api": "anthropic"` and an address without
+`/v1`. A server without a list of models:
 
 ```json
-{
-  "provider": "gw",
-  "model": "gpt-6-luna",
-  "baseUrl": "https://gateway.example.com",
-  "dialect": "anthropic",
-  "apiKeyEnv": "GW_API_KEY"
-}
+{ "providers": { "old": { "api": "openai", "baseUrl": "https://old.example/v1",
+  "apiKeyEnv": "OLD_KEY", "discoverModels": false,
+  "models": ["model-a", "model-b"], "model": "model-a" } } }
 ```
 
-```bash
-export GW_API_KEY=...
-fdx auth login gw        # optional: store it instead of the env var
-```
+An entry with the name of a built-in provider changes that one, field by field:
+`{"providers": {"xai": {"disabled": true}, "openrouter": {"headers": {"X-Title": "me"}}}}`.
 
-### OpenAI-compatible gateway
+## Fields
 
-The gateway exposes `POST <base>/chat/completions` and takes a bearer token:
+| Field | Meaning |
+| --- | --- |
+| `title` | the name that is shown |
+| `api` | `openai` (chat completions: OpenAI and every compatible server) or `anthropic` (Messages). `codex` is the Responses API of a ChatGPT subscription |
+| `baseUrl` | where it is. For `openai` with the version in it (`https://host/v1`), for `anthropic` without |
+| `auth` | `apiKey` (the default), `optional`, `none` or `chatgpt-oauth` |
+| `apiKey` | the key itself; one of the next two is better |
+| `apiKeyHelper` | a command that prints the key. It runs again after five minutes and when the key is refused |
+| `apiKeyEnv` | the variable that holds the key, or a list of them |
+| `authHeader` | the key goes as it is into this header, instead of `Authorization: Bearer` or `x-api-key` |
+| `headers` | more headers for its requests |
+| `discoverModels` | `/model` asks `<baseUrl>/models` ([how](model-discovery.md)) |
+| `model` | its default model. Without one, the first that it lists |
+| `models` | models that `/model` always offers |
+| `modelPricing` | dollars for a million tokens: `{"MODEL": {"input": 1, "output": 4, "cacheRead": 0.1, "cacheWrite": 1.25}}`; the last two may be missing |
+| `promptCache` | `auto`, `cache_control`, `key` or `off`: which hint for the prompt cache is sent |
+| `reasoning` | `replay: "reasoning_content"` sends the reasoning of its answers back, `efforts` lists the levels it takes (`[]`: none), `off` is what is added when it must not think |
+| `aliases` | other names for it |
+| `local`, `start` | a server on this machine, and the command that starts it |
+| `hidden`, `disabled` | left out of lists; gone |
 
-```json
-{
-  "provider": "gw",
-  "model": "gpt-6-luna",
-  "baseUrl": "https://gateway.example.com/v1",
-  "dialect": "openai",
-  "providers": {
-    "gw": { "models": ["gpt-6-luna"] }
-  }
-}
-```
+A value of a wrong kind is left out, and stderr names it once. The names of
+earlier versions still count: `dialect` for `api`, `base_url`, `api_key_env` and
+the like. So do the provider names `google` (now `gemini`) and `codex` (now
+`chatgpt`).
 
-With no `dialect`, this is also the default for an unknown provider/model.
-`baseUrl` is used verbatim: the Anthropic dialect appends `/v1/messages`, the
-OpenAI dialect appends `/chat/completions`, so do not repeat those paths in
-`baseUrl`.
+## Which key is used
+
+The first of these that there is:
+
+1. `FDX_API_KEY`, for the active provider only. For `anthropic`, then `ANTHROPIC_AUTH_TOKEN`
+2. `apiKey` of the provider
+3. `apiKeyHelper` of the provider, or the one at the top of your settings for the
+   active provider (from a file of Claude Code: for `anthropic`)
+4. the variables of `apiKeyEnv`, then `<PROVIDER>_API_KEY` (`my-gateway`: `MY_GATEWAY_API_KEY`)
+5. what [`fdx auth login`](auth.md) stored
+
+Earlier versions took the variables before the helper. When the new order picks
+another key for you, fdx says so once and names both sources, never a key.
+
+If neither the settings nor `FDX_PROVIDER` name a provider, it is `anthropic` when
+that has a key, else the only provider with a stored key, else the only one whose
+variable is set. With several, fdx asks you to choose.
+
+## What a project cannot set
+
+A repository's settings, trusted or not, may set `model`, `models`,
+`discoverModels`, `hidden` and `disabled` of a provider that exists, and choose
+one with `provider`. Addresses, headers, keys, key variables, key commands,
+proxies and certificates in its files are left out, and fdx names them. So a key
+is never sent to an address that a project chose.
+
+`.fdx/settings.local.json` and `.claude/settings.local.json` count as yours when
+you trust the folder and git does not track the file.
+
+## `fdx config`
+
+| | |
+| --- | --- |
+| `fdx config providers` | the table above |
+| `fdx config add-provider NAME ...` | see above |
+| `fdx config get KEY` | the value in effect, and every file that sets it. Keys show as `*** (set)` |
+| `fdx config set [--user\|--project\|--local] KEY VALUE` | `fdx config set providers.gw.headers.X-Team blue`. A setting that does not exist and a wrong value in `providers` are refused, and nothing is written |
+| `fdx config unset [--user\|--project\|--local] KEY` | |
+| `fdx config check` | every settings file and the provider that they choose |
+| `fdx config path` | your settings file |
+
+## Which form of request
+
+`api` of the provider decides, unless `"dialect"` at the top level, `FDX_DIALECT`
+or `[agent] dialect` say otherwise. A provider that is defined nowhere takes the
+form of its model in the [catalogue](provider-reference.md), else `openai`.

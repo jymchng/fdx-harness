@@ -226,6 +226,7 @@ typedef struct {
     char *typed_command;             /* "/theme …": gets its row when it says something, NULL = has it */
     int64_t compacting;              /* when /compact began, 0 = it does not run */
     int signin_sel, signin_step;     /* ST_THEME_ASK, ST_KEY_ASK, ST_SIGN_IN: the marked answer; 0 which login, 1 which provider, 2 its key */
+    char signin_several[300];       /* several providers have a key: which, and how to choose */
     const char *signin_provider, *signin_note;
     Editor signin_ed;
     const char *tree_ask, *tree_work, *tree_branch;    /* of ST_TREE_ASK: folder, what is in it, branch */
@@ -471,6 +472,8 @@ typedef struct {
     char shell_cmd[4096];
     char shell_id[9];          /* session the shell ran against */
     pthread_t shell_thread;
+    unsigned models_seen;           /* model_discovery_count() of the model picker ... */
+    int models_default;             /* ... and whether it has the row that resets */
     volatile int shell_thread_live;  /* worker created and not yet joined */
 
     /* background session creation (PRD 6.2: TUI stays responsive) */

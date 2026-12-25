@@ -445,7 +445,7 @@ last (`src/managed.c`). `/doctor` names the keys without effect.
 | `autoScrollEnabled` | partly | `autoScroll` |
 | `editorMode` | same | `test_documented_settings.py` screen |
 | `prefersReducedMotion` | same | `test_config` |
-| `apiKeyHelper` | partly | for the provider `anthropic`; a token is not looked into for its end (JWT); of a project where its hooks may run, `test_documented_settings.py` |
+| `apiKeyHelper` | partly | also for other providers; before `ANTHROPIC_API_KEY`, as in OnlyBash; a token is not looked into for its end (JWT); never from the files of a project, `test_documented_settings.py` |
 | `attribution` with `.commit` and `.pr`, `includeCoAuthoredBy` | partly | without them fdx asks for no attribution; `.sessionUrl` has no use, fdx has no sessions on claude.ai |
 | `cleanupPeriodDays` | partly | only when it is set, for the saved conversations of the folder fdx starts in; not from the files of a project |
 | `preferredNotifChannel`, "Local notifications" in `/config`: a bell or a desktop notification for an open question and an answer a minute old | same | iTerm2, Ghostty and Kitty are found, in tmux too (`allow-passthrough`); Terminal.app gets nothing with `auto`; no preview of the conversation; `pty_keys.py notify`, `test_ux`, `test_config` |
@@ -508,7 +508,7 @@ is likely to set.
 | Variable | Status | Difference, and proof |
 | --- | --- | --- |
 | `ANTHROPIC_API_KEY` | same | `CATALOG` in `src/agent/provider_registry.c` |
-| `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL` | same | for the provider `anthropic`; `FDX_BASE_URL` and `FDX_MODEL` go first |
+| `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL` | partly | the address never from the files of a project, trusted or not; for the provider `anthropic`; `FDX_BASE_URL` and `FDX_MODEL` go first |
 | `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_CUSTOM_HEADERS`, `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL`, `ANTHROPIC_DEFAULT_HAIKU_MODEL` | same | for the provider `anthropic`; `test_documented_settings.py` |
 | `BASH_DEFAULT_TIMEOUT_MS`, `BASH_MAX_TIMEOUT_MS`, `BASH_MAX_OUTPUT_LENGTH`, `CLAUDE_ENV_FILE`, `CLAUDE_CODE_AUTO_BACKGROUND_TIMEOUT_MS`, `CLAUDE_CODE_DISABLE_BACKGROUND_TASKS` | same | `src/agent/bash.c` |
 | `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` | same | subagents and Monitors; commands of the main agent have their own limit; `test_print_mode.py` waits_for_subagents |

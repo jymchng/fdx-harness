@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #endif
 #include "syntax.h"
+#include "config_cli.h"
 #include "managed.h"
 #include "agents.h"
 #include "app.h"
@@ -151,6 +152,9 @@ static void usage(void) {
         "  fdx auth                     show the credentials of every provider (masked)\n"
         "  fdx auth login <provider>    store an API key (hidden input); codex: sign in with ChatGPT\n"
         "  fdx auth logout <provider>   remove a stored credential\n"
+        "  fdx config providers         the model providers and what each still needs\n"
+        "  fdx config add-provider <name> --api openai|anthropic --base-url <url> [--use]\n"
+        "  fdx config get|set|unset <key> [value] | check | path   (fdx config help)\n"
         "  fdx login [--no-browser]  ·  fdx logout\n"
         "                               your OnlyBash account, with Google or GitHub (optional)\n"
         "  fdx setup-token              make a token of the account for scripts, valid for a year\n"
@@ -1070,11 +1074,15 @@ static int signin_key(App *ap, const char *provider) {
 
 /* Who answers? 0: the person left without an answer. */
 static int sign_in(App *ap) {
-    static const char *const OTHER[] = { "openai", "google", "xai" };
+    static const char *const OTHER[] = { "openai", "gemini", "xai" };
     while (ap->cfg.login == LOGIN_NONE) {
         ap->signin_step = 0;
+        const char *chosen = NULL;
+        char *several = ap->cfg.with_key[0] ? provider_problem(&ap->cfg, ap->cfg.provider) : NULL;
+        snprintf(ap->signin_several, sizeof ap->signin_several, "%s", several ? several : "");
+        free(several);
         if (!start_question(ap, ST_SIGN_IN, 3)) return 0;
-        if (ap->signin_sel == 0) signin_key(ap, "anthropic");
+        if (ap->signin_sel == 0) { if (signin_key(ap, "anthropic")) chosen = "anthropic"; }
         else if (ap->signin_sel == 1) {
             char *args[] = { "auth", "login", "codex", NULL };
             term_suspend();
@@ -1084,13 +1092,18 @@ static int sign_in(App *ap) {
                 char ch;
                 ssize_t r;
                 while ((r = read(0, &ch, 1)) > 0 ? ch != '\n' : r < 0 && errno == EINTR) { }
-            }
+            } else chosen = "chatgpt";
             term_resume();
         } else {
             ap->signin_step = 1;
-            if (start_question(ap, ST_SIGN_IN, 3)) signin_key(ap, OTHER[ap->signin_sel]);
+            if (start_question(ap, ST_SIGN_IN, 3) && signin_key(ap, OTHER[ap->signin_sel])) chosen = OTHER[ap->signin_sel];
         }
         config_login(&ap->cfg);
+        if (chosen && ap->cfg.login == LOGIN_NONE) {     /* beside others that have a key: this one, also next time */
+            config_user_set("provider", chosen);
+            snprintf(ap->cfg.provider, sizeof ap->cfg.provider, "%s", chosen);
+            ap->cfg.login = LOGIN_STORED;
+        }
     }
     return 1;
 }
@@ -1887,7 +1900,11 @@ static int run_command(int argc, char **argv) {
     int help = 0;
     int rc = cli_command_args(&argc, &argv, &help);
     if (rc) return rc;
-    if (help) { usage(); return 0; }
+    if (help) {
+        if (!strcmp(argv[0], "config")) config_cli_help(stdout);
+        else usage();
+        return 0;
+    }
     const char *cmd = argv[0];
 
     /* self-update needs no session runtime */
@@ -1922,12 +1939,10 @@ static int run_command(int argc, char **argv) {
     if (!strcmp(cmd, "mcp")) return mcp_cli(argc - 1, argv + 1);
     if (!strcmp(cmd, "login") || !strcmp(cmd, "logout") || !strcmp(cmd, "setup-token")) return account_cli(argc, argv);
     if (!strcmp(cmd, "auth")) {                 /* no session runtime needed */
-        static Config cfg;
-        config_load(&cfg, NULL);
-        config_login(&cfg);
-        if (cfg.login != LOGIN_NONE) auth_cli_provider(cfg.provider);
+        auth_cli_config(config_cli_load);
         return auth_cli(argc, argv);
     }
+    if (!strcmp(cmd, "config")) return config_cli(argc, argv);
     if (!strcmp(cmd, "trust")) return trust_cli(argc, argv);
     if (!strcmp(cmd, "purge")) return purge_cli(argc, argv);
 
