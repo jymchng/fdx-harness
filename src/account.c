@@ -348,7 +348,8 @@ static int setup_token(int no_browser, char *said, size_t n) {
 static const char USAGE[] =
     "Usage:\n"
     "  fdx login                Sign in to your OnlyBash account with Google or GitHub, in the browser\n"
-    "      --no-browser         only print the address: open it on any computer and paste the code it shows\n"
+    "      --no-browser         only print the address, for a browser on any computer;\n"
+    "                           paste the code that its page shows\n"
     "  fdx logout               Sign out on this computer\n"
     "  fdx setup-token          Make a token for scripts and CI, valid for a year. It is printed once and\n"
     "                           not stored; set it as " TOKEN_VAR "\n"
