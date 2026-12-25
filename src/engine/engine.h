@@ -519,6 +519,7 @@ typedef struct Engine {
 
     /* persistence handle (PRD 13) */
     struct EPersist *ep;
+    char *old_note;              /* of epersist_load(): what a state of long ago brought back, or did not */
 } Engine;
 
 /* lifecycle */

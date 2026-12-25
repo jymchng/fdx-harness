@@ -22,11 +22,18 @@ override CFLAGS += -DFDX_VERSION='"$(FDX_VERSION)"'
 
 SQLITE_H := $(wildcard /usr/include/sqlite3.h)
 ifneq ($(SQLITE_H),)
-  CFLAGS  += -DFDX_HAVE_SQLITE
+  override CFLAGS += -DFDX_HAVE_SQLITE
   LDLIBS  += -lsqlite3
   STORAGE_SRC = src/storage_sqlite.c
 else
   STORAGE_SRC = src/storage_flat.c
+endif
+
+# storage_sqlite.c without the macro keeps one half of the state elsewhere, as v4.0.36 did
+ifneq ($(SQLITE_H),)
+ifeq ($(findstring -DFDX_HAVE_SQLITE,$(CFLAGS)),)
+$(error SQLite is used, but -DFDX_HAVE_SQLITE does not reach the compiler)
+endif
 endif
 
 # Extra flags for compiling and linking (the sanitizer run sets them).
@@ -97,7 +104,7 @@ TESTS = tests/test_util tests/test_text tests/test_diff tests/test_config \
 	tests/test_prompt_cache tests/test_mcp tests/test_hooks tests/test_provider_retry \
 	tests/test_tools_exec tests/test_media tests/test_fileindex tests/test_sweep tests/test_headless tests/test_agent_loop \
 	tests/test_resume tests/test_rewind tests/test_checkpoint tests/test_contextview tests/test_tool_search tests/test_auth tests/test_model_discovery \
-	tests/test_notebook tests/test_trust tests/test_update tests/test_cli tests/test_agents tests/test_plugins tests/test_effort tests/test_goal tests/test_statusline tests/test_keymap tests/test_form tests/test_memory tests/test_worktree tests/test_tasks tests/test_schedule tests/test_sandbox tests/test_boxnet tests/test_managed tests/test_automem
+	tests/test_notebook tests/test_trust tests/test_update tests/test_cli tests/test_agents tests/test_plugins tests/test_effort tests/test_goal tests/test_statusline tests/test_keymap tests/test_form tests/test_memory tests/test_worktree tests/test_tasks tests/test_schedule tests/test_sandbox tests/test_boxnet tests/test_managed tests/test_automem tests/test_persist
 
 tests: $(TESTS)
 
@@ -297,6 +304,8 @@ ENGINE_IPC_SRC = $(RUNTIME) $(IPC_NOJSON) src/session/manager.c src/session/resp
 	$(filter-out src/session/session_main.c,$(SESSION_SRC)) src/shellstate.c $(ENGINE_CORE)
 tests/test_engine_ipc: tests/test_engine_ipc.c src/session/session.h $(ENGINE_IPC_SRC)
 	$(CC) $(CFLAGS) -o $@ tests/test_engine_ipc.c $(ENGINE_IPC_SRC) $(LDLIBS)
+tests/test_persist: tests/test_persist.c $(RUNTIME) $(IPC_NOJSON) src/session/manager.c $(ENGINE_CORE)
+	$(CC) $(CFLAGS) -o $@ tests/test_persist.c $(RUNTIME) $(IPC_NOJSON) src/session/manager.c $(ENGINE_CORE) $(LDLIBS)
 tests/test_recovery2: tests/test_recovery2.c $(RUNTIME) $(IPC_NOJSON) src/session/manager.c $(ENGINE_CORE)
 	$(CC) $(CFLAGS) -o $@ tests/test_recovery2.c $(RUNTIME) $(IPC_NOJSON) src/session/manager.c $(ENGINE_CORE) $(LDLIBS)
 
