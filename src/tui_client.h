@@ -72,6 +72,9 @@ typedef struct TuiSession {
     int max_turns;             /* sent with every message; 0 = no limit */
     int turns, turn_limit;     /* how the last turn ended: answers of the model, TurnLimit */
     int64_t turn_took;         /* ms of a turn that has just ended, 0 = told */
+    int64_t ended_at;          /* ms when the last one ended */
+    int64_t asked_at;          /* ms when the open question came, -1 = the person was told, 0 = none */
+    int idle_long;             /* session.idle: a minute has passed since */
     int64_t turn_started;      /* ms timestamp of the current run, 0 = idle */
     char *goal;                 /* /goal, sent with every message; NULL = none */
     long turn_output_chars;     /* streamed reply characters this turn */

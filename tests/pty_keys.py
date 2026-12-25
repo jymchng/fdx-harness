@@ -14,6 +14,7 @@ keybindings.json.
   file                keybindings.json counts at once: actions, null, chords, commands;
                       the old names of settings.json too; not that of a project
   keybindings_command /keybindings makes the file and opens it
+  notify              a question and an answer reach a person who is away, once
   views               text selected by key, the ends of a list, pages of the conversation
 """
 import io
@@ -294,6 +295,34 @@ def test_views(w):
     a.keys("\x1b[F")
     a.keys("\x1bu")
     a.see("hello")
+
+
+def test_notify(w):
+    folder = os.path.join(w.env["HOME"], ".claude")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "settings.json"), "w") as f:
+        json.dump({"preferredNotifChannel": "ghostty"}, f)
+    w.env.pop("TMUX", None)
+    a = w.app()
+    a.new_session("hello")
+    a.see("ANSWER to hello")
+    ended = time.time()
+    asks = b"\x1b]777;notify;fdx;fdx needs your permission to use Bash\x07"
+    waits = b"\x1b]777;notify;fdx;fdx is waiting for your input\x07"
+    assert b"\x1b[?1004h" in a.raw
+    a.until("a word about the answer", lambda: waits in a.raw, 75)
+    assert time.time() - ended > 55, time.time() - ended
+    a.keys("\x1b[I")                       # the person is there
+    a.say("run: rm x")
+    a.see("Bash")
+    a.pump(8)
+    assert asks not in a.raw, "told a person who is there"
+    a.keys("\x1b[O")
+    a.pump(4)
+    assert asks not in a.raw, "too early"
+    a.until("a word about the question", lambda: asks in a.raw, 6)
+    a.pump(3)
+    assert a.raw.count(asks) == 1 and a.raw.count(waits) == 1
 
 
 if __name__ == "__main__":

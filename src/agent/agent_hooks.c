@@ -654,21 +654,27 @@ void agent_hooks_stop(AgentMgr *m, const char *reason) {
 void agent_hooks_tick(AgentMgr *m) {
     static int64_t looked;
     Agent *a = primary(m);
-    if (!a || !m->cfg || !m->cfg->hooks.n) return;
+    if (!a || !m->cfg) return;
     int64_t now = now_ms();
     if (now - looked >= WATCH_EVERY_MS) {
         looked = now;
         if (hooks_wanted(&m->cfg->hooks, HOOK_FILE_CHANGED)) watch_look(m);
     }
+    int others = mgr_working_count(m) > 0;          /* an agent in the background */
     pthread_mutex_lock(&a->mx);
     int idle = a->status != AG_WORKING && a->status != AG_WAITING && !a->nq;
     int64_t since = a->turn_ended_ms;
-    int tell = idle && since && now - since >= IDLE_PROMPT_MS;
+    int tell = idle && !others && since && now - since >= IDLE_PROMPT_MS;
     if (tell) a->turn_ended_ms = 0;             /* once for each turn */
     int wake = idle && hooks_async_wake();
     if (wake) agent_push_queue(a, AGENT_HOOK_WAKE);
     pthread_mutex_unlock(&a->mx);
     if (wake) engine_start(m, a);
+    if (tell && !wake && m->eng) {
+        JVal *pl = j_obj();
+        j_obj_set(pl, "at", j_num((double)time(NULL)));
+        engev_post(m->eng, "session.idle", pl);
+    }
     AgentHook h;
     if (tell && !wake && agent_hook_begin(&h, m, NULL, HOOK_NOTIFICATION, "idle_prompt")) {
         agent_hook_str(&h, "message", "fdx is waiting for your input");

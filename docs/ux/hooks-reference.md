@@ -123,7 +123,7 @@ over, or at once on Esc.
 | `PostToolUse` | a tool call succeeded | the tool | the model reads stderr |
 | `PostToolUseFailure` | a tool call failed | the tool | the model reads stderr |
 | `PostToolBatch` | every call of one reply has a result | - | ends the turn |
-| `Notification` | a question has been open for 6 seconds; a session has waited for a minute | `permission_prompt`, `idle_prompt` | ignored |
+| `Notification` | a question has been open for 6 seconds; a session has waited for a minute and no agent works in the background | `permission_prompt`, `idle_prompt` | ignored |
 | `SubagentStart` | a subagent begins | the agent type | shown to you |
 | `SubagentStop` | a subagent is done | the agent type | sends it back to work |
 | `Stop` | the turn is over | - | sends the agent back to work |

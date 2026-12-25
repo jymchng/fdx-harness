@@ -99,6 +99,7 @@ static void approval_show(TuiSession *t, JVal *pl) {
     t->appr_target = xstrdup(j_as_str(j_obj_get(pl, "target"), ""));
     t->appr_reason = xstrdup(j_as_str(j_obj_get(pl, "reason"), ""));
     t->appr_preview = xstrdup(j_as_str(j_obj_get(pl, "preview"), ""));
+    t->asked_at = 0;
     snprintf(t->appr_kind, sizeof t->appr_kind, "%s",
              j_as_str(j_obj_get(pl, "kind"), "tool"));
     const char *plan = j_as_str(j_obj_get(pl, "plan"), NULL);
@@ -498,6 +499,7 @@ int tui_pump(TuiSession *t, int timeout_ms) {
                 t->turn_started = now_ms();          /* elapsed timer for the status row */
                 t->turn_output_chars = 0;
             }
+            if (t->status != AG_WORKING && t->status != AG_WAITING && t->turn_started) t->ended_at = now_ms();
             if (t->status == AG_DONE && t->turn_started) t->turn_took = now_ms() - t->turn_started;
             if (t->status != AG_WORKING && t->status != AG_WAITING)
                 t->turn_started = 0;                 /* spinner must stop with the work */
@@ -552,6 +554,9 @@ int tui_pump(TuiSession *t, int timeout_ms) {
                 t->terminal_sequence = xstrdup(j_as_str(j_obj_get(pl, "sequence"), ""));
                 changed = 1;
             }
+        } else if (!strcmp(ev, "session.idle")) {
+            /* like hook.terminal: only while it is news */
+            t->idle_long = time(NULL) - (time_t)j_as_num(j_obj_get(pl, "at"), 0) < 10;
         } else if (!strcmp(ev, "session.theme_changed")) {
             int override = j_as_bool(j_obj_get(pl, "override"), 0);
             /* A session-level override is not clobbered by a global change. */

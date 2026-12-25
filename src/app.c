@@ -35,6 +35,7 @@
 #include "log.h"
 #include "trust.h"
 #include "agent/model_discovery.h"
+#include "agent/agent_hooks.h"
 #include "agent/bash.h"
 #include "agent/effort.h"
 #include "agent/sysprompt.h"
@@ -96,6 +97,9 @@ static void app_screen_settings(App *ap) {
     to->vim = c->vim;
     to->hide_turn_time = c->hide_turn_time;
     to->hide_progress = c->hide_progress;
+    int row = config_setting_find("notifications");
+    to->notif = c->notif;
+    to->setting_source[row] = c->setting_source[row];
     to->verbose = c->verbose;
     to->nverbs = c->nverbs;
     to->verbs_only = c->verbs_only;
@@ -140,6 +144,36 @@ static void app_progress(App *ap, int working) {
     if (on == ap->progress_on) return;
     ap->progress_on = on;
     term_pass(on ? "\033]9;4;3\007" : "\033]9;4;0\007");
+}
+
+/* Tell a person who is away that a session waits: a question that has been
+ * open for six seconds without a key, an answer from a minute ago. The session
+ * measures the minute, for this and for the Notification hooks. */
+#define NOTIFY_ASKED_MS 6000
+
+static void notify(App *ap, const char *text) {
+    char *seq = ux_notif_sequence(ap->cfg.notif, text);
+    if (seq) term_pass(seq);
+    free(seq);
+}
+
+static void notify_away(App *ap, TuiSession *t) {
+    int64_t now = now_ms();
+    int here = term_focus() == 1;
+    if (!t->appr_pending) t->asked_at = 0;
+    else if (!t->asked_at || (here && t->asked_at > 0)) t->asked_at = now;
+    if (t->asked_at > 0 && now - (t->asked_at > ap->last_input ? t->asked_at : ap->last_input) >= NOTIFY_ASKED_MS) {
+        t->asked_at = -1;                                   /* once for each question */
+        const char *tool = t->appr_tool && t->appr_tool[0] ? agent_hook_tool(t->appr_tool) : "a tool";
+        char *say = !strcmp(t->appr_kind, "plan") ? xstrdup("fdx needs your approval for the plan")
+                  : !strcmp(t->appr_kind, "question") ? xstrdup("fdx has a question for you")
+                  : xstrdupf("fdx needs your permission to use %s", tool);
+        notify(ap, say);
+        free(say);
+    }
+    if (!t->idle_long) return;
+    t->idle_long = 0;
+    if (!here && t->status != AG_STOPPED && ap->last_input <= t->ended_at) notify(ap, "fdx is waiting for your input");
 }
 
 static void note_turn_time(App *ap, TuiSession *t) {
@@ -2083,7 +2117,7 @@ static void app_open_settings_popup(App *ap) {
             strncpy(p->settings_mode_before, value, sizeof p->settings_mode_before - 1);
             p->settings_mode_before[sizeof p->settings_mode_before - 1] = 0;
         } else {
-            p->settings_before[i] = !strcmp(value, "on");
+            p->settings_before[i] = config_setting_state(&ap->cfg, i);
         }
     }
     app_build_settings_popup(ap);
@@ -5006,7 +5040,7 @@ void app_do_command(App *ap, const char *line) {
                 } else if (err[0]) {
                     sys_msg_error(ap, err);
                 } else {
-                    sys_msg_error(ap, "Usage: /config [key=value] — animation, timestamps, auto_scroll, activity, auto_approve_reads, auto_approve_writes, auto_approve_commands, network, permission_mode, output_style, theme, model");
+                    sys_msg_error(ap, "Usage: /config [key=value] — animation, timestamps, auto_scroll, activity, auto_approve_reads, auto_approve_writes, auto_approve_commands, network, permission_mode, notifications, output_style, theme, model");
                 }
             }
         } else {
@@ -10379,6 +10413,7 @@ int app_run(App *ap) {
             if (tui_pump(ap->sess[i], 0)) ap->dirty = 1;
             note_session_toast(ap, ap->sess[i]);
             if (ap->sess[i]->turn_took) note_turn_time(ap, ap->sess[i]);
+            notify_away(ap, ap->sess[i]);
         }
 
         /* The process of the open session went away: say so, once, and leave a
@@ -10477,6 +10512,7 @@ int app_run(App *ap) {
         int has = term_read_key(&k, 50);
         if (term_eof()) break;
         if (has) {
+            if (k.code != K_MOUSEMOVE) ap->last_input = now_ms();
             dispatch(ap, &k);
             ap->dirty = 1;
         }

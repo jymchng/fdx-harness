@@ -2336,6 +2336,70 @@ int ux_progress_supported(void) {
     return ghostty ? a > 1 || (a == 1 && b >= 2) : a > 3 || (a == 3 && (b > 6 || (b == 6 && c >= 6)));
 }
 
+static const char *const NOTIF_NAMES[NOTIF_N] = {
+    "auto", "terminal_bell", "iterm2", "iterm2_with_bell", "kitty", "ghostty", "notifications_disabled",
+};
+
+const char *ux_notif_name(int channel) { return channel >= 0 && channel < NOTIF_N ? NOTIF_NAMES[channel] : ""; }
+
+int ux_notif_find(const char *name) {
+    for (int i = 0; name && i < NOTIF_N; i++)
+        if (!strcmp(name, NOTIF_NAMES[i])) return i;
+    return -1;
+}
+
+static int env_is(const char *name, const char *value) {
+    const char *v = getenv(name);
+    return v && *v && (!value || !strcmp(v, value));
+}
+
+/* TERM and LC_TERMINAL also come along over SSH. In tmux what is left of the
+ * terminal around it counts. */
+static int notif_detect(void) {
+    if (env_is("TERM_PROGRAM", "ghostty") || env_is("TERM", "xterm-ghostty")) return NOTIF_GHOSTTY;
+    if (env_is("TERM_PROGRAM", "iTerm.app")) return NOTIF_ITERM2;
+    if (env_is("TERM", "xterm-kitty")) return NOTIF_KITTY;
+    if (env_is("TERM_PROGRAM", NULL) && !env_is("TERM_PROGRAM", "tmux")) return NOTIF_OFF;
+    if (env_is("LC_TERMINAL", "iTerm2")) return NOTIF_ITERM2;
+    if (env_is("KITTY_WINDOW_ID", NULL)) return NOTIF_KITTY;
+    return env_is("GHOSTTY_RESOURCES_DIR", NULL) ? NOTIF_GHOSTTY : NOTIF_OFF;
+}
+
+/* tmux hands it on to the terminal around it, with allow-passthrough. */
+static void notif_add(Sb *out, const char *seq) {
+    if (!env_is("TMUX", NULL)) { sb_add(out, seq); return; }
+    sb_add(out, "\033Ptmux;");
+    for (; *seq; seq++) {
+        if (*seq == '\033') sb_addch(out, '\033');
+        sb_addch(out, *seq);
+    }
+    sb_add(out, "\033\\");
+}
+
+char *ux_notif_sequence(int channel, const char *text) {
+    if (channel == NOTIF_AUTO) channel = notif_detect();
+    if (channel <= NOTIF_AUTO || channel >= NOTIF_OFF) return NULL;
+    Sb say, out;
+    sb_init(&say);
+    sb_init(&out);
+    /* no control characters, those of UTF-8 (C2 80 to C2 9F) neither, and no
+     * separator of these sequences */
+    for (const unsigned char *p = (const unsigned char *)text; *p && (say.len < 200 || (*p & 0xc0) == 0x80); p++) {
+        if (p[0] == 0xc2 && p[1] >= 0x80 && p[1] < 0xa0) { sb_addch(&say, ' '); p++; }
+        else sb_addch(&say, *p < 32 || *p == 127 || *p == ';' ? ' ' : (char)*p);
+    }
+    char seq[600];
+    const char *msg = say.s ? say.s : "";
+    if (channel == NOTIF_ITERM2 || channel == NOTIF_ITERM2_BELL) snprintf(seq, sizeof seq, "\033]9;fdx: %s\007", msg);
+    else if (channel == NOTIF_KITTY)
+        snprintf(seq, sizeof seq, "\033]99;i=fdx:d=0;fdx\033\\\033]99;i=fdx:p=body;%s\033\\", msg);
+    else snprintf(seq, sizeof seq, "\033]777;notify;fdx;%s\007", msg);
+    if (channel != NOTIF_BELL) notif_add(&out, seq);
+    if (channel == NOTIF_BELL || channel == NOTIF_ITERM2_BELL) sb_addch(&out, '\a');
+    sb_free(&say);
+    return out.s;
+}
+
 int ux_hyperlinks_supported(void) {
     const char *e = getenv("FDX_HYPERLINKS");
     if (e && *e) {
