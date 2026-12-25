@@ -1682,15 +1682,12 @@ static void app_theme_update_notice(App *ap) {
                      "Delete \"%s\"? Enter delete · Esc cancel", p->theme_original);
             break;
         default: {
-            char scope_name[96], scope[128];
-            (void)config_theme_resolve(&ap->cfg, ap->workspace_id, ap->board_id, scope_name, sizeof scope_name);
-            ux_theme_scope_badge(scope_name, scope, sizeof scope);
             /* the other keys of the list are in docs/themes.md */
             if (p->theme_searching || p->theme_query[0])
                 snprintf(p->notice, sizeof p->notice, "Search: %s_ · Enter to select · Esc to clear", p->theme_query);
             else
-                snprintf(p->notice, sizeof p->notice, "%s%s%s · Enter to select · / to search · n for a new theme · Esc to cancel",
-                         scope, p->theme_category ? " · " : "", p->theme_category ? ux_theme_category_name(p->theme_category) : "");
+                snprintf(p->notice, sizeof p->notice, "%s%sEnter to select · / to search · n for a new theme · Esc to cancel",
+                         p->theme_category ? ux_theme_category_name(p->theme_category) : "", p->theme_category ? " · " : "");
             break;
         }
     }

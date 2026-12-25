@@ -348,6 +348,18 @@ def test_long_command_scrolls(w):
     a.gone(CARD)
 
 
+def test_blanks_in_a_command(w):
+    """The question shows the command as it will run, with every blank."""
+    a = w.app()
+    a.new_session("hello")
+    a.see("ANSWER to hello")
+    a.say('run: touch "a   b" "c     d"')
+    a.see(CARD)
+    a.see(' touch "a   b" "c     d"')
+    a.keys("\x1b")
+    a.gone(CARD)
+
+
 def go_between(w, sid, needle, seconds, both=False):
     """Stand between the clients and a session: a request that contains needle
     is held back for a while, as on a busy machine; with both, it goes on at
