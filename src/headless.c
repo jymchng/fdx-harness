@@ -207,10 +207,15 @@ static int approval_rule_decision(Run *r) {
     if (perm_rules_hit((const char *const *)r->deny, r->ndeny, r->project, tool, target)) return 0;
     if (t->appr_by_rule == 1 && !t->appr_unsandboxed) return 2;            /* nobody is there to be asked */
     if (perm_writes_protected(tool, target, r->project)) return t->appr_unsandboxed ? 2 : -1;    /* only bypass mode */
-    /* in auto mode a broad rule counts no more than one of the settings */
+    /* In auto mode a broad rule counts no more than one of the settings. The rest
+     * is looked at together: the parts of one command may need a rule each. */
+    const char **kept = xmalloc((r->nallow + 1) * sizeof *kept);
+    size_t n = 0;
     for (size_t i = 0; i < r->nallow; i++)
-        if ((r->mode != UX_MODE_AUTO || !perm_rule_broad(r->allow[i], 0)) &&
-            perm_rules_allow((const char *const *)&r->allow[i], 1, r->project, tool, target)) return 1;
+        if (r->mode != UX_MODE_AUTO || !perm_rule_broad(r->allow[i], 0)) kept[n++] = r->allow[i];
+    int allowed = perm_rules_allow(kept, n, r->project, tool, target);
+    free(kept);
+    if (allowed) return 1;
     if (t->appr_unsandboxed) return 2;        /* no mode answers that */
     return -1;   /* no explicit rule: fall back to the permission mode */
 }
