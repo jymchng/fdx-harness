@@ -163,6 +163,9 @@ Every merge is a release of its own; the number in brackets is the pull request.
   the last change at once. (#357)
 
 ### Fixed
+- `fdx -p` waits for subagents in the background, up to 10 minutes after the last
+  answer (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`), and the main agent answers with
+  their results. What they said after its turn was lost.
 - After Esc in the middle of an answer the model still knows what it had said, also
   after a restart. The text was on the screen, but the next request left it out.
 - `fdx -p --input-format stream-json` answers a subagent that asks for a permission

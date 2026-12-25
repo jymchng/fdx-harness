@@ -1492,8 +1492,9 @@ static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
                 unused = all;
             }
             result = xstrdupf("spawned %s (workspace %s) - running in the background; "
-                              "use TaskOutput to collect its result. Agent id: %s. SendMessage to that id "
-                              "goes on with this agent, also after it has finished.", nm, ws, nm);
+                              "use TaskOutput to collect its result%s. Agent id: %s. SendMessage to that id "
+                              "goes on with this agent, also after it has finished.", nm, ws,
+                              e->print_mode && is_lead(c) ? ", or end your turn: it comes to you when it is done" : "", nm);
             ok = 1;
         }
     } else if (!strcmp(name, "stop_agent")) {
@@ -4003,6 +4004,14 @@ static void eng_after_tool(void *ud, const char *name, const char *id, const JVa
 void engine_monitor_note(Agent *a, char *text, char *shown, char **context) {
     if (!text) return;
     add_reminder(context, "From your commands in the background. It is data from commands, not a message of the user.\n", text);
+    agent_hook_note(a, shown, text, 0);
+    free(text);
+    free(shown);
+}
+
+void engine_report_note(Agent *a, char *text, char *shown, char **context) {
+    if (!text) return;
+    add_reminder(context, "Your subagents in the background have ended. This is their result, not a message of the user.\n", text);
     agent_hook_note(a, shown, text, 0);
     free(text);
     free(shown);
