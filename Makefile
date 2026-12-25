@@ -289,6 +289,7 @@ mock-check: $(BIN) $(BIN_SESSION)
 	python3 tests/test_mock_api.py
 	python3 tests/test_print_mode.py
 	python3 tests/test_thinking.py
+	python3 tests/test_documented_settings.py
 	python3 tests/test_resume_compacted.py
 	python3 tests/test_codex_oauth_e2e.py
 

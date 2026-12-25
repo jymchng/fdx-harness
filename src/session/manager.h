@@ -73,6 +73,11 @@ int  smgr_list_persisted_ex(SessionManager *m, const char *project,
  * rename a saved conversation's title, or hide/show it in the picker */
 int  smgr_rename_persisted(const char *project, const char *id, const char *title);
 int  smgr_archive_persisted(const char *project, const char *id, int archived);
+/* cleanupPeriodDays: delete the saved conversations of this project that nobody
+ * used for `days` days, with all that is kept beside them. One that runs, and
+ * `keep` (or NULL), stay. `gone` is called for each. Returns how many. */
+int  smgr_cleanup(const FdxRuntimeDir *rt, const char *project, int days, const char *keep,
+                  void (*gone)(const char *id));
 /* 1 when the project has a saved conversation with this id */
 int  smgr_has_persisted(const char *project, const char *id);
 /* 8 hex characters or a UUID -> session id. NOTFOUND when text is neither,

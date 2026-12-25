@@ -15,6 +15,7 @@ typedef struct {
     char tree[PATH_MAX]; /* the worktree the session went into, or empty */
 } Sidecar;
 
+void sidecar_path(const char *project, const char *id, char *out, size_t n);
 /* 0 when a sidecar exists; *sc is always filled */
 int sidecar_read(const char *project, const char *id, Sidecar *sc);
 int sidecar_write(const char *project, const char *id, const Sidecar *sc);

@@ -100,7 +100,7 @@ typedef struct {
     JVal *tools;         /* tool declarations for this dialect */
     unsigned long next_call; /* ids for calls the endpoint sent without one */
     char url[512];
-    char key[8192];
+    AuthHeaders auth;
     /* context accounting, guarded by hx (read by /context from the session
      * thread while the agent thread appends to the history) */
     pthread_mutex_t hx;
@@ -282,7 +282,7 @@ int provider_http_clear_leftovers(void) {
  * (optional) ends the request while the server is silent: a model that hangs
  * must not make Esc wait for the transport timeout. Returns the curl exit
  * code: 0 means the transport completed. */
-static int curl_stream(const char *url, const char *key, int anthropic, const char *beta,
+static int curl_stream(const char *url, const char *auth, int anthropic, const char *beta,
                        const char *payload, int (*on_line)(void *, const char *),
                        void *ud, volatile int *cancel, CurlResult *res) {
     if (res) { res->status = 0; res->curl_rc = 0; res->retry_after_ms = -1; }
@@ -300,9 +300,6 @@ static int curl_stream(const char *url, const char *key, int anthropic, const ch
 
     /* The credential header goes through curl's stdin ("-H @-"): argv is
      * visible to every local process. It always fits in the pipe buffer. */
-    char auth[8300];
-    snprintf(auth, sizeof auth, anthropic ? "x-api-key: %s\n"
-                                          : "authorization: Bearer %s\n", key ? key : "");
     int op[2], ap[2];
     if (pipe(op) != 0) { close(tfd); close(hfd); return -1; }
     if (pipe(ap) != 0) {
@@ -1691,6 +1688,8 @@ static void stream_free(Stream *s) {
     sb_free(&s->body);
 }
 
+static void load_key(HttpCtx *h, int renew);
+
 /* One attempt, with what it used. */
 static int stream_request(HttpCtx *h, const char *model, const char *payload, Stream *s,
                           volatile int *cancel, CurlResult *cr) {
@@ -1700,8 +1699,24 @@ static int stream_request(HttpCtx *h, const char *model, const char *payload, St
     const char *no = getenv("DISABLE_INTERLEAVED_THINKING");
     const char *beta = h->terms.think == THINK_BUDGET && !h->terms.stop && !(no && !strcmp(no, "1"))
                        ? "anthropic-beta: interleaved-thinking-2025-05-14" : NULL;
-    int rc = curl_stream(h->url, h->key, h->dialect == PROV_DIALECT_ANTHROPIC, beta,
+    /* a key stored after this session started is picked up here; the answer of
+     * apiKeyHelper has an age */
+    if (!h->auth.has_key || h->auth.from_helper || h->auth.bad) load_key(h, 0);
+    int rc = 0;
+    for (int again = 0; ; again++) {
+        if (h->auth.bad) {
+            s->error = 1;
+            append_text(&s->errmsg, h->auth.problem);
+            break;
+        }
+        rc = curl_stream(h->url, h->auth.lines, h->dialect == PROV_DIALECT_ANTHROPIC, beta,
                          payload, sse_line, s, cancel, cr);
+        if (rc || again || !h->auth.from_helper || (cr->status != 401 && cr->status != 403) || (cancel && *cancel)) break;
+        log_msg(LOG_INFO, "provider %s: HTTP %d, asking apiKeyHelper again", h->cfg.provider, cr->status);
+        load_key(h, 1);
+        if (!h->auth.has_key) break;
+        stream_clear_turn(s);
+    }
     stream_finish_body(s);
     int began = s->text.len || s->ntool || s->nthought || s->stop[0];
     int accepted = !s->error && cr->status >= 200 && cr->status < 300;
@@ -1839,21 +1854,25 @@ static void report_failure(AgentOps *ops, Stream *s, const CurlResult *cr) {
             auth_key_env(h->cfg.provider, env, sizeof env);
         char *hint = xstrdupf(
             "\n%s provider '%s'. Run `fdx auth set %s` or set %s, then try again.",
-            h->key[0] ? "The endpoint refused the API key for"
+            h->auth.has_key ? "The endpoint refused the API key for"
                       : "No API key is set for",
             h->cfg.provider, h->cfg.provider, env);
         ops->text(ops->ud, hint, strlen(hint));
         free(hint);
+        if (h->auth.problem[0]) {
+            ops->text(ops->ud, "\n", 1);
+            ops->text(ops->ud, h->auth.problem, strlen(h->auth.problem));
+        }
     }
 }
 
 /* Precedence (auth.c): explicit apiKeyEnv > catalog key env >
  * <PROVIDER>_API_KEY > ~/.fdx/auth/credentials.json. */
-static void load_key(HttpCtx *h) {
-    char *key = auth_resolve_key_chain(h->cfg.provider, h->cfg.api_key_env,
-                                       h->catalog_env);
-    snprintf(h->key, sizeof h->key, "%s", key ? key : "");
-    free(key);
+static void load_key(HttpCtx *h, int renew) {
+    auth_headers_free(&h->auth);
+    auth_headers(&h->auth, h->cfg.provider, h->cfg.api_key_env, h->catalog_env, h->cfg.api_key_helper,
+                 h->dialect == PROV_DIALECT_ANTHROPIC, renew);
+    if (h->auth.problem[0]) log_msg(LOG_WARN, "provider %s: %s", h->cfg.provider, h->auth.problem);
 }
 
 /* ---- model-written compaction ---- */
@@ -2123,6 +2142,12 @@ static int compact_with_summary(HttpCtx *h, const char *focus, int at, int later
     return 0;
 }
 
+/* autoCompactWindow, or the window of the model when that is smaller. */
+static long autocompact_window(const Config *c) {
+    return c->autocompact_window && c->autocompact_window < c->context_window ? c->autocompact_window
+                                                                              : c->context_window;
+}
+
 /* Auto-compact before a request when the history has reached the configured
  * share of the context window. Runs on the agent thread once per turn, so a
  * large summary cannot trigger a second pass. */
@@ -2131,7 +2156,7 @@ static void maybe_autocompact(HttpCtx *h, AgentOps *ops) {
     pthread_mutex_lock(&h->hx);
     long sys = h->system_tokens, tools = h->tools_tokens;
     long total = sys + tools + compact_estimate_messages(h->msgs);
-    int over = compact_over_budget(total, h->cfg.context_window, h->cfg.autocompact_pct);
+    int over = compact_over_budget(total, autocompact_window(&h->cfg), h->cfg.autocompact_pct);
     pthread_mutex_unlock(&h->hx);
     if (!over) return;
     char *instructions = NULL;
@@ -2208,6 +2233,15 @@ static void refresh_system(HttpCtx *h, const AgentOps *ops, const char *root) {
         !h->system_old && (h->system_coding == coding || h->msgs->n)) return;
     char *nsys = ops->system ? xstrdup(ops->system)
                              : sysprompt_build_agent(&h->cfg, root, !h->subagent, ops->agent_prompt, ops->no_memory);
+    Sb notes;
+    sb_init(&notes);
+    sysprompt_settings(&h->cfg, &notes);
+    if (notes.len) {
+        char *both = xstrdupf("%s\n%s", nsys, notes.s);
+        free(nsys);
+        nsys = both;
+    }
+    sb_free(&notes);
     char *nroot = xstrdup(root);
     if (h->system && strcmp(h->system, nsys)) forget_thinking(h);
     pthread_mutex_lock(&h->hx);
@@ -2359,8 +2393,6 @@ static int http_run(AgentOps *ops, const char *prompt) {
         free(msg);
         return -1;
     }
-    /* a key stored after this session started is picked up here */
-    if (!h->key[0]) load_key(h);
     if (!h->msgs) h->msgs = j_arr();
     const char *root = ops->root ? ops->root : ".";
     h->subagent = ops->subagent;
@@ -2634,7 +2666,7 @@ void provider_context_stats(Provider *p, JVal *out) {
     j_obj_set(out, "context_limit", j_num((double)window));
     j_obj_set(out, "autocompact_pct", j_num(h->cfg.autocompact_pct));
     j_obj_set(out, "autocompact_threshold",
-              j_num((double)((long long)window * h->cfg.autocompact_pct / 100)));
+              j_num((double)((long long)autocompact_window(&h->cfg) * h->cfg.autocompact_pct / 100)));
     /* rows are estimates from the request fdx would send (labelled as such
      * by /context); input_tokens is what the provider actually billed */
     j_obj_set(out, "system_tokens", j_num((double)sys));
@@ -2766,6 +2798,7 @@ static void http_free(Provider *p) {
         free(h->skills_told);
         free(h->structured);
         free(h->marks);
+        auth_headers_free(&h->auth);
         free(h);
     }
     free(p);
@@ -2795,7 +2828,7 @@ Provider *provider_http_new(const Config *cfg) {
     /* URL and first model only from the provider's own entry: a gateway that
      * serves a listed model must not be swapped for the public endpoint */
     if (pm && !strcmp(pm->provider, cfg->provider)) {
-        if (!base[0]) base = pm->base_url;
+        if (!base[0]) base = provider_env_base(cfg->provider) ? provider_env_base(cfg->provider) : pm->base_url;
         if (!strcmp(cfg->default_model, "default"))
             snprintf(h->cfg.default_model, sizeof h->cfg.default_model, "%s",
                      pm->model);
@@ -2806,14 +2839,17 @@ Provider *provider_http_new(const Config *cfg) {
     if (!cfg->context_window_set && wm && wm->dialect != PROV_DIALECT_MOCK &&
         wm->context_limit > 0)
         h->cfg.context_window = wm->context_limit;
+    int base_len = (int)strlen(base);
+    while (base_len && base[base_len - 1] == '/') base_len--;
 
-    load_key(h);
+    /* the helper may take its time: it runs with the first request */
+    if (!cfg->api_key_helper[0]) load_key(h, 0);
     if (!base[0])
         h->url[0] = 0;          /* reported by http_run */
     else if (h->dialect == PROV_DIALECT_ANTHROPIC)
-        snprintf(h->url, sizeof h->url, "%s/v1/messages", base);
+        snprintf(h->url, sizeof h->url, "%.*s/v1/messages", base_len, base);
     else
-        snprintf(h->url, sizeof h->url, "%s/chat/completions", base);
+        snprintf(h->url, sizeof h->url, "%.*s/chat/completions", base_len, base);
 
     Provider *p = xcalloc(1, sizeof *p);
     p->name = "http";

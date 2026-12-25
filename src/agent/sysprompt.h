@@ -2,9 +2,9 @@
 #ifndef FDX_SYSPROMPT_H
 #define FDX_SYSPROMPT_H
 
-#include <stddef.h>
+#include "../config.h"
 
-struct Config;
+#include <stddef.h>
 
 /* The system prompt for an agent working in `root`: fdx's own rules, the
  * environment (cwd, platform, date), the added folders and the instruction
@@ -36,5 +36,9 @@ int sysprompt_coding(const char *prompt);
 /* The note, for a conversation whose system prompt was built with that answer
  * (malloc'd). */
 char *sysprompt_style_note(int coding);
+
+/* What the settings say to the model: its language, and what it writes under
+ * commits and pull requests. Nothing when they say nothing. */
+void sysprompt_settings(const Config *c, Sb *out);
 
 #endif
