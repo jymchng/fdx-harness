@@ -659,8 +659,8 @@ static unsigned long hash_text(unsigned long h, const char *s) {
 
 /* A string of the event, at most `max` bytes of it. */
 static JVal *cut_text(const char *s, size_t max) {
-    char *cut = s && strlen(s) > max ? xstrndup(s, max) : NULL;
-    JVal *v = j_str(cut ? cut : s ? s : "");
+    char *cut = xstrncut(s, max);
+    JVal *v = j_str(cut);
     free(cut);
     return v;
 }
