@@ -111,9 +111,18 @@ typedef struct {                   /* one entry of the effort settings (agent/ef
 /* What the person wants under commits and pull requests ("attribution"). */
 enum { ATTRIBUTION_COMMIT = 1, ATTRIBUTION_PR = 2 };
 
+/* "statusLine": the person's command for the status line (statusline.h) */
+typedef struct {
+    char command[4000];
+    int padding;                   /* columns on both sides */
+    int refresh_seconds;           /* 0 = only when something happened */
+    int hide_vim;                  /* "hideVimModeIndicator" */
+} StatusCommand;
+
 typedef struct Config {
     char theme[32];
     char statusline[256];          /* footer template, empty = the mode line */
+    StatusCommand status;          /* "statusLine"; an empty command = none */
     unsigned char theme_source;     /* PERM_SRC_* of the effective theme */
     int  persist_shell;             /* opt-in: restore ! shell cwd/exports */
     int  ncustom_themes;
@@ -335,6 +344,7 @@ typedef struct {
     int helper;                 /* apiKeyHelper alone */
     int allow, dirs, mode;      /* allow rules, additionalDirectories, a defaultMode */
     int env, other;             /* variables, more settings */
+    int status;                 /* status line commands */
     int skills;                 /* in .claude, that run commands or bring rules (skills.h) */
     char env_names[120];
     int waiting;                /* the project is trusted, but nobody was asked about these */
@@ -386,6 +396,13 @@ int config_theme_save(const char *path, const char *theme);
 /* Persists (or clears, when tmpl is empty) the footer status-line template,
  * atomically and preserving unknown keys. */
 int config_statusline_save(const char *path, const char *tmpl);
+/* Read "statusLine" from the settings files; the last one that has it and may
+ * run commands counts. 1 = *to has changed. config_load_settings() leaves it
+ * alone: the interface does not read the settings of the project itself. */
+int config_status_load(StatusCommand *to, const char *project_root);
+/* Take "statusLine" out of fdx's file of the user. A command that Claude Code's
+ * file has stays there, and is switched off for fdx with a null. */
+int config_status_clear(void);
 /* Removes a theme override from one settings file (reset to the lower scope). */
 int config_theme_clear(const char *path);
 /* Human scope of the effective theme: default/user/project/project (local)/env. */

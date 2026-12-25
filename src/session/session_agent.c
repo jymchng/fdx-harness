@@ -10,7 +10,9 @@
 #define _GNU_SOURCE
 #endif
 #include "session.h"
+#include "../agent/effort.h"
 #include "../agent/provider.h"
+#include "../agent/provider_http.h"
 #include "../events.h"
 #include "../storage.h"
 #include "../diffutil.h"
@@ -129,18 +131,40 @@ JVal *sagent_status_json(FdxSession *s) {
     return o;
 }
 
+static void change_stats(Change *ch) {
+    if (ch->stats_done) return;
+    diff_stats(ch->before, ch->after, &ch->add, &ch->del);
+    if (!ch->diff_text) ch->diff_text = diff_unified(ch->before, ch->after, NULL, ch->path);
+    ch->stats_done = 1;
+}
+
+void sagent_status_facts(FdxSession *s, JVal *out) {
+    Agent *a = s->agent;
+    long add = 0, del = 0;
+    pthread_mutex_lock(&a->mx);
+    for (size_t i = 0; i < a->nch; i++) {
+        if (a->changes[i].reverted) continue;
+        change_stats(&a->changes[i]);
+        add += a->changes[i].add;
+        del += a->changes[i].del;
+    }
+    if (a->prompt_id[0]) j_obj_set(out, "prompt_id", j_str(a->prompt_id));
+    pthread_mutex_unlock(&a->mx);
+    j_obj_set(out, "lines_added", j_num((double)add));
+    j_obj_set(out, "lines_removed", j_num((double)del));
+    j_obj_set(out, "running_ms", j_num((double)(now_ms() - s->began_ms)));
+    if (s->eng && s->eng->named) j_obj_set(out, "session_name", j_str(s->task));
+    int effort = provider_effort_now(a->prov);
+    if (effort > 0) j_obj_set(out, "effort", j_str(effort_name(effort)));
+}
+
 JVal *sagent_changes_json(FdxSession *s, int diff_index) {
     Agent *a = s->agent;
     JVal *arr = j_arr();
     pthread_mutex_lock(&a->mx);
     for (size_t i = 0; i < a->nch; i++) {
         Change *ch = &a->changes[i];
-        if (!ch->stats_done) {
-            diff_stats(ch->before, ch->after, &ch->add, &ch->del);
-            if (!ch->diff_text)
-                ch->diff_text = diff_unified(ch->before, ch->after, NULL, ch->path);
-            ch->stats_done = 1;
-        }
+        change_stats(ch);
         JVal *o = j_obj();
         j_obj_set(o, "index", j_num((double)i));
         j_obj_set(o, "path", j_str(ch->path));

@@ -3,10 +3,10 @@
 ## Unit / integration suites
 
 ```sh
-make test          # all 50 suites
+make test          # all 51 suites
 ```
 
-The suite list is the `TESTS` variable in the `Makefile` (50 entries).
+The suite list is the `TESTS` variable in the `Makefile` (51 entries).
 
 `make docs-check` verifies that the suite and visual-screen counts quoted in
 the docs match the `Makefile` and `tests/visual_capture.py`.
@@ -50,9 +50,9 @@ CI runs everything on Linux x64. On Linux arm64 it runs all suites,
 `make install-check`, `make mock-check` and `make smoke`; `make visual-check` is
 left out there, because the golden frames are the same on every platform.
 
-There are no tests on a Mac. After a release is out, `release-mac.yml` builds its
-files for Macs, checks the signature of the arm64 ones and starts the Intel one.
-Nothing more is known of them. Some tests skip on macOS what cannot work there:
+fdx supports macOS, but nothing is built or tested on a Mac, and releases have no
+files for Macs any more: fdx is built there from source with `make`. Older
+releases keep the Mac files they have. Some tests skip on macOS what cannot work there:
 in `test_sweep` the listener with a full backlog, whose `connect()` the kernel
 refuses, and the memory figure of `pty_file_picker.py --bench`, read from `/proc`.
 

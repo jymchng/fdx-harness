@@ -989,6 +989,7 @@ static const char *const CLAUDE_KEYS[] = {
     "language", "editorMode", "apiKeyHelper", "showTurnDuration", "spinnerVerbs", "prefersReducedMotion",
     "terminalProgressBarEnabled", "verbose",
     "spinnerTipsEnabled",           /* fdx shows no tips */
+    "statusLine",
 };
 
 /* And those that only fdx's own files have. */
@@ -1258,10 +1259,23 @@ static void hooks_begin(Config *c, const char *project_root, int project_level) 
     c->hooks.consent = said == TRUST_HOOKS_NOT_ASKED ? HOOKS_NOT_ASKED : HOOKS_DECIDED;
 }
 
+/* One file's "statusLine" over what earlier files said; null: none. */
+static void status_apply(StatusCommand *to, const JVal *v) {
+    if (!v) return;
+    memset(to, 0, sizeof *to);
+    const char *command = j_as_str(j_obj_get(v, "command"), "");
+    if (strcmp(j_as_str(j_obj_get(v, "type"), ""), "command") || strlen(command) >= sizeof to->command) return;
+    snprintf(to->command, sizeof to->command, "%s", command);
+    double pad = j_as_num(j_obj_get(v, "padding"), 0), every = j_as_num(j_obj_get(v, "refreshInterval"), 0);
+    to->padding = pad > 0 ? pad > 200 ? 200 : (int)pad : 0;
+    to->refresh_seconds = every > 0 ? every < 1 ? 1 : every > 86400 ? 86400 : (int)every : 0;
+    to->hide_vim = j_as_bool(j_obj_get(v, "hideVimModeIndicator"), 0);
+}
+
 /* What of a file waits for the user's trust, hooks aside. */
 static int project_wants(ProjectHooks *ph, const JVal *o) {
     if (!o || o->t != J_OBJ) return 0;
-    int before = ph->allow + ph->dirs + ph->mode + ph->env + ph->other;
+    int before = ph->allow + ph->dirs + ph->mode + ph->env + ph->other + ph->status;
     const JVal *perms = j_obj_get(o, "permissions"), *env = j_obj_get(o, "env"), *v;
     if ((v = j_obj_get(perms, "allow")) && v->t == J_ARR) ph->allow += (int)v->n;
     if ((v = j_obj_get(perms, "additionalDirectories")) && v->t == J_ARR) ph->dirs += (int)v->n;
@@ -1280,7 +1294,10 @@ static int project_wants(ProjectHooks *ph, const JVal *o) {
     ph->other += j_as_bool(j_obj_get(o, "disableAllHooks"), 0);
     static const char *const TEXTS[] = { "language", "attribution", "includeCoAuthoredBy", "spinnerVerbs" };
     for (int i = 0; i < 4; i++) ph->other += j_obj_get(o, TEXTS[i]) != NULL;
-    return ph->allow + ph->dirs + ph->mode + ph->env + ph->other > before;
+    StatusCommand status = { .command = "" };
+    status_apply(&status, j_obj_get(o, "statusLine"));
+    ph->status += status.command[0] != 0;
+    return ph->allow + ph->dirs + ph->mode + ph->env + ph->other + ph->status > before;
 }
 
 ProjectHooks config_project_hooks(const char *project_root) {
@@ -1310,7 +1327,7 @@ ProjectHooks config_project_hooks(const char *project_root) {
     int hooks_wait = ph.n && c->hooks.consent == HOOKS_NOT_ASKED && !c->hooks.disabled &&
                      !hooks_trusted(&c->hooks, HOOK_SRC_PROJECT);
     if (trusted && !hooks_wait) ph.n = ph.helper = 0;       /* answered, or decided in the user's own settings */
-    ph.waiting = trusted && (hooks_wait || ph.allow || ph.dirs || ph.mode || ph.env || ph.other);
+    ph.waiting = trusted && (hooks_wait || ph.allow || ph.dirs || ph.mode || ph.env || ph.other || ph.status);
     for (int i = 0; i < nfiles; i++) {
         size_t at = strlen(ph.files);
         if ((ph.n && hooks[i]) || more[i])
@@ -1321,6 +1338,46 @@ ProjectHooks config_project_hooks(const char *project_root) {
     return ph;
 }
 
+int config_status_load(StatusCommand *to, const char *project_root) {
+    StatusCommand now = { .command = "" };
+    Config *c = xcalloc(1, sizeof *c);
+    SettingsFile files[FDX_SETTINGS_FILES];
+    JVal *root[FDX_SETTINGS_FILES] = { NULL };
+    int nfiles = config_settings_files(project_root, files);
+    int trusted = project_root && project_root[0] && trust_is_trusted(project_root);
+    hooks_begin(c, project_root, trusted ? PROJECT_TRUSTED : PROJECT_UNTRUSTED);
+    /* first what every file says about hooks: it holds for this command, too */
+    for (int i = 0; i < nfiles; i++) {
+        if (!settings_file_begin(c, &files[i])) continue;
+        int of_project = files[i].source == PERM_SRC_PROJECT || files[i].source == PERM_SRC_LOCAL;
+        root[i] = settings_read(files[i].path);
+        c->project_level = trusted && (!of_project || !files[i].claude || c->claude_covered)
+                         ? PROJECT_TRUSTED : PROJECT_UNTRUSTED;
+        settings_apply_hooks(c, root[i], files[i].source, files[i].scope);
+        if (c->restrict_only) { j_free(root[i]); root[i] = NULL; }
+    }
+    c->restrict_only = 0;
+    const RunOptions *run = run_options();
+    settings_apply_hooks(c, (JVal *)run->settings, PERM_SRC_FLAG, HOOK_SRC_EXPLICIT);
+    for (int i = 0; i < nfiles; i++) {
+        int of_project = files[i].source == PERM_SRC_PROJECT || files[i].source == PERM_SRC_LOCAL;
+        /* a yes to .claude/ named this command; a no to hooks is one to it */
+        int may = !of_project || (trusted && (hooks_trusted(&c->hooks, files[i].scope) ||
+                                              (files[i].claude && c->hooks.consent == HOOKS_NOT_ASKED)) &&
+                                  (!files[i].claude || c->claude_covered));
+        if (may) status_apply(&now, j_obj_get(root[i], "statusLine"));
+        j_free(root[i]);
+    }
+    status_apply(&now, j_obj_get(run->settings, "statusLine"));
+    if (c->hooks.disabled || run->bare) memset(&now, 0, sizeof now);
+    hooks_clear(&c->hooks);
+    free(c);
+    int other = strcmp(now.command, to->command) || now.padding != to->padding ||
+                now.refresh_seconds != to->refresh_seconds || now.hide_vim != to->hide_vim;
+    *to = now;
+    return other;
+}
+
 void config_project_has(const ProjectHooks *ph, Sb *out) {
     const struct { int n; const char *one, *many; } PART[] = {
         { ph->n - ph->helper, "hook", "hooks" },
@@ -1328,6 +1385,7 @@ void config_project_has(const ProjectHooks *ph, Sb *out) {
         { ph->allow, "allow rule", "allow rules" },
         { ph->dirs, "added folder", "added folders" },
         { ph->mode, "permission mode", "permission modes" }, { ph->env, "variable", "variables" },
+        { ph->status, "status line command", "status line commands" },
         { ph->skills, "skill with commands or rules", "skills with commands or rules" },
         { ph->other, "more setting", "more settings" },
     };
@@ -2428,6 +2486,25 @@ int config_statusline_save(const char *path, const char *tmpl) {
     if (tmpl && tmpl[0]) j_obj_set(root, "statusline", j_str(tmpl));
     else { JVal *old = j_obj_take(root, "statusline"); j_free(old); }
     return settings_root_store(path, root);
+}
+
+int config_status_clear(void) {
+    SettingsFile files[FDX_SETTINGS_FILES];
+    int n = config_settings_files(NULL, files), below = 0;
+    for (int i = 0; i < n; i++) {
+        if (files[i].source != PERM_SRC_USER) continue;
+        JVal *root = files[i].claude ? settings_read(files[i].path) : settings_root_load(files[i].path);
+        if (files[i].claude) {
+            const JVal *v = j_obj_get(root, "statusLine");
+            below = v && v->t == J_OBJ;
+            j_free(root);
+            continue;
+        }
+        j_free(j_obj_take(root, "statusLine"));
+        if (below) j_obj_set(root, "statusLine", j_null());
+        return settings_root_store(files[i].path, root);
+    }
+    return -1;
 }
 
 int config_theme_clear(const char *path) {

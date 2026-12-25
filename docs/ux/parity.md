@@ -87,7 +87,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/skill-doctor` | missing | |
 | `/skills` | partly | a list with the source, the restrictions and the fields without effect; no sorting, no switching off (`pty_daily_use skills`) |
 | `/status` | partly | session, task, state, mode; no version, model or account (`src/app.c:3994`) |
-| `/statusline` | partly | a template with five placeholders (`src/ux.c:638`); card 378 |
+| `/statusline` | same | the model writes `~/.config/fdx/statusline.sh`; text with `{model}` `{mode}` `{cwd}` `{session}` `{project}` stays a template; `test_status_line` |
 | `/stop` | same | `src/app.c:4421` |
 | `/subtask` | partly | a subagent with the conversation as text, not a real copy of the context (`src/app.c:3551`) |
 | `/tasks` | partly | the board of agents (`src/app.c:4009`); run: `/bashes` is unknown |
@@ -375,7 +375,7 @@ managed settings, and `/doctor` names the keys without effect.
 | `hooks`, `disableAllHooks`, `allowedHttpHookUrls`, `httpHookAllowedEnvVars` | partly | also from the settings files of Claude Code (`config_settings_files()` in `src/config.c`) |
 | `model` | partly | in a file of Claude Code only when the provider is `anthropic`; not `opusplan` or `[1m]` |
 | `theme` | partly | own names; `auto` and `custom:` have no effect |
-| `statusLine` | missing | card 378 |
+| `statusLine` | same | with `padding`, `refreshInterval`, `hideVimModeIndicator`; `config_status_load()`, `tests/test_statusline.c`, `docs/evidence/card-378` |
 | `permissions.additionalDirectories` | partly | read when a session starts, not again while it runs; `test_added_folder_of_a_project` |
 | `disableAutoMode`, `permissions.denyInsteadOfPrompting`, `permissions.blockReadsOutsideWorkingDirectories`, `permissions.blockWritesOutsideWorkingDirectories` | partly | added folders count as working directories; a refusal in place of a question needs an open interface; `tests/test_print_mode.py`, `tests/pty_daily_use.py` |
 | `allowedMcpServers`, `deniedMcpServers` | partly | no variables in the entries; `serverUrl` with the documented patterns; `test_server_lists`, `test_url_patterns` |
@@ -461,7 +461,7 @@ is likely to set.
 | Extended thinking, effort | partly | asked for, sent back unchanged, dropped when refused (`test_thinking.py`), folded on the screen (`pty_thinking.py`); a thought is shown when it is complete, not while it streams |
 | Prompt cache | same | `test_prompt_cache` |
 | Output styles | missing | card 383 |
-| Status line from a command | missing | card 378 |
+| Status line from a command | partly | not in the JSON: `prompt_cache`, `rate_limits`, `pr`, `worktree`, `agent`, `output_style`, `thinking`, `fast_mode`, `transcript_path`; cost and duration start again when a session is resumed |
 | Scheduled prompts | partly | `/loop` with an interval; card 381 |
 | Worktrees for sessions | partly | only for fdx's own workers (`src/engine/workspace.c:207`); card 380 |
 | Many sessions at once | same | the Agents Hub, goldens 25, 26 and 35 to 40 |
@@ -490,7 +490,7 @@ Each line is one pull request.
 | 372 | Thinking and effort |
 | 376 | `Bash` and `Grep` with the documented parameters and limits |
 | 377 | `/plan`, `/branch`, `/fork` |
-| 378 | Status line from a command |
+| 378 | Status line from a command (done) |
 | 379 | Settings and variables under their documented names |
 | 380 | Worktrees |
 | 381 | Scheduled prompts and `Monitor` |
