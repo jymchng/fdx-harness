@@ -9,10 +9,14 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "../agent/classifier.h"
 #include "session.h"
+#include "sidecar.h"
+#include "titles.h"
 #include "../engine/goal.h"
 #include "../agent/sysprompt.h"
 #include "../agent/effort.h"
+#include "../agent/prompt_cache.h"
 #include "../agent/provider.h"
 #include "../agent/provider_http.h"
 #include "../events.h"
@@ -82,13 +86,32 @@ void sagent_notice(FdxSession *s, const char *text, const char *detail) {
     sagent_flush(s);
 }
 
+/* A message that still waits goes to the end of a history, marked as such:
+ * that is where the clients show it until it is read. Caller holds the lock. */
+static void add_row(const Agent *a, JVal *arr, JVal *wait, int id, JVal *row) {
+    for (size_t i = 0; i < a->nq; i++) {
+        if (!a->queue[i].queued || a->queue[i].msg_id != id) continue;
+        j_obj_set(row, "queued", j_bool(1));
+        arr = wait;
+        break;
+    }
+    j_arr_add(arr, row);
+}
+
+static void waiting_last(JVal *arr, JVal *wait) {
+    for (size_t i = 0; i < j_arr_len(wait); i++) j_arr_add(arr, prompt_cache_clone(j_arr_get(wait, i)));
+    j_free(wait);
+}
+
 char *sagent_history_json(FdxSession *s) {
     JVal *arr = j_arr();
     Agent *a = s->agent;
     if (a) {
         pthread_mutex_lock(&a->mx);
+        JVal *wait = j_arr();
         for (size_t i = 0; i < a->conv.n; i++)
-            j_arr_add(arr, msg_to_json(a->conv.msgs[i]));
+            add_row(a, arr, wait, a->conv.msgs[i]->id, msg_to_json(a->conv.msgs[i]));
+        waiting_last(arr, wait);
         pthread_mutex_unlock(&a->mx);
     }
     char *json = j_dump(arr);
@@ -111,6 +134,7 @@ JVal *sagent_history_so_far(FdxSession *s) {
     Agent *a = s->agent;
     if (!a) return arr;
     pthread_mutex_lock(&a->mx);
+    JVal *wait = j_arr();
     for (size_t i = 0; i < a->conv.n; i++) {
         Msg *m = a->conv.msgs[i];
         if ((m->type == MSG_AGENT || m->type == MSG_THINKING) && m->id > s->delta_msg_id) continue;   /* see pump_deltas() */
@@ -123,8 +147,9 @@ JVal *sagent_history_so_far(FdxSession *s) {
             j_obj_set(o, text == m->shown ? "shown" : "text", j_str(sent));
             free(sent);
         }
-        j_arr_add(arr, o);
+        add_row(a, arr, wait, m->id, o);
     }
+    waiting_last(arr, wait);
     pthread_mutex_unlock(&a->mx);
     return arr;
 }
@@ -244,6 +269,7 @@ void sagent_clear_history(FdxSession *s) {
     if (idle && a->prov && a->prov->reset) a->prov->reset(a->prov);
     /* what the SessionStart hooks had told the model is gone as well */
     if (idle && s->eng) s->eng->start_source = "clear";
+    if (s->eng) { autolog_forget(s->eng->autolog); engine_terms_save(s->eng); }
 }
 
 void sagent_save_all(FdxSession *s) {
@@ -383,6 +409,7 @@ int sagent_rewind(FdxSession *s, int to_msg_id, int what, JVal *out) {
         drop_from(a, to_msg_id);
         if (to_msg_id < a->summary_from) agent_set_summary(a, NULL, 0);   /* it tells of what is gone */
         sagent_restore_model(s);          /* the model forgets the turns too */
+        if (s->eng) { autolog_taken_back(s->eng->autolog); engine_terms_save(s->eng); }
     }
     save_shorter(s);
 
@@ -500,6 +527,8 @@ static void accept_prompt(FdxSession *s, const char *display, const char *prompt
     int busy = (a->status == AG_WORKING || a->status == AG_WAITING);
     if (item) agent_push_item(a, item);
     else agent_push_queue(a, prompt);
+    a->queue[a->nq - 1].msg_id = s->accepted = m->id;
+    a->queue[a->nq - 1].queued = busy;
     if (!a->task) a->task = xstrdup(text);
     a->updated = time(NULL);
     pthread_mutex_unlock(&a->mx);
@@ -549,6 +578,7 @@ int sagent_run_skill(FdxSession *s, const char *name, const char *args,
     j_obj_set(item, "skill", j_str(name));
     j_obj_set(item, "args", j_str(args ? args : ""));
     accept_prompt(s, text, NULL, item, text, NULL, NULL, queued);
+    titles_prompt(s, text);
     j_free(item);
     free(text);
     return 0;
@@ -598,6 +628,7 @@ int sagent_send_message(FdxSession *s, const char *text, JVal *attachments,
     }
 
     accept_prompt(s, display.s ? display.s : "", prompt.s, NULL, text, from, reply_to, queued);
+    if (!from || !*from) titles_prompt(s, text);
     sb_free(&prompt);
     sb_free(&display);
     return 0;
@@ -649,7 +680,7 @@ JVal *sagent_goal_json(FdxSession *s) {
     return s->eng && s->eng->goal ? goal_json(s->eng->goal, engine_goal_tokens(), now_ms()) : j_obj();
 }
 
-int sagent_goal_set(FdxSession *s, const char *text, int *queued, char *err, size_t errn) {
+int sagent_goal_set(FdxSession *s, const char *text, int by_agent, int *queued, char *err, size_t errn) {
     if (!s->agent || !s->eng || !s->eng->goal) { snprintf(err, errn, "the session has no agent"); return -1; }
     if (s->cfg.hooks.disabled) {
         snprintf(err, errn, "/goal is not there with \"disableAllHooks\": a model checks it, as in a hook.");
@@ -660,8 +691,9 @@ int sagent_goal_set(FdxSession *s, const char *text, int *queued, char *err, siz
         return -1;
     }
     if (goal_set(s->eng->goal, text, engine_goal_tokens(), now_ms(), err, errn) != 0) return -1;
-    engine_terms_save(s->eng);
     char *shown = xstrdupf("/goal %s", text), *prompt = engine_goal_prompt(text);
+    autolog_said(s->eng->autolog, by_agent ? SAID_ELSEWHERE : SAID_PERSON, shown, NULL);
+    engine_terms_save(s->eng);
     accept_prompt(s, shown, prompt, NULL, shown, NULL, NULL, queued);
     free(shown);
     free(prompt);
@@ -752,10 +784,22 @@ void sagent_scheduled(FdxSession *s) {
 }
 
 int sagent_rename(FdxSession *s, const char *name) {
+    s->names++;
+    return sagent_title(s, name, 1);
+}
+
+void sagent_keep_title(FdxSession *s) {
+    Sidecar sc;
+    sidecar_read(s->project, s->id, &sc);
+    snprintf(sc.title, sizeof sc.title, "%s", s->task);
+    if (sidecar_write(s->project, s->id, &sc) != 0) log_msg(LOG_WARN, "the title was not saved");
+}
+
+int sagent_title(FdxSession *s, const char *name, int chosen) {
     size_t n = strlen(name);
     if (!n || n >= sizeof s->task) return -1;
     snprintf(s->task, sizeof s->task, "%s", name);
-    if (s->eng) s->eng->named = 1;
+    if (s->eng && chosen) s->eng->named = 1;
     if (s->agent) {
         pthread_mutex_lock(&s->agent->mx);
         free(s->agent->task);
@@ -770,6 +814,7 @@ int sagent_rename(FdxSession *s, const char *name) {
     }
     JVal *pl = j_obj();
     j_obj_set(pl, "name", j_str(name));
+    if (s->title_asked) j_obj_set(pl, "asked", j_bool(1));
     sess_publish(s, "session.renamed", pl);
     return 0;
 }
@@ -815,7 +860,7 @@ int sagent_send_now(FdxSession *s, int *moved) {
     pthread_mutex_lock(&a->mx);
     int n = (int)a->nq, works = a->status == AG_WORKING || a->status == AG_WAITING;
     /* a skill is a prompt of its own: no turn takes it in */
-    if (n && works && a->movable && !a->paused && a->queue[0][0] != AGENT_ITEM) {
+    if (n && works && a->movable && !a->paused && a->queue[0].prompt[0] != AGENT_ITEM) {
         a->move = MOVE_QUEUED;
         *moved = 1;
     }
@@ -824,7 +869,127 @@ int sagent_send_now(FdxSession *s, int *moved) {
     return n;
 }
 
+void sagent_typed(FdxSession *s, const char *typed, JVal *files, int cid, int command, const char *said) {
+    Agent *a = s->agent;
+    pthread_mutex_lock(&a->mx);
+    for (size_t i = 0; i < a->nq; i++) {
+        QItem *q = &a->queue[i];
+        if (q->msg_id != s->accepted || q->typed || !q->queued) continue;
+        q->typed = xstrdup(typed);
+        q->said = xstrdup(said);
+        q->files = files;
+        files = NULL;
+        q->cid = cid;
+        q->command = command;
+    }
+    pthread_mutex_unlock(&a->mx);
+    j_free(files);
+}
+
 /* ---- event bridge ---- */
+
+/* How many messages wait, and how many of them can be taken back. Caller holds
+ * the lock. */
+static size_t count_queued(const Agent *a, size_t *edit) {
+    size_t n = 0;
+    *edit = 0;
+    for (size_t i = 0; i < a->nq; i++) {
+        n += a->queue[i].queued != 0;
+        *edit += a->queue[i].queued && a->queue[i].typed;
+    }
+    return n;
+}
+
+static void tell_queue(FdxSession *s, size_t wait, size_t edit) {
+    if (wait == s->queue_told && edit == s->edit_told) return;
+    s->queue_told = wait;
+    s->edit_told = edit;
+    JVal *pl = j_obj();
+    j_obj_set(pl, "waiting", j_num((double)wait));
+    j_obj_set(pl, "editable", j_num((double)edit));
+    sess_publish(s, "agent.queue", pl);
+}
+
+/* Goes before every row that the agent adds: when it has read a message, the
+ * row belongs below that one. */
+static void pump_queue(FdxSession *s) {
+    size_t edit = 0;
+    pthread_mutex_lock(&s->agent->mx);
+    size_t wait = count_queued(s->agent, &edit);
+    pthread_mutex_unlock(&s->agent->mx);
+    tell_queue(s, wait, edit);
+}
+
+/* One answer must fit into one frame. */
+#define TAKE_MAX (4 * 1024 * 1024)
+
+JVal *sagent_take_queued(FdxSession *s, const char *id, int cid, int commands) {
+    Agent *a = s->agent;
+    if (*id && s->taken && !strcmp(id, s->take_id)) return prompt_cache_clone(s->taken);
+    JVal *msgs = j_arr(), *rows = j_arr();
+    int ids[64];
+    size_t nid = 0, size = 0, edit = 0;
+    int files = 0;
+    pthread_mutex_lock(&a->mx);
+    size_t before = count_queued(a, &edit), edit_before = edit, texts = 0;
+    for (size_t i = 0; i < a->nq; i++)
+        texts += a->queue[i].queued && a->queue[i].typed && !a->queue[i].command;
+    /* Messages come back together. A command is one only at the start of the
+     * input: alone, the last one first. */
+    size_t seen = 0, passed = 0;
+    for (size_t i = 0; i < a->nq && nid < sizeof ids / sizeof *ids; ) {
+        QItem *q = &a->queue[i];
+        seen += q->queued != 0;
+        int mine = q->queued && q->typed;
+        passed += mine && q->command;
+        if (!mine || (q->command && (texts || !commands || passed < edit_before))) { i++; continue; }
+        size += strlen(q->prompt);
+        if (nid && size > TAKE_MAX) break;
+        JVal *o = j_obj();
+        j_obj_set(o, "text", j_str(q->typed));
+        if (j_arr_len(q->files) && q->cid != cid) {
+            j_obj_set(o, "attachments", q->files);
+            q->files = NULL;
+            files = 1;
+        }
+        j_arr_add(msgs, o);
+        j_arr_add(rows, j_num((double)(before - seen)));      /* counted from the last one */
+        ids[nid++] = q->msg_id;
+        if (s->eng) autolog_unsaid(s->eng->autolog, q->said);
+        conv_remove(&a->conv, q->msg_id);
+        agent_queue_drop(a, i);
+    }
+    if (!a->nq && a->move == MOVE_QUEUED) a->move = MOVE_NO;
+    size_t left = count_queued(a, &edit);
+    pthread_mutex_unlock(&a->mx);
+
+    tell_queue(s, before, edit_before);
+    if (nid) {
+        for (size_t i = 0; i < nid; i++) storage_delete_message(a, ids[i]);
+        if (s->eng) engine_terms_save(s->eng);
+        sagent_flush(s);
+        s->queue_told = left;
+        s->edit_told = edit;
+        JVal *pl = j_obj();
+        j_obj_set(pl, "id", j_str(id));
+        j_obj_set(pl, "rows", rows);
+        j_obj_set(pl, "waiting", j_num((double)left));
+        j_obj_set(pl, "editable", j_num((double)edit));
+        /* the client may have stopped waiting for the answer: on a slow line
+         * the event brings what it needs, without another round */
+        if (!files && size < 65536) j_obj_set(pl, "messages", prompt_cache_clone(msgs));
+        sess_publish(s, "agent.queue_taken", pl);
+        log_msg(LOG_INFO, "%zu queued message(s) taken back", nid);
+    } else j_free(rows);
+    JVal *r = j_obj();
+    j_obj_set(r, "messages", msgs);
+    if (*id) {
+        snprintf(s->take_id, sizeof s->take_id, "%s", id);
+        j_free(s->taken);
+        s->taken = prompt_cache_clone(r);
+    }
+    return r;
+}
 
 static void publish_text(FdxSession *s, const char *event, int msg_id, char *delta) {
     JVal *pl = j_obj();
@@ -884,6 +1049,7 @@ static int pump_deltas(FdxSession *s, int before) {
         if (anew) publish_text(s, "agent.message.restarted", prev, NULL);
         if (tail) publish_text(s, "agent.message.delta", prev, tail);
         if (next < 0) return wait;
+        pump_queue(s);
         if (s->delta_open) publish_text(s, "agent.message.completed", prev, NULL);
         s->delta_msg_id = next;
         s->delta_sent = sent;
@@ -985,6 +1151,7 @@ static void pump_activity(FdxSession *s) {
     int id = 0;
     for (JVal *pl; (pl = next_row(s->agent, &id)); ) {
         pump_deltas(s, id);
+        pump_queue(s);
         if (s->row_told) {
             /* coarse tool events (PRD 9.5): activity transitions */
             JVal *o = j_obj();
@@ -1139,7 +1306,14 @@ static void pump_worker_status(FdxSession *s) {
 /* engine internal events -> protocol events (PRD 14.2 event streaming) */
 void sess_engine_bridge(void *ud, const char *event, JVal *payload) {
     if (!strcmp(event, "hook.title")) {         /* a hook names the session */
-        sagent_rename(ud, j_as_str(j_obj_get(payload, "name"), ""));
+        char *name = name_clean(j_as_str(j_obj_get(payload, "name"), ""));
+        sagent_rename(ud, name);
+        free(name);
+        j_free(payload);
+        return;
+    }
+    if (!strcmp(event, "title.made")) {
+        titles_made(ud, payload);
         j_free(payload);
         return;
     }
@@ -1158,7 +1332,8 @@ static JVal *approval_payload(const Agent *a, const Approval *req) {
     if (req->preview) j_obj_set(pl, "preview", j_str(req->preview));
     if (req->about) j_obj_set(pl, "about", j_str(req->about));
     j_obj_set(pl, "destructive", j_bool(req->destructive));
-    if (req->by_rule) j_obj_set(pl, "by_rule", j_bool(1));
+    if (req->by_rule == APPROVAL_JUDGED) j_obj_set(pl, "judged", j_bool(1));
+    else if (req->by_rule) j_obj_set(pl, "by_rule", j_bool(1));
     if (req->by_rule == APPROVAL_PERSON) j_obj_set(pl, "once", j_bool(1));
     if (req->by_rule == APPROVAL_LEAVES_BOX) j_obj_set(pl, "unsandboxed", j_bool(1));
     if (a->mgr->cfg && a->mgr->cfg->perm_disable_bypass) j_obj_set(pl, "no_bypass", j_bool(1));
@@ -1252,6 +1427,7 @@ static void pump_approval(FdxSession *s) {
 void sagent_pump(FdxSession *s) {
     Ev e;
     int text_dirty = 0;
+    if (s->agent) pump_queue(s);
     while (ev_poll(&e)) {
         switch (e.type) {
             /* delta frames are coalesced: one pump after the drain publishes

@@ -1,0 +1,20 @@
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Agents                                           1 agent
+
+❯ ▢ lead-1              lead            Completed         3s
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ↑↓ agent · enter expand · V view · S stop · M message · R…

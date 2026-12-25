@@ -1,10 +1,10 @@
-✻ fdx / Background tasks                                               0 running
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Background tasks                                                   0 running
+
 filter: all · agent: all · sort: default · group: off
-› proc-1  done          lead-1  echo first task; sleep 30               exit 143
+❯ proc-1  done          lead-1  echo first task; sleep 30               exit 143
     first task
   proc-2  done          lead-1  echo second task; sleep 25              exit 143
-
-
 
 
 

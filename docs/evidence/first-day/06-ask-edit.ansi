@@ -1,0 +1,40 @@
+[90m[48;5;237m  [39mblock.
+[49m
+[90m  Read 2 files, listed 1 directory[39m
+
+● - This is a small Python shop-calculation project with helpers for adding values, averaging, and
+    totaling prices; the README says to run tests with python3 -m unittest.
+  - mean() divides by len(values) - 1, so it gives the wrong result for lists with two or more
+    values and divides by zero for a one-item list.
+  - total() says the discount is a percentage, but applies it as a fraction: discount=10 makes the
+    total negative.
+
+  def mean(values):
+      return sum(values) / (len(values) - 1)
+
+[90m✻ Cogitated for 9s · done 12:25 PM[39m
+
+[90m[48;5;237m❯ [39mRun the tests, repair what fails in calc.py, and run them again.
+[49m
+[31m● [1m[39mBash[0m(python3 -m unittest)
+[90m  ⎿  [31mError: Exit code 1[39m
+[90m     [31m.FF[39m
+[90m     [31m======================================================================[39m
+[90m     … +21 lines (ctrl+o to expand)[39m
+
+[38;5;147m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m [1m[38;5;147mEdit file[0m
+ calc.py
+[90m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m [31m- def mean(values):[39m
+ [31m-     return sum(values) / (len(values) - 1)[39m
+ [32m+ def mean(values):[39m
+ [32m+     return sum(values) / len(values)[39m
+[90m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+[39m
+ Do you want to proceed?
+ [38;5;147m❯ 1. Yes[39m
+   2. Yes, and don't ask again this session
+   3. No
+
+ [90mEsc to cancel · Tab to amend[39m

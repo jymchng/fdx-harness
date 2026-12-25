@@ -321,12 +321,12 @@ static void test_web_long(void) {
     CHECK(fs_write_file(curl, sh, strlen(sh)) == 0 && chmod(curl, 0700) == 0);
     char *path = xstrdupf("%s:%s", bin, old);
     setenv("PATH", path, 1);
-    for (size_t n = 3900; n < 4100; n += 1 + (n % 7)) {
+    for (size_t n = 1900; n < 2020; n += 1 + (n % 7)) {
         Sb u; sb_init(&u);
         sb_add(&u, "https://example.com/");
         while (u.len < n) sb_addch(&u, u.len % 2 ? '\'' : 'a');
-        ToolResult t = tool_web_fetch(u.s);
-        CHECK(t.ok && t.out && !strcmp(t.out, u.s));
+        ToolResult t = tool_web_fetch(u.s, NULL);
+        CHECK(n > 2000 ? t.err && strstr(t.err, "longer than 2000") : t.ok && t.out && !strcmp(t.out, u.s));
         tr_free(&t);
         sb_free(&u);
     }
@@ -354,7 +354,7 @@ static ToolResult fetch(const char *log, const char *url, char **args) {
     size_t n = 0;
     unlink(log);
     web_fetch_cache_clear();
-    ToolResult t = tool_web_fetch(url);
+    ToolResult t = tool_web_fetch(url, NULL);
     *args = NULL;
     if (fs_read_file(log, args, &n) != 0) *args = xstrdup("");
     return t;
@@ -518,13 +518,13 @@ static void test_web_real_curl(void) {
     snprintf(proxy, sizeof proxy, "http://127.0.0.1:%d", atoi(line));
     setenv("http_proxy", proxy, 1);
     web_fetch_cache_clear();
-    ToolResult t = tool_web_fetch("http://93.184.216.34/go");
+    ToolResult t = tool_web_fetch("http://93.184.216.34/go", NULL);
     CHECK(t.out && !strcmp(t.out, "asked http://93.184.216.34/end"));
     tr_free(&t);
-    t = tool_web_fetch("http://example.com/a?b={c,d}[1-2]");
+    t = tool_web_fetch("http://example.com/a?b={c,d}[1-2]", NULL);
     CHECK(t.out && !strcmp(t.out, "asked http://example.com/a?b={c,d}[1-2]"));
     tr_free(&t);
-    t = tool_web_fetch("http://example.com/endless");
+    t = tool_web_fetch("http://example.com/endless", NULL);
     CHECK(t.err && strstr(t.err, "larger than 2 MB"));
     tr_free(&t);
     unsetenv("http_proxy");
@@ -679,6 +679,34 @@ static void test_moves(const char *home) {
     unsetenv("BASH_MAX_TIMEOUT_MS");
 }
 
+/* Leave for one place outside the project: that place, and not what is put there later. */
+static void test_permitted(const char *home) {
+    char *a = path_join(home, "pa"), *b = path_join(home, "pb"), *f = path_join(a, "f"), *g = path_join(b, "f");
+    char *link = path_join(home, "plink"), *full, *real;
+    fs_mkdir_p(a);
+    fs_mkdir_p(b);
+    CHECK(fs_write_file(f, "one", 3) == 0 && fs_write_file(g, "two", 3) == 0 && symlink(f, link) == 0);
+    CHECK(tools_place("/usr", link, &full, &real) == TOOLS_OUTSIDE && !strcmp(full, link) && !strcmp(real, f));
+    free(full);
+    CHECK(!done(tool_read_file("/usr", link)));
+    tools_permit(real);
+    CHECK(says(tool_read_file("/usr", link), "one", NULL) && !done(tool_read_file("/usr", g)));
+    CHECK(done(tool_write_file("/usr", f, "new")));
+    CHECK(unlink(link) == 0 && symlink(g, link) == 0 && !done(tool_read_file("/usr", link)));
+    /* a folder on the way becomes a link after the path was looked at */
+    char *data = NULL, *old = path_join(home, "pold");
+    size_t len;
+    CHECK(rename(a, old) == 0 && symlink(b, a) == 0);
+    CHECK(fs_read_file(f, &data, &len) != 0 && fs_write_file(f, "x", 1) != 0);
+    tools_permit(NULL);
+    CHECK(fs_read_file(f, &data, &len) == 0 && !strcmp(data, "two"));
+    CHECK(!done(tool_read_file("/usr", f)));
+    free(data);
+    CHECK(tools_place(home, "pb/f", &full, &real) == TOOLS_INSIDE && !full && !real);
+    CHECK(unlink(link) == 0 && symlink("plink", link) == 0 && tools_place("/usr", link, &full, &real) == TOOLS_LOST && !real);
+    free(full); free(old); free(a); free(b); free(f); free(g); free(link);
+}
+
 static void test_bash(void) {
     char tmp[] = "/tmp/fdx-test-bash-XXXXXX", home[PATH_MAX], *ended;
     CHECK(mkdtemp(tmp) && realpath(tmp, home));
@@ -743,6 +771,7 @@ static void test_bash(void) {
         free(results);
     }
     free(file);
+    test_permitted(home);
     t = bash(home, "echo first; head -c 20000 /dev/zero | tr '\\0' a; echo last; exit 3", NULL);
     CHECK(!t.ok && t.code == 3 && !strncmp(t.out, "first\na", 7) && strlen(t.out) < 10200 &&
           !strcmp(t.out + strlen(t.out) - 6, "alast\n") && strstr(t.out, "bytes left out"));
@@ -943,10 +972,10 @@ int main(void) {
     test_bash();
     {
         /* web.fetch validates before any network use */
-        ToolResult w = tool_web_fetch("ftp://example.com");
+        ToolResult w = tool_web_fetch("ftp://example.com", NULL);
         CHECK(w.err != NULL);
         tr_free(&w);
-        w = tool_web_fetch("");
+        w = tool_web_fetch("", NULL);
         CHECK(w.err != NULL);
         tr_free(&w);
 

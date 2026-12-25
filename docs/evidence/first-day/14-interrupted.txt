@@ -1,0 +1,40 @@
+
+  6. tax
+     Add a helper that takes a subtotal and tax percentage and returns the tax amount. Decide
+     whether it should return only the tax or the subtotal-plus-tax amount, and name it accordingly
+     to avoid confusion.
+
+  7. final_total
+     Provide a higher-level helper that combines prices, discount, and tax. Document the order of
+     operations—particularly whether tax is calculated before or after the discount—because that
+     affects the result.
+
+  8. round_money
+     Add a helper for rounding monetary values to two decimal places. For financial calculations,
+     consider using Python’s Decimal rather than floating-point arithmetic, and document the chosen
+     rounding rule.
+
+  9. weighted_mean
+     Implement an average where each value has a corresponding weight, useful when quantities or
+     importance differ. Validate that the value and weight collections match, that weights are
+     valid, and that their total is nonzero.
+
+  10. format_money
+      Add a display helper that turns an amount into a readable string, such as a value with two
+      decimal places and a currency symbol. Keep formatting separate from arithmetic so calculations
+      can still return numeric values.
+
+✻ Baked for 15s · done 12:29 PM
+
+❯ Now explain in about 300 words how you would test these ideas.
+
+● I’d test each helper with focused unit tests, following the existing unittest style. For ordinary
+  valid inputs, use small examples where the expected result is easy to calculate by hand. For
+  example, check that subtotal([10, 5]) returns 15, and that a 10% discount on that amount returns
+  13.5. Include boundary cases as well as typical ones
+  ⎿  Interrupted · What should fdx do instead?
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

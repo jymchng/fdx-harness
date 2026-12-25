@@ -1,0 +1,32 @@
+ ▟██████▙  fdx 4.0.181
+ █  ✻   █  session-20758675 ● · standin-1
+ ▜██████▛  /data/workspace/wt/tmp-fdx-uq/run/ev100x32-3988240/fdx
+
+❯ SLOW
+
+● This is a deliberately slow stream used to capture animation frames and to test interruption. This
+  is a deliberately slow stream used to capture animation frames and to test interruption. This is
+
+❯ and then hello
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+❯ and one more
+  ⎿  Queued · ctrl+x ctrl+s to send now
+
+
+
+
+
+
+
+
+
+
+
+✻ Composing… (4s · ↓ 49 tokens)
+  ⎿  Tip: Press esc twice on an empty prompt to go back to an earlier message
+                                                                                  ◐ auto · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯ Press up to edit queued messages
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · esc to interrupt · ← for agents

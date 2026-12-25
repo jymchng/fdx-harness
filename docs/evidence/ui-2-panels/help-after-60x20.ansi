@@ -1,0 +1,20 @@
+[38;5;147m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+[39m  [1m[38;5;147mHelp[0m  [7m General [0m  Commands   Custom commands
+
+  [90mfdx understands your project, makes edits with your [39m
+  [90mpermission, and runs commands, right in your terminal. [39m
+  [90mSessions keep running when you exit.[39m
+
+  [1mShortcuts[0m
+  [90m! for shell mode[39m
+  [90m/ for commands[39m
+  [90m@ for file paths[39m
+  [90m/btw for side question[39m
+  [90mesc esc to clear input[39m
+  [90mshift+tab to cycle modes[39m
+  [90m  ↓ 11 more[39m
+
+  For more help:
+  https://github.com/jymchng/fdx-harness/tree/main/docs
+
+  [90m←/→ to switch tabs · Esc to close[39m

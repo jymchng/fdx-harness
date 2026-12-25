@@ -136,7 +136,7 @@ over, or at once on Esc.
 | `PreSkillShellCommand` | a command in a skill (`` !`cmd` ``) is about to run while the skill loads | `Bash` | the skill loads without the output of the command |
 | `PreToolUse` | before a tool call | the tool | refuses the call |
 | `PermissionRequest` | the user would be asked, or the call refused because nobody can be | the tool | shown to you; use JSON |
-| `PermissionDenied` | auto mode refused a call in `fdx -p`, because it leaves that call to a person | the tool | ignored |
+| `PermissionDenied` | [auto mode](auto-mode.md) refused a call: the model that checks it said no or gave no answer, or, in `fdx -p`, the call needs a person | the tool | ignored |
 | `PostToolUse` | a tool call succeeded | the tool | the model reads stderr |
 | `PostToolUseFailure` | a tool call failed | the tool | the model reads stderr |
 | `PostToolBatch` | every call of one reply has a result | - | ends the turn |
@@ -260,7 +260,7 @@ bell, nothing else), `suppressOutput`.
 | `FileChanged`, `CwdChanged` | `watchPaths` |
 | `MessageDisplay` | `displayContent`: on the screen in place of `delta`. The model, the saved conversation, `"verbose": true` and the JSON formats of `fdx -p` keep the original |
 | `WorktreeCreate` | no JSON: the last line of stdout is the path. Of an `http` hook `worktreePath` |
-| `PermissionDenied` | `retry: true`: the model reads that it may try the call again; the refusal stays |
+| `PermissionDenied` | `retry: true`: the model reads that it may try the call again if you asked for it; the refusal stays. Without an answer of the checking model it changes nothing |
 
 - Where hooks disagree, `deny` beats `defer`, `ask` and `allow`, in this order.
 - Text for the model is wrapped in a system reminder. More than 10,000 characters

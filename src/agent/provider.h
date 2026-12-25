@@ -138,6 +138,10 @@ typedef struct AgentOps {
        offered. */
     const char *system;
     const char *const *only_tools;
+    /* Optional: tools that the provider runs itself (an array for the Messages
+       API, borrowed), and each block of the answer that holds what they gave. */
+    const JVal *server_tools;
+    void (*server_result)(void *ud, const JVal *block);
 
     /* Optional: pictures and documents that belong to the result of tool() */
     struct MediaSlot *media;
@@ -146,6 +150,7 @@ typedef struct AgentOps {
        such limit. `turns` counts them, turn_limit (TurnLimit) says which limit
        ended the run. */
     int max_turns, turns, turn_limit;
+    int complete;           /* set by run(): the last answer ended as one does, not cut off */
     int subagent;       /* works for another agent: the system prompt is not the person's */
     /* Optional: the id of the conversation message that holds the prompt just
        taken, or of an earlier one when it has none of its own. */

@@ -33,8 +33,8 @@ const UxCmd UX_COMMANDS[] = {
     { "/vim",         "[on|off]",  "Toggle vim editing mode", 0 },
     { "/status",      "",          "Show session and runtime status", 0 },
     { "/theme",       "[name]",    "Change the color theme", 0 },
-    { "/permissions", "",          "Show permission rules and mode", 0 },
-    { "/mcp",         "[login|logout|reconnect|enable|disable <server>]", "Show MCP servers, sign in, turn them on or off", 0 },
+    { "/permissions", "",          "Manage allow, ask and deny rules for tools", 0 },
+    { "/mcp",         "[login|logout|reconnect|enable|disable <server>]", "Manage MCP servers", 0 },
     { "/trust",       "",          "Show, revoke and reset trusted folders", 0 },
     { "/background",  "",          "Move this session to the background (it keeps running)", 0 },
     { "/agents",      "",          "Open the agents view: all sessions", 0 },
@@ -49,7 +49,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/notifications", "",        "List the current session notifications", 0 },
     { "/bug",         "[description]", "Write a bug report with environment details", 0 },
     { "/add-dir",     "[path|remove <path>]", "Add a folder the tools may work in", 0 },
-    { "/cost",        "",          "Show token usage for this session", 0 },
+    { "/usage",       "",          "Tokens and cost of this session, and by day", 0 },
     { "/bg",          "",          "Send the current session to the background", 0 },
     { "/focus",       "",          "Show only the last prompt, tool summary and reply", 0 },
     { "/terminal-setup", "",        "How to enable Shift+Enter in your terminal", 0 },
@@ -62,20 +62,20 @@ const UxCmd UX_COMMANDS[] = {
     { "/reload-skills", "",        "Re-scan SKILL.md files and rebuild the menu", 0 },
     { "/init",        "[focus]",   "Let the model write a CLAUDE.md for this project", 0 },
     { "/skills",      "",          "List available skills and their sources", 0 },
-    { "/rename",      "<name>",    "Rename this session", 0 },
+    { "/rename",      "[name]",    "Rename this session; without a name fdx makes one", 0 },
     { "/resume",      "[id|name]", "Open an earlier conversation, or the picker", 0 },
     { "/rewind",      "",          "Go back to a prompt: code, conversation, or a summary", 0 },
     { "/changelog",   "[N]",       "Show the project changelog", 0 },
     { "/autocompact", "[auto|500k]", "When to compact the context by itself", 0 },
     { "/effort",      "[level|auto|status]", "Set how much the model thinks", 0 },
-    { "/copy",        "[N]",       "Copy the Nth latest reply to the clipboard", 0 },
+    { "/copy",        "[N]",       "Copy the Nth latest reply, or a code block of it", 0 },
     { "/goal",        "[condition|clear]", "Work on, turn after turn, until a condition is met", 0 },
     { "/plan",        "[open|task]", "Turn plan mode on, or open the plan in the editor", 0 },
     { "/branch",      "[name]",    "Go on in a copy of this conversation", 0 },
     { "/fork",        "[prompt]",  "Start a copy of this conversation in the background", 0 },
     { "/subtask",     "<task>",    "Send a subagent off with the current context", 0 },
     { "/btw",         "<question>", "Ask a side question in a subagent", 0 },
-    { "/export",      "[file]",    "Export the conversation to a file", 0 },
+    { "/export",      "[file]",    "Export the conversation to a file or the clipboard", 0 },
     { "/doctor",      "",          "Check runtime and configuration health", 0 },
     { "/sandbox",     "[auto-allow|regular|off|strict|retry|status]", "Keep the commands of the agent inside the project", 0 },
     { "/hooks",       "",          "View configured hooks", 0 },
@@ -117,13 +117,14 @@ static const struct { const char *alias, *target; } COMMAND_ALIASES[] = {
     { "/detach",        "/exit" },
     { "/settings",      "/config" },
     { "/color",         "/theme" },
-    { "/usage",         "/cost" },
     { "/checkup",       "/doctor" },
     { "/allowed-tools", "/permissions" },
     { "/list-agents",   "/agents" },
     { "/peers",         "/agents" },
     { "/plugins",       "/plugin" },
     { "/marketplace",   "/plugin" },
+    { "/cost",          "/usage" },
+    { "/stats",         "/usage" },
     { "/review",        "/code-review" },   /* a skill that comes with fdx */
     { NULL, NULL }
 };
@@ -148,7 +149,7 @@ const char *ux_keybinding_help(void) {
              "  Ctrl+O transcript · Ctrl+G editor · ← on an empty prompt agents view · Ctrl+S stash · Ctrl+_ undo · Ctrl+V image\n"
              "  Shift+Tab permission mode · Ctrl+B run in the background · ? help\n"
              "  Ctrl+Enter or Ctrl+X Ctrl+S send queued messages now · Ctrl+X Ctrl+K stop subagents\n"
-             "  ↑/↓ history · Tab complete · @ mention · / commands · ! shell · # note\n"
+             "  ↑ takes queued messages back, ↑/↓ history · Tab complete · @ mention · / commands · ! shell · # note\n"
              "  PgUp/PgDn scroll · Home/End jump · Ctrl+L redraw\n"
              "  Change them in keybindings.json; settings.json \"keybindings\" still moves %s",
              ux_key_action_list());
@@ -192,6 +193,8 @@ int ux_command_add_dynamic(const char *name, const char *args, const char *desc)
     c->hidden = 0;
     return 0;
 }
+
+size_t ux_command_builtin(void) { return static_command_count(); }
 
 size_t ux_command_count(void) {
     return static_command_count() + g_ndyn;

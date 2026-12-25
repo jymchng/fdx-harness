@@ -24,7 +24,7 @@
 /* The commands of fdx that work here. The others need the screen. */
 static const char *const HERE[] = {
     "compact", "config", "context", "cost", "effort", "goal", "init", "mcp", "model", "output-style",
-    "rename", "usage", NULL
+    "rename", "stats", "usage", NULL
 };
 
 /* A command of fdx has this name, so no skill runs by it. As documented, two of
@@ -230,7 +230,7 @@ HeadlessCmdOut headless_command(const HeadlessCmd *c, const char *prompt) {
         if (!strcmp(name, "compact")) o.text = compact_command(c, arg, &o.compacted, &bad);
         else if (!strcmp(name, "goal")) o.text = goal_command(c, *arg != 0, &bad);
         else if (!strcmp(name, "context")) o.text = cmdtext_context(c->t, arg, WIDTH, &bad);
-        else if (!strcmp(name, "cost")) o.text = cmdtext_cost(c->t, &bad);
+        else if (!strcmp(name, "usage")) o.text = cmdtext_usage(c->t);
         else if (!strcmp(name, "model")) o.text = model_switch(c, arg, &bad);
         else if (!strcmp(name, "effort")) o.text = effort_command(c, arg, &bad);
         else if (!strcmp(name, "config")) o.text = config_command(c, arg, &bad);

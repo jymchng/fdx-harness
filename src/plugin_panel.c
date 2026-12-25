@@ -472,9 +472,9 @@ static int wrap(int x, int y, int end, const char *text, int fg, int attr, int m
 }
 
 void plugin_panel_draw(const PluginPanel *pp, int y0, int rows) {
-    int maxw = term_w() - 4, y = y0 + 1, end = y0 + rows, x = 2;
+    int maxw = term_w() - 4, y = y0, end = y0 + rows, x = 2;
     if (!pp || maxw < 10) return;
-    put_text(x, y, "Plugins", FG_DEFAULT, AT_BOLD, maxw);
+    put_text(x, y, "Plugins", ux_color(UXC_PERMISSION), AT_BOLD, maxw);
     x += 9;
     for (int i = 0; i < PANEL_TABS && x < maxw; i++) {
         put_text(x, y, TAB_NAMES[i], i == pp->tab ? ux_color(UXC_ACCENT) : FG_GRAY, i == pp->tab ? AT_BOLD : 0, maxw - x + 2);
@@ -501,8 +501,8 @@ void plugin_panel_draw(const PluginPanel *pp, int y0, int rows) {
         y = wrap(2, y, end - pp->nopt - 1, pp->body ? pp->body : "", FG_DEFAULT, 0, maxw) + 1;
         if (y > end - pp->nopt) y = end - pp->nopt;
         for (int i = 0; i < pp->nopt; i++, y++) {
-            put_text(2, y, i == pp->opt ? "❯ " : "  ", ux_color(UXC_ACCENT), 0, maxw);
-            put_text(4, y, pp->options[i].label, FG_DEFAULT, i == pp->opt ? AT_BOLD : 0, maxw - 2);
+            put_text(2, y, i == pp->opt ? "❯ " : "  ", ux_color(UXC_MENTION), 0, maxw);
+            put_text(4, y, pp->options[i].label, i == pp->opt ? ux_color(UXC_MENTION) : FG_DEFAULT, 0, maxw - 2);
         }
         return;
     }
@@ -523,8 +523,8 @@ void plugin_panel_draw(const PluginPanel *pp, int y0, int rows) {
     if (room < 1) room = 1;
     if (pp->sel >= room) first = pp->sel - room + 1;
     for (int i = first; i < (int)pp->n && i < first + room; i++) {
-        put_text(2, y, i == pp->sel ? "❯ " : "  ", ux_color(UXC_ACCENT), 0, maxw);
-        put_text(4, y++, pp->rows[i].title, FG_DEFAULT, i == pp->sel ? AT_BOLD : 0, maxw - 2);
+        put_text(2, y, i == pp->sel ? "❯ " : "  ", ux_color(UXC_MENTION), 0, maxw);
+        put_text(4, y++, pp->rows[i].title, i == pp->sel ? ux_color(UXC_MENTION) : FG_DEFAULT, 0, maxw - 2);
         char *desc = xstrndup(pp->rows[i].desc, strcspn(pp->rows[i].desc, "\n"));
         put_text(4, y++, desc, FG_GRAY, 0, maxw - 2);
         free(desc);

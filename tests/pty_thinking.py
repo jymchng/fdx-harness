@@ -25,6 +25,7 @@ class World(line.World):
         for name in list(self.env):
             if name.startswith(("CLAUDE_", "MAX_THINKING")):
                 del self.env[name]
+        self.env["CLAUDE_CODE_DISABLE_TERMINAL_TITLE"] = "1"      # one request less for the stand-in
         self.file = os.path.join(self.env["HOME"], ".config", "fdx", "settings.json")
         with open(os.path.join(self.proj, "notes"), "w") as f:
             f.write("THE-NOTES\n")

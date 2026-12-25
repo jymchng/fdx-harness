@@ -112,7 +112,7 @@ static void test_command_registry(void) {
     CHECK(clear != NULL && ux_command_find("/reset") == clear);
     CHECK(strcmp(ux_command_alias("/quit"), "/exit") == 0);
     CHECK(ux_command_alias("/help") == NULL);
-    CHECK(strcmp(ux_command_alias("/usage"), "/cost") == 0);
+    CHECK(strcmp(ux_command_alias("/cost"), "/usage") == 0);
     CHECK(ux_command_word("/cost") == 5 && ux_command_word("/a:b c\nd") == 4);
     CHECK(!ux_command_word("/") && !ux_command_word("/-- x") && !ux_command_word("/var/log x") && !ux_command_word("x /y"));
     char abuf[96];
@@ -121,7 +121,7 @@ static void test_command_registry(void) {
     CHECK(ux_command_aliases("/help", abuf, sizeof abuf) == 0);
 
     /* argument hint after Tab accepts a command (aliases resolve) */
-    CHECK(strcmp(ux_command_arg_hint("/rename"), "<name>") == 0);
+    CHECK(strcmp(ux_command_arg_hint("/rename"), "[name]") == 0);
     CHECK(strcmp(ux_command_arg_hint("/model"), "[name]") == 0);
     CHECK(strcmp(ux_command_arg_hint("/help"), "") == 0);
     CHECK(strcmp(ux_command_arg_hint("/quit"), "") == 0);

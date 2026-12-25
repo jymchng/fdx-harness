@@ -1,0 +1,40 @@
+     arithmetic, and document the chosen rounding rule.
+
+  9. weighted_mean
+     Implement an average where each value has a
+     corresponding weight, useful when quantities or
+     importance differ. Validate that the value and weight
+     collections match, that weights are valid, and that
+     their total is nonzero.
+
+  10. format_money
+      Add a display helper that turns an amount into a
+      readable string, such as a value with two decimal
+      places and a currency symbol. Keep formatting separate
+      from arithmetic so calculations can still return
+      numeric values.
+
+[90m[48;5;237m❯ [39mNow explain in about 300 words how you would test these
+[90m  [39mideas.
+[49m
+● I’d test each helper with focused unit tests, following
+  the existing unittest style. For ordinary valid inputs,
+  use small examples where the expected result is easy to
+  calculate by hand. For example, check that subtotal([10,
+  5]) returns 15, and that a 10% discount on that amount
+  returns 13.5. Include boundary cases as well as typical
+  ones
+[90m  ⎿  Interrupted · What should fdx do instead?[39m
+
+[90m[48;5;237m❯ [39mGo on where you stopped, in one short sentence.
+[49m
+● I’d test each helper with normal inputs, boundary values,
+  and invalid inputs, checking both its result and any
+  documented exception.
+
+[90m  ⎿  Compacted (ctrl+o to see full summary).[39m
+
+[90m────────────────────────────────────────────────────────────
+[39m❯ [7m [0m
+[90m────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts ·…

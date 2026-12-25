@@ -1,7 +1,9 @@
 # Web search with SearXNG
 
-`WebSearch` needs the address of a search service of yours; without one the tool
-says that it is not configured. [SearXNG](https://docs.searxng.org) is a free
+With the provider `anthropic` at Anthropic's own address `WebSearch` uses the search
+tool of the API (10 USD for 1,000 searches, at most 200 in a session) and needs
+nothing of this page. With another provider it needs the address of a search service
+of yours; without one the model does not have the tool. [SearXNG](https://docs.searxng.org) is a free
 search service that you can run yourself. It asks other search engines and needs
 no key.
 
@@ -63,7 +65,7 @@ Another service works, too, if it takes `q=` with GET and answers JSON with a li
 
 | fdx says | |
 | --- | --- |
-| not configured | `search_url` is missing, or the session is older than the setting |
+| not available in this session | `search_url` is missing, or the session is older than the setting |
 | could not connect | SearXNG does not run, or on another port |
 | refused by the endpoint (HTTP 403) | `json` is not in `formats` |
 | rate-limited (HTTP 429) | the `limiter` of SearXNG; for a private one it can be off |

@@ -1,0 +1,40 @@
+
+● It finished successfully and printed:
+
+  tick 1
+  tick 2
+  tick 3
+  tick 4
+  tick 5
+  tick 6
+
+✻ Cogitated for 2s · done 12:29 PM
+
+❯ Write a table of ten ideas for calc.py (name, what it does, effort), then a longer explanation of
+  each.
+
+● ┌─────────────────────┬─────────────────────────────────────────────────────────────┬────────┐
+  │ Name                │ What it does                                                │ Effort │
+  ├─────────────────────┼─────────────────────────────────────────────────────────────┼────────┤
+  │ mean input checks   │ Handle empty inputs and clarify accepted values.            │ Low    │
+  │ Discount validation │ Require discounts in the range 0–100%.                      │ Low    │
+  │ Price validation    │ Reject non-numeric or negative prices.                      │ Low    │
+  │ subtotal            │ Return the sum of prices before discounts or tax.           │ Low    │
+  │ apply_discount      │ Calculate a discounted amount as a reusable helper.         │ Low    │
+  │ tax                 │ Calculate tax for a subtotal at a given rate.               │ Low    │
+  │ final_total         │ Combine subtotal, discount, and tax in a clear order.       │ Medium │
+  │ round_money         │ Round monetary results consistently to cents.               │ Low    │
+  │ weighted_mean       │ Average values using a weight for each one.                 │ Medium │
+  │ format_money        │ Format a numeric amount for display with a currency symbol. │ Low    │
+  └─────────────────────┴─────────────────────────────────────────────────────────────┴────────┘
+
+  1. mean input checks
+     Define what mean() should
+
+✶ Cogitating… (6s · ↓ 216 tokens)
+  ⎿  Tip: Type @ to name a file of the project
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · esc to interrupt

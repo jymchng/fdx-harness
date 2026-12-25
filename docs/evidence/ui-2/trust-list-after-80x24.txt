@@ -1,0 +1,24 @@
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Workspace trust
+
+  Current project:
+    /work/demo
+    trusted
+  Trust is for one directory, not for the projects in it.
+
+  Trusted directories:
+  ❯ /work/demo
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ↑↓ select · r revoke · R reset all · g trust current · esc back
