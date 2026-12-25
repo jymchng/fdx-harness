@@ -1,6 +1,7 @@
 /* fdx - pluginset.c: see pluginset.h. */
 #include "pluginset.h"
 #include "config.h"
+#include "engine/hooks.h"
 #include "runopts.h"
 #include "trust.h"
 
@@ -170,5 +171,65 @@ char *plugin_expand(const PluginEntry *e, const char *text) {
         p += strlen(V[i].name);
     }
     sb_add(&out, "");
+    return out.s;
+}
+
+void plugins_hooks(HookSet *hs, const char *project) {
+    if (run_options()->bare) return;
+    PluginSet s;
+    plugins_discover(&s, project);
+    for (size_t i = 0; i < s.n; i++)
+        for (size_t k = 0; s.v[i].on && k < s.v[i].p.hooks->n; k++)
+            hooks_parse_plugin(hs, s.v[i].p.hooks->items[k], s.v[i].p.name, s.v[i].p.root, s.v[i].data);
+    plugins_free(&s);
+}
+
+/* every text in a value */
+static void expand_all(const PluginEntry *e, JVal *v) {
+    if (v->t == J_STR) {
+        char *text = plugin_expand(e, v->str);
+        free(v->str);
+        v->str = text;
+    }
+    for (size_t i = 0; i < v->n; i++) expand_all(e, v->items[i]);
+}
+
+JVal *plugins_servers(const char *project, int of_project, int session_only) {
+    JVal *out = j_obj();
+    PluginSet s;
+    plugins_discover(&s, project);
+    for (size_t i = 0; i < s.n; i++) {
+        PluginEntry *e = &s.v[i];
+        if (!e->on || (e->from == PLUGIN_PROJECT) != of_project || (session_only && e->from != PLUGIN_SESSION)) continue;
+        for (size_t k = 0; k < e->p.servers->n; k++) {
+            JVal *v = e->p.servers->items[k];
+            expand_all(e, v);
+            if (j_obj_get(v, "command")) {
+                JVal *env = j_obj_take(v, "env");
+                if (!env || env->t != J_OBJ) { j_free(env); env = j_obj(); }
+                j_obj_set(env, "CLAUDE_PLUGIN_ROOT", j_str(e->p.root));
+                j_obj_set(env, "CLAUDE_PLUGIN_DATA", j_str(e->data));
+                j_obj_set(v, "env", env);
+                fs_mkdir_p(e->data);
+            }
+            char *name = xstrdupf("plugin:%s:%s", e->p.name, e->p.servers->keys[k]);
+            j_obj_set(out, name, v);
+            e->p.servers->items[k] = j_null();
+            free(name);
+        }
+    }
+    plugins_free(&s);
+    return out;
+}
+
+char *plugins_path(const char *project) {
+    PluginSet s;
+    Sb out;
+    sb_init(&out);
+    plugins_discover(&s, project);
+    for (size_t i = 0; i < s.n; i++)
+        if (s.v[i].on && s.v[i].p.bin && !strchr(s.v[i].p.bin, ':'))
+            sb_addf(&out, "%s%s", out.len ? ":" : "", s.v[i].p.bin);
+    plugins_free(&s);
     return out.s;
 }

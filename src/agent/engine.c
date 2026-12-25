@@ -1397,7 +1397,7 @@ static int skill_command_hooks(SkillUse *u, const char *cmd, char **err) {
     agent_hook_set(&h, "tool_input", in);
     agent_hook_str(&h, "tool_use_id", id);
     agent_hook_str(&h, "command_name", u->sk->name);
-    agent_hook_str(&h, "command_source", u->sk->source == SKILL_SRC_USER ? "userSettings" : "projectSettings");
+    agent_hook_str(&h, "command_source", u->sk->plugin_root ? "plugin" : u->sk->source == SKILL_SRC_USER ? "userSettings" : "projectSettings");
     agent_hook_str(&h, "invoked_by", u->by_user ? "user" : "claude");
     int blocked = agent_hook_fire(&h);
     HookOutcome *o = &h.o;
@@ -3157,7 +3157,7 @@ static char *open_prompt(EngCtx *c, char *prompt, int *blocked) {
             skills_init(&set);
             skills_discover(&set, a_root(c));
             const Skill *sk = skills_find(&set, name);
-            if (sk) source = sk->source == SKILL_SRC_USER ? "user" : "project";
+            if (sk) source = sk->plugin_root ? "plugin" : sk->source == SKILL_SRC_USER ? "user" : "project";
             skills_free(&set);
         }
         j_free(in);

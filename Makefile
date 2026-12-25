@@ -59,7 +59,7 @@ SESSION_SRC = src/session/session.c src/session/session_ipc.c \
 	      src/session/session_agent.c src/session/session_main.c
 
 # ---- TUI + manager + CLI (PRD 6, 13, 14, 20) ----
-UI_SRC = src/main.c src/cli.c src/mcp_cli.c src/app.c src/fileindex.c src/headless.c src/render.c src/statusbar.c src/statusline.c src/term.c src/tui_client.c src/update.c \
+UI_SRC = src/main.c src/cli.c src/mcp_cli.c src/plugin_cli.c src/app.c src/fileindex.c src/headless.c src/render.c src/statusbar.c src/statusline.c src/term.c src/tui_client.c src/update.c \
 	 src/session/manager.c src/session/persisted.c src/session/sweep.c src/session/respawn.c src/session/actions.c src/session/fdxsession.c
 
 SRC = $(UI_SRC) $(CORE) $(RUNTIME) $(IPC)
@@ -128,10 +128,12 @@ tests/test_ux: tests/test_ux.c src/ux.c src/input.c src/conversation.c src/text.
 	$(CC) $(CFLAGS) -o $@ tests/test_ux.c src/ux.c src/input.c src/conversation.c src/text.c src/util.c src/ipc/json.c $(LDLIBS)
 tests/test_input: tests/test_input.c src/input.c src/term.c src/text.c src/util.c
 	$(CC) $(CFLAGS) -o $@ tests/test_input.c src/input.c src/term.c src/text.c src/util.c $(LDLIBS)
-tests/test_skills: tests/test_skills.c src/skills.c src/frontmatter.c src/ux.c src/text.c src/util.c src/runopts.c src/ipc/json.c
-	$(CC) $(CFLAGS) -o $@ tests/test_skills.c src/skills.c src/frontmatter.c src/ux.c src/text.c src/util.c src/runopts.c src/ipc/json.c $(LDLIBS)
-tests/test_mcp: tests/test_mcp.c src/agent/mcp.c src/agent/mcp_http.c src/agent/weburl.c src/config.c src/engine/hooks.c src/trust.c src/ux.c src/text.c src/util.c src/runopts.c src/ipc/json.c src/log.c
-	$(CC) $(CFLAGS) -o $@ tests/test_mcp.c src/agent/mcp.c src/agent/mcp_http.c src/agent/weburl.c src/config.c src/engine/hooks.c src/trust.c src/ux.c src/text.c src/util.c src/runopts.c src/ipc/json.c src/log.c $(LDLIBS)
+AGENTS_SRC = src/agents.c src/plugins.c src/pluginset.c src/frontmatter.c src/permissions.c src/shellwords.c src/config.c src/engine/hooks.c \
+	src/trust.c src/ux.c src/text.c src/util.c src/runopts.c src/ipc/json.c
+tests/test_skills: tests/test_skills.c src/skills.c $(AGENTS_SRC)
+	$(CC) $(CFLAGS) -o $@ tests/test_skills.c src/skills.c $(AGENTS_SRC) $(LDLIBS)
+tests/test_mcp: tests/test_mcp.c src/agent/mcp.c src/agent/mcp_http.c src/agent/weburl.c $(AGENTS_SRC) src/log.c
+	$(CC) $(CFLAGS) -o $@ tests/test_mcp.c src/agent/mcp.c src/agent/mcp_http.c src/agent/weburl.c $(AGENTS_SRC) src/log.c $(LDLIBS)
 tests/test_statusline: tests/test_statusline.c src/statusline.c src/engine/hooks.c src/text.c src/util.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_statusline.c src/statusline.c src/engine/hooks.c src/text.c src/util.c src/ipc/json.c $(LDLIBS)
 tests/test_hooks: tests/test_hooks.c src/engine/hooks.c src/util.c src/ipc/json.c
@@ -206,7 +208,7 @@ ENGINE_CORE = src/engine/task_board.c src/engine/workspace.c src/engine/toolreg.
 	src/agent/manager.c src/agent/engine.c src/agent/agent_hooks.c src/agent/tools.c src/agent/grep.c src/agent/bash.c src/agent/media.c src/agent/weburl.c src/agent/mcp.c src/agent/mcp_http.c src/agent/provider_mock.c src/agent/provider_http.c src/agent/provider_registry.c \
 	src/agent/prompt_cache.c src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/effort.c src/agent/sysprompt.c src/agent/tool_schema.c \
 	src/util.c src/runopts.c src/text.c src/conversation.c src/diffutil.c src/permissions.c src/shellwords.c src/ux.c \
-	src/input.c src/config.c src/events.c src/log.c src/auth.c src/notebook.c src/ipc/json.c src/skills.c src/frontmatter.c src/agents.c $(STORAGE_SRC)
+	src/input.c src/config.c src/events.c src/log.c src/auth.c src/notebook.c src/ipc/json.c src/skills.c src/frontmatter.c src/agents.c src/plugins.c src/pluginset.c $(STORAGE_SRC)
 
 tests/test_taskboard: tests/test_taskboard.c src/engine/task_board.c src/util.c src/log.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_taskboard.c src/engine/task_board.c src/util.c src/log.c src/ipc/json.c $(LDLIBS)
@@ -236,11 +238,8 @@ tests/test_prompt_cache: tests/test_prompt_cache.c src/agent/prompt_cache.c src/
 	$(CC) $(CFLAGS) -o $@ tests/test_prompt_cache.c src/agent/prompt_cache.c src/agent/usage.c src/agent/json_schema.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
 tests/test_notebook: tests/test_notebook.c src/notebook.c src/ipc/json.c src/util.c src/log.c
 	$(CC) $(CFLAGS) -o $@ tests/test_notebook.c src/notebook.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
-AGENTS_SRC = src/agents.c src/frontmatter.c src/permissions.c src/shellwords.c src/config.c src/engine/hooks.c \
-	src/trust.c src/ux.c src/text.c src/util.c src/runopts.c src/ipc/json.c
-PLUGINS_SRC = src/plugins.c src/pluginset.c $(AGENTS_SRC)
-tests/test_plugins: tests/test_plugins.c $(PLUGINS_SRC)
-	$(CC) $(CFLAGS) -o $@ tests/test_plugins.c $(PLUGINS_SRC) $(LDLIBS)
+tests/test_plugins: tests/test_plugins.c $(AGENTS_SRC)
+	$(CC) $(CFLAGS) -o $@ tests/test_plugins.c $(AGENTS_SRC) $(LDLIBS)
 tests/test_agents: tests/test_agents.c $(AGENTS_SRC)
 	$(CC) $(CFLAGS) -o $@ tests/test_agents.c $(AGENTS_SRC) $(LDLIBS)
 tests/test_cli: tests/test_cli.c src/cli.c $(AGENTS_SRC) src/agent/json_schema.c src/conversation.c
@@ -280,6 +279,7 @@ smoke: $(BIN) $(BIN_SESSION)
 	python3 tests/test_run_options.py
 	python3 tests/test_own_agents.py
 	python3 tests/test_unknown_project.py
+	python3 tests/test_plugin_parts.py
 
 # mock Anthropic Messages API: SSE sequence, tool blocks, validation; and the
 # permission modes of `fdx -p` and what a resume keeps of a compaction, with a

@@ -62,7 +62,7 @@ int agent_name_builtin(const char *name) {
 
 const char *agents_source_label(AgentSource src) {
     return src == AGENT_SRC_FLAG ? "--agents" : src == AGENT_SRC_PROJECT ? "project"
-         : src == AGENT_SRC_USER ? "user" : "built-in";
+         : src == AGENT_SRC_USER ? "user" : src == AGENT_SRC_PLUGIN ? "plugin" : "built-in";
 }
 
 /* ---- one definition ---- */
@@ -176,7 +176,9 @@ static int whole_number(const char *s) {
 }
 
 /* 1: *d is filled. 0: the file is none, *why says it when it is worth it. */
-static int def_from_file(AgentDef *d, const char *path, char *why, size_t whyn) {
+/* `plugin`: the file is one of it; then the name may be that of the file, and
+ * what would loosen or start something is left out, as documented. */
+static int def_from_file(AgentDef *d, const char *path, const char *plugin, char *why, size_t whyn) {
     memset(d, 0, sizeof *d);
     why[0] = 0;
     char *data = run_read_file(path, AGENT_FILE_MAX, why, whyn);
@@ -186,6 +188,17 @@ static int def_from_file(AgentDef *d, const char *path, char *why, size_t whyn) 
     size_t blen = 0;
     int has = fm_open(&fm, data, strlen(data), FIELDS, sizeof FIELDS / sizeof *FIELDS, &body, &blen);
     char *name = has > 0 ? fm_word(&fm, A_NAME) : NULL, *desc = has > 0 ? fm_word(&fm, A_DESC) : NULL;
+    if (plugin && (!name || strlen(name) > AGENT_NAME_MAX)) {
+        const char *base = path_base(path);
+        free(name);
+        name = xstrndup(base, strlen(base) - 3);     /* .md */
+    }
+    if (plugin && !desc) desc = xstrdupf("Agent from %s plugin", plugin);
+    if (plugin && has < 0) {                         /* it cannot be read: only the text counts */
+        has = 0;
+        body = data;
+        blen = strlen(data);
+    }
     const char *bad = name ? name_problem(name) : NULL;
     if (has < 0) snprintf(why, whyn, "the front matter is not closed");
     else if (bad) snprintf(why, whyn, "%s", bad);
@@ -217,6 +230,15 @@ static int def_from_file(AgentDef *d, const char *path, char *why, size_t whyn) 
         const char *first = fm_get(&fm, A_INITIAL);
         if (first) d->initial = xstrdup(first);
         if (fm.unknown.len) problem(d, fm.unknown.s);
+        if (plugin) {
+            if (d->mode >= 0) problem(d, "permissionMode (not for agents of plugins)");
+            if (d->mcp.n) problem(d, "mcpServers (not for agents of plugins)");
+            if (d->initial) problem(d, "initialPrompt (not for agents of plugins)");
+            d->mode = -1;
+            fm_list_free(&d->mcp);
+            free(d->initial);
+            d->initial = NULL;
+        }
     }
     free(name);
     free(desc);
@@ -478,7 +500,7 @@ char *agents_passed_over(const AgentSet *s, const char *name) {
 static void take_file(Scan *c, const char *path) {
     AgentDef d;
     char why[200];
-    if (!def_from_file(&d, path, why, sizeof why)) {
+    if (!def_from_file(&d, path, NULL, why, sizeof why)) {
         if (why[0]) skipped(c, path, why);
         return;
     }
@@ -599,6 +621,63 @@ int agents_claude_acting(const char *project) {
     return n;
 }
 
+static void plugin_file(Scan *c, const PluginEntry *e, const char *path, const char *folders) {
+    AgentDef d;
+    char why[200];
+    if (!plugin_has(&e->p, path)) return;            /* a link that leads out of it */
+    if (!def_from_file(&d, path, e->p.name, why, sizeof why)) {
+        if (why[0]) skipped(c, path, why);
+        return;
+    }
+    d.source = AGENT_SRC_PLUGIN;
+    char *name = xstrdupf("%s:%s%s", e->p.name, folders, d.name), *prompt = plugin_expand(e, d.prompt);
+    free(d.name);
+    free(d.prompt);
+    d.name = name;
+    d.prompt = prompt;
+    add(c->set, &d);
+}
+
+static void plugin_dir(Scan *c, const PluginEntry *e, const char *dir, const char *folders, int depth) {
+    size_t n = 0;
+    char **list = fs_list_dir(dir, &n);
+    for (size_t i = 0; i < n && c->files < AGENT_FILES_MAX; i++) {
+        size_t len = strlen(list[i]);
+        char *path = path_join(dir, list[i]);
+        if (len && list[i][len - 1] == '/') {
+            char *in = xstrdupf("%s%.*s:", folders, (int)len - 1, list[i]);
+            if (depth < AGENT_DEPTH_MAX) plugin_dir(c, e, path, in, depth + 1);
+            free(in);
+        } else if (len > 3 && !strcmp(list[i] + len - 3, ".md")) {
+            c->files++;
+            plugin_file(c, e, path, folders);
+        }
+        free(path);
+    }
+    if (list) fs_free_list(list, n);
+}
+
+static void plugin_agents(Scan *c, const PluginEntry *e) {
+    c->files = 0;
+    for (size_t k = 0; k < e->p.agents.n; k++) {
+        if (fs_is_dir(e->p.agents.v[k])) plugin_dir(c, e, e->p.agents.v[k], "", 0);
+        else plugin_file(c, e, e->p.agents.v[k], "");
+    }
+}
+
+void agents_of_plugin(AgentSet *s, const PluginEntry *e) {
+    memset(s, 0, sizeof *s);
+    Scan c = { .set = s };
+    plugin_agents(&c, e);
+}
+
+static void plugin_places(Scan *c, const char *project) {
+    PluginSet plugins;
+    plugins_discover(&plugins, project);
+    for (size_t i = 0; i < plugins.n; i++) if (plugins.v[i].on) plugin_agents(c, &plugins.v[i]);
+    plugins_free(&plugins);
+}
+
 void agents_discover(AgentSet *s, const char *project, int level, int print, Sb *problems) {
     const RunOptions *run = run_options();
     memset(s, 0, sizeof *s);
@@ -621,6 +700,7 @@ void agents_discover(AgentSet *s, const char *project, int level, int print, Sb 
     }
     for (size_t i = 0; i < own.n; i++) add(s, &own.v[i]);
     free(own.v);                        /* what was in it is in s now, or freed */
+    plugin_places(&c, project);
     for (size_t i = 0; i < sizeof BUILTIN / sizeof *BUILTIN; i++) {
         AgentDef d = { .name = xstrdup(BUILTIN[i].name), .desc = xstrdup(BUILTIN[i].desc),
                        .prompt = xstrdup(BUILTIN[i].prompt), .source = AGENT_SRC_BUILTIN, .mode = -1,

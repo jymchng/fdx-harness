@@ -211,9 +211,10 @@ static void test_commands(void) {
     CHECK(cli_is_command("session") == 1 && cli_is_command("doctor") == 1);
     CHECK(cli_is_command("fix it") == 0);
     catch_begin();
-    int rc = cli_is_command("plugin");
+    int rc = cli_is_command("import");
     catch_end();
-    CHECK(rc == -1 && strstr(said, "plugin"));
+    CHECK(rc == -1 && strstr(said, "import"));
+    CHECK(cli_is_command("plugin") == 1);
 
     CHECK(command("session", "list", "--jsno") == 2 && strstr(said, "--jsno"));
     CHECK(command("session", "stop", "deadbeef", "--force") == 2);

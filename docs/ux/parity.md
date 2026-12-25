@@ -71,7 +71,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/output-style` | missing | run: unknown command; card 383 |
 | `/permissions` | partly | shows and adds rules by scope; no dialog (`src/app.c:3355`); also card 373 |
 | `/plan` | missing | run: unknown command; the mode is on Shift+Tab; card 377 |
-| `/plugin`, `/reload-plugins`, `/plugin-authoring` | missing | no plugins in fdx |
+| `/plugin`, `/reload-plugins`, `/plugin-authoring` | missing | `fdx plugin list` in the shell |
 | `/powerup`, `/team-onboarding` | missing | |
 | `/recap` | partly | put together from the conversation, not written by the model (`src/app.c:4355`) |
 | `/reload-skills` | same | `src/app.c:4362` |
@@ -135,7 +135,8 @@ are set with `fdx auth`.
 | `claude mcp add`, `add-json`, `remove` | partly | `--scope`, `--transport`, `--env`, `--header`; no OAuth options (card 386); `mcp_from_the_shell` |
 | `claude mcp login`, `logout` | missing | card 386 |
 | `claude doctor` | partly | `fdx doctor` prints the facts of `/doctor`; no checks of settings, no repairs |
-| `claude import`, `claude plugin` | missing | |
+| `claude import` | missing | |
+| `claude plugin` | partly | `list`, `details`, `validate`; nothing is installed yet |
 | `claude daemon ...` | not for fdx | there is no supervisor process; `fdx runtime info` |
 | `claude auto-mode ...`, `gateway`, `remote-control`, `self-hosted-agent-proxy`, `self-hosted-runner`, `setup-token`, `ultrareview` | not for fdx | Anthropic's services |
 
@@ -178,7 +179,8 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `--ax-screen-reader` | missing | |
 | `--init`, `--init-only`, `--maintenance` | missing | they belong to the Setup hook |
 | `--from-pr`, `--ide`, `--teammate-mode` | missing | |
-| `--plugin-dir`, `--plugin-url` | missing | no plugins |
+| `--plugin-dir` | partly | folders, no `.zip`; [Plugins](plugins.md), `test_plugin_parts.py` |
+| `--plugin-url` | missing | |
 | `--betas` | missing | |
 | `--advisor`, `--allow-account-switch`, `--channels`, `--chrome`, `--no-chrome`, `--cloud`, `--correlation-id`, `--dangerously-load-development-channels`, `--desktop`, `--environment`, `--metadata`, `--ref`, `--remote`, `--remote-control`, `--remote-control-session-name-prefix`, `--teleport`, `--enable-auto-mode` | not for fdx | Anthropic's services, or removed |
 
@@ -315,7 +317,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | `$ARGUMENTS`, `$ARGUMENTS[N]`, `$N`, `$name` | same | `test_skills` |
 | `${CLAUDE_SESSION_ID}`, `${CLAUDE_SKILL_DIR}`, `${CLAUDE_PROJECT_DIR}` | same | `test_skills` |
 | `${CLAUDE_EFFORT}` | same | `test_thinking.py` commands_hooks_and_skills |
-| `${CLAUDE_PLUGIN_ROOT}`, `${CLAUDE_PLUGIN_DATA}` | missing | no plugins |
+| `${CLAUDE_PLUGIN_ROOT}`, `${CLAUDE_PLUGIN_DATA}` | same | the data folder is below `~/.config/fdx/plugins` |
 | `` !`command` `` | same | follows the permission rules; what would ask does not run (`test_agent_loop`) |
 | Skills that come with the program | missing | |
 
@@ -402,7 +404,8 @@ managed settings, and `/doctor` names the keys without effect.
 | `askUserQuestionTimeout`, `autoContinueAtUsageLimit`, `awaySummaryEnabled`, `axScreenReader`, `bashEditDiffEnabled`, `companyAnnouncements`, `copyFullResponse`, `copyOnSelect`, `crossSessionInbound`, `customHeadersHelper`, `defaultToAgentsView`, `dialogExpiry`, `diffTool`, `disableAgentView`, `disableBundledSkills`, `emojiCompletionEnabled`, `externalEditorContext`, `fileCheckpointingEnabled`, `fileSuggestion`, `footerLinksRegexes`, `idleCompaction`, `includeGitInstructions`, `inputNeededNotifEnabled`, `isolatePeerMachines`, `keybindingFlavor`, `leftArrowOpensAgents`, `maxProseWidth`, `modelOverrides`, `modelPicker`, `permissionExplainerEnabled`, `plansDirectory`, `precomputeCompactionEnabled`, `preferredNotifChannel`, `processWrapper`, `promptCacheTtl`, `promptSuggestionEnabled`, `prStatusFooterEnabled`, `prUrlTemplate`, `respondToBashCommands`, `showClearContextOnPlanAccept`, `showNotificationPreviews`, `skipDangerousModePermissionPrompt`, `spellcheck`, `syntaxHighlightingDisabled`, `teammateDefaultModel`, `teammateMode`, `terminalTitleFromRename`, `timeFormat`, `timeZone`, `tui`, `viewMode`, `vimInsertModeRemaps`, `wheelScrollAccelerationEnabled` | missing | |
 | `autoUpdatesChannel`, `minimumVersion`, `requiredMinimumVersion`, `requiredMaximumVersion` | missing | `[update] auto` in `config.toml` |
 | Workflows: `disableWorkflows`, `enableWorkflows`, `workflowKeywordTriggerEnabled`, `workflowSizeGuideline`, `ultracode` | missing | |
-| Plugins: `enabledPlugins`, `extraKnownMarketplaces`, `pluginConfigs`, `prependPlugins`, `appendPlugins`, `allowedChannelPlugins`, `blockedMarketplaces`, `disableCommandPluginSources`, `pluginSuggestionMarketplaces`, `pluginTrustMessage`, `strictKnownMarketplaces`, `strictPluginOnlyCustomization`, `disableSideloadFlags` | missing | no plugins |
+| `enabledPlugins` | partly | for plugins from folders |
+| Plugins: `extraKnownMarketplaces`, `pluginConfigs`, `prependPlugins`, `appendPlugins`, `allowedChannelPlugins`, `blockedMarketplaces`, `disableCommandPluginSources`, `pluginSuggestionMarketplaces`, `pluginTrustMessage`, `strictKnownMarketplaces`, `strictPluginOnlyCustomization`, `disableSideloadFlags` | missing | no plugins |
 | Managed settings: `allowManagedPermissionRulesOnly`, `allowManagedHooksOnly`, `allowManagedMcpServersOnly`, `managedMcpServers`, `forceRemoteSettingsRefresh`, `managedSourcesBehavior`, `parentSettingsBehavior`, `policyHelper` | missing | |
 
 Not for fdx, because they belong to Anthropic's services, its apps, other
@@ -463,7 +466,8 @@ is likely to set.
 | Many sessions at once | same | the Agents Hub, goldens 25, 26 and 35 to 40 |
 | Images in a prompt | partly | Ctrl+V, the pasted path of the file, or `@picture.png` for one in the project; a PDF file is not attached by `@`, the model reads it; `test_agent_loop`, `docs/evidence/card-375` |
 | Messages typed while the model works | partly | read after the current step; no key to send them at once; card 387 |
-| Plugins and marketplaces | missing | |
+| Plugins | partly | from folders: skills, commands, agents, hooks, MCP servers, `bin/`; [Plugins](plugins.md) names what is left out |
+| Marketplaces | missing | |
 | Connection to an editor (IDE) | missing | |
 | OpenTelemetry | missing | |
 | Bedrock, Vertex, Foundry | missing | any Anthropic or OpenAI-compatible address instead |
@@ -497,6 +501,6 @@ Each line is one pull request.
 | 386 | MCP login |
 | 387 | Keys as documented, `keybindings.json` |
 
-Without a card so far: plugins, workflows, agent teams, `LSP`, an editor
+Without a card so far: workflows, agent teams, `LSP`, an editor
 connection, managed settings, the skills that come with Claude Code, and the
 rows above that are missing without a number.

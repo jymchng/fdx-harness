@@ -53,6 +53,7 @@ Print mode in detail: `headless-sdk-reference.md`.
 | `--setting-sources <list>` | which of `user`, `project`, `local` are read; `""` for none |
 | `--mcp-config <files or JSON...>` | MCP servers for this run |
 | `--strict-mcp-config` | no MCP servers but those |
+| `--plugin-dir <folder>` | load a [plugin](plugins.md) for this session; can be repeated |
 | `--tools <list>` | the built-in tools the model has: `"Bash,Read"`, `""` for none, `default` |
 | `--disable-slash-commands` | no skills and no commands |
 | `--bare` | no hooks, skills, commands, MCP servers or memory files; only Bash, Read and Edit |

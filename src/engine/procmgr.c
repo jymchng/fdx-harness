@@ -124,10 +124,12 @@ int pm_start(ProcMgr *m, const char *cwd, const char *cmd, const char *agent,
     snprintf(p->agent, sizeof p->agent, "%s", agent ? agent : "?");
     p->started = time(NULL);
 
+    char *full = xstrdupf("%s%s", shell_path_line(), cmd);
     int outp[2], inp[2];
-    if (pipe(outp) != 0) { snprintf(err, errn, "pipe failed"); pthread_mutex_unlock(&m->mx); return -1; }
-    if (pipe(inp) != 0) { close(outp[0]); close(outp[1]); snprintf(err, errn, "pipe failed"); pthread_mutex_unlock(&m->mx); return -1; }
+    if (pipe(outp) != 0) { free(full); snprintf(err, errn, "pipe failed"); pthread_mutex_unlock(&m->mx); return -1; }
+    if (pipe(inp) != 0) { free(full); close(outp[0]); close(outp[1]); snprintf(err, errn, "pipe failed"); pthread_mutex_unlock(&m->mx); return -1; }
     pid_t pid = fork();
+    if (pid != 0) free(full);
     if (pid < 0) {
         close(outp[0]); close(outp[1]); close(inp[0]); close(inp[1]);
         snprintf(err, errn, "fork failed");
@@ -142,7 +144,7 @@ int pm_start(ProcMgr *m, const char *cwd, const char *cmd, const char *agent,
         close(outp[0]); close(outp[1]); close(inp[0]); close(inp[1]);
         if (chdir(cwd) != 0) _exit(127);
         setvbuf(stdout, NULL, _IONBF, 0);
-        execl("/bin/sh", "sh", "-c", cmd, (char *)NULL);
+        execl("/bin/sh", "sh", "-c", full, (char *)NULL);
         _exit(127);
     }
     close(outp[1]);

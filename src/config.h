@@ -334,6 +334,7 @@ typedef struct {
     int status;                 /* status line commands */
     int skills;                 /* in .claude, that run commands or bring rules (skills.h) */
     int agents;                 /* in .claude: agents_claude_acting() */
+    int plugins;                /* in .claude/skills: plugins_of_project() */
     char env_names[120];
     int waiting;                /* the project is trusted, but nobody was asked about these */
     char files[400];            /* ".claude/settings.json, .fdx/settings.json" */

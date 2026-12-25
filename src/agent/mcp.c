@@ -11,6 +11,7 @@
 #include "mcp.h"
 #include "mcp_http.h"
 #include "weburl.h"
+#include "../pluginset.h"
 #include "../runopts.h"
 #include "../compat.h"
 #include "../config.h"
@@ -652,7 +653,7 @@ int mcp_config_load(McpSet *m, const char *project_root) {
     }
     /* the settings files in their order, .mcp.json after the person's own, and
      * what the command line gives */
-    enum { MAX_FILES = FDX_SETTINGS_FILES + 4 };
+    enum { MAX_FILES = FDX_SETTINGS_FILES + 6 };
     static const char *const SCOPE[] = { [HOOK_SRC_USER] = "user", [HOOK_SRC_PROJECT] = "project",
                                          [HOOK_SRC_LOCAL] = "local", [HOOK_SRC_EXPLICIT] = "local" };
     static const unsigned SOURCE[] = { [HOOK_SRC_USER] = SETTINGS_USER, [HOOK_SRC_PROJECT] = SETTINGS_PROJECT,
@@ -676,7 +677,14 @@ int mcp_config_load(McpSet *m, const char *project_root) {
     files[mine_at] = (Settings){ .scope = "local", .source = SETTINGS_USER };   /* in the person's file, for this project */
     files[named++] = (Settings){ .scope = "--settings", .root = run->settings };
     files[named] = (Settings){ .scope = "--mcp-config" };
-    const int nfiles = named + 1;
+    /* those of plugins; what a repository brings needs a yes for each one */
+    const int plugin = named + 1, nfiles = named + 3;
+    int only_session = run->bare && !j_as_bool(j_obj_get(run->doc, "strictMcp"), 0);
+    int with_plugins = only_session || !run->strict_mcp;
+    files[plugin] = (Settings){ .scope = "plugin" };
+    files[plugin + 1] = (Settings){ .scope = "plugin", .project = 1, .shared = 1 };
+    for (int i = 0; i < 2 && with_plugins; i++)
+        files[plugin + i].root = files[plugin + i].read = plugins_servers(project ? project_root : NULL, i, only_session);
     /* Of the project's shared files nothing counts when they are left out; of the
      * others what they forbid does. */
     for (int i = 0; i < nfiles; i++) {
@@ -693,6 +701,7 @@ int mcp_config_load(McpSet *m, const char *project_root) {
     for (int i = 0; i < named && !run->strict_mcp; i++)
         if (!files[i].left_out && !files[i].claude)
             load_servers(m, files, nfiles, i, j_obj_get(i == mine_at ? mine : files[i].root, "mcpServers"));
+    for (int i = plugin; i < nfiles; i++) load_servers(m, files, nfiles, i, files[i].root);
     /* The lists come after every mcpServers entry is known, in the same order. */
     ServerLists l = { 0, 0, 0 };
     for (int i = 0; i < named; i++) {

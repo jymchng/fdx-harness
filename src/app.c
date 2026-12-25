@@ -16,6 +16,7 @@
 #define _GNU_SOURCE
 #endif
 #include "agents.h"
+#include "pluginset.h"
 #include "app.h"
 #include "runopts.h"
 #include "engine/engine.h"
@@ -3970,7 +3971,9 @@ static void cmd_permissions(App *ap, const char *arg) {
 
 static void cmd_hooks(App *ap) {
     Sb b; sb_init(&b);
-    hooks_describe(&ap->cfg.hooks, &b);
+    HookSet all = ap->cfg.hooks;
+    plugins_hooks(&all, ap->root);
+    hooks_describe(&all, &b);
     sys_msg(ap, b.s);
     sb_free(&b);
 }

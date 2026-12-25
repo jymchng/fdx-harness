@@ -32,6 +32,19 @@ void plugins_free(PluginSet *s);
 /* ${CLAUDE_PLUGIN_ROOT} and ${CLAUDE_PLUGIN_DATA} in a text (malloc'd). */
 char *plugin_expand(const PluginEntry *e, const char *text);
 
+/* Their hooks, behind those of the settings. */
+struct HookSet;
+void plugins_hooks(struct HookSet *hs, const char *project);
+
+/* "name" -> configuration of the servers they bring, ready to start, with the
+ * documented name plugin:PLUGIN:SERVER. of_project: those that the repository
+ * brings, each of which needs a yes; else all others. session_only: only of
+ * those named on the command line. */
+JVal *plugins_servers(const char *project, int of_project, int session_only);
+
+/* Their bin/ folders, "/a:/b" (malloc'd), or NULL. */
+char *plugins_path(const char *project);
+
 /* How many folders with a manifest the project's .claude/skills has: for the
  * question about trust. */
 int  plugins_of_project(const char *project);

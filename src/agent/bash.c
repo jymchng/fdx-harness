@@ -200,6 +200,7 @@ ToolResult tool_bash(BashCall *b) {
     if (start) sb_add(&s, start);
     if (b->effort && *b->effort) sb_addf(&s, "export CLAUDE_EFFORT=%s\n", b->effort);
     if (env) sb_addf(&s, ". %s\n", env);
+    sb_add(&s, shell_path_line());
     /* eval: an alias counts from the next line that is read */
     sb_addf(&s, "eval %s\n", q);
     if (qw) sb_addf(&s, "{ __fdx=$?; [ $__fdx = 0 ] && \\pwd -P >|%s; exit $__fdx; } 2>/dev/null", qw);

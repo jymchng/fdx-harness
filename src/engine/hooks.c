@@ -119,6 +119,7 @@ const char *hook_source_str(HookSource s) {
         case HOOK_SRC_PROJECT:  return "project";
         case HOOK_SRC_LOCAL:    return "local";
         case HOOK_SRC_EXPLICIT: return "explicit";
+        case HOOK_SRC_PLUGIN:   return "plugin";
     }
     return "?";
 }
@@ -297,7 +298,8 @@ static const char *intern(const char *s) {
 }
 
 static void warn(HookSet *hs, HookSource src, char *text) {
-    char *full = xstrdupf("%s settings: %s", hook_source_str(src), text);
+    char *full = src == HOOK_SRC_PLUGIN ? xstrdupf("plugin %s: %s", hs->of_plugin[0], text)
+                                        : xstrdupf("%s settings: %s", hook_source_str(src), text);
     free(text);
     const char *w = intern(full);
     free(full);
@@ -345,7 +347,8 @@ static const HookHandler *keep_handler(HookHandler *h) {
     pthread_mutex_unlock(&g_mx);
     if (h) {
         const char *const own[] = { h->matcher, h->type, h->command, h->condition, h->status_message,
-                                    h->not_run, h->key, h->url, h->server, h->tool, h->prompt, h->model };
+                                    h->not_run, h->key, h->url, h->server, h->tool, h->prompt, h->model,
+                                    h->plugin, h->plugin_root, h->plugin_data };
         for (size_t i = 0; i < sizeof own / sizeof own[0]; i++) free((char *)own[i]);
         free_strv((char **)h->args);
         free_strv((char **)h->headers);
@@ -482,6 +485,14 @@ static void parse_handler(HookSet *hs, HookEvent ev, const char *matcher,
         warn(hs, src, xstrdupf("%s: \"onFailure\" is \"continue\" or \"block\", not \"%.40s\"", en, of));
     h->not_run = why_not_run(ev, h, o);
     h->key = j_dump(o);
+    if (src == HOOK_SRC_PLUGIN) {       /* the same words mean other files in another plugin */
+        char *all = xstrdupf("%s\n%s", hs->of_plugin[1], h->key);
+        free((char *)h->key);
+        h->key = all;
+        h->plugin = xstrdup(hs->of_plugin[0]);
+        h->plugin_root = xstrdup(hs->of_plugin[1]);
+        h->plugin_data = xstrdup(hs->of_plugin[2]);
+    }
     if (h->not_run) warn(hs, src, xstrdupf("a %s hook does not run: %s", en, h->not_run));
     if (h->prompt && ev == HOOK_PRE_SKILL_SHELL_COMMAND)
         warn(hs, src, xstrdupf("a %s hook of type \"%s\" cannot run and blocks every command it matches", en, h->type));
@@ -531,6 +542,14 @@ void hooks_parse(HookSet *hs, const JVal *hooks, HookSource src) {
     }
 }
 
+void hooks_parse_plugin(HookSet *hs, const JVal *hooks, const char *name, const char *root, const char *data) {
+    hs->of_plugin[0] = name;
+    hs->of_plugin[1] = root;
+    hs->of_plugin[2] = data;
+    hooks_parse(hs, hooks, HOOK_SRC_PLUGIN);
+    memset(hs->of_plugin, 0, sizeof hs->of_plugin);
+}
+
 static void add_limits(const char **v, int *n, int *limited, const JVal *list) {
     if (!list || list->t != J_ARR) return;
     *limited = 1;
@@ -546,7 +565,7 @@ void hooks_parse_http_limits(HookSet *hs, const JVal *urls, const JVal *env) {
 }
 
 int hooks_trusted(const HookSet *hs, HookSource src) {
-    if (src == HOOK_SRC_USER || src == HOOK_SRC_EXPLICIT) return 1;
+    if (src == HOOK_SRC_USER || src == HOOK_SRC_EXPLICIT || src == HOOK_SRC_PLUGIN) return 1;
     if (hs && hs->trust_project) return 1;
     const char *env = getenv("FDX_TRUST_PROJECT_HOOKS");
     return env && (!strcmp(env, "1") || !strcasecmp(env, "true") ||
@@ -761,35 +780,47 @@ static int env_replaced(const char *entry, char *const *by) {
     return 0;
 }
 
-static char **hook_env(const HookCall *call) {
+static char **hook_env(const HookHandler *h, const HookCall *call) {
     extern char **environ;
     size_t cap = 0, n = 0, more = 0;
     for (char **e = environ; e && *e; e++) cap++;
     while (call->env && call->env[more]) more++;
-    char **env = xcalloc(cap + more + 4, sizeof *env);
+    char **env = xcalloc(cap + more + 6, sizeof *env);
     for (char **e = environ; e && *e && n < cap; e++)
         if (!env_sensitive(*e) && !env_replaced(*e, call->env) && !env_is(*e, "CLAUDE_PROJECT_DIR") && !env_is(*e, "CLAUDE_ENV_FILE") &&
+            !env_is(*e, "CLAUDE_PLUGIN_ROOT") && !env_is(*e, "CLAUDE_PLUGIN_DATA") &&
             !env_is(*e, "CLAUDE_EFFORT"))
             env[n++] = xstrdup(*e);
     const char *project = call->project ? call->project : call->cwd;
     if (project) env[n++] = xstrdupf("CLAUDE_PROJECT_DIR=%s", project);
     const char *effort = j_as_str(j_obj_get(j_obj_get(call->input, "effort"), "level"), "");
     if (*effort) env[n++] = xstrdupf("CLAUDE_EFFORT=%s", effort);
+    if (h->plugin) {
+        fs_mkdir_p(h->plugin_data);
+        env[n++] = xstrdupf("CLAUDE_PLUGIN_ROOT=%s", h->plugin_root);
+        env[n++] = xstrdupf("CLAUDE_PLUGIN_DATA=%s", h->plugin_data);
+    }
     if (call->env_file) env[n++] = xstrdupf("CLAUDE_ENV_FILE=%s", call->env_file);
     for (size_t i = 0; i < more; i++) env[n++] = xstrdup(call->env[i]);
     return env;
 }
 
-/* ${CLAUDE_PROJECT_DIR} in the exec form, where no shell expands it */
-static char *expand_project(const char *s, const char *project) {
-    static const char VAR[] = "${CLAUDE_PROJECT_DIR}";
+/* ${CLAUDE_PROJECT_DIR} and those of a plugin in the exec form, where no
+ * shell expands them */
+static char *expand_paths(const HookHandler *h, const char *s, const char *project) {
+    const struct { const char *name, *value; } V[] = {
+        { "${CLAUDE_PROJECT_DIR}", project ? project : "" },
+        { "${CLAUDE_PLUGIN_ROOT}", h->plugin_root }, { "${CLAUDE_PLUGIN_DATA}", h->plugin_data },
+    };
     Sb b; sb_init(&b);
     sb_add(&b, "");
-    for (const char *at; (at = strstr(s, VAR)); s = at + sizeof VAR - 1) {
-        sb_addn(&b, s, (size_t)(at - s));
-        sb_add(&b, project ? project : "");
+    while (*s) {
+        size_t i = 0, n = sizeof V / sizeof V[0];
+        while (i < n && !(V[i].value && !strncmp(s, V[i].name, strlen(V[i].name)))) i++;
+        if (i == n) { sb_addch(&b, *s++); continue; }
+        sb_add(&b, V[i].value);
+        s += strlen(V[i].name);
     }
-    sb_add(&b, s);
     return b.s;
 }
 
@@ -802,8 +833,8 @@ static char **hook_argv(const HookHandler *h, const HookCall *call) {
         return v;
     }
     const char *project = call->project ? call->project : call->cwd;
-    v[0] = expand_project(h->command, project);
-    for (size_t i = 0; i < n; i++) v[i + 1] = expand_project(h->args[i], project);
+    v[0] = expand_paths(h, h->command, project);
+    for (size_t i = 0; i < n; i++) v[i + 1] = expand_paths(h, h->args[i], project);
     return v;
 }
 
@@ -850,7 +881,7 @@ static pid_t start_child(const HookHandler *h, const HookCall *call,
     int p[4][2] = { { -1, -1 }, { -1, -1 }, { -1, -1 }, { -1, -1 } };
     pid_t pid = -1;
     int e = 0;
-    char **argv = hook_argv(h, call), **env = hook_env(call);
+    char **argv = hook_argv(h, call), **env = hook_env(h, call);
     const char *home = getenv("HOME");
     for (int i = 0; i < 4 && !e; i++) if (private_pipe(p[i]) != 0) e = errno ? errno : EMFILE;
     if (!e && (pid = fork()) < 0) e = errno;
@@ -1372,7 +1403,7 @@ static char *hook_label(const HookCall *call) {
          : xstrdup(hook_event_name(call->event));
 }
 
-static char *handler_text(const HookHandler *h) {
+char *hooks_text(const HookHandler *h) {
     if (h->url) return xstrdup(h->url);
     if (h->tool) return xstrdupf("%s: %s", h->server, h->tool);
     if (h->prompt) return xstrdupf("%s: %.80s%s", h->type, h->prompt, strlen(h->prompt) > 80 ? "..." : "");
@@ -1459,7 +1490,7 @@ static void digest(HookOutcome *o, const HookCall *call, const HookHandler *h, R
     HookEvent ev = call->event;
     if (r->cancelled) { o->ran++; return; }
     if (r->judged) { o->ran++; digest_verdict(o, call->event, h, r); return; }
-    char *label = hook_label(call), *cmd = handler_text(h);
+    char *label = hook_label(call), *cmd = hooks_text(h);
     char *err = trimmed(r->err), *bad = NULL;
     /* the path of the new worktree is no JSON, and may look like anything */
     JVal *v = r->timed_out || r->start_error || ev == HOOK_WORKTREE_CREATE
@@ -1797,11 +1828,12 @@ void hooks_describe(const HookSet *hs, Sb *out) {
             if (!last) sb_addf(out, "  %s%s\n", EVENTS[ev].name, EVENTS[ev].never ? " (never in fdx)" : "");
             int trusted = hooks_trusted(hs, h->source);
             if (!trusted) any_untrusted = 1;
-            if (!last || last->source != h->source || strcmp(last->matcher, h->matcher))
-                sb_addf(out, "    matcher \"%s\" [%s]%s\n", h->matcher[0] ? h->matcher : "*",
-                        hook_source_str(h->source), trusted ? "" : hs->consent == HOOKS_UNTRUSTED ? " - untrusted, not run" : " - not run");
+            if (!last || last->source != h->source || strcmp(last->matcher, h->matcher) ||
+                strcmp(last->plugin ? last->plugin : "", h->plugin ? h->plugin : ""))
+                sb_addf(out, "    matcher \"%s\" [%s%s%s]%s\n", h->matcher[0] ? h->matcher : "*",
+                        hook_source_str(h->source), h->plugin ? " " : "", h->plugin ? h->plugin : "", trusted ? "" : hs->consent == HOOKS_UNTRUSTED ? " - untrusted, not run" : " - not run");
             last = h;
-            char *cmd = handler_text(h);
+            char *cmd = hooks_text(h);
             sb_addf(out, "      %s: %s", h->type,
                     !*cmd ? "(see the settings file)" : h->prompt ? cmd + strlen(h->type) + 2 : cmd);
             free(cmd);

@@ -10,6 +10,7 @@
 #include "agent/tool_schema.h"
 #include "engine/engine.h"
 #include "mcp_cli.h"
+#include "plugin_cli.h"
 #include "headless.h"
 #include "render.h"
 #include "term.h"
@@ -64,6 +65,7 @@ static void usage(void) {
         "      --settings <file|json>   settings for this run, above your files\n"
         "      --setting-sources <list> of user,project,local: the files to read\n"
         "      --mcp-config <file|json...>\n"
+        "      --plugin-dir <folder>       load a plugin for this session (can be repeated)\n"
         "                               MCP servers for this run\n"
         "      --strict-mcp-config      no other MCP servers than those\n"
         "      --tools <list>           built-in tools the model has; \"\" for none\n"
@@ -104,6 +106,8 @@ static void usage(void) {
         "              <name> <url> | <name> -- <command> [args...]\n"
         "  fdx mcp add-json <name> '<json>'|-  ·  fdx mcp remove <name> [-s <scope>]\n"
         "  fdx mcp reset-project-choices  ask again about this folder's .mcp.json\n"
+        "  fdx plugin list [--json]       the plugins of this folder, and which of them load\n"
+        "  fdx plugin details <name>  ·  fdx plugin validate <folder> [--strict]\n"
         "  fdx session create [--project DIR] [--task \"...\"] [--model M]\n"
         "                     [--permission-mode MODE] [--json]\n"
         "                               start a detached session (also: session spawn)\n"
@@ -1477,6 +1481,7 @@ static int run_command(int argc, char **argv) {
         if (argc > 1) { fprintf(stderr, "usage: fdx doctor\n"); return 2; }
         return cmd_doctor();
     }
+    if (!strcmp(cmd, "plugin") || !strcmp(cmd, "plugins")) return plugin_cli(argc - 1, argv + 1);
     if (!strcmp(cmd, "mcp")) return mcp_cli(argc - 1, argv + 1);
     if (!strcmp(cmd, "auth")) return auth_cli(argc, argv);     /* no session runtime needed */
     if (!strcmp(cmd, "trust")) return trust_cli(argc, argv);
@@ -1524,6 +1529,16 @@ int main(int argc, char **argv) {
     if (getenv("FDX_LOG_LEVEL") == NULL)
         log_set_level(LOG_WARN);   /* PRD 22: never flood the terminal */
 
+    /* fdx --plugin-dir X plugin list: about that one, too */
+    int at = 1;
+    while (at + 2 < argc && !strcmp(argv[at], "--plugin-dir")) at += 2;
+    if (at > 1 && (!strcmp(argv[at], "plugin") || !strcmp(argv[at], "plugins"))) {
+        CliArgs dirs;
+        int bad = cli_parse(at, argv, &dirs);
+        if (!bad) bad = cli_run_options(&dirs);
+        cli_args_free(&dirs);
+        return bad ? bad : run_command(argc - at, argv + at);
+    }
     int command = argc >= 2 ? cli_is_command(argv[1]) : 0;
     if (command < 0) return 2;
     if (command) return run_command(argc - 1, argv + 1);
