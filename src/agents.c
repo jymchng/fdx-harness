@@ -531,37 +531,14 @@ static void scan_place(Scan *c, const char *base, const char *sub) {
     free(dir);
 }
 
-/* From the project folder up to the root of its repository, the nearest first. */
-static void project_places(Scan *c, const char *project, const char *home) {
-    char at[PATH_MAX], root[PATH_MAX];
-    if (!realpath(project, at)) return;
-    snprintf(root, sizeof root, "%s", at);
-    for (;;) {
-        char *git = path_join(root, ".git");
-        int found = fs_exists(git);
-        free(git);
-        if (found) break;
-        char *slash = strrchr(root, '/');
-        if (!slash || slash == root) { snprintf(root, sizeof root, "%s", at); break; }
-        *slash = 0;
-    }
-    int level = c->level;
-    for (int own = 1;; own = 0) {
-        /* the trust in a folder says nothing of those above it */
-        c->level = own || level == PROJECT_UNTRUSTED ? level : c->print ? project_trust_level(at, 1)
-                 : level != PROJECT_TRUSTED || trust_is_trusted(at) ? level : PROJECT_PRINT;
-        if (strcmp(at, home)) {              /* there they are the person's own */
-            scan_place(c, at, ".fdx/agents");
-            /* what .claude/ allows has an answer of its own */
-            int said = trust_claude(at);
-            if (c->level == PROJECT_TRUSTED && said != TRUST_HOOKS_ON)
-                c->level = said == TRUST_HOOKS_OFF ? PROJECT_UNTRUSTED : PROJECT_PRINT;
-            scan_place(c, at, ".claude/agents");
-        }
-        if (!strcmp(at, root)) break;
-        *strrchr(at, '/') = 0;
-    }
+static void project_folder(void *ud, const char *dir, int level) {
+    Scan *c = ud;
+    int before = c->level;
     c->level = level;
+    c->first = c->set->n;
+    c->files = 0;
+    scan(c, dir, 0);
+    c->level = before;
 }
 
 static void user_places(Scan *c, const char *home) {
@@ -617,7 +594,7 @@ void agents_discover(AgentSet *s, const char *project, int level, int print, Sb 
     c.own = &own;
     if (!run->bare && project && *project && (run->sources & SETTINGS_PROJECT)) {
         c.source = AGENT_SRC_PROJECT;
-        project_places(&c, project, real);
+        config_project_folders(project, "agents", level, print, project_folder, &c);
     }
     for (size_t i = 0; i < own.n; i++) add(s, &own.v[i]);
     free(own.v);                        /* what was in it is in s now, or freed */

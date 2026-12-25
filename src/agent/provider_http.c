@@ -94,6 +94,7 @@ typedef struct {
     char *system_root;
     unsigned system_dirs;         /* workdirs_version() it was built with */
     unsigned system_version;   /* of the texts of the command line in it */
+    int system_coding;         /* sysprompt_coding() it was built with */
     int subagent;
     JVal *tools;         /* tool declarations for this dialect */
     unsigned long next_call; /* ids for calls the endpoint sent without one */
@@ -1362,6 +1363,37 @@ static void tell_skills(HttpCtx *h, AgentOps *ops, int start) {
     pthread_mutex_unlock(&h->hx);
 }
 
+/* The last output style this history names, or NULL. hx is held. */
+static const char *style_told(const HttpCtx *h) {
+    static const char HEAD[] = "<system-reminder>\n" SYSPROMPT_STYLE_MARK;
+    for (size_t i = h->msgs->n; i-- > 0;) {
+        const JVal *m = h->msgs->items[i], *content = j_obj_get(m, "content");
+        if (!content || strcmp(j_as_str(j_obj_get(m, "role"), ""), "user") != 0) continue;
+        size_t blocks = content->t == J_ARR ? content->n : 1;
+        while (blocks-- > 0) {
+            const char *text = content->t == J_STR ? content->str
+                             : content->t == J_ARR ? j_as_str(j_obj_get(content->items[blocks], "text"), "") : "";
+            const char *at = strstr(text, HEAD);
+            if (at) return at + strlen("<system-reminder>\n");
+        }
+    }
+    return NULL;
+}
+
+/* Tell the model the output style, when the history does not say it yet: with
+ * the first prompt, after a switch, and when a compaction, a rewind or a
+ * restart took the note away. */
+static void tell_style(HttpCtx *h) {
+    if (h->subagent) return;
+    char *note = sysprompt_style_note(h->system_coding);
+    pthread_mutex_lock(&h->hx);
+    const char *told = style_told(h);
+    int known = told ? !strncmp(told, note, strlen(note)) : sysprompt_style_default();
+    pthread_mutex_unlock(&h->hx);
+    if (!known) add_note(h, note, 1);
+    free(note);
+}
+
 /* Tell the model that it is in plan mode, and once when that is over. `exited`:
  * the result of ExitPlanMode has said so already. */
 static void tell_plan(HttpCtx *h, AgentOps *ops, int start, int exited) {
@@ -2153,7 +2185,10 @@ static void refresh_tools(HttpCtx *h, AgentOps *ops) {
 static void refresh_system(HttpCtx *h, const AgentOps *ops, const char *root) {
     unsigned version = h->subagent ? 0 : run_prompt_version();
     unsigned dirs = workdirs_version();
-    if (h->system && !strcmp(h->system_root, root) && h->system_version == version && h->system_dirs == dirs) return;
+    /* a style that leaves out a part of it: only where nothing is cached yet */
+    int coding = h->subagent ? h->system_coding : sysprompt_coding(ops->agent_prompt);
+    if (h->system && !strcmp(h->system_root, root) && h->system_version == version && h->system_dirs == dirs &&
+        (h->system_coding == coding || h->msgs->n)) return;
     char *nsys = ops->system ? xstrdup(ops->system)
                              : sysprompt_build_agent(root, !h->subagent, ops->agent_prompt, ops->no_memory);
     char *nroot = xstrdup(root);
@@ -2165,6 +2200,7 @@ static void refresh_system(HttpCtx *h, const AgentOps *ops, const char *root) {
     h->system_root = nroot;
     h->system_version = version;
     h->system_dirs = dirs;
+    h->system_coding = coding;
     h->system_tokens = compact_estimate_text(nsys, strlen(nsys));
     pthread_mutex_unlock(&h->hx);
 }
@@ -2333,6 +2369,7 @@ static int http_run(AgentOps *ops, const char *prompt) {
     tell_ultra(h, ops);
     refresh_system(h, ops, root);
     tell_skills(h, ops, 1);
+    tell_style(h);
     tell_plan(h, ops, 1, 0);
 
     const JVal *schema = h->subagent ? NULL : run_options()->schema;

@@ -31,6 +31,22 @@ char *sysprompt_build_main(const char *root);
  * and that option wins over it. */
 char *sysprompt_build_agent(const char *root, int lead, const char *prompt, int no_memory);
 
+/* ---- the output style of this process (chosen by styles.h) ----
+ * As documented, its instructions are a message of the main conversation, so
+ * that a switch keeps the provider's prompt cache. Only fdx's own instructions
+ * for software work, which some styles leave out, are in the system prompt. */
+#define SYSPROMPT_STYLE_MARK "Output style: "       /* the note begins with it */
+void sysprompt_set_style(const char *name, const char *text, int keep_coding);
+char *sysprompt_style_name(void);                   /* malloc'd */
+int sysprompt_style_default(void);
+/* Does a system prompt that is built now for the main agent have those
+ * instructions? SYSPROMPT_OWN: another prompt stands in for all of them. */
+#define SYSPROMPT_OWN 2
+int sysprompt_coding(const char *prompt);
+/* The note, for a conversation whose system prompt was built with that answer
+ * (malloc'd). */
+char *sysprompt_style_note(int coding);
+
 /* Newline-separated list of the top-level memory files loaded for `root`
  * (imports excluded), tilde-shortened and in load order. malloc'd; NULL when
  * there are none. Reads the files once; the project walk is the same one

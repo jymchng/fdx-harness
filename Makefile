@@ -35,7 +35,7 @@ override CFLAGS += $(SAN)
 
 # ---- shared core (conversation, agent engine, tools, persistence) ----
 CORE = src/util.c src/runopts.c src/text.c src/conversation.c src/diffutil.c src/permissions.c src/shellwords.c \
-       src/input.c src/ux.c src/skills.c src/frontmatter.c src/agents.c src/config.c src/shellstate.c src/events.c src/log.c \
+       src/input.c src/ux.c src/skills.c src/frontmatter.c src/agents.c src/styles.c src/config.c src/shellstate.c src/events.c src/log.c \
        src/auth.c src/mention.c src/notebook.c \
        src/agent/manager.c src/agent/engine.c src/agent/agent_hooks.c src/agent/tools.c src/agent/grep.c src/agent/bash.c src/agent/media.c src/agent/weburl.c src/agent/mcp.c src/agent/mcp_http.c src/agent/provider_mock.c \
        src/agent/provider_registry.c \
@@ -272,11 +272,13 @@ smoke: $(BIN) $(BIN_SESSION)
 	python3 tests/pty_command_line.py
 	python3 tests/pty_resume_anywhere.py
 	python3 tests/pty_branch_fork.py
+	python3 tests/pty_output_style.py
 	python3 tests/pty_mcp_json.py
 	python3 tests/pty_thinking.py
 	python3 tests/test_print_run.py
 	python3 tests/test_run_options.py
 	python3 tests/test_own_agents.py
+	python3 tests/test_output_styles.py
 	python3 tests/test_unknown_project.py
 
 # mock Anthropic Messages API: SSE sequence, tool blocks, validation; and the

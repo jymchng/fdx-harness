@@ -244,6 +244,11 @@ JVal *statusline_input(const StatusFacts *f) {
         copy_str(e, "level", stats, "effort");
         j_obj_set(o, "effort", e);
     }
+    if (j_as_str(j_obj_get(stats, "output_style"), "")[0]) {
+        JVal *s = j_obj();
+        copy_str(s, "name", stats, "output_style");
+        j_obj_set(o, "output_style", s);
+    }
     if (f->vim_mode) {
         JVal *v = j_obj();
         j_obj_set(v, "mode", j_str(f->vim_mode));
