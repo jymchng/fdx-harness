@@ -553,6 +553,7 @@ static void test_dialect(int anthropic) {
      * tool, paths outside the project (which nobody allows); one result each,
      * in call order */
     char *lnk = path_join(proj, "out.txt");
+    put(proj, "../secret.txt", "OUTSIDE-SECRET\n");
     CHECK(symlink("../secret.txt", lnk) == 0);
     run_prompt(&r, "MOCK_STEPS=[[[\"Read\",{\"file_path\":\"notes.txt\",\"offset\":2,\"limit\":1}],"
                "[\"Read\",{\"file_path\":\"missing.txt\"}],[\"Read\",{\"file_path\":\"/etc/passwd\"}],"
@@ -583,8 +584,13 @@ static void test_dialect(int anthropic) {
     /* with a yes for the session: asked once for a file, by whatever name */
     CHECK(run_prompt_allow_always(&r, "MOCK_STEPS=[[[\"Read\",{\"file_path\":\"out.txt\"}],[\"Read\",{\"file_path\":\"../secret.txt\"}]],"
                                       "[[\"Grep\",{\"pattern\":\"OUTSIDE\",\"path\":\"out.txt\"}]]]") == 1);
-    j_free(check_requests(&r, 3));
+    req = check_requests(&r, 3);
+    res = results_of(&r, req);
+    CHECK(count(res, "     1\tOUTSIDE-SECRET") == 2);
+    free(res);
+    j_free(req);
     unlink(lnk);
+    del(proj, "../secret.txt");
     free(lnk);
     mgr_free(&r.mgr);
 
