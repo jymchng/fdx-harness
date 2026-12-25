@@ -276,7 +276,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | `Read(...)`, `Edit(...)` with `//`, `~/`, `/` and `**` | same | `file_tool_path()` in `src/permissions.c`; run as above |
 | `WebFetch(...)`, `WebSearch`, `mcp__server`, `Agent(...)`, `Skill(...)`, `Cd(...)`, `Tool(param:value)` | partly | a bare `deny` of a built-in tool refuses its calls, but the model still sees the tool; `test_permissions`, `test_agent_loop`, `docs/evidence/card-373` |
 | Rules by scope: person, project, local, command line, managed | partly | `test_permissions`, `test_managed` |
-| "Yes, and don't ask again", a comment with the answer | same | goldens 10 and 10b |
+| "Yes, and don't ask again", a comment with the answer | same | goldens 10, 10b and 10c |
 | Protected paths (`.git`, settings, shell start files) | same | `component_protected()` in `src/permissions.c` |
 | Working folders outside the project | same | `test_added_folder`, `test_added_folders` |
 | Sandbox for commands | partly | bubblewrap and `sandbox-exec` (this one not tried on a Mac). The network goes through a proxy in fdx (`allowedDomains`, `deniedDomains`, a question for other hosts). Stricter: auto and plan mode ask about a host, a name that leads into a private network is refused like one that leads to loopback, all of `.claude` is read-only, a bare `Bash` ask rule still asks with auto-allow, no `/tmp/claude` and `~/.npm/_logs`; `tests/test_sandbox.c` |
@@ -445,7 +445,7 @@ last (`src/managed.c`). `/doctor` names the keys without effect.
 | `preferredNotifChannel`, "Local notifications" in `/config`: a bell or a desktop notification for an open question and an answer a minute old | same | iTerm2, Ghostty and Kitty are found, in tmux too (`allow-passthrough`); Terminal.app gets nothing with `auto`; no preview of the conversation; `pty_keys.py notify`, `test_ux`, `test_config` |
 | `language`, `spinnerVerbs`, `terminalProgressBarEnabled`, `verbose` | same | from a project once it is trusted (the first two); `test_documented_settings.py`, `test_config` |
 | `showTurnDuration` | same | shown from one second on |
-| `spinnerTipsEnabled`, `spinnerTipsOverride` | not for fdx | it shows no tips |
+| `spinnerTipsEnabled` | same | fdx has tips of its own; `spinnerTipsOverride` is not read |
 | `bashOutputMaxChars` | same | `tests/test_print_mode.py` |
 | `respectGitignore`, `defaultShell`, `taskOutputMaxChars` | missing | no card |
 | `askUserQuestionTimeout`, `autoContinueAtUsageLimit`, `awaySummaryEnabled`, `axScreenReader`, `bashEditDiffEnabled`, `companyAnnouncements`, `copyFullResponse`, `copyOnSelect`, `crossSessionInbound`, `customHeadersHelper`, `defaultToAgentsView`, `dialogExpiry`, `diffTool`, `disableAgentView`, `emojiCompletionEnabled`, `externalEditorContext`, `fileCheckpointingEnabled`, `fileSuggestion`, `footerLinksRegexes`, `idleCompaction`, `includeGitInstructions`, `inputNeededNotifEnabled`, `isolatePeerMachines`, `keybindingFlavor`, `leftArrowOpensAgents`, `maxProseWidth`, `modelOverrides`, `modelPicker`, `permissionExplainerEnabled`, `plansDirectory`, `precomputeCompactionEnabled`, `processWrapper`, `promptCacheTtl`, `promptSuggestionEnabled`, `prStatusFooterEnabled`, `prUrlTemplate`, `respondToBashCommands`, `showClearContextOnPlanAccept`, `showNotificationPreviews`, `skipDangerousModePermissionPrompt`, `spellcheck`, `syntaxHighlightingDisabled`, `teammateDefaultModel`, `teammateMode`, `terminalTitleFromRename`, `timeFormat`, `timeZone`, `tui`, `viewMode`, `vimInsertModeRemaps`, `wheelScrollAccelerationEnabled` | missing | |

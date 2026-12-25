@@ -188,7 +188,7 @@ static void test_permissions_and_modes(void) {
     CHECK(strcmp(job_label, "%3 exit 7 · sleep 5") == 0);
     CHECK(strcmp(ux_perm_label(UX_PERM_YES), "Yes") == 0);
     CHECK(strstr(ux_perm_label(UX_PERM_YES_SESSION), "session") != NULL);
-    CHECK(strstr(ux_perm_label(UX_PERM_YES_PROJECT), "(this project)") != NULL);
+    CHECK(strstr(ux_perm_label(UX_PERM_YES_PROJECT), "in this project") != NULL);
     CHECK(strstr(ux_perm_label(UX_PERM_YES_AUTO), "auto mode") != NULL);
     CHECK(strcmp(ux_perm_label(UX_PERM_NO), ux_perm_label(UX_PERM_NO)) == 0);
     /* file edits keep three options; exec dialogs add project + auto */
@@ -461,7 +461,7 @@ static void test_permissions_and_modes(void) {
     CHECK(bidiclip && !strcmp(bidiclip, "plain ascii"));
     free(bidiclip);
     bidiclip = ux_bidi_clip("plain ascii text", 8);
-    CHECK(bidiclip && strstr(bidiclip, "..."));
+    CHECK(bidiclip && strstr(bidiclip, "…"));
     free(bidiclip);
 
     /* toast stack: dedupe, sticky permission, expiry, bound, dismiss */
@@ -1433,9 +1433,9 @@ static void test_activity_rendering(void) {
     SegLine **lines = NULL;
     size_t n = conv_build_lines(&c, 80, "\xc2\xb7", 0, &lines);
     CHECK(n >= 1);
-    CHECK(strstr(lines[0]->segs[0].text, "\u23fa") != NULL);   /* ⏺ */
+    CHECK(!strcmp(lines[0]->segs[0].text, "● "));
 
-    /* completion stamps elapsed + ✓ marker */
+    /* completion colours the dot */
     conv_set_activity(c.msgs[0], NULL, "ok\nmore\nlines\nplus\nextra", ACT_DONE);
     c.msgs[0]->dirty = 1;
     n = conv_build_lines(&c, 80, NULL, 0, &lines);
@@ -1443,7 +1443,7 @@ static void test_activity_rendering(void) {
     for (size_t i = 0; i < n; i++) {
         for (size_t s = 0; s < lines[i]->n; s++) {
             if (strstr(lines[i]->segs[s].text, "\u23bf")) saw_led = 1;   /* ⎿ */
-            if (strstr(lines[i]->segs[s].text, "\u2713")) saw_check = 1; /* ✓ */
+            if (!strcmp(lines[i]->segs[s].text, "● ") && lines[i]->segs[s].fg == ux_color(UXC_SUCCESS)) saw_check = 1;
             if (strstr(lines[i]->segs[s].text, "ctrl+o to expand")) saw_note = 1;
         }
     }
@@ -1490,7 +1490,7 @@ static void test_activity_rendering(void) {
     CHECK(m3->act.detail && strcmp(m3->act.detail, "exit 1") == 0);
     conv_clear(&c);
 
-    /* diff details color removed lines red and added lines green */
+    /* a diff has a ground under removed and added lines */
     Msg *dm = conv_add_activity(&c, "Modified math.py", "@@ -1 +1 @@\n-    return a - b\n+    return a + b\n", ACT_DONE);
     conv_set_activity_kind(dm, ACT_DETAIL_DIFF);
     dm->dirty = 1;
@@ -1499,8 +1499,8 @@ static void test_activity_rendering(void) {
     for (size_t i = 0; i < n; i++) {
         for (size_t s = 0; s < lines[i]->n; s++) {
             const char *txt = lines[i]->segs[s].text;
-            if (strstr(txt, "-    return a - b") && lines[i]->segs[s].fg == ux_color(UXC_ERROR)) saw_red = 1;
-            if (strstr(txt, "+    return a + b") && lines[i]->segs[s].fg == ux_color(UXC_SUCCESS)) saw_green = 1;
+            if (strstr(txt, "-    return a - b") && lines[i]->bg == BG_REMOVED) saw_red = 1;
+            if (strstr(txt, "+    return a + b") && lines[i]->bg == BG_ADDED) saw_green = 1;
         }
     }
     CHECK(saw_red);

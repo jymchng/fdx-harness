@@ -492,6 +492,7 @@ static const char *const THEME_ROLE_KEYS[] = {
 };
 static const char *const THEME_COLOR_NAMES[] = {
     "default", "gray", "cyan", "green", "red", "yellow", "blue", "magenta",
+    "periwinkle", "indigo", "orange", "pink", "violet", "teal",
 };
 
 static int theme_color_index(const JVal *value) {
@@ -1094,6 +1095,7 @@ static void settings_apply_documented(Config *c, const JVal *o, int source) {
     }
     if ((v = j_obj_get(o, "editorMode"))) c->vim = !strcmp(j_as_str(v, ""), "vim");
     if ((v = j_obj_get(o, "prefersReducedMotion"))) c->reduced_motion = j_as_bool(v, 0);
+    if ((v = j_obj_get(o, "spinnerTipsEnabled"))) c->hide_tips = !j_as_bool(v, 1);
     if ((v = j_obj_get(o, "showTurnDuration"))) c->hide_turn_time = !j_as_bool(v, 1);
     int notif = ux_notif_find(j_as_str(j_obj_get(o, "preferredNotifChannel"), ""));
     if (notif >= 0) {
@@ -1246,8 +1248,7 @@ static const char *const CLAUDE_KEYS[] = {
     "autoCompactEnabled", "autoCompactWindow", "bashOutputMaxChars", "cleanupPeriodDays", "attribution", "includeCoAuthoredBy",
     "language", "editorMode", "apiKeyHelper", "showTurnDuration", "spinnerVerbs", "prefersReducedMotion",
     "terminalProgressBarEnabled", "verbose", "preferredNotifChannel",
-    "spinnerTipsEnabled",           /* fdx shows no tips */
-    "claudeMdExcludes", "pluginConfigs", "sandbox", "statusLine", "outputStyle", "worktree",
+    "spinnerTipsEnabled", "claudeMdExcludes", "pluginConfigs", "sandbox", "statusLine", "outputStyle", "worktree",
     "autoMemoryEnabled", "autoMemoryDirectory",
 };
 
@@ -1965,7 +1966,7 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     c->bash_output_chars = 0;
     c->autocompact_env = 0;
     c->language[0] = c->api_key_helper[0] = c->attribution_commit[0] = c->attribution_pr[0] = 0;
-    c->vim = c->reduced_motion = c->hide_turn_time = c->hide_progress = c->verbose = c->notif = 0;
+    c->vim = c->reduced_motion = c->hide_turn_time = c->hide_tips = c->hide_progress = c->verbose = c->notif = 0;
     c->nverbs = c->verbs_only = 0;
     c->wt_from_head = c->wt_links[0] = 0;
     c->skill_states[0] = 0;

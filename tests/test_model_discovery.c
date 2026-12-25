@@ -465,6 +465,14 @@ static void test_popup_rows(void) {
             CHECK(strstr(descs[i], "200k ctx") != NULL);     /* this address is not Anthropic's */
         }
     CHECK(has_catalog);
+    /* those without a key stand behind the ones that can be used */
+    int keyless = 0, mixed = 0;
+    for (size_t i = 1; i < n; i++) {
+        if (strstr(descs[i], "no API key")) keyless = 1;
+        else if (keyless) mixed = 1;
+        CHECK(!strstr(descs[i], "Messages API") && !strstr(descs[i], "OpenAI-compatible"));
+    }
+    CHECK(keyless && !mixed);
     model_discovery_free_rows(items, descs, n);
 
     /* Custom provider definitions: their models are listed, deduped, and the

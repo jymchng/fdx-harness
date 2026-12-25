@@ -1,8 +1,7 @@
 
-● Plan decision: Plan rejected; keep planning.
+  ⎿  Kept model as mock/default
 
-  I'll keep planning and wait for your direction.
-> hello
+❯ hello
 
 ● Hi — I'm an fdx agent working in this project.
 
@@ -17,8 +16,9 @@
   - git status / git diff / git log
 
   Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
+
 ────────────────────────────────────────────────────────────────────────────────
-> first line
+❯ first line
   second line
 ────────────────────────────────────────────────────────────────────────────────
   ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

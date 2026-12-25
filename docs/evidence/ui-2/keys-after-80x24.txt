@@ -1,0 +1,24 @@
+ ▟██████▙  fdx 4.0.179
+ █  ✻   █  session-3c029e27 ✓ · standin-1
+ ▜██████▛  /work/demo
+
+❯ hello
+
+● Hello from the stand-in. You said: hello
+
+
+
+
+
+                                                              ◐ auto · /effort
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+  ! for shell mode        esc esc to clear input       ctrl+shift+_ to undo
+  / for commands          shift+tab to cycle modes     ctrl+z to suspend
+  @ for file paths        ctrl+x =/- to change effort  ctrl+v to paste images
+  /btw for side question  ctrl+o to see full           alt+p to switch model
+                          transcript                   ctrl+s to stash prompt
+                          ctrl+t to toggle tasks       ctrl+g to edit in $EDITOR
+                          backslash (\) then enter     /keybindings to customize
+                          for newline

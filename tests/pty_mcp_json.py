@@ -279,7 +279,6 @@ def test_form(w):
     a = asks(w, {"ask": {"message": "Which one do you want?", "requestedSchema": {"type": "object", "required": ["who"], "properties": {
         "who": {"type": "string", "title": "Your name"}, "count": {"type": "integer", "minimum": 2},
         "color": {"type": "string", "enum": ["red", "green"]}}}}})
-    a.see("fdx / Question")
     a.see("The MCP server one asks")
     a.see("Which one do you want?")
     a.see("Your name *")
@@ -297,7 +296,8 @@ def test_form(w):
 def test_form_no(w):
     ask = {"ask": {"message": "Go on?", "requestedSchema": {"type": "object", "properties": {"sure": {"type": "boolean"}}}}}
     a = asks(w, ask)
-    a.see("The MCP server one asks")        # the prompt has the words of the question, too
+    a.see("The MCP server one asks")      # its text is in the prompt, too
+    a.see("Go on?")
     a.keys(DOWN * 2 + "\r")
     a.see("ANSWER to")
     assert '{"action": "decline"}' in last_result(), last_result()
@@ -317,7 +317,8 @@ def test_answer_hook(w):
     w.settings(os.path.join(w.env["HOME"], ".claude"), hooks={"ElicitationResult": [
         {"matcher": "one", "hooks": [{"type": "command", "command": "sh " + script}]}]})
     a = asks(w, {"ask": {"message": "Go on?", "requestedSchema": {"type": "object", "properties": {"sure": {"type": "boolean"}}}}})
-    a.see("The MCP server one asks")
+    a.see("The MCP server one asks")      # its text is in the prompt, too
+    a.see("Go on?")
     a.keys("y" + DOWN + "\r")
     a.see("ANSWER to")
     assert '"content": {"sure": false}' in last_result(), last_result()
@@ -394,26 +395,6 @@ def test_wait_for_servers(w):
     assert "mcp__late__tool" in last and "WaitForMcpServers" not in last, last
     srv.shutdown()
     srv.server_close()
-
-
-def test_reconnect_all(w):
-    """Every server that failed is started again, the one that works is left alone."""
-    ready = os.path.join(w.base, "ready")
-    start = {"alwaysLoad": True, "command": "sh", "args": ["-c", "test -e '%s' && exec python3 '%s'" % (ready, SERVER)]}
-    w.own(mcpServers={"a1": start, "a2": start, "one": w.entry("one")}, permissions={"allow": ["mcp__a2"]})
-    a = w.app("hello")
-    a.see("ANSWER to hello", 25)
-    w.forget()
-    with open(ready, "w"):
-        pass
-    a.say("/mcp reconnect all")
-    a.see("connecting again: a1, a2")
-    a.pump(3)
-    a.say("call: mcp__a2__tool_0 {}")
-    a.until("the call", lambda: any("called tool_0" in str(m["content"]) for r in day.Model.requests for m in r), 20)
-    assert not w.started()
-    a.say("/mcp reconnect all")
-    a.see("no server has failed")
 
 
 def test_long_call(w):

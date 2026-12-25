@@ -38,7 +38,7 @@ minor difference · **Adapted** = fdx-architecture variant ·
 | Shift+Tab | cycle permission modes | manual → accept edits → plan → auto; bypass and don't ask only with `/permissions mode`, the option or a setting ([modes](mode-mapping.md)) | Adapted |
 | Alt+T / Option+T | thinking on / off | the same for the session; says so where a model always thinks | Equivalent |
 | Shift+Up / Shift+Down, Ctrl+X then `=` / `-` | effort level | next level up or down, this session only | Equivalent |
-| Alt+P / Option+P | switch model without clearing prompt | model picker overlay | Equivalent |
+| Alt+P / Option+P | switch model without clearing prompt | model dialog | Equivalent |
 | Alt+O / Option+O | toggle fast mode | unsupported (provider-specific) | Unsupported |
 | `?` on empty input | toggle shortcut help panel | same | Exact |
 | `!` / `/` / `@` / `#` / `:` | shell mode, commands, mentions, note, emoji | same ([input](input-interaction-specification.md)) | Exact |
@@ -135,7 +135,7 @@ Lists and panels:
 | Commands in the background | `x` stop, `X` stop all shown, `s`/`a` filter by state or agent, `o` sort, `g` group, `r` refresh |
 | Changes (`/diff`) | `Up`/`Down` or `k`/`j` file, `Enter` its diff, `A` accept, `R` revert, which `Ctrl+X` confirms |
 | Conversations (`/resume`) | type to filter, `Ctrl+R` rename, `Ctrl+D` archive, `Tab` hub |
-| Models (`/model`) | type to filter, `Left`/`Right` effort, `Ctrl+S` for this session only |
+| Models (`/model`) | `Up`/`Down` or `1`-`9`, `Left`/`Right` effort, `Enter` to save, `s` (or `Ctrl+S`) for this session only |
 | Question of an MCP server | `Up`/`Down` or `Tab` field, `Left`/`Right` or `Space` choose, `Enter` next, `Esc` cancel |
 | Permission question | the number of an answer, `Tab` for a comment |
 

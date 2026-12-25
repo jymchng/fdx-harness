@@ -111,6 +111,10 @@ Msg *conv_add_agent(Conv *c);
 Msg *conv_add_activity(Conv *c, const char *summary, const char *detail, ActStatus st);
 Msg *conv_add_error(Conv *c, const char *text);
 Msg *conv_add_thinking(Conv *c, const char *text);
+/* Behind a message that waits for the running step. */
+#define FDX_QUEUED_NOTE "Queued · ctrl+x ctrl+s to send now"
+void conv_drop_system(Conv *c, const char *text);      /* take these notices away again */
+void conv_before_queued(Conv *c);      /* the last message goes above those that wait */
 Msg *conv_add_system(Conv *c, const char *text);
 void msg_append(Msg *m, const char *text, size_t n);
 /* Its text is void and begins anew. */

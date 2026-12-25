@@ -1,24 +1,24 @@
-✻ fdx  /tmp/fdx_vis_TMP
 
-  Accessing workspace:
+────────────────────────────────────────────────────────────────────────────────
+ Accessing workspace:
 
-    /tmp/fdx_vis_TMP
+ /tmp/fdx_vis_TMP
 
-  Quick safety check: Is this a project you created or one you trust?
-  fdx can read, edit and execute files in this folder.
-  If you trust it, commands that come with the project run by themselves:
-  hooks, MCP servers and commands in skills.
-  It has no hooks now.
-  Trust is remembered for the canonical path above, not for a name.
-  Trusting a parent or child directory does not trust this one.
+ Quick safety check: Is this a project you created or one you trust? If not,
+ take a moment to look at what is in this folder first.
 
-  ❯ No, exit
-    Yes, I trust this folder
+ fdx can read, edit and execute files here. Hooks, MCP servers and commands in
+ skills that come with the project run by themselves.
 
+ ❯ No, exit
+   Yes, I trust this folder
 
+ Enter to confirm · Esc to cancel
 
 
 
 
 
-  ↑↓ select · enter confirm · esc cancel
+
+
+

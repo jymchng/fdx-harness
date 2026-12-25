@@ -2,7 +2,7 @@
 
 What fdx asks, how you answer, and what each mode lets through. How to write rules:
 [permissions.md](../permissions.md). In the code: `src/permissions.c`,
-`src/engine/approvals.c`; the card is in `src/app.c` and `src/render.c`.
+`src/engine/approvals.c`; the dialog is in `src/app.c` and `src/render.c`.
 
 Marks: `[DOCS]` Claude Code's documentation, `[FDX]` how fdx does it.
 
@@ -21,68 +21,75 @@ Marks: `[DOCS]` Claude Code's documentation, `[FDX]` how fdx does it.
   and the other two are reachable with `--permission-mode`, the
   `permissions.defaultMode` setting or `/permissions mode <name>`.
   `permissions.disableBypassPermissionsMode: "disable"` refuses bypass,
-  `disableAutoMode: "disable"` auto (the cycle skips it, and the card has no
+  `disableAutoMode: "disable"` auto (the cycle skips it, and the dialog has no
   "switch to auto mode").
 - Rule evaluation: **deny → ask → allow**, first match wins; rules
   `Tool` or `Tool(specifier)`, wildcards `Bash(npm run *)`,
   `WebFetch(domain:example.com)`, `mcp__*`.
 
-## fdx permission card (measured, golden `10-permission-request.txt`) `[FDX]`
+## fdx permission dialog (golden `10c-exec-approval.txt`) `[FDX]`
 
 ```
-✻ fdx / Permission Required
- Create file
-╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
- notes.txt
-    1 created by fdx agent on <TIMESTAMP>
-    2 task: create notes.txt
-╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
- │ The agent wants to create the file notes.txt.
+● I'll create the marker file.
+
+────────────────────────────────────────────────────────────────────────────────
+ Bash command
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ touch hello
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
 
  Do you want to proceed?
  ❯ 1. Yes
-   2. Yes, and don't ask again (session)
-   3. No, tell fdx what to do differently (esc)
- Tab to add a comment
+   2. Yes, and don't ask again this session
+   3. Yes, and don't ask again in this project
+   4. Yes, and switch to auto mode
+   5. No
 
-  Esc to cancel · Tab to amend · Enter to confirm
+ Esc to cancel · Tab to amend
 ```
 
-- Placement: full-screen card in the reference's bordered style
-  (`permission`-token border color), opened immediately when the approval
-  arrives (mid-run approvals switch the screen without losing transcript
-  state).
-- Preview: the fenced block under the target shows what will change —
-  numbered content for a create/write, `-`/`+` lines for an edit — bounded
-  to 12 lines / 2 KiB. The reference shows the same content inside its fence,
-  so the user never approves a write blind. Real tmux captures of Claude Code
+- Placement: at the bottom, where the prompt was, as high as its text; the
+  conversation it belongs to stays visible above. The status line and notices
+  wait until it is answered. A question of another conversation than the open
+  one (in the agents view) names its session in the heading.
+- All of the command is there. When it does not fit on the screen, a line says
+  how many rows are missing, and PgUp and PgDn scroll it.
+- Only an answer to what is on the screen counts. Keys typed before the
+  question was drawn are not taken for one: text goes to the prompt, Enter does
+  nothing. Every new question starts at `1. Yes` with an empty note.
+- Preview: the fenced block under the target shows what will change: numbered
+  content for a create or write, `-` and `+` lines in red and green for an edit,
+  bounded to 12 lines / 2 KiB. Real tmux captures of Claude Code
   and fdx for the edit, shell and denied-command flows are in
-  `research/fdx/parity-permissions/`.
+  `research/fdx/parity-permissions/`; those of this dialog in
+  `docs/evidence/ui-2/`.
+- A `│` note gives a reason only when it says more than the title and the
+  command: a hook, a protected file, the network, a way out of the sandbox.
 - Options: file approvals keep three (Yes / session-allow / No). Exec
   approvals (`run`, validation commands) add the reference's two extra
-  choices: **don't ask again (this project)** (an allow rule for exactly
+  choices: **don't ask again in this project** (an allow rule for exactly
   this command, or for this MCP tool, written to the project's
   `.fdx/settings.local.json`, never the user config) and
   **switch to auto mode** (approves and sets the session mode to `auto`).
   `❯ ` marks the selection; the exec card is golden `10c-exec-approval`.
 - Keys: `1-N` direct select, ↑↓ navigate, Enter confirm, **Esc =
-  decline**, **option 3 opens a feedback field first**: the note is
+  decline**, **No opens a note first**, written into the answer itself
+  (`3. No, use a safer path`): it is
   returned to the model with the denial (Enter sends it, empty Enter or
   Esc declines without one), matching the reference's "What should Claude
-  do instead?" prompt. **Tab opens a comment field** (stored with the
-  approval response, shown in the card), **Shift+Tab cycles the session
+  do instead?" prompt. **Tab does the same on a Yes** (stored with the
+  approval response), **Shift+Tab cycles the session
   permission mode** (pill renders in the input area:
   `⏵⏵ accept edits on` / `⏸ plan mode on` / `⏵⏵⏵ bypass permissions on`).
-- Footer mirrors the available actions contextually.
 
 ## Remembered permissions `[FDX]`
 
-- "don't ask again (session)" persists for the session only: the approval
+- "don't ask again this session" persists for the session only: the approval
   stores the exact invocation key (`tool:argument`, one shared
   `perm_remember_key` format) in the agent manager, so a repeated
   identical call stops prompting. Same session-scope semantics as the
   reference `[DOCS]`.
-- "don't ask again (this project)" is deliberately a different scope: it
+- "don't ask again in this project" is deliberately a different scope: it
   writes a `Bash(<command>)` allow rule to the project-local
   `.fdx/settings.local.json`, so it survives restarts for this project but does not follow the user to other projects. It does
   not override a `deny` rule, destructive commands still prompt, and
@@ -223,6 +230,16 @@ not the newest, the note sent to the model carries the selected plan so the
 next planning turn works from exactly what the user approved or rejected.
 
 Subagents inherit the mode, so a delegated worker cannot write either.
+
+### What is shown is what runs
+
+A question shows all of a command: what does not fit is counted and scrolls with
+PgUp and PgDn. Blanks stay as they are. A tab, a control character, an invisible
+character, one that turns the writing direction, a blank that is not a space and
+a mark on another letter stand as their number, `<0009>` or `<202E>`. Letters of
+scripts that are written from right to left are shown as they are, and the
+terminal orders them. Keys that were typed before the question was drawn do not
+answer it: letters go to the prompt, the others are dropped.
 
 ### Stricter than Claude Code
 

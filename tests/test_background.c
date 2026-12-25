@@ -287,7 +287,7 @@ static void test_terminal_tools(void) {
                               NULL, NULL, &out, err, sizeof err) == 0);
     CHECK(out && strncmp(out, "proc-", 5) == 0);
     char *detail = terminal_activity_detail("terminal.start", "echo hello; sleep 5", NULL, NULL, 1);
-    CHECK(detail && strstr(detail, "running in background") != NULL);
+    CHECK(detail && strstr(detail, "Running in the background") != NULL);
     free(detail);
     char id[32] = "";
     if (out) snprintf(id, sizeof id, "%s", out);

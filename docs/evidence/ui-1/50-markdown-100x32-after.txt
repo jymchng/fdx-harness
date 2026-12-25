@@ -1,0 +1,32 @@
+
+❯ MARKDOWN
+
+● Mock heading
+
+  A paragraph with bold, italic, inline code and a link.
+
+  A list
+
+  1. first item
+  2. second item
+     - nested bullet
+     - another bullet
+
+  ▎ A block quote with some text.
+
+  int main(void) {
+      return 0;
+  }
+
+  ┌───────┬───────┐
+  │ col a │ col b │
+  ├───────┼───────┤
+  │ 1     │ 2     │
+  └───────┴───────┘
+
+✻ Crunched for 1s · done 10:23 AM
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

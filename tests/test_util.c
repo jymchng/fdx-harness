@@ -239,6 +239,9 @@ int main(void) {
     char *seen = utf8_visible("a\x1b[2J\tb\xc2\x9b" "c\xe2\x80\xae" "d\xff \xe2\x9c\xbb \xf0\x9f\x98\x80");
     CHECK(strcmp(seen, "a<001B>[2J<0009>b<009B>c<202E>d\xef\xbf\xbd \xe2\x9c\xbb \xf0\x9f\x98\x80") == 0);
     free(seen);
+    seen = utf8_visible("a\xd8\x9c" "b\xe2\x80\xa8" "c\xe3\x85\xa4" "d\xf3\xa0\x81\xa1");      /* direction, line, filler, tag */
+    CHECK(strcmp(seen, "a<061C>b<2028>c<3164>d<E0061>") == 0);
+    free(seen);
     seen = utf8_visible("");
     CHECK(strcmp(seen, "") == 0);
     free(seen);
