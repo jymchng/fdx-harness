@@ -1,6 +1,6 @@
 Successfully logged out from your OnlyBash account.
 You were not signed in on this computer.
-fdx: login takes no "codex" (for the key of a model provider: fdx auth login codex)
+fdx: login takes no name or key. For the key of a model provider: fdx auth login PROVIDER
 
 Usage:
   fdx login                Sign in to your OnlyBash account with Google or GitHub, in the browser

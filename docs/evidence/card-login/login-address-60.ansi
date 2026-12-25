@@ -1,9 +1,9 @@
 $ fdx login --no-browser
 To sign in, open this address in a browser, on any computer:
 
-]8;;http://127.0.0.1:8799/auth/cli?client=fdx&challenge=INt18AgDdGqSsg-fB01p-r6qabXlbY4T8ZeMUEDZdAA&state=ac4OzCpu2caxjC-lqmOk5hgtaHpFpQ9oEjYJGItDTLE\http://127.0.0.1:8799/auth/cli?client=fdx&challenge=INt18AgD]8;;\
-dGqSsg-fB01p-r6qabXlbY4T8ZeMUEDZdAA&state=ac4OzCpu2caxjC-lqm
-Ok5hgtaHpFpQ9oEjYJGItDTLE
+]8;;http://127.0.0.1:8799/auth/cli?client=fdx&challenge=7B8eQXjH7bfpYTSJZljk--gEh83OhC3PnnZyrY9qPsU&state=qMCQZ-SqlYuCHQrrxScbLIIbdnaxayTHX6jKEu0Fcro\http://127.0.0.1:8799/auth/cli?client=fdx&challenge=7B8eQXjH]8;;\
+7bfpYTSJZljk--gEh83OhC3PnnZyrY9qPsU&state=qMCQZ-SqlYuCHQrrxS
+cbLIIbdnaxayTHX6jKEu0Fcro
 
 Paste code here if prompted >
 
