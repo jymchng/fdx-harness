@@ -40,6 +40,7 @@ static uint64_t state_now(const App *ap) {
     if (!t) return h;
     h = mix(mix(h, hash_str(t->id)), hash_str(t->task));
     h = mix(mix(h, hash_str(t->model)), hash_str(t->dirs ? t->dirs : ""));
+    h = mix(h, hash_str(t->tree ? t->tree : ""));
     h = mix(mix(mix(h, (uint64_t)t->status), (uint64_t)t->conv.n), (uint64_t)t->mirror_msg_id);
     return mix(mix(mix(h, (uint64_t)t->text_open), (uint64_t)t->ed.vim), (uint64_t)t->ed.vim_mode);
 }
@@ -58,11 +59,12 @@ static void start(App *ap, int64_t now) {
         else if (now_ms() - now >= STATS_WAIT_MS) b->stats_ms = now + STATS_REST_MS;
     }
     const char *project = t && t->project[0] ? t->project : ap->root ? ap->root : "/";
-    StatusFacts f = { .session_id = t ? t->id : NULL, .cwd = project, .project = project,
+    const char *cwd = t && t->tree && fs_is_dir(t->tree) ? t->tree : project;      /* a worktree it entered */
+    StatusFacts f = { .session_id = t ? t->id : NULL, .cwd = cwd, .project = project,
                       .dirs = t ? t->dirs : NULL, .model = t && t->model[0] ? t->model : ap->cfg.default_model,
                       .version = FDX_VERSION, .vim_mode = t ? vim_mode(&t->ed) : NULL, .stats = b->stats };
     statusline_cancel(b->run);
-    b->run = statusline_start(ap->cfg.status.command, project, project, statusline_input(&f), term_w(), term_h());
+    b->run = statusline_start(ap->cfg.status.command, cwd, project, statusline_input(&f), term_w(), term_h());
     b->started_ms = now;
     b->due_ms = 0;
 }

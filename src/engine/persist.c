@@ -281,6 +281,7 @@ static int engine_state_apply(Engine *e, JVal *doc) {
         if (a->ws_id[0]) {
             Workspace *w = wsm_by_id(&e->wsm, a->ws_id);
             if (w && fs_exists(w->root)) free(a->root), a->root = xstrdup(w->root);
+            else if (w && a->def && a->def->worktree) free(a->root), a->root = xstrdup(w->root);
             else a->ws_id[0] = 0;
         }
     }

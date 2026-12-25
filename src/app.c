@@ -1176,12 +1176,36 @@ static void popup_mentions_rebuild(App *ap) {
     p->mentions_live = 1;
 }
 
+/* The folder the session works in now: its worktree, or where it began. */
+static const char *app_place(App *ap) {
+    return ap->cur && ap->cur->tree ? ap->cur->tree : ap->root;
+}
+
+static void app_index_files(App *ap) {
+    if (ap->files) return;
+    snprintf(ap->files_place, sizeof ap->files_place, "%s", app_place(ap));
+    ap->files = fileindex_new(ap->files_place, FILEINDEX_MAX_FILES, files_indexed, NULL);
+}
+
+/* The session went into a worktree or left it: `!` commands and @ go along. */
+static void app_follow_tree(App *ap) {
+    TuiSession *t = ap->cur;
+    if (ap->files && strcmp(ap->files_place, app_place(ap))) {
+        if (ap->popup.kind == POPUP_FILES) app_popup_close(ap);
+        fileindex_free(ap->files);
+        ap->files = NULL;
+    }
+    if (!t || !t->tree_moved) return;
+    t->tree_moved = 0;
+    snprintf(ap->shell_cwd, sizeof ap->shell_cwd, "%s", app_place(ap));
+    snprintf(ap->shell_prev_cwd, sizeof ap->shell_prev_cwd, "%s", ap->shell_cwd);
+}
+
 /* Shows the cached list at once and refreshes it in the background. The
  * caller sets token_start and filters. */
 void app_build_files_popup(App *ap) {
     app_popup_close(ap);          /* wipes popup state */
-    if (!ap->files)
-        ap->files = fileindex_new(ap->root, FILEINDEX_MAX_FILES, files_indexed, NULL);
+    app_index_files(ap);
     ap->popup.kind = POPUP_FILES;
     ap->popup.files = fileindex_acquire(ap->files);
     popup_mentions_rebuild(ap);
@@ -1269,7 +1293,7 @@ void app_build_shell_popup(App *ap, Editor *e) {
             descs[n++] = xstrdup("command");
         }
     } else {
-        if (!ap->files) ap->files = fileindex_new(ap->root, FILEINDEX_MAX_FILES, files_indexed, NULL);
+        app_index_files(ap);
         FileList *files = fileindex_acquire(ap->files);
         if (files) {
             uint32_t hit[ED_COMPLETION_MAX];
@@ -3734,6 +3758,7 @@ static void cmd_export(App *ap, const char *arg) {
 
 /* settings file for a /permissions scope: user | project | local */
 static void perm_scope_path(App *ap, const char *scope, char *buf, size_t n) {
+    char main_dir[PATH_MAX];
     if (!strcmp(scope, "user") || !(ap->root && ap->root[0])) {
         char *home = fs_home_dir();
         snprintf(buf, n, "%s/.config/fdx/settings.json", home);
@@ -3741,7 +3766,7 @@ static void perm_scope_path(App *ap, const char *scope, char *buf, size_t n) {
     } else if (!strcmp(scope, "project")) {
         snprintf(buf, n, "%s/.fdx/settings.json", ap->root);
     } else {
-        snprintf(buf, n, "%s/.fdx/settings.local.json", ap->root);
+        snprintf(buf, n, "%s/.fdx/settings.local.json", config_local_root(ap->root, main_dir, sizeof main_dir));
     }
 }
 
@@ -4089,19 +4114,12 @@ static void cmd_memory(App *ap) {
     TuiSession *t = ap->cur;
     if (!t) { sys_msg(ap, "No session attached."); return; }
     Sb b; sb_init(&b);
-    /* project/user memory files, same walk the model's system prompt uses */
-    char *files = sysprompt_memory_list(ap->root);
-    if (files && *files) {
-        sb_add(&b, "Memory files (loaded in order):\n");
-        char *save = NULL;
-        for (char *ln = strtok_r(files, "\n", &save); ln;
-             ln = strtok_r(NULL, "\n", &save))
-            sb_addf(&b, "  %s\n", ln);
-    } else {
-        sb_add(&b, "No memory files (AGENTS.md / CLAUDE.md in the project, "
-               "or ~/.config/fdx/AGENTS.md).\n");
-    }
-    free(files);
+    int ok = 0;
+    JVal *resp = NULL;
+    if (ipc_client_request(t->cl, "agent.memory", j_obj(), 3000, &ok, &resp) == 0 && ok)
+        sb_add(&b, j_as_str(j_obj_get(resp, "text"), ""));
+    else sb_add(&b, "The session did not say which memory files it has loaded.\n");
+    j_free(resp);
     char path[1024];
     snprintf(path, sizeof path, "%s/.local/state/fdx/notes-%s.md",
              fs_home_dir(), t->id);
@@ -9660,6 +9678,7 @@ int app_run(App *ap) {
         /* drain internal events (background creation, shell completion) */
         Ev e;
         shell_jobs_poll(ap);
+        app_follow_tree(ap);
         continue_from_command_line(ap);
         while (ev_poll(&e)) {
             if (e.type == EV_SESS_CREATED) finish_session_create(ap);

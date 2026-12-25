@@ -8,6 +8,7 @@
 #endif
 #include "engine.h"
 #include "../util.h"
+#include "../worktree.h"
 #include "../log.h"
 #include "../agent/tool_schema.h"
 #include "../agent/agent_hooks.h"
@@ -61,12 +62,15 @@ void engine_set_mcp(Engine *e,
     e->mcp_ud = ud;
 }
 
+static void agent_trees_end(Engine *e);
+
 void engine_free(Engine *e) {
     orch_stop(e);
     for (int i = 0; i < 3; i++) pm_pump(e->pm);
     pm_free(e->pm);
     sched_free(e->sched);
     e->sched = NULL;
+    agent_trees_end(e);
     tb_free(&e->board);
     wsm_free(&e->wsm);
     ac_free(&e->ac);
@@ -156,7 +160,56 @@ ApprovalRec *engine_approval_raise(Engine *e, Agent *a, const char *action,
 const char *engine_agent_root(Engine *e, Agent *a) {
     (void)e;
     if (a && a->root && a->root[0]) return a->root;
+    char *tree = a ? __atomic_load_n(&a->tree, __ATOMIC_ACQUIRE) : NULL;
+    if (tree) return tree;
     return a && a->mgr ? a->mgr->root : ".";
+}
+
+void engine_agent_enter(Agent *a, const char *tree) {
+    char *own = tree ? xstrdup(tree) : NULL;
+    if (own) {
+        a->trees = xrealloc(a->trees, (size_t)(a->ntrees + 1) * sizeof *a->trees);
+        a->trees[a->ntrees++] = own;
+    }
+    __atomic_store_n(&a->tree, own, __ATOMIC_RELEASE);
+}
+
+/* The worktree of an agent whose kind asks for one. The session's id is in
+ * its name: the agents of two sessions may have the same names. */
+static int agent_tree(Engine *e, Agent *a, const char *from, char *err, size_t errn) {
+    WtOptions o = { e->cfg->wt_from_head, e->cfg->wt_links };
+    Worktree w;
+    char name[48];
+    snprintf(name, sizeof name, "agent-%s-%d", e->session_id, a->id);
+    if (wt_open(&w, from, name, &o, err, errn) != 0) return -1;
+    free(a->root);
+    a->root = xstrdup(w.path);
+    if (!wsm_by_agent(&e->wsm, a->name)) wsm_add_tree(&e->wsm, a->name, w.path, w.branch, a->ws_id, sizeof a->ws_id);
+    return 0;
+}
+
+void engine_agent_tree_again(Engine *e, Agent *a) {
+    char err[400];
+    Worktree w;
+    WtPlace p;
+    if (!e || !a->def || !a->def->worktree || !a->root || fs_exists(a->root) || wt_place(e->mgr->root, &p) != 0) return;
+    /* the same folder: the conversation names it */
+    const char *name = path_base(a->root);
+    WtOptions o = { e->cfg->wt_from_head, e->cfg->wt_links };
+    if (!wt_ours(p.main, a->root)) return;
+    if (wt_open(&w, e->mgr->root, name, &o, err, sizeof err) != 0) log_msg(LOG_WARN, "%s: %s", a->name, err);
+}
+
+/* At the end: a worktree of an agent with nothing in it goes. */
+static void agent_trees_end(Engine *e) {
+    for (size_t i = 0; i < e->mgr->n; i++) {
+        Agent *a = e->mgr->a[i];
+        Worktree w;
+        WtWork k;
+        char err[400];
+        if (!a->def || !a->def->worktree || !a->root || wt_load(&w, a->root) != 0 || wt_work(&w, &k)) continue;
+        if (wt_remove(&w, err, sizeof err) != 0) log_msg(LOG_WARN, "%s: %s", a->name, err);
+    }
 }
 
 /* ---- status / listing (PRD 14.2) ---- */
@@ -418,7 +471,7 @@ static void name_after_kind(Agent *a, const char *kind) {
     pthread_mutex_unlock(&a->mx);
 }
 
-static int agent_create(Engine *e, AgentRole r, const AgentDef *def, const char *task,
+static int agent_create(Engine *e, AgentRole r, const AgentDef *def, const char *from, const char *task,
                         unsigned caps, char *name_out, size_t n, char *err, size_t errn) {
     pthread_mutex_lock(&e->mx);
     int spawned = e->agents_spawned;
@@ -452,8 +505,18 @@ static int agent_create(Engine *e, AgentRole r, const AgentDef *def, const char 
     }
     WsKind kind = !def ? ws_kind_for_role(e->cfg, r) : def->worktree ? WS_WORKTREE : WS_NONE;
     char ws_id[64] = "";
+    WtPlace place;
     if (kind != WS_NONE) {
-        if (wsm_create(&e->wsm, kind, a->name, ws_id, sizeof ws_id, err, errn) == 0) {
+        if (def && wt_place(from, &place) == 0) {
+            if (agent_tree(e, a, from, err, errn) != 0) {   /* it asked for one: not in the project instead */
+                log_msg(LOG_WARN, "no worktree for %s: %s", a->name, err);
+                pthread_mutex_lock(&a->mx);
+                a->status = AG_FAILED;
+                a->last_error = xstrdup(err);
+                pthread_mutex_unlock(&a->mx);
+                return -1;
+            }
+        } else if (wsm_create(&e->wsm, kind, a->name, ws_id, sizeof ws_id, err, errn) == 0) {
             snprintf(a->ws_id, sizeof a->ws_id, "%s", ws_id);
             Workspace *w = wsm_by_id(&e->wsm, ws_id);
             if (w) {
@@ -498,7 +561,7 @@ int engine_agent_create(Engine *e, const char *role, const char *task,
         snprintf(err, errn, "unknown role '%s'", role);
         return -1;
     }
-    return agent_create(e, r, NULL, task, caps, name_out, n, err, errn);
+    return agent_create(e, r, NULL, e->mgr->root, task, caps, name_out, n, err, errn);
 }
 
 /* ---- subagent delegation (PRD 3.2D) ------------------------------------
@@ -728,13 +791,16 @@ static int agent_spawn(Engine *e, Agent *parent, const char *prompt, const JVal 
     char name[32] = "";
     /* serialized: several workers may delegate at the same time */
     pthread_mutex_lock(&e->spawn_mx);
-    int rc = agent_create(e, r, def, NULL, caps ? caps : (parent ? CAP_READ : 0),
+    const char *from = parent ? engine_agent_root(e, parent) : e->mgr->root;
+    int rc = agent_create(e, r, def, from, NULL, caps ? caps : (parent ? CAP_READ : 0),
                           name, sizeof name, err, errn);
     Agent *child = rc == 0 ? mgr_by_name(e->mgr, name) : NULL;
     if (child) {
         pthread_mutex_lock(&child->mx);
         child->parent_id = parent_id;
         child->delegation_depth = depth + 1;
+        if (!child->root && parent && (parent->tree || (parent->root && parent->def && parent->def->worktree)))
+            engine_agent_enter(child, from);
         /* it inherits the permission mode; its kind can choose one where the
          * mode above leaves that open, and plan mode goes down the tree */
         child->own_mode = def && def->mode >= 0 && pown != AGM_PLAN && pown != AGM_DONT_ASK ? def->mode : pown;

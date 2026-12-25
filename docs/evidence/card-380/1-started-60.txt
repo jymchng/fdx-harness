@@ -1,0 +1,30 @@
+ ▟██████▙  fdx 4.0.162
+ █  ✻   █  session-7cc3472d ✓ · standin-1
+ ▜██████▛  ~/shop/.claude/worktrees/feature-auth
+
+> hello
+
+● Hello from the stand-in. You said: hello
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

@@ -1,0 +1,30 @@
+✻ fdx · session-30352177 ✓                                     ~/shop/.claude/worktrees/feature-auth
+
+  Exiting worktree session
+
+  This worktree has 1 changed file:
+    /home/me/shop/.claude/worktrees/feature-auth
+
+  Files that git ignores are not counted, and go with it.
+
+  ❯ Keep the worktree
+    Remove the worktree and its branch worktree-feature-auth
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ↑↓ select · enter confirm · esc keep
