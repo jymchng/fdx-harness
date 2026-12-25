@@ -119,7 +119,10 @@ int web_fetch_url_allowed(const char *url);
 char *web_html_to_text(const char *html);   /* owned */
 void web_fetch_cache_clear(void);
 size_t web_fetch_cache_count(void);
-ToolResult tool_web_fetch(const char *url);
+ToolResult tool_web_fetch(const char *url, volatile int *cancel);     /* code 1: not the page, but where it is now */
+/* Characters from..from + max of a page (malloc'd), NULL when it is shorter;
+ * *end is where the part ends, *all how long the page is. */
+char *web_page_part(const char *page, size_t from, size_t max, size_t *end, size_t *all);
 /* WebSearch: read-only query against a configured endpoint ("" = not
  * configured -> an actionable error). Results are parsed, deduped and capped;
  * allow/deny are comma-separated domain lists (deny wins, empty allow = all).

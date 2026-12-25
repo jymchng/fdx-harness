@@ -121,6 +121,10 @@ typedef struct AgentOps {
        offered. */
     const char *system;
     const char *const *only_tools;
+    /* Optional: tools that the provider runs itself (an array for the Messages
+       API, borrowed), and each block of the answer that holds what they gave. */
+    const JVal *server_tools;
+    void (*server_result)(void *ud, const JVal *block);
 
     /* Optional: pictures and documents that belong to the result of tool() */
     struct MediaSlot *media;
