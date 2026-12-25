@@ -48,14 +48,16 @@ static const ToolDecl TOOLS[] = {
       "\"replace_all\":{\"type\":\"boolean\",\"description\":\"Replace every occurrence (default: false)\"}},"
       "\"required\":[\"file_path\",\"old_string\",\"new_string\"]}" },
     { "Bash",
-      "Run a shell command with /bin/sh in the project directory and return its "
-      "combined output. Commands are stopped after the timeout (default 60 s). "
+      "Run a command with the user's shell and return its combined output. A cd "
+      "stays for later commands while it ends in the project or a folder added to "
+      "it; variables do not stay. Commands are stopped after the timeout (default "
+      "2 minutes). The whole of a long output goes to a file that is named. "
       "Set run_in_background to keep a long command running while you do other "
       "work; read it with BashOutput and stop it with KillShell.",
       "{\"type\":\"object\",\"properties\":{"
       "\"command\":{\"type\":\"string\",\"description\":\"The command to run\"},"
       "\"description\":{\"type\":\"string\",\"description\":\"Short description of what the command does (or a label for the background task)\"},"
-      "\"timeout\":{\"type\":\"integer\",\"description\":\"Timeout in milliseconds (at most 600000)\"},"
+      "\"timeout\":{\"type\":\"integer\",\"description\":\"Timeout in milliseconds (default 120000, at most 600000)\"},"
       "\"run_in_background\":{\"type\":\"boolean\",\"description\":\"Start the command in the background and return a shell id at once\"}},"
       "\"required\":[\"command\"]}" },
     { "BashOutput",
@@ -79,17 +81,26 @@ static const ToolDecl TOOLS[] = {
       "\"path\":{\"type\":\"string\",\"description\":\"Directory to search, relative to the project (default: project root)\"}},"
       "\"required\":[\"pattern\"]}" },
     { "Grep",
-      "Search file contents with a POSIX extended regular expression. Returns "
-      "path:line:text matches (or file names / per-file counts with "
-      "output_mode). Binary and oversized files are skipped.",
+      "Search file contents with a regular expression in the syntax of ripgrep. "
+      "A brace, bracket or parenthesis meant as a character needs a backslash: "
+      "interface\\{\\}. Files that .gitignore names are skipped; to search one, "
+      "give its path. Binary files are skipped.",
       "{\"type\":\"object\",\"properties\":{"
       "\"pattern\":{\"type\":\"string\",\"description\":\"Regular expression to search for\"},"
-      "\"path\":{\"type\":\"string\",\"description\":\"Directory to search, relative to the project (default: project root)\"},"
-      "\"glob\":{\"type\":\"string\",\"description\":\"Only search files matching this glob, e.g. \\\"*.c\\\"\"},"
+      "\"path\":{\"type\":\"string\",\"description\":\"File or directory to search, relative to the project (default: project root)\"},"
+      "\"glob\":{\"type\":\"string\",\"description\":\"Only search files matching this glob, e.g. \\\"*.c\\\" or \\\"src/**/*.{ts,tsx}\\\"\"},"
+      "\"type\":{\"type\":\"string\",\"description\":\"Only search files of this language, e.g. py, rust, js\"},"
+      "\"output_mode\":{\"type\":\"string\",\"enum\":[\"content\",\"files_with_matches\",\"count\"],\"description\":\"content: the matching lines; files_with_matches: file paths only (default); count: matching lines per file and the total\"},"
       "\"-i\":{\"type\":\"boolean\",\"description\":\"Case-insensitive search\"},"
-      "\"-n\":{\"type\":\"boolean\",\"description\":\"Prefix line numbers (default: true in content mode)\"},"
-      "\"output_mode\":{\"type\":\"string\",\"enum\":[\"content\",\"files_with_matches\",\"count\"],\"description\":\"What to return (default: content)\"},"
-      "\"head_limit\":{\"type\":\"integer\",\"description\":\"Maximum result lines (default 250)\"}},"
+      "\"-n\":{\"type\":\"boolean\",\"description\":\"Line numbers in content mode (default: true)\"},"
+      "\"-o\":{\"type\":\"boolean\",\"description\":\"Only the matched part of each line, in content mode\"},"
+      "\"-A\":{\"type\":\"integer\",\"description\":\"Lines to show after each match, in content mode\"},"
+      "\"-B\":{\"type\":\"integer\",\"description\":\"Lines to show before each match, in content mode\"},"
+      "\"-C\":{\"type\":\"integer\",\"description\":\"Lines to show before and after each match, in content mode\"},"
+      "\"context\":{\"type\":\"integer\",\"description\":\"The same as -C\"},"
+      "\"multiline\":{\"type\":\"boolean\",\"description\":\"A match may go over several lines, and . matches a line break (default: false)\"},"
+      "\"head_limit\":{\"type\":\"integer\",\"description\":\"Maximum result lines or files (default 250)\"},"
+      "\"offset\":{\"type\":\"integer\",\"description\":\"Result lines or files to skip first\"}},"
       "\"required\":[\"pattern\"]}" },
     { "LS",
       "List the entries of one directory. Directories end with a slash.",
