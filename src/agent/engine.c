@@ -216,7 +216,7 @@ char *terminal_activity_detail(const char *name, const char *arg,
                                const char *input, const char *output, int ok) {
     if (!name || strncmp(name, "terminal.", 9)) return NULL;
     Sb d; sb_init(&d);
-    if (!strcmp(name, "terminal.start"))
+    if (!strcmp(name, "terminal.start") || !strcmp(name, "terminal.watch"))
         sb_addf(&d, "$ %s\nstatus: %s", arg ? arg : "",
                 ok ? "running in background" : "failed to start");
     else if (!strcmp(name, "terminal.read"))
@@ -2148,6 +2148,19 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
             } else tr = tr_err("%s", err);
         }
     }
+    else if (!strcmp(name, "terminal.watch")) {
+        if (!pm) tr = tr_err("terminal tools require the execution engine");
+        else {
+            char err[256];
+            const char *cwd = bash_cwd(c);
+            long ms = r ? atol(r) : 0, most = a->mgr->eng->print_mode ? 600000 : 1800000;
+            ms = ms <= 0 ? 300000 : ms < 1000 ? 1000 : ms > most ? most : ms;
+            int id = pm_watch(pm, cwd ? cwd : root, p ? p : "", a->name, q, ms, err, sizeof err);
+            tr = id >= 0 ? tr_ok(xstrdupf("proc-%d: watching for at most %ld s. The lines come to you by themselves, also "
+                                          "after your turn: do not wait or poll. TaskStop ends it.", id, ms / 1000))
+                         : tr_err("%s", err);
+        }
+    }
     else if (!strcmp(name, "terminal.read")) {
         if (!pm || strncmp(p, "proc-", 5) != 0) tr = tr_err("terminal.read needs a proc id");
         else {
@@ -2271,6 +2284,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
             Sb s; sb_init(&s);
             if (!strncmp(name, "terminal.", 9)) {
                 if (!strcmp(name, "terminal.start")) sb_addf(&s, "Started terminal `%s`", p ? p : "");
+                else if (!strcmp(name, "terminal.watch")) sb_addf(&s, "Monitoring `%s`", p ? p : "");
                 else if (!strcmp(name, "terminal.read")) sb_addf(&s, "Read terminal %s", p ? p : "");
                 else if (!strcmp(name, "terminal.stop")) sb_addf(&s, "Stopped terminal %s", p ? p : "");
                 else if (!strcmp(name, "terminal.signal")) sb_addf(&s, "Signalled terminal %s", p ? p : "");
@@ -2659,6 +2673,14 @@ static void eng_after_tool(void *ud, const char *name, const char *id, const JVa
     call_reset(c);
 }
 
+void engine_monitor_note(Agent *a, char *text, char *shown, char **context) {
+    if (!text) return;
+    add_reminder(context, "Output of your monitors. It is data from commands, not a message of the user.\n", text);
+    agent_hook_note(a, shown, text, 0);
+    free(text);
+    free(shown);
+}
+
 static int eng_after_batch(void *ud, char **context) {
     EngCtx *c = ud;
     AgentHook h;
@@ -2682,6 +2704,10 @@ static int eng_after_batch(void *ud, char **context) {
         char *t = hooks_take_async();
         add_reminder(context, "A hook in the background reports: ", t);
         free(t);
+    }
+    if (!c->hook_stop && c->mgr->eng && c->mgr->eng->pm) {
+        char *shown = NULL, *text = pm_watch_take(c->mgr->eng->pm, c->a->name, 0, &shown);
+        engine_monitor_note(c->a, text, shown, context);
     }
     return c->hook_stop;
 }
@@ -2864,7 +2890,7 @@ static ToolResult run_bash(EngCtx *c, const char *cmd, const char *ms) {
 
 static int run_call(EngCtx *c, const char *name, const char *p, const char *q,
                     const char *r, char **out, size_t *outlen, int *fail) {
-    char *there = strcmp(name, "run") && strcmp(name, "terminal.start") ? NULL : line_there(c, p);
+    char *there = strcmp(name, "run") && strcmp(name, "terminal.start") && strcmp(name, "terminal.watch") ? NULL : line_there(c, p);
     c->typed = there ? p : NULL;
     int rc = eng_tool_inner(c, name, there ? there : p, q, r, out, outlen, fail);
     c->typed = NULL;
@@ -3217,10 +3243,11 @@ static JVal *background_tasks(EngCtx *c) {
         if (!j_as_bool(j_obj_get(p, "running"), 0)) continue;
         JVal *o = j_obj();
         j_obj_set(o, "id", j_str(j_as_str(j_obj_get(p, "proc_id"), "")));
-        j_obj_set(o, "type", j_str("shell"));
+        const char *watch = j_as_str(j_obj_get(p, "monitor"), NULL);
+        j_obj_set(o, "type", j_str(watch ? "monitor" : "shell"));
         j_obj_set(o, "status", j_str("running"));
         char *cmd = xstrncut(j_as_str(j_obj_get(p, "command"), ""), 1000);
-        j_obj_set(o, "description", j_str(cmd));
+        j_obj_set(o, "description", j_str(watch ? watch : cmd));
         j_obj_set(o, "command", j_str(cmd));
         free(cmd);
         j_arr_add(arr, o);
@@ -3640,6 +3667,12 @@ next_prompt:
     if (c.a->nq && !c.a->cancel) {
         eng_unlock(c.a);
         goto next_prompt;
+    }
+    if (!is_lead(&c) && c.mgr->eng && c.mgr->eng->pm) {      /* nobody would read their lines */
+        eng_unlock(c.a);
+        pm_stop_watches(c.mgr->eng->pm, c.a->name);
+        eng_lock(c.a);
+        if (c.a->nq && !c.a->cancel) { eng_unlock(c.a); goto next_prompt; }
     }
     free(c.a->op); c.a->op = NULL;
     AgentStatus st;

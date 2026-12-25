@@ -276,7 +276,7 @@ char *agent_hook_take_context(Agent *a) {
 /* ---- tools ---- */
 
 static const struct { const char *model, *name; } TOOLS[] = {
-    { "Read", "Read" }, { "Bash", "Bash" }, { "Write", "Write" }, { "Edit", "Edit" },
+    { "Read", "Read" }, { "Bash", "Bash" }, { "Monitor", "Monitor" }, { "Write", "Write" }, { "Edit", "Edit" },
     { "Grep", "Grep" }, { "Glob", "Glob" }, { "LS", "Glob" }, { "NotebookEdit", "NotebookEdit" },
     { "BashOutput", "BashOutput" }, { "KillShell", "KillShell" }, { "TodoWrite", "TodoWrite" },
     { "TaskStop", "TaskStop" }, { "Agent", "Agent" }, { "Task", "Agent" }, { "spawn_agent", "Agent" },

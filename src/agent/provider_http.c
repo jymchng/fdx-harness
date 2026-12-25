@@ -829,6 +829,11 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
             rc = ops->tool(ops->ud, "run", cmd, tmo > 0 ? tbuf : NULL, NULL,
                            out, &outlen, fail);
         }
+    } else if (!strcasecmp(name, "Monitor")) {
+        char tbuf[32];
+        snprintf(tbuf, sizeof tbuf, "%ld", j_as_long(j_obj_get(in, "timeout_ms"), 0));
+        rc = ops->tool(ops->ud, "terminal.watch", j_as_str(j_obj_get(in, "command"), ""),
+                       j_as_str(j_obj_get(in, "description"), ""), tbuf, out, &outlen, fail);
     } else if (!strcasecmp(name, "BashOutput")) {
         char sid[32];
         shell_id_arg(sid, sizeof sid,
@@ -863,7 +868,7 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
     } else if (!strcasecmp(name, "TaskStop")) {
         const char *who = j_as_str(j_obj_get(in, "agent"),
                                    j_as_str(j_obj_get(in, "task_id"), ""));
-        rc = ops->tool(ops->ud, "stop_agent", who, NULL, NULL, out, &outlen, fail);
+        rc = ops->tool(ops->ud, strncmp(who, "proc-", 5) ? "stop_agent" : "terminal.stop", who, NULL, NULL, out, &outlen, fail);
     } else if (!strcasecmp(name, "Write")) {
         rc = ops->tool(ops->ud, "write", path, j_as_str(j_obj_get(in, "content"), ""),
                        NULL, out, &outlen, fail);

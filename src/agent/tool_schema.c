@@ -159,6 +159,18 @@ static const ToolDecl TOOLS[] = {
       "\"activeForm\":{\"type\":\"string\",\"description\":\"Present continuous form shown while in progress\"}},"
       "\"required\":[\"content\",\"status\"]}}},"
       "\"required\":[\"todos\"]}" },
+    { "Monitor",
+      "Run a command in the background and get each line it writes as it comes, "
+      "also after your turn has ended: errors in a log, a changed CI status, new "
+      "files. The command must write only what you want to react to (filter with "
+      "grep --line-buffered; print a polled status only when it changes) and "
+      "end when it is done. Too many lines at once are left out. The "
+      "permission rules of Bash apply. TaskStop with the returned id ends it.",
+      "{\"type\":\"object\",\"properties\":{"
+      "\"command\":{\"type\":\"string\",\"description\":\"The shell command or script\"},"
+      "\"description\":{\"type\":\"string\",\"description\":\"What is watched, in a few words\"},"
+      "\"timeout_ms\":{\"type\":\"integer\",\"description\":\"It ends after this time: 300000 (default) to at most 1800000\"}},"
+      "\"required\":[\"command\",\"description\"]}" },
     { "CronCreate",
       "Schedule a prompt for later in this session: a reminder for once, or "
       "work that repeats. It is sent to you between turns, as if the user had "

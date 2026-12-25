@@ -220,7 +220,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `Skill` | same | the list, the body on use, the rules (`test_agent_loop`, [captures](../evidence/card-367/README.md)) |
 | `EnterWorktree`, `ExitWorktree` | missing | card 380 |
 | `CronCreate`, `CronList`, `CronDelete`, `ScheduleWakeup` | same | `test_schedule`, `pty_schedule`; no `.claude/scheduled_tasks.json` |
-| `Monitor` | missing | card 381 |
+| `Monitor` | partly | `test_background`, `pty_schedule`; no WebSocket source; in `fdx -p` the lines come only while the turn runs |
 | `ToolSearch`, `WaitForMcpServers` | missing | card 384 |
 | `ListMcpResourcesTool`, `ReadMcpResourceTool` | partly | text only: an image or other data is named, not shown; `test_mcp_resources` |
 | `LSP`, `Workflow`, `REPL`, `PushNotification` | missing | |
@@ -488,7 +488,6 @@ Each line is one pull request.
 | 378 | Status line from a command |
 | 379 | Settings and variables under their documented names |
 | 380 | Worktrees |
-| 381 | Scheduled prompts and `Monitor` |
 | 382 | Task tools and `EnterPlanMode` |
 | 383 | Output styles |
 | 384 | Tool search |

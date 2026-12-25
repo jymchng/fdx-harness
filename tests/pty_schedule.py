@@ -143,6 +143,42 @@ def test_default_prompt(w):
     assert any("water the PLANTS" in t for t in user_texts(Model.requests[-1]))
 
 
+def test_monitor(w):
+    """Each line starts a turn of its own while nobody types; the person is asked first, as for Bash."""
+    a = w.app()
+    a.new_session("hello")
+    a.see("ANSWER to")
+    log = os.path.join(w.proj, "app.log")
+    open(log, "w").close()
+    ask(a, "Monitor", command="tail -n 0 -f app.log", description="errors in app.log")
+    a.see("1. Yes")
+    a.keys("1")
+    a.see("Monitoring `tail -n 0 -f app.log`")
+    a.gone("esc to interrupt")
+    a.pump(1)
+    before = len(Model.requests)
+    with open(log, "a") as f:
+        f.write("ERROR 42\nERROR 43 @nothing\n")
+    a.see("Monitor: errors in app.log, 2 lines")
+    a.gone("esc to interrupt")
+    a.pump(1)
+    assert len(Model.requests) == before + 1, len(Model.requests) - before
+    said = user_texts(Model.requests[-1])[-1]
+    assert "errors in app.log:\nERROR 42\nERROR 43 @nothing\n" in said and "not a message of the user" in said, said
+    a.say("/tasks")
+    a.keys("b")
+    a.see("proc-1")
+    a.keys("x")
+    a.keys("y")
+    a.keys("\x1b")
+    a.keys("\x1b")
+    a.pump(1)
+    with open(log, "a") as f:
+        f.write("ERROR 44\n")
+    a.pump(2)
+    assert len(Model.requests) == before + 1
+
+
 def test_refusals(w):
     a = w.app()
     a.new_session("hello")

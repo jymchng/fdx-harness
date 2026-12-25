@@ -532,6 +532,26 @@ int sagent_send_message(FdxSession *s, const char *text, const char *goal, JVal 
     return 0;
 }
 
+void sagent_monitors(FdxSession *s) {
+    Agent *a = s->agent;
+    if (!a || !s->eng || !s->eng->pm || s->print_mode) return;
+    pthread_mutex_lock(&a->mx);
+    int busy = a->status == AG_WORKING || a->status == AG_WAITING || a->nq || a->paused;
+    pthread_mutex_unlock(&a->mx);
+    if (busy) return;                                  /* the turn takes them, or its end */
+    char *shown = NULL, *context = NULL, *text = pm_watch_take(s->eng->pm, a->name, 1, &shown);
+    if (!text) return;
+    engine_monitor_note(a, text, shown, &context);
+    pthread_mutex_lock(&a->mx);
+    char *all = a->hook_context ? xstrdupf("%s\n\n%s", a->hook_context, context) : xstrdup(context);
+    free(a->hook_context);
+    a->hook_context = all;
+    agent_push_queue(a, AGENT_HOOK_WAKE);
+    pthread_mutex_unlock(&a->mx);
+    free(context);
+    start_turn(s);
+}
+
 /* A mark that comes while clients watch. */
 static void tell(FdxSession *s, const char *text) {
     sagent_notice(s, text, NULL);
