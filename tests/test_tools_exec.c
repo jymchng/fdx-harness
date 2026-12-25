@@ -679,6 +679,34 @@ static void test_moves(const char *home) {
     unsetenv("BASH_MAX_TIMEOUT_MS");
 }
 
+/* Leave for one place outside the project: that place, and not what is put there later. */
+static void test_permitted(const char *home) {
+    char *a = path_join(home, "pa"), *b = path_join(home, "pb"), *f = path_join(a, "f"), *g = path_join(b, "f");
+    char *link = path_join(home, "plink"), *full, *real;
+    fs_mkdir_p(a);
+    fs_mkdir_p(b);
+    CHECK(fs_write_file(f, "one", 3) == 0 && fs_write_file(g, "two", 3) == 0 && symlink(f, link) == 0);
+    CHECK(tools_place("/usr", link, &full, &real) == TOOLS_OUTSIDE && !strcmp(full, link) && !strcmp(real, f));
+    free(full);
+    CHECK(!done(tool_read_file("/usr", link)));
+    tools_permit(real);
+    CHECK(says(tool_read_file("/usr", link), "one", NULL) && !done(tool_read_file("/usr", g)));
+    CHECK(done(tool_write_file("/usr", f, "new")));
+    CHECK(unlink(link) == 0 && symlink(g, link) == 0 && !done(tool_read_file("/usr", link)));
+    /* a folder on the way becomes a link after the path was looked at */
+    char *data = NULL, *old = path_join(home, "pold");
+    size_t len;
+    CHECK(rename(a, old) == 0 && symlink(b, a) == 0);
+    CHECK(fs_read_file(f, &data, &len) != 0 && fs_write_file(f, "x", 1) != 0);
+    tools_permit(NULL);
+    CHECK(fs_read_file(f, &data, &len) == 0 && !strcmp(data, "two"));
+    CHECK(!done(tool_read_file("/usr", f)));
+    free(data);
+    CHECK(tools_place(home, "pb/f", &full, &real) == TOOLS_INSIDE && !full && !real);
+    CHECK(unlink(link) == 0 && symlink("plink", link) == 0 && tools_place("/usr", link, &full, &real) == TOOLS_LOST && !real);
+    free(full); free(old); free(a); free(b); free(f); free(g); free(link);
+}
+
 static void test_bash(void) {
     char tmp[] = "/tmp/fdx-test-bash-XXXXXX", home[PATH_MAX], *ended;
     CHECK(mkdtemp(tmp) && realpath(tmp, home));
@@ -743,6 +771,7 @@ static void test_bash(void) {
         free(results);
     }
     free(file);
+    test_permitted(home);
     t = bash(home, "echo first; head -c 20000 /dev/zero | tr '\\0' a; echo last; exit 3", NULL);
     CHECK(!t.ok && t.code == 3 && !strncmp(t.out, "first\na", 7) && strlen(t.out) < 10200 &&
           !strcmp(t.out + strlen(t.out) - 6, "alast\n") && strstr(t.out, "bytes left out"));

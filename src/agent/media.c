@@ -30,7 +30,7 @@
 
 /* First bytes and size of a regular file; -1 with errno. Never waits. */
 static int peek(const char *path, char *head, size_t n, size_t *got, off_t *size) {
-    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    int fd = fs_open(path, O_RDONLY | O_NONBLOCK, 0);
     if (fd < 0) return -1;
     struct stat st;
     int rc = fstat(fd, &st);
@@ -525,7 +525,7 @@ ToolResult media_read(const char *root, const char *rel, const JVal *in,
     slot->blocks = NULL;
     slot->whole = 0;
     char *abs;
-    if (tools_validate_path(root, rel, &abs) != 0) return tr_err("invalid path '%s'", rel);
+    if (tools_validate_read(root, rel, &abs) != 0) return tr_err("invalid path '%s'", rel);
     char head[8192];
     size_t got = 0;
     off_t size = 0;

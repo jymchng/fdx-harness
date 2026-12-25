@@ -132,6 +132,11 @@ typedef struct {
     MediaSlot media;   /* what Read found beside text */
     const char *typed; /* the command of a Bash call that runs in a->cwd, else NULL */
     char *results;     /* the folder of long results */
+    /* the call is about a file that is not in the project (or is named oddly) */
+    char *far_path;    /* what the call says, NULL: an ordinary one */
+    char *far_full;    /* that path, absolute */
+    char *far_real;    /* where it leads */
+    int outside;       /* out of the project: needs a rule or a yes */
 } EngCtx;
 
 /* Where a command runs: there is no sandbox, in it, out of it by
@@ -1726,7 +1731,7 @@ static int eng_cron_tool(EngCtx *c, const char *name, const char *args, char **o
 static ToolResult notebook_tool(const char *root, const char *p, const char *args_json) {
     char msg[256], *full = NULL;
     if (tools_validate_path(root, p, &full) != 0 || !full)
-        return tr_err("invalid path '%s': it is outside the project", p);
+        return tr_err("invalid path '%s'", p);
     JVal *args = args_json ? j_parse(args_json, strlen(args_json)) : NULL;
     int rc = notebook_edit(full, j_as_str(j_obj_get(args, "cell_id"), NULL),
                            j_as_long(j_obj_get(args, "cell_index"), -1),
@@ -2598,6 +2603,7 @@ static void skills_note_path(EngCtx *c, const char *tool, const char *p) {
 /* search tools leave out what a rule denies to read */
 static int eng_hidden(void *ud, const char *rel) {
     EngCtx *c = ud;
+    if (c->outside && perm_path_closed(a_root(c), rel, NULL)) return 1;
     if (perm_read_denied(c->cfg, a_root(c), rel)) return 1;
     return c->rules && c->rules->deny.n && decide(c, "read", rel, NULL) == PERM_DENY;
 }
@@ -2939,6 +2945,92 @@ static void note_result(EngCtx *c, PermClass cls, ToolResult *tr) {
 static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *q,
                         const char *r, char **out, size_t *outlen, int *fail);
 
+/* ---- files outside the project ---- */
+
+static int far_searches(const char *name) {
+    return !strcmp(name, "glob") || !strcmp(name, "grep") || !strcmp(name, "list") || !strcmp(name, "fs.list");
+}
+
+/* The path of a call that may leave the project: the tools Claude Code has. */
+static char *far_argument(const char *name, const char *p, const char *q) {
+    static const char *const FILES[] = { "read", "fs.read", "list", "fs.list", "write", "create", "edit", "edit_once",
+                                         "edit_all", "notebook.edit", "fs.write", "fs.create", "fs.edit", NULL };
+    for (int i = 0; FILES[i]; i++) if (!strcmp(name, FILES[i])) return p && *p ? xstrdup(p) : NULL;
+    if (strcmp(name, "glob") && strcmp(name, "grep")) return NULL;
+    JVal *args = p && *p == '{' ? j_parse(p, strlen(p)) : NULL;
+    const char *path = args ? j_as_str(j_obj_get(args, "path"), "") : !strcmp(name, "glob") && q ? q : "";
+    char *out = *path ? xstrdup(path) : NULL;
+    j_free(args);
+    return out;
+}
+
+/* Does the call leave the project? Then what the rules say of the place it
+ * leads to goes to *pd, and c->outside is set. What no answer can allow comes
+ * back as the text for the model, with the kind of refusal in *type. */
+static char *far_check(EngCtx *c, const char *name, PermClass cls, const char *p, const char *q,
+                       PermDecision *pd, const char **type) {
+    c->far_path = c->note ? NULL : far_argument(name, p, q);
+    if (!c->far_path) return NULL;
+    if (!c->results) c->results = agent_results_dir(c->mgr);
+    tools_set_results(c->results);
+    const char *root = a_root(c);
+    ToolsPlace at = tools_place(root, c->far_path, &c->far_full, &c->far_real);
+    if (at == TOOLS_INSIDE) { free(c->far_path); c->far_path = NULL; }
+    if (at == TOOLS_INSIDE || at == TOOLS_SPELLED) return NULL;
+    c->outside = 1;
+    *type = "rule";
+    char *input = c->ops.input ? j_dump((JVal *)c->ops.input) : NULL;
+    PermDecision there = decide(c, name, c->far_full, input);
+    free(input);
+    *pd = *pd == PERM_DENY || there == PERM_DENY ? PERM_DENY : *pd == PERM_ASK ? PERM_ASK : there;
+    if (*pd == PERM_DENY) return NULL;
+    int writes = cls == PC_WRITE;
+    if (writes ? c->cfg->perm_block_writes : c->cfg->perm_block_reads)
+        return xstrdupf("%.300s is outside the project, and the settings keep the file tools in it "
+                        "(permissions.block%sOutsideWorkingDirectories).", c->far_full, writes ? "Writes" : "Reads");
+    *type = "other";
+    if (at == TOOLS_LOST)
+        return xstrdupf("%.300s is outside the project, and where it leads cannot be told: a link in it goes in a circle or to "
+                        "nothing.", c->far_full);
+    int device;
+    if (perm_path_closed(root, c->far_full, &device) || perm_path_closed(root, c->far_real, &device))
+        return device ? xstrdupf("%.300s: it is or leads to a device or process file, which the file tools do not open.", c->far_full)
+                      : xstrdupf("%.300s holds keys, credentials or settings of fdx. The file tools do not open it, and no rule or "
+                                 "answer changes that.", c->far_full);
+    struct stat st;
+    if (writes && lstat(c->far_full, &st) == 0 && S_ISLNK(st.st_mode))
+        return xstrdupf("%.300s: it is a symbolic link. Write to the link's target path instead: %.300s", c->far_full, c->far_real);
+    return NULL;
+}
+
+/* What a run without a person says of it: the rule that would have done. */
+static char *far_rule(const EngCtx *c, const char *name, PermClass cls) {
+    const char *tool = cls == PC_WRITE ? "Edit" : "Read", *below = far_searches(name) && fs_is_dir(c->far_real) ? "/**" : "";
+    int link = strcmp(c->far_full, c->far_real) != 0;
+    char *second = link ? xstrdupf(" and %s(/%s%s)", tool, c->far_real, below) : xstrdup("");
+    char *said = xstrdupf("%s is outside the project. To allow this the user can add the permission rule %s(/%s%s)%s, or the "
+                          "folder with --add-dir.", c->far_full, tool, c->far_full, below, second);
+    free(second);
+    return said;
+}
+
+/* Does it still lead to the place the answer was about? */
+static int far_moved(EngCtx *c) {
+    char *now = path_canonical(c->far_full);
+    int moved = !now || strcmp(now, c->far_real) || (c->outside && perm_path_closed(a_root(c), now, NULL));
+    free(now);
+    return moved;
+}
+
+static void far_done(EngCtx *c) {
+    tools_permit(NULL);
+    free(c->far_path);
+    free(c->far_full);
+    free(c->far_real);
+    c->far_path = c->far_full = c->far_real = NULL;
+    c->outside = 0;
+}
+
 /* one call of a tool */
 static int eng_tool_inner(void *ud, const char *name, const char *p, const char *q,
                     const char *r, char **out, size_t *outlen, int *fail) {
@@ -2946,6 +3038,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     c->note = note_of(c, name, p);
     tools_set_note(c->note);
     int rc = eng_tool_run(c, name, p, q, r, out, outlen, fail);
+    far_done(c);
     tools_set_note(NULL);
     free(c->note);
     c->note = NULL;
@@ -2973,6 +3066,9 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
         char *said = xstrdupf("%.80s is not available to the agent '%.60s'.", known, a->def->name);
         return call_refused(c, name, title, p, " (not a tool of this agent)", "other", said, out, outlen, fail);
     }
+    const char *far_type = "other";
+    char *closed = far_check(c, name, cls, p, q, &pd, &far_type);
+    if (closed) return call_refused(c, name, title, p, " (outside the project)", far_type, closed, out, outlen, fail);
     /* a PreToolUse hook that asks is like an ask rule */
     if (c->hook_says == HOOK_ASK && pd != PERM_DENY) pd = PERM_ASK;
     /* the line with the cd that has happened is for the rules */
@@ -3071,6 +3167,7 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
         else if (from != to) pd = PERM_NONE;
         if (!perm_writes_protected(name, p, a_root(c))) target = q;
     }
+    if (c->outside) target = c->far_full;
     int guarded = !c->note && perm_writes_protected(name, target, a_root(c));
     if (pd == PERM_DENY) return rule_refused(c, name, title, p, out, outlen, fail);
     char *leaves = c->note ? NULL : leaves_tree(c, name, cls, p, q);
@@ -3112,7 +3209,7 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
      * plus any explicit permission rule (ask must prompt, allow may skip) */
     int is_web = !strcmp(name, "web.fetch") || !strcmp(name, "web.search");
     if (cls == PC_EXEC || cls == PC_WRITE || is_web ||
-        pd == PERM_ASK || pd == PERM_ALLOW || !perm_allows(c->cfg, cls)) {
+        pd == PERM_ASK || pd == PERM_ALLOW || c->outside || !perm_allows(c->cfg, cls)) {
         /* autonomous-with-guardrails applies inside a worker's OWN isolated
          * workspace only (PRD 6.3 example: "Write: automatic within
          * workspace"; local git ops on its own branch). The primary agent
@@ -3131,7 +3228,8 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
                            !strcmp(name, "lint.run") || !strcmp(name, "format.run") ||
                            !strcmp(name, "diagnostics.collect") ||
                            !strncmp(name, "git.", 4));
-        char *remember_key = perm_remember_key(name, p);
+        char *remember_key = c->outside ? xstrdupf("%s outside:%s", cls == PC_WRITE ? "edit" : "read", c->far_real)
+                                        : perm_remember_key(name, p);
         int allowed = (own_file && !destructive) ||
                       allowlisted ||
                       (plan_read_only && !destructive && !network &&
@@ -3156,6 +3254,7 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
         /* its kind accepts edits: the client only knows the mode of the session */
         if (pd == PERM_NONE && !destructive && a->own_mode == AGM_ACCEPT_EDITS && a->mode == AGM_ACCEPT_EDITS &&
             perm_accept_edits(name, target, a_root(c))) allowed = 1;
+        if (c->outside && pd != PERM_ALLOW) allowed = 0;        /* no default and no mode is about files elsewhere */
         if (pd == PERM_ASK || guarded) allowed = 0;
         int always_ok = mgr_always_allows(c->mgr, remember_key);
         if (pd == PERM_ASK) always_ok = 0;   /* ask always prompts */
@@ -3202,7 +3301,10 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
                         !strcmp(name, "create") ? "create" :
                         !strcmp(name, "delete") ? "delete" : "modify",
                         cls == PC_READ ? "" : "the file ", target);
-                if (target != p) sb_addf(&reason, " Its content comes from %s.", p);
+                if (c->outside) {
+                    sb_add(&reason, " It is outside the project.");
+                    if (strcmp(c->far_full, c->far_real)) sb_addf(&reason, " The path leads to %s.", c->far_real);
+                } else if (target != p) sb_addf(&reason, " Its content comes from %s.", p);
                 if (guarded) sb_add(&reason, " Other programs run or trust what is in it.");
             }
             /* Show the pending change itself, like the reference: content
@@ -3225,7 +3327,7 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
             int ok = permission_hook(c, destructive, name, target, pd, &feedback);
             if (ok == 1 && person) ok = -1;
             int by_hook = ok >= 0;
-            if (ok < 0) ok = request_approval(c, name, title, target, reason.s, preview,
+            if (ok < 0) ok = request_approval(c, c->outside && cls == PC_READ ? "read" : name, title, target, reason.s, preview,
                                               destructive, person ? APPROVAL_PERSON : pd == PERM_ASK ? 1 : leaves_box ? APPROVAL_LEAVES_BOX : 0,
                                               remember_key, &feedback);
             c->ran_from = now_ms();
@@ -3250,11 +3352,25 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
                     free(feedback);
                     return call_refused(c, name, title, p, "", "mode", said, out, outlen, fail);
                 }
+                if (c->outside && c->cfg->print_mode && !c->by_host) {
+                    char *rule = far_rule(c, name, cls), *both = xstrdupf("%s%s%s", feedback ? feedback : "", feedback ? ". " : "", rule);
+                    free(rule);
+                    free(feedback);
+                    feedback = both;
+                }
                 return user_refused(c, name, title, p, pd, feedback, out, outlen, fail);
             }
             free(feedback);
         }
         free(remember_key);
+    }
+
+    if (c->far_path) {
+        if (far_moved(c))
+            return call_refused(c, name, title, p, "", "other",
+                                xstrdupf("Refusing to %s %.300s: its symlink resolution changed after permission was checked.",
+                                         cls == PC_WRITE ? "write" : "read", c->far_full), out, outlen, fail);
+        tools_permit(c->far_real);
     }
 
     /* --- activity bookkeeping --- */
@@ -3309,7 +3425,7 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
     ToolResult tr = { 0 };
     SandboxUse box = { c->cfg, root, NULL, NULL, box_asker(c) };
     if (place == BOX_IN) tools_set_runner(sandbox_exec, &box);
-    tools_set_hidden(c->cfg->perm_deny.n || (c->rules && c->rules->deny.n) ? eng_hidden : NULL, c);
+    tools_set_hidden(c->cfg->perm_deny.n || (c->rules && c->rules->deny.n) || c->outside ? eng_hidden : NULL, c);
     char *kept = c->note && is_write
         ? automem_refuse(&c->notes, c->note, preview_is_content_tool(name) ? q : r, preview_is_content_tool(name)) : NULL;
     if (kept) { tr = tr_err("%s", kept); free(kept); }
@@ -3484,6 +3600,12 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
     else tr = tr_err("unknown tool '%s'", name);
     tools_set_hidden(NULL, NULL);
     tools_set_runner(NULL, NULL);
+    if (c->far_path && cls == PC_READ && far_moved(c)) {        /* a search walks for a while */
+        tr_free(&tr);
+        tr = tr_err("Refusing to read %.300s: its symlink resolution changed after permission was checked.", c->far_full);
+        j_free(c->media.blocks);
+        c->media.blocks = NULL;
+    }
     if (c->note) note_result(c, cls, &tr);
 
     if (a->cancel) {

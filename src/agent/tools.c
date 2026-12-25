@@ -63,6 +63,7 @@ void tr_free(ToolResult *t) {
 }
 
 static _Thread_local const char *g_results, *g_note;      /* tools_set_results(), tools_set_note() */
+static _Thread_local const char *g_permit;                /* tools_permit() */
 
 /* a path below root, and nowhere else */
 static int validate_in(const char *root, const char *rel, char **abs_out) {
@@ -127,8 +128,41 @@ int tools_path_own(const char *root, const char *path) {
     return own;
 }
 
+/* the path as it was asked for, absolute */
+static char *path_asked(const char *rootreal, const char *rel) {
+    if (rel[0] == '/') return path_normalize(rel);
+    char *joined = path_join(rootreal, rel), *full = path_normalize(joined);
+    free(joined);
+    return full;
+}
+
+ToolsPlace tools_place(const char *root, const char *rel, char **full, char **real) {
+    *full = *real = NULL;
+    char top[PATH_MAX], *abs = NULL;
+    if (!rel || !*rel || !realpath(root, top)) return TOOLS_INSIDE;
+    if (tools_validate_read(root, rel, &abs) == 0) { free(abs); return TOOLS_INSIDE; }
+    *full = path_asked(top, rel);
+    *real = path_canonical(*full);
+    if (!*real) return path_is_within(top, *full) || workdirs_has(*full) ? TOOLS_INSIDE : TOOLS_LOST;
+    return path_is_within(top, *real) || workdirs_has(*real) ? TOOLS_SPELLED : TOOLS_OUTSIDE;
+}
+
+void tools_permit(const char *real) {
+    g_permit = real;
+    fs_no_links(real);
+}
+
 int tools_validate_path(const char *root, const char *rel, char **abs_out) {
     if (g_note) { *abs_out = xstrdup(g_note); return 0; }
+    if (g_permit) {
+        char top[PATH_MAX];
+        char *full = rel && *rel && realpath(root, top) ? path_asked(top, rel) : NULL, *leads = full ? path_canonical(full) : NULL;
+        if (leads && !strcmp(leads, g_permit)) { *abs_out = leads; leads = NULL; }
+        else *abs_out = NULL;
+        free(leads);
+        free(full);
+        return *abs_out ? 0 : -1;
+    }
     if (validate_in(root, rel, abs_out) == 0) return 0;
     char rootreal[PATH_MAX];
     if (!rel || !*rel || !realpath(root, rootreal)) return -1;

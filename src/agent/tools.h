@@ -44,6 +44,17 @@ void tools_set_results(const char *dir);
  * automem_file() gave) and nothing else; NULL: it is an ordinary one. */
 void tools_set_note(const char *file);
 int tools_validate_read(const char *root, const char *rel, char **abs_out);
+/* Where a path of a call leads. TOOLS_INSIDE: into the project, an added folder
+ * or the long results, or it is no path. TOOLS_SPELLED: there as well, by a name
+ * that needs tools_permit(). TOOLS_OUTSIDE: elsewhere; TOOLS_LOST: elsewhere,
+ * and it cannot be followed (a link in a circle or to nothing).
+ * full: the path as it was asked for, absolute; real: with every link followed.
+ * Both malloc'd or NULL. */
+typedef enum { TOOLS_INSIDE, TOOLS_SPELLED, TOOLS_OUTSIDE, TOOLS_LOST } ToolsPlace;
+ToolsPlace tools_place(const char *root, const char *rel, char **full, char **real);
+/* The rules or a person have agreed to this real path: until NULL the file
+ * tools of this thread take it, and nothing else. */
+void tools_permit(const char *real);
 
 ToolResult tool_list_dir(const char *root, const char *rel);
 ToolResult tool_read_file(const char *root, const char *rel);

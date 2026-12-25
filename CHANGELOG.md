@@ -9,6 +9,11 @@ Every merge is a release of its own; the number in brackets is the pull request.
 ## Unreleased
 
 ### Added
+- Read, Grep, Glob, LS, Write, Edit and NotebookEdit reach files outside the project:
+  they ask first, or a rule such as `Read(//srv/data/**)` answers. Until now they said
+  "invalid path". A link counts by its own path and by its target, and the keys,
+  credentials and settings of fdx stay closed. An `allow` rule with one leading `/` is
+  about the project only, as documented; an absolute path takes `//`.
 - `fdx -p --permission-prompt-tool mcp__<server>__<tool>`: an MCP tool answers what
   a person would be asked. It allows, denies with a message or changes the input,
   and answers `AskUserQuestion` and plans. `--permission-prompts none` denies

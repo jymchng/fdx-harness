@@ -109,10 +109,39 @@ int fs_exists(const char *path) { struct stat st; return path && stat(path, &st)
 int fs_is_dir(const char *path) { struct stat st; return path && stat(path, &st) == 0 && S_ISDIR(st.st_mode); }
 long fs_size(const char *path) { struct stat st; return path && stat(path, &st) == 0 ? (long)st.st_size : -1; }
 
+static _Thread_local const char *g_no_links;
+
+void fs_no_links(const char *path) { g_no_links = path; }
+
+#ifdef O_PATH
+#define OPEN_STEP O_PATH                /* a folder on the way may be one that cannot be listed */
+#else
+#define OPEN_STEP O_RDONLY
+#endif
+
+int fs_open(const char *path, int flags, int mode) {
+    flags |= O_CLOEXEC;
+    if (!g_no_links || path[0] != '/' || (g_no_links[1] && !path_is_within(g_no_links, path))) return open(path, flags, mode);
+    char *copy = path_normalize(path), *at = copy + 1;
+    int dir = open("/", OPEN_STEP | O_DIRECTORY | O_CLOEXEC);
+    for (char *slash; dir >= 0 && (slash = strchr(at, '/')) != NULL; at = slash + 1) {
+        *slash = 0;
+        int next = openat(dir, at, OPEN_STEP | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        close(dir);
+        dir = next;
+    }
+    int fd = dir >= 0 ? openat(dir, *at ? at : ".", flags | O_NOFOLLOW, mode) : -1;
+    int e = errno;
+    if (dir >= 0) close(dir);
+    free(copy);
+    errno = e;
+    return fd;
+}
+
 int fs_read_file(const char *path, char **out, size_t *len) {
     *out = NULL; *len = 0;
     /* non-blocking: opening a named pipe would wait for a writer */
-    int fd = open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    int fd = fs_open(path, O_RDONLY | O_NONBLOCK, 0);
     FILE *f = fd >= 0 ? fdopen(fd, "rb") : NULL;
     if (!f) { if (fd >= 0) close(fd); return -1; }
     /* A directory opens as well, and reports the largest possible size. */
@@ -132,8 +161,9 @@ int fs_read_file(const char *path, char **out, size_t *len) {
     return 0;
 }
 int fs_write_file(const char *path, const char *data, size_t len) {
-    FILE *f = fopen(path, "wb");
-    if (!f) return -1;
+    int fd = fs_open(path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    FILE *f = fd >= 0 ? fdopen(fd, "wb") : NULL;
+    if (!f) { if (fd >= 0) close(fd); return -1; }
     size_t w = len ? fwrite(data, 1, len, f) : 0;
     fclose(f);
     return w == len ? 0 : -1;
