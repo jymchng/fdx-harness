@@ -5,6 +5,7 @@
 #endif
 #include "app.h"
 #include "term.h"
+#include "trust.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -27,7 +28,8 @@ static uint64_t files_now(const App *ap) {
         if (stat(f[i].path, &st) != 0) memset(&st, 0, sizeof st);
         h = mix(mix(mix(h, (uint64_t)st.st_mtime), (uint64_t)st.st_size), (uint64_t)st.st_ino);
     }
-    return h;
+    int trusted = ap->root && trust_is_trusted(ap->root);
+    return mix(mix(h, (uint64_t)trusted), trusted ? (uint64_t)(trust_hooks(ap->root) * 8 + trust_claude(ap->root)) : 0);
 }
 
 /* what a run shows; another value starts the next one */
@@ -80,7 +82,7 @@ void statusbar_tick(App *ap) {
     if (now >= b->files_ms) {
         uint64_t files = files_now(ap);
         b->files_ms = now + FILES_MS;
-        if (files != b->files && config_status_load(&ap->cfg, ap->root)) { b->due_ms = now; ap->dirty = 1; }
+        if (files != b->files && config_status_load(&ap->cfg.status, ap->root)) { b->due_ms = now; ap->dirty = 1; }
         b->files = files;
     }
     if (!c->command[0]) {

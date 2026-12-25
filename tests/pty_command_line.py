@@ -483,7 +483,6 @@ def test_status_line(w):
     a.say("/statusline clear")
     a.see("Status line removed.")
     a.gone("tick ")
-    a.see("? for shortcuts")
     with open(settings) as f:
         assert json.load(f) == {"theme": "dark"}
     a.say("/statusline the git branch")

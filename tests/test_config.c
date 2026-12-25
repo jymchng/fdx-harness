@@ -204,17 +204,14 @@ static void test_status_line(void) {
            "/tmp/fdx_sl_proj/.claude /tmp/fdx_sl_proj/.fdx");
     static const char THEIRS[] = "/tmp/fdx_sl_home/.claude/settings.json", OWN[] = "/tmp/fdx_sl_home/.config/fdx/settings.json",
         SHARED[] = "/tmp/fdx_sl_proj/.claude/settings.json", FDX[] = "/tmp/fdx_sl_proj/.fdx/settings.json", P[] = "/tmp/fdx_sl_proj";
-    static Config c;
-    config_defaults(&c);
-    config_load_settings(&c, P, PROJECT_TRUSTED);
-    CHECK(!c.status.command[0]);
+    StatusCommand s = { .command = "" };
+    CHECK(config_status_load(&s, P) == 0 && !s.command[0]);
     put(THEIRS, "{\"statusLine\":{\"type\":\"command\",\"command\":\"theirs\",\"padding\":2,\"refreshInterval\":0.2,"
                 "\"hideVimModeIndicator\":true}}");
-    CHECK(config_status_load(&c, P) == 1 && config_status_load(&c, P) == 0);
-    CHECK(!strcmp(c.status.command, "theirs") && c.status.padding == 2 && c.status.refresh_seconds == 1 && c.status.hide_vim);
-    CHECK(!strstr(c.claude_unused, "statusLine"));
+    CHECK(config_status_load(&s, P) == 1 && config_status_load(&s, P) == 0);
+    CHECK(!strcmp(s.command, "theirs") && s.padding == 2 && s.refresh_seconds == 1 && s.hide_vim);
     put(OWN, "{\"theme\":\"dark\",\"statusLine\":{\"type\":\"command\",\"command\":\"own\"}}");
-    CHECK(config_status_load(&c, P) == 1 && !strcmp(c.status.command, "own") && !c.status.padding && !c.status.hide_vim);
+    CHECK(config_status_load(&s, P) == 1 && !strcmp(s.command, "own") && !s.padding && !s.hide_vim);
 
     /* of a project: not before the trust, and named in the question */
     put(SHARED, "{\"statusLine\":{\"type\":\"command\",\"command\":\"shared\"}}");
@@ -224,33 +221,44 @@ static void test_status_line(void) {
     config_project_has(&ph, &has);
     CHECK(ph.status == 2 && has.s && !strcmp(has.s, "2 status line commands"));
     sb_free(&has);
-    config_load_settings(&c, P, PROJECT_UNTRUSTED);
-    CHECK(!strcmp(c.status.command, "own"));
+    config_status_load(&s, P);
+    CHECK(!strcmp(s.command, "own"));
     CHECK(trust_set(P, 1) == 0);
-    config_load_settings(&c, P, PROJECT_TRUSTED);
-    CHECK(!strcmp(c.status.command, "fdx"));
+    config_status_load(&s, P);
+    CHECK(!strcmp(s.command, "fdx"));
     unlink(FDX);
-    config_load_settings(&c, P, PROJECT_TRUSTED);
-    CHECK(!strcmp(c.status.command, "shared"));
+    config_status_load(&s, P);
+    CHECK(!strcmp(s.command, "shared"));
     CHECK(trust_answer(P, TRUST_CLAUDE, 0) == 0);
-    config_load_settings(&c, P, PROJECT_TRUSTED);
-    CHECK(!strcmp(c.status.command, "own"));
+    config_status_load(&s, P);
+    CHECK(!strcmp(s.command, "own"));
     CHECK(trust_answer(P, TRUST_CLAUDE, 1) == 0 && trust_answer(P, TRUST_HOOKS, 0) == 0);
-    config_load_settings(&c, P, PROJECT_TRUSTED);
-    CHECK(!strcmp(c.status.command, "own"));
+    config_status_load(&s, P);
+    CHECK(!strcmp(s.command, "own"));
+
+    /* an fdx that found no hooks here did not ask about them: the yes to
+     * .claude/, which named the command, is enough; a no to hooks is not */
+    char real[600], old[800];
+    CHECK(trust_canonical_path(P, real, sizeof real) == 0);
+    for (int no = 0; no < 2; no++) {
+        snprintf(old, sizeof old, "{\"version\":1,\"trusted\":[\"%s\"],\"claude\":[\"%s\"]%s%s%s}", real, real,
+                 no ? ",\"hooksOff\":[\"" : "", no ? real : "", no ? "\"]" : "");
+        put("/tmp/fdx_sl_home/.config/fdx/trust.json", old);
+        config_status_load(&s, P);
+        CHECK(!strcmp(s.command, no ? "own" : "shared"));
+    }
 
     /* what is no command is none; so is null; hooks off means this off */
     put(OWN, "{\"statusLine\":{\"type\":\"other\",\"command\":\"x\"}}");
-    CHECK(config_status_load(&c, P) == 1 && !c.status.command[0]);
+    CHECK(config_status_load(&s, P) == 1 && !s.command[0]);
     put(OWN, "{\"theme\":\"dark\",\"statusLine\":{\"type\":\"command\",\"command\":\"own\"}}");
     CHECK(config_status_clear() == 0);
-    config_status_load(&c, P);
-    CHECK(!c.status.command[0]);
+    config_status_load(&s, P);
+    CHECK(!s.command[0]);
     unlink(OWN);
     put(THEIRS, "{\"disableAllHooks\":true,\"statusLine\":{\"type\":\"command\",\"command\":\"theirs\"}}");
-    config_load_settings(&c, P, PROJECT_TRUSTED);
-    CHECK(!c.status.command[0]);
-    config_defaults(&c);
+    config_status_load(&s, P);
+    CHECK(!s.command[0]);
     system("rm -rf /tmp/fdx_sl_home /tmp/fdx_sl_proj");
     if (keep) setenv("HOME", keep, 1);
     free(keep);

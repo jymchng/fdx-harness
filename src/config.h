@@ -373,9 +373,10 @@ int config_theme_save(const char *path, const char *theme);
 /* Persists (or clears, when tmpl is empty) the footer status-line template,
  * atomically and preserving unknown keys. */
 int config_statusline_save(const char *path, const char *tmpl);
-/* Read "statusLine" again from the settings files, by the trust that c was
- * loaded with; the last file that has it counts. 1 = it is another one now. */
-int config_status_load(Config *c, const char *project_root);
+/* Read "statusLine" from the settings files; the last one that has it and may
+ * run commands counts. 1 = *to has changed. config_load_settings() leaves it
+ * alone: the interface does not read the settings of the project itself. */
+int config_status_load(StatusCommand *to, const char *project_root);
 /* Take "statusLine" out of fdx's file of the user. A command that Claude Code's
  * file has stays there, and is switched off for fdx with a null. */
 int config_status_clear(void);

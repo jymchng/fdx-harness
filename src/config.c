@@ -1150,30 +1150,6 @@ static void status_apply(StatusCommand *to, const JVal *v) {
     to->hide_vim = j_as_bool(j_obj_get(v, "hideVimModeIndicator"), 0);
 }
 
-int config_status_load(Config *c, const char *project_root) {
-    StatusCommand now = { .command = "" };
-    SettingsFile files[FDX_SETTINGS_FILES];
-    int nfiles = config_settings_files(project_root, files);
-    for (int i = 0; i < nfiles; i++) {
-        const SettingsFile *f = &files[i];
-        int of_project = f->source == PERM_SRC_PROJECT || f->source == PERM_SRC_LOCAL;
-        /* it runs a command: the trust that hooks take, and that of .claude/ */
-        int may = !of_project || (c->project_level == PROJECT_TRUSTED && hooks_trusted(&c->hooks, f->scope) &&
-                                  (!f->claude || c->claude_covered));
-        if (!settings_file_begin(c, f) || c->restrict_only || !may) continue;
-        JVal *root = settings_read(f->path);
-        status_apply(&now, j_obj_get(root, "statusLine"));
-        j_free(root);
-    }
-    c->restrict_only = 0;
-    status_apply(&now, j_obj_get(run_options()->settings, "statusLine"));
-    if (c->hooks.disabled || run_options()->bare) memset(&now, 0, sizeof now);
-    int other = strcmp(now.command, c->status.command) || now.padding != c->status.padding ||
-                now.refresh_seconds != c->status.refresh_seconds || now.hide_vim != c->status.hide_vim;
-    c->status = now;
-    return other;
-}
-
 /* What of a file waits for the user's trust, hooks aside. */
 static int project_wants(ProjectHooks *ph, const JVal *o) {
     if (!o || o->t != J_OBJ) return 0;
@@ -1233,6 +1209,46 @@ ProjectHooks config_project_hooks(const char *project_root) {
     }
     free(c);
     return ph;
+}
+
+int config_status_load(StatusCommand *to, const char *project_root) {
+    StatusCommand now = { .command = "" };
+    Config *c = xcalloc(1, sizeof *c);
+    SettingsFile files[FDX_SETTINGS_FILES];
+    JVal *root[FDX_SETTINGS_FILES] = { NULL };
+    int nfiles = config_settings_files(project_root, files);
+    int trusted = project_root && project_root[0] && trust_is_trusted(project_root);
+    hooks_begin(c, project_root, trusted ? PROJECT_TRUSTED : PROJECT_UNTRUSTED);
+    /* first what every file says about hooks: it holds for this command, too */
+    for (int i = 0; i < nfiles; i++) {
+        if (!settings_file_begin(c, &files[i])) continue;
+        int of_project = files[i].source == PERM_SRC_PROJECT || files[i].source == PERM_SRC_LOCAL;
+        root[i] = settings_read(files[i].path);
+        c->project_level = trusted && (!of_project || !files[i].claude || c->claude_covered)
+                         ? PROJECT_TRUSTED : PROJECT_UNTRUSTED;
+        settings_apply_hooks(c, root[i], files[i].source, files[i].scope);
+        if (c->restrict_only) { j_free(root[i]); root[i] = NULL; }
+    }
+    c->restrict_only = 0;
+    const RunOptions *run = run_options();
+    settings_apply_hooks(c, (JVal *)run->settings, PERM_SRC_FLAG, HOOK_SRC_EXPLICIT);
+    for (int i = 0; i < nfiles; i++) {
+        int of_project = files[i].source == PERM_SRC_PROJECT || files[i].source == PERM_SRC_LOCAL;
+        /* a yes to .claude/ named this command; a no to hooks is one to it */
+        int may = !of_project || (trusted && (hooks_trusted(&c->hooks, files[i].scope) ||
+                                              (files[i].claude && c->hooks.consent == HOOKS_NOT_ASKED)) &&
+                                  (!files[i].claude || c->claude_covered));
+        if (may) status_apply(&now, j_obj_get(root[i], "statusLine"));
+        j_free(root[i]);
+    }
+    status_apply(&now, j_obj_get(run->settings, "statusLine"));
+    if (c->hooks.disabled || run->bare) memset(&now, 0, sizeof now);
+    hooks_clear(&c->hooks);
+    free(c);
+    int other = strcmp(now.command, to->command) || now.padding != to->padding ||
+                now.refresh_seconds != to->refresh_seconds || now.hide_vim != to->hide_vim;
+    *to = now;
+    return other;
 }
 
 void config_project_has(const ProjectHooks *ph, Sb *out) {
@@ -1330,7 +1346,6 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     settings_apply_fallback(c, run->fallback);
     if (run->bare) hooks_clear(&c->hooks);
     if (c->permissions_only) return;
-    config_status_load(c, project_root);
     /* environment variables keep their per-key precedence (Claude: a paired
      * env var overrides the settings key) */
     apply_env_overrides(c);

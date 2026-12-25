@@ -4753,7 +4753,7 @@ void app_do_command(App *ap, const char *line) {
         }
         if (clear) {
             ap->cfg.statusline[0] = 0;
-            config_status_load(&ap->cfg, ap->root);
+            config_status_load(&ap->cfg.status, ap->root);
         }
         else snprintf(ap->cfg.statusline, sizeof ap->cfg.statusline, "%s", arg);
         char path[1024];
