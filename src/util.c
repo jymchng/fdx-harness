@@ -757,3 +757,30 @@ int wt_main_of(const char *path, char *main, size_t n) {
     if (!path || !realpath(path, real) || wt_place(real, &p) != 0 || !p.linked || strcmp(p.top, real)) return 0;
     return snprintf(main, n, "%s", p.main) < (int)n;
 }
+
+static int remove_at(int dir, const char *name, int depth) {
+    if (unlinkat(dir, name, 0) == 0 || errno == ENOENT) return 0;
+    if (errno != EISDIR && errno != EPERM) return -1;            /* a folder says one of these */
+    if (depth > 64) { errno = ELOOP; return -1; }
+    int fd = openat(dir, name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return -1;
+    DIR *d = fdopendir(fd);
+    if (!d) { close(fd); return -1; }
+    int failed = 0;
+    for (struct dirent *e; (e = readdir(d)) != NULL; )
+        if (strcmp(e->d_name, ".") && strcmp(e->d_name, "..") && remove_at(dirfd(d), e->d_name, depth + 1) != 0) failed = errno;
+    closedir(d);
+    if (!failed && unlinkat(dir, name, AT_REMOVEDIR) != 0) failed = errno;
+    errno = failed;
+    return failed ? -1 : 0;
+}
+
+int fs_remove_below(const char *dir, const char *name) {
+    if (!name[0] || strchr(name, '/') || !strcmp(name, ".") || !strcmp(name, "..")) { errno = EINVAL; return -1; }
+    int fd = open(dir, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (fd < 0) return errno == ENOENT ? 0 : -1;
+    int rc = remove_at(fd, name, 0), why = errno;
+    close(fd);
+    errno = why;
+    return rc;
+}

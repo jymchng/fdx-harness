@@ -9,6 +9,17 @@ Every merge is a release of its own; the number in brackets is the pull request.
 ## Unreleased
 
 ### Added
+- The list of past conversations (`/resume`, `fdx --resume`): Space shows a
+  conversation, Ctrl+A widens the list to all projects, Ctrl+W to the other
+  worktrees of the repository, Ctrl+B narrows it to the current git branch. A
+  conversation of another project puts the command that opens it into the
+  clipboard.
+- `--resume` and `/resume` find a name in the other worktrees of the repository,
+  too. `--resume` takes the path of a conversation's file (without SQLite).
+- `fdx purge [path]` deletes what fdx keeps about a project on this computer:
+  conversations with their notes, tool results and logs, typed prompts, auto
+  memory, trust. It shows a plan and asks. `--dry-run`, `--yes`,
+  `--interactive`, `--all`. A session that runs keeps its files.
 - A conversation gets a title from its first prompt, by the small fast model, so
   that `/resume` and the Agents Hub show what it is about. A name you gave stays;
   `/rename` without a name makes one from the conversation.
@@ -71,6 +82,10 @@ Every merge is a release of its own; the number in brackets is the pull request.
   no longer offered.
 
 ### Changed
+- Other keys in the list of past conversations, as in Claude Code: Ctrl+E archives
+  (was Ctrl+D), Ctrl+S shows the archived ones (was Ctrl+A). `j` and `k` move;
+  any other letter, or `/`, begins a search, and Esc ends it first.
+- A prompt to an archived conversation brings it back into the list.
 - `/export <file>` refuses a file that exists already instead of replacing it.
 - `WebFetch` answers the question it was called with: the small fast model reads
   the page and only its answer goes into the conversation. A long page is read in

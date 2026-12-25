@@ -428,7 +428,7 @@ static void sess_spawn_initial_task(FdxSession *s) {
     pthread_mutex_unlock(&s->agent->mx);
     storage_save_message(s->agent, m);
     sagent_flush(s);
-    titles_prompt(s, text);
+    sagent_prompted(s, text);
     agent_push_queue(s->agent, text);
     engine_start(&s->mgr, s->agent);
     JVal *pl = j_obj();

@@ -53,6 +53,10 @@ int trust_list(char ***out, size_t *n);
 
 /* Forget every trusted directory. 0 on success, -1 on I/O error. */
 int trust_clear(void);
+/* Forget that this very folder is trusted (fdx purge); it may be gone. A no,
+ * also one to a part of it, stays: 0. 1: it was, or with do_it 0 would be,
+ * forgotten. -1: the file cannot be written. */
+int trust_forget(const char *dir, int do_it);
 
 /* Resolve the trust file path (FDX_TRUST_FILE, else ~/.config/fdx/trust.json). */
 int trust_file_path(char *buf, size_t n);

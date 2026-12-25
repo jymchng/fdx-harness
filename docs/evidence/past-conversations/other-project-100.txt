@@ -1,0 +1,26 @@
+✻ fdx / Resume a conversation                                                1 saved in all projects
+ Release notes
+ This conversation belongs to another project. In a shell, this opens it, and it is sent to the
+ clipboard:
+
+ cd '/tmp/demo/it'\''s other' && fdx --resume 3ae1e203
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+esc back to the list

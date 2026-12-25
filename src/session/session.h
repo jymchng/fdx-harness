@@ -134,6 +134,8 @@ int  sagent_rename(FdxSession *s, const char *name);
 /* The same for a title that fdx made; `chosen`: the person asked for one, so
  * it stays. The clients hear of it. */
 int  sagent_title(FdxSession *s, const char *name, int chosen);
+/* A person wrote to the session: the branch is noted, and the first prompt gets a title. */
+void sagent_prompted(FdxSession *s, const char *text);
 void sagent_keep_title(FdxSession *s);      /* beside the saved conversation */
 /* What a status line shows and the provider does not know, into out. */
 void sagent_status_facts(FdxSession *s, JVal *out);

@@ -60,6 +60,9 @@ long fs_size(const char *path);
 int  fs_read_file(const char *path, char **out, size_t *len);   /* 0 = ok, NUL terminated */
 int  fs_write_file(const char *path, const char *data, size_t len);
 int  fs_mkdir_p(const char *path);
+/* Delete dir/name, a folder with all that is in it. name is one name, no path;
+ * no link is followed. 0 also when it is not there. errno says why not. */
+int  fs_remove_below(const char *dir, const char *name);
 /* Conversations, prompts and logs live below ~/.local/state/fdx and
  * ~/.local/share/fdx: make both folders the user's alone (0700), also those
  * an earlier version left open. */

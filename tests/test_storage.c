@@ -115,6 +115,37 @@ int main(void) {
     mgr_free(&m5);
     free(prompt);
 
+    /* the list of all projects, and a conversation as text */
+    storage_set_namespace("0a1b2c3d");
+    storage_open("/tmp/fdx_test_project");
+    AgentMgr m6;
+    mgr_init(&m6, "/tmp/fdx_test_project", &cfg);
+    CHECK(storage_load(&m6) == 0);
+    Agent *said = mgr_create_idle(&m6, "list me");
+    Msg *q = conv_add_user(&said->conv, "one\n\ttwo \x1b[31m", NULL, 0), *an = conv_add_agent(&said->conv);
+    msg_append(an, "an answer", 9);
+    storage_save_agent(said);
+    storage_save_message(said, q);
+    storage_save_message(said, an);
+    storage_flush();
+    storage_close();
+    storage_set_namespace("");
+    StoredSession *all = NULL;
+    size_t nall = 0, there = 0;
+    CHECK(storage_list_sessions(NULL, &all, &nall) >= 1);
+    for (size_t i = 0; i < nall; i++) there += !strcmp(all[i].project, "/tmp/fdx_test_project") && !strcmp(all[i].id, "0a1b2c3d");
+    CHECK(there == 1);
+    free(all);
+    char *text = storage_read_text("/tmp/fdx_test_project", "0a1b2c3d", 1000);
+    CHECK(text && !strncmp(text, "> one\n   two <", 13) && strstr(text, "\n\nan answer\n") && !strchr(text, '\x1b'));
+    free(text);
+    text = storage_read_text("/tmp/fdx_test_project", "0a1b2c3d", 11);
+    CHECK(text && !strcmp(text, "(the beginning is not shown)\nan answer\n"));
+    free(text);
+    CHECK(storage_read_text("/tmp/fdx_test_project", "ffffffff", 100) == NULL);
+    CHECK(storage_delete_session("/tmp/fdx_test_project", "0a1b2c3d") == 0);
+    mgr_free(&m6);
+
     /* --- a damaged file: a length that no file holds, impossible numbers.
      * Only the flat backend has such a file (*.fdx). --- */
     char dir[] = "/tmp/fdx_test_home/.local/share/fdx/sessions";

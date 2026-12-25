@@ -46,10 +46,16 @@ detach/stop distinctions explicit; the Agents Hub is the natural place.
 
 - **Resume/continue:** `--continue` reopens the most recent saved
   conversation of the directory; `--resume [<id>]` and `/resume` open the
-  picker. Live ids attach instead of spawning a duplicate.
-- **Picker quality:** each entry shows age and message count, the selected
-  entry's last-message preview, and supports `Ctrl+R` rename and `Ctrl+D`
-  archive (`Ctrl+A` shows archived entries again). The title/archive overlay
+  picker. Live ids attach instead of spawning a duplicate. A name is looked for
+  in all worktrees of the repository; when several conversations have it,
+  `--resume` opens the picker with it as the search.
+- **Picker:** each entry shows its git branch, age and message count, and the
+  selected one its last message. `Space` shows the conversation, `Ctrl+R`
+  renames, `Ctrl+E` archives, `Ctrl+S` shows archived ones, `Ctrl+W` all
+  worktrees, `Ctrl+A` all projects, `Ctrl+B` the current branch. One from another
+  worktree opens there if that is trusted; for one of another project the picker
+  gives the command for the shell. The branch is noted with each prompt from this
+  version on. The title/archive overlay
   is a sidecar file, so it works for both storage backends and never rewrites
   a conversation. `--continue` skips archived entries.
 - **Checkpoints / rewind:** every prompt that starts a turn is a checkpoint;

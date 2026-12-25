@@ -39,7 +39,7 @@ Print mode in detail: `headless-sdk-reference.md`.
 | --- | --- |
 | `-p`, `--print` | answer on stdout and exit |
 | `-c`, `--continue` | the latest saved conversation of this folder |
-| `-r`, `--resume [id or name]` | that conversation; without a value the picker (with `-p`: the latest) |
+| `-r`, `--resume [id, name or file]` | that conversation; without a value the picker (with `-p`: the latest) |
 | `--fork-session` | with `-c` or `-r`: go on in a copy with an id of its own |
 | `--session-id <id>` | the id of the session: a UUID or 8 hex characters |
 | `-n`, `--name <name>` | the name, as `/rename` gives it; `-r <name>` finds it |

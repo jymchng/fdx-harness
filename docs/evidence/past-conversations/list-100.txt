@@ -1,0 +1,28 @@
+✻ fdx / Resume a conversation                                                                2 saved
+  ❯ session-050aebe4  trunk
+      Old attempt                                                                  just now · 2 msgs
+    session-0b0e6c93  trunk
+      Repair the login form                                                        just now · 2 msgs
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ⎿ ANSWER to try the other library
+
+enter resume · space show · ctrl+r rename · ctrl+e archive · ctrl+s archived · ctrl+a all projects
+ctrl+w worktrees · ctrl+b this branch
+
+  type to search · tab agents hub · esc cancel

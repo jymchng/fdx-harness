@@ -245,6 +245,19 @@ int trust_set_imports(const char *project, int on) {
     return rc;
 }
 
+int trust_forget(const char *dir, int do_it) {
+    JVal *root = load();
+    int rc = root && listed(root, "trusted", dir) && !listed(root, "hooksOff", dir) && !listed(root, "claudeOff", dir) &&
+             !listed(root, "importsOff", dir);
+    if (rc && do_it) {
+        static const char *const LISTS[] = { "trusted", "hooks", "claude", "imports" };
+        for (size_t i = 0; i < sizeof LISTS / sizeof *LISTS; i++) put(root, LISTS[i], dir, 0);
+        if (save(root) != 0) rc = -1;
+    }
+    j_free(root);
+    return rc;
+}
+
 int trust_list(char ***out, size_t *n) {
     JVal *root = load();
     *out = NULL;
