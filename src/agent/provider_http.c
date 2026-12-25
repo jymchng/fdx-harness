@@ -2001,12 +2001,17 @@ static void report_failure(AgentOps *ops, Stream *s, const CurlResult *cr) {
         else
             auth_key_env(h->cfg.provider, env, sizeof env);
         char *hint = xstrdupf(
-            "\n%s provider '%s'. Run `fdx auth set %s` or set %s, then try again.",
+            "\n%s provider '%s'. Run `fdx auth login %s` or set %s, then try again.",
             h->auth.has_key ? "The endpoint refused the API key for"
                       : "No API key is set for",
             h->cfg.provider, h->cfg.provider, env);
         ops->text(ops->ud, hint, strlen(hint));
         free(hint);
+        char store[1200];
+        if (!h->auth.has_key && auth_problem(store, sizeof store)) {
+            ops->text(ops->ud, "\n", 1);
+            ops->text(ops->ud, store, strlen(store));
+        }
         if (h->auth.problem[0]) {
             ops->text(ops->ud, "\n", 1);
             ops->text(ops->ud, h->auth.problem, strlen(h->auth.problem));
@@ -2015,7 +2020,7 @@ static void report_failure(AgentOps *ops, Stream *s, const CurlResult *cr) {
 }
 
 /* Precedence (auth.c): explicit apiKeyEnv > catalog key env >
- * <PROVIDER>_API_KEY > ~/.fdx/auth/credentials.json. */
+ * <PROVIDER>_API_KEY > ~/.fdx/auth.json. */
 static void load_key(HttpCtx *h, int renew) {
     auth_headers_free(&h->auth);
     auth_headers(&h->auth, h->cfg.provider, h->cfg.api_key_env, h->catalog_env, h->cfg.api_key_helper,

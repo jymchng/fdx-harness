@@ -71,7 +71,7 @@ The provider id is a free-form slug and is independent of the wire dialect.
 `dialect` (`"anthropic"` | `"openai"`, env `FDX_DIALECT`) wins over the catalog
 match, which wins over the default `openai`. `apiKeyEnv` (env
 `FDX_API_KEY_ENV`) names an explicit key variable; the full key chain is
-`apiKeyEnv > catalog key env > <PROVIDER>_API_KEY > credentials.json`.
+`apiKeyEnv > catalog key env > <PROVIDER>_API_KEY > ~/.fdx/auth.json`.
 
 `"providers": {"gw": {"baseUrl": "...", "dialect": "anthropic",
 "apiKeyEnv": "GW_API_KEY", "models": ["gpt-6-luna"]}}` defines a provider once:

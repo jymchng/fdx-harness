@@ -133,7 +133,7 @@ are set with `fdx auth`.
 | `claude agents` | partly | prints the list of sessions, with `--json`; the view is `fdx` itself |
 | `claude attach`, `logs`, `stop`, `respawn` | partly | `fdx session attach`, `logs`, `stop`, `restart` |
 | `claude rm`, `claude purge` | missing | |
-| `claude auth login`, `logout`, `status` | partly | `fdx auth set`, `login`, `remove`, `status`, for any provider (`test_auth`) |
+| `claude auth login`, `logout`, `status` | partly | `fdx auth login`, `logout`, `status`, for any provider, as in OnlyBash (`test_auth`, `test_chatgpt_login.py`) |
 | `claude mcp list`, `get`, `reset-project-choices` | partly | `list` and `get` read the configuration and do not connect; `src/mcp_cli.c`, `tests/pty_mcp_json.py` |
 | `claude mcp add`, `add-json`, `remove` | same | `--scope`, `--transport`, `--env`, `--header`, `--client-id`, `--client-secret`, `--callback-port`; `mcp_from_the_shell`, `mcp_client_id` |
 | `claude mcp login`, `logout` | same | also `--no-browser` and pasting the answer; `mcp_login`, `docs/evidence/card-386` |
