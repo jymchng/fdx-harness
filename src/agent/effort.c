@@ -134,6 +134,13 @@ void effort_pick(int level) {
     pthread_mutex_unlock(&G_mx);
 }
 
+int effort_picked(void) {
+    pthread_mutex_lock(&G_mx);
+    int level = g_level;
+    pthread_mutex_unlock(&G_mx);
+    return level;
+}
+
 void thinking_pick(int on) {
     pthread_mutex_lock(&G_mx);
     g_think = on;

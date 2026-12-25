@@ -101,6 +101,11 @@ in the session process (documented deviations from the minimal §9 list):
   reply-to="…">` with a note that it is not from the user and cannot approve
   anything; clients show `Message from …`, and `agent.user_message` carries
   both fields. Without `from` the message is the user's, as before.
+- `session.copy_terms` — saves the conversation and returns what a copy of the
+  session goes on with (model, effort, mode, grants of this session, added
+  folders, rules added while it ran) and `messages`. `session.adopt_terms`
+  gives that to the copy, which must be idle. Both need the controller role;
+  `/branch` and `/fork` use them.
 - `agent.user_message` event — keeps observer mirrors in sync with user
   input.
 - `session.get_events_since` — named in §10.3, implemented as a method.

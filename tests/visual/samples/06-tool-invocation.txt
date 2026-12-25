@@ -1,6 +1,3 @@
-
-  - list the files — inspect the project structure
-  - read @path/file.c — read and outline a file
   - search term — find text across the project
   - create notes.txt — create a file (with approval)
   - add a comment to @src/main.c — edit a file (with approval)
@@ -16,7 +13,10 @@
 ⏺ Listed .  ✓
   ⎿ Listing project structure
 
-● 2 top-level entries. Ask me to read a specific file (e.g. @README.md) for
+● README.md
+  src/
+
+  2 top-level entries. Ask me to read a specific file (e.g. @README.md) for
   details.
 ────────────────────────────────────────────────────────────────────────────────
 > Try "how does this project work?"

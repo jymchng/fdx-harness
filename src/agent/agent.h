@@ -150,6 +150,7 @@ Agent *mgr_pending_approval(AgentMgr *m);
 int    mgr_working_count(AgentMgr *m);
 int    mgr_always_allows(AgentMgr *m, const char *key);
 void   mgr_always_add(AgentMgr *m, const char *key);
+char **mgr_always_list(AgentMgr *m, size_t *n);        /* a copy: fs_free_list() */
 void   mgr_cancel(Agent *a);
 void   mgr_reap_finished(AgentMgr *m);
 /* role + capability assignment (Execution Engine PRD 3.2/6.3) */

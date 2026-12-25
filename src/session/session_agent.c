@@ -380,8 +380,8 @@ static void pump_status(FdxSession *s);
 /* All agents share one file, so writing it needs all of them to hold still.
  * Another agent's thread may hold its lock for a moment, or wait for the
  * storage: never block on it, try again. */
-void sagent_flush(FdxSession *s) {
-    if (!s->agent) return;
+int sagent_flush(FdxSession *s) {
+    if (!s->agent) return 0;
     for (int attempt = 0; attempt < 20; attempt++) {
         if (attempt) msleep(1);
         if (s->eng && pthread_mutex_trylock(&s->eng->spawn_mx) != 0) continue;   /* the list grows */
@@ -390,8 +390,9 @@ void sagent_flush(FdxSession *s) {
         if (held == n) storage_flush();
         for (size_t i = held; i > 0; i--) pthread_mutex_unlock(&s->mgr.a[i - 1]->mx);
         if (s->eng) pthread_mutex_unlock(&s->eng->spawn_mx);
-        if (held == n) return;
+        if (held == n) return 1;
     }
+    return 0;
 }
 
 static AgentStatus status_sent = (AgentStatus)-1;     /* the last one pump_status saw */

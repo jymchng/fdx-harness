@@ -742,7 +742,8 @@ static int eng_plan_tool(EngCtx *c, const char *p, char **out, size_t *outlen,
         *outlen = s.len;
         record_tool_call(c, "ExitPlanMode", plan, TI_OK, *out);
         eng_lock(a);
-        Msg *m = conv_add_activity(&a->conv, "Plan approved", NULL, ACT_DONE);
+        Msg *m = conv_add_activity(&a->conv, "Plan approved", plan, ACT_DONE);
+        conv_set_activity_kind(m, ACT_DETAIL_PLAN);
         eng_unlock(a);
         storage_note_activity(a, m);
     } else {
