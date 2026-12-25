@@ -1,0 +1,30 @@
+∴ Thinking
+
+● done
+· 2 skills changed · saved in .fdx/settings.local.json
+> look at the start page
+
+∴ Thinking
+
+● I look.
+⏺ Read apps/web/index.html  ✓
+
+● done
+> /review
+⏺ Loaded skill review  ✓
+  ⎿ Skill: review
+
+    Review it.
+
+● I look.
+⏺ Read apps/web/index.html  ✓
+
+● done
+· Hooks of the skill review, while it is in use:
+  PreToolUse, matcher "Bash"
+  command: ./check-command.sh (once)
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

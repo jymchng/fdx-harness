@@ -85,6 +85,7 @@ int automem_place(const Config *cfg, const char *root, AutoMem *m, char *why, si
     else if (run_options()->bare) no = "this session runs with --bare";
     else if (env && (!strcmp(env, "1") || !strcasecmp(env, "true"))) no = "CLAUDE_CODE_DISABLE_AUTO_MEMORY";
     else if (mds && (!strcmp(mds, "1") || !strcasecmp(mds, "true"))) no = "CLAUDE_CODE_DISABLE_CLAUDE_MDS";
+    else if (cfg->auto_memory_locked) no = "autoMemoryEnabled is false in the managed settings";
     else if (turned < 0) no = "turned off here";
     else if (!turned && cfg->auto_memory_off && !(env && !strcmp(env, "0"))) no = "autoMemoryEnabled is false";
     else if (!root || !realpath(root, repo) || !trust_is_trusted(repo)) no = "this folder is not trusted";

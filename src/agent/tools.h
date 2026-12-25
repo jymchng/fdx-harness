@@ -102,12 +102,18 @@ typedef struct {
     const char *spill;          /* a file to make for the whole output when it is longer, or NULL */
     size_t total;               /* out: bytes it wrote */
     int spilled;                /* out: the file is there */
-    volatile int *move;         /* when it is not 0, adopt takes the running command over, or NULL */
+    /* It can go on without the caller: when *move is not 0 (move may be NULL),
+     * after move_after_ms (0: never), and at its time limit. adopt takes it over. */
+    volatile int *move;
+    int64_t move_after_ms;
+    int move_at_limit;
     /* pid leads its process group, fd is the pipe with its output, out what it
-     * wrote so far. Returns its number, or -1 when it has no room: it goes on here. */
-    int (*adopt)(void *ud, pid_t pid, int fd, const char *out, size_t n);
+     * wrote so far, file (or NULL) has all of that. Returns its number, or -1
+     * when it has no room: it goes on here. */
+    int (*adopt)(void *ud, pid_t pid, int fd, const char *out, size_t n, const char *file);
     void *adopt_ud;
     int moved;                  /* out: that number + 1, 0: it ended here */
+    enum { MOVED_BY_USER, MOVED_AFTER, MOVED_AT_LIMIT } moved_why;
 } ExecSpec;
 ToolResult tool_exec(ExecSpec *x);
 /* In a child before exec: close everything above stderr. */

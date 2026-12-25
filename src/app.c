@@ -17,6 +17,7 @@
 #endif
 #include "agent/sandbox.h"
 #include "agents.h"
+#include "managed.h"
 #include "pluginset.h"
 #include "plugin_panel.h"
 #include "plugin_store.h"
@@ -906,6 +907,12 @@ static void app_report_rules(App *ap, const char *project) {
         sys_msg_error(ap, text);
         free(text);
     }
+    const char *notes = managed_settings(0)->notes;
+    if (notes) {
+        char *text = xstrdupf("About the managed settings of this machine:\n%.*s", (int)strlen(notes) - 1, notes);
+        sys_msg_error(ap, text);
+        free(text);
+    }
     sb_clear(&b);
     if (sandbox_start_note(c, &b)) sys_msg_error(ap, xstrdup(b.s));
     sb_free(&b);
@@ -926,7 +933,11 @@ void app_rules_at_start(App *ap) {
     Config *c = app_rules_of(ap, project);
     Sb b; sb_init(&b);
     int n = perm_rules_report(c, &b), m = config_unread_report(c, &b);
-    if (n && !ap->hub_note[0]) {
+    if (managed_settings(0)->notes && !ap->hub_note[0]) {
+        snprintf(ap->hub_note, sizeof ap->hub_note, "Something is wrong with the managed settings of this machine: "
+                 "a session names it, and /doctor there");
+        ap->hub_note_err = 1;
+    } else if (n && !ap->hub_note[0]) {
         snprintf(ap->hub_note, sizeof ap->hub_note, "%d permission rule%s not understood: "
                  "a session names %s, and /permissions there", n, n == 1 ? " is" : "s are",
                  n == 1 ? "it" : "them");
@@ -1475,9 +1486,18 @@ static void app_index_files(App *ap) {
     ap->files = fileindex_new(ap->files_place, FILEINDEX_MAX_FILES, files_indexed, NULL);
 }
 
+static void skills_load(App *ap);   /* defined with the main loop */
+
 /* The mode changed by a tool of the agent or in another terminal. */
 static void app_follow_mode(App *ap) {
     TuiSession *t = ap->cur;
+    const char *dirs = t && t->skill_dirs ? t->skill_dirs : "";
+    if (strcmp(dirs, ap->skill_dirs ? ap->skill_dirs : "") && ap->state != ST_SKILLS) {
+        free(ap->skill_dirs);               /* the skills of folders below that it uses */
+        ap->skill_dirs = xstrdup(dirs);
+        skills_nested_set(dirs);
+        skills_load(ap);
+    }
     if (!t || !t->mode_moved) return;
     t->mode_moved = 0;
     int mode = ux_mode_from_name(t->mode);
@@ -3713,7 +3733,6 @@ void app_show_help(App *ap) {
 }
 
 /* ---- slash commands ---- */
-static void skills_load(App *ap);   /* defined with the main loop */
 
 static void cmd_help(App *ap) {
     Sb b; sb_init(&b);
@@ -3794,6 +3813,9 @@ void app_doctor_text(Sb *b, const Config *c, const Config *rules, const char *pr
     free(home);
     sb_add(b, "\n· settings files: ");
     config_sources_report(rules, project, b);
+    const ManagedSettings *org = managed_settings(0);
+    if (org->notes) sb_addf(b, "\n✗ managed settings:\n%.*s", (int)strlen(org->notes) - 1, org->notes);
+    if (org->fatal) sb_addf(b, "\n✗ managed settings that keep fdx from starting:\n%.*s", (int)strlen(org->fatal) - 1, org->fatal);
     sb_add(b, sandbox_problem(rules) ? "\n✗ sandbox: " : "\n· sandbox: ");
     sandbox_report(rules, b);
     if (rules->unused_keys[0])
@@ -4769,6 +4791,11 @@ static void cmd_permissions(App *ap, const char *arg) {
             sys_msg_error(ap, xstrdupf("Malformed rule '%s' (use Tool or Tool(specifier)).", rest));
             return;
         }
+        if (!strcmp(list, "allow") && ap->cfg.managed_rules_only) {
+            sys_msg_error(ap, "Not added: on this machine only the allow rules of the managed settings count "
+                              "(allowManagedPermissionRulesOnly).");
+            return;
+        }
         PermRuleSet *set = !strcmp(list, "deny") ? &ap->cfg.perm_deny :
                            !strcmp(list, "ask") ? &ap->cfg.perm_ask : &ap->cfg.perm_allow;
         config_perm_add(set, rest, PERM_SRC_RUNTIME);
@@ -4820,6 +4847,65 @@ static void cmd_permissions(App *ap, const char *arg) {
     sb_add(&b, "Prompts offer: 1 Yes · 2 don't ask again · 3 No (esc).");
     sys_msg(ap, b.s);
     sb_free(&b);
+}
+
+/* ---- /skills ---- */
+
+static void skills_open(App *ap) {
+    if (!ap->skills.n) {
+        char *text = skills_list_text(&ap->skills);
+        sys_msg(ap, text);
+        free(text);
+        return;
+    }
+    ap->skills_state = xrealloc(ap->skills_state, ap->skills.n);
+    for (size_t i = 0; i < ap->skills.n; i++) ap->skills_state[i] = (unsigned char)ap->skills.v[i].state;
+    ap->skills_sel = 0;
+    ap->state = ST_SKILLS;
+    ap->dirty = 1;
+}
+
+/* What was changed goes into the project's own local settings. */
+static void skills_close(App *ap) {
+    Sb now; sb_init(&now);
+    int n = 0;
+    for (size_t i = 0; i < ap->skills.n; i++) {
+        if (ap->skills_state[i] == ap->skills.v[i].state) continue;
+        sb_addf(&now, "%s %s\n", skill_state_name((SkillState)ap->skills_state[i]), ap->skills.v[i].name);
+        n++;
+    }
+    ap->state = ap->cur ? ST_CONVERSATION : ST_AGENTS_HUB;
+    ap->dirty = 1;
+    if (!n) { sb_free(&now); return; }
+    char path[1100];
+    perm_scope_path(ap, "local", path, sizeof path);
+    int saved = config_skill_states_save(path, now.s) == 0;
+    int told = tui_set_skills(ap->cur, now.s) == 0;
+    char *text = xstrdupf("%d skill%s changed%s%s", n, n == 1 ? "" : "s",
+                          told ? "" : " · this session keeps its list until it is restarted",
+                          saved ? " · saved in .fdx/settings.local.json" : " · it could not be saved in .fdx/settings.local.json");
+    if (saved) sys_msg(ap, text);
+    else sys_msg_error(ap, text);
+    free(text);
+    sb_free(&now);
+    skills_load(ap);
+}
+
+static void dispatch_skills(App *ap, Key *k) {
+    int n = (int)ap->skills.n;
+    unsigned char *st = &ap->skills_state[ap->skills_sel];
+    ap->dirty = 1;
+    switch (k->code) {
+        case K_UP: case K_DOWN: ap->skills_sel = (ap->skills_sel + (k->code == K_DOWN ? 1 : -1) + n) % n; break;
+        case K_HOME: ap->skills_sel = 0; break;
+        case K_END: ap->skills_sel = n - 1; break;
+        case K_CHAR:
+            if (k->cp == ' ' && skills_can_override(&ap->skills.v[ap->skills_sel]))
+                *st = (unsigned char)((*st + 1) % SKILL_STATES);
+            break;
+        case K_ESC: skills_close(ap); break;
+        default: break;
+    }
 }
 
 /* /sandbox. As documented for Claude Code it writes the project's own file,
@@ -4885,7 +4971,16 @@ static void cmd_hooks(App *ap) {
     Sb b; sb_init(&b);
     HookSet all = ap->cfg.hooks;
     plugins_hooks(&all, ap->root);
+    int ok = 0;                     /* those of skills are in the session alone */
+    JVal *resp = NULL;
+    const char *used = "";
+    if (ap->cur && ap->cur->cl && ap->cur->attached &&
+        ipc_client_request(ap->cur->cl, "session.skill_hooks", j_obj(), 1500, &ok, &resp) == 0 && ok)
+        used = j_as_str(j_obj_get(resp, "text"), "");
     hooks_describe(&all, &b);
+    if (*used && !strncmp(b.s, NO_HOOKS, strlen(NO_HOOKS))) sb_clear(&b);
+    sb_add(&b, used);
+    j_free(resp);
     sys_msg(ap, b.s);
     sb_free(&b);
 }
@@ -5810,6 +5905,8 @@ void app_do_command(App *ap, const char *line) {
         Config *rules = app_rules_of(ap, t->project);
         Sb files; sb_init(&files);
         config_sources_report(rules, t->project, &files);
+        const char *notes = managed_settings(0)->notes;
+        if (notes) sb_addf(&files, "\nManaged settings:\n%.*s", (int)strlen(notes) - 1, notes);
         JVal *mem = tui_memory(t, -1);
         const char *over = j_as_str(j_obj_get(j_obj_get(mem, "auto"), "warning"), "");
         if (*over) sb_addf(&files, "\n%s", over);
@@ -6155,9 +6252,7 @@ void app_do_command(App *ap, const char *line) {
                  ap->skills.n, ap->skills.n == 1 ? "" : "s");
         sys_msg(ap, note);
     } else if (!strcmp(cmd, "/skills")) {
-        char *text = skills_list_text(&ap->skills);
-        sys_msg(ap, text);
-        free(text);
+        skills_open(ap);
     }
     else if (!strcmp(cmd, "/rename")) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
@@ -6196,7 +6291,11 @@ void app_do_command(App *ap, const char *line) {
         app_end_current_session(ap);             /* end the attached session */
     } else {
         const Skill *sk = cmd[0] == '/' ? skills_find(&ap->skills, cmd + 1) : NULL;
-        if (sk) {
+        if (sk && sk->state == SKILL_OFF) {
+            char *off = xstrdupf("/%s is turned off (skillOverrides). /skills turns it on again.", sk->name);
+            sys_msg_error(ap, off);
+            free(off);
+        } else if (sk) {
             app_run_skill(ap, sk, arg);
         } else if (!run_mcp_prompt(ap, cmd, arg)) {
             char msg[128];
@@ -8630,7 +8729,7 @@ static unsigned key_contexts(const App *ap, int *typing) {
         case ST_CHANGE_REVIEW: return KC_GLOBAL | KC_DIFF;
         case ST_REWIND: *typing = ap->rewind_open; return KC_GLOBAL | KC_MESSAGES | KC_SELECT;
         case ST_RESUME: *typing = 1; return KC_GLOBAL | KC_SELECT;
-        case ST_TASKS: case ST_TEAM: case ST_TRUST_MANAGER: case ST_SUBAGENT:
+        case ST_TASKS: case ST_TEAM: case ST_TRUST_MANAGER: case ST_SKILLS: case ST_SUBAGENT:
             *typing = 1;                                    /* letters are their commands */
             return KC_GLOBAL | KC_SELECT;
         case ST_AGENTS_HUB:
@@ -9302,6 +9401,7 @@ static void dispatch_key(App *ap, Key *k) {
         }
         case ST_TRUST_MANAGER: dispatch_trust_manager(ap, k); break;
         case ST_PLUGINS: dispatch_plugins(ap, k); break;
+        case ST_SKILLS: dispatch_skills(ap, k); break;
         case ST_AGENTS_HUB: {
             size_t n = ap->nsess;
             if (ap->popup.kind != POPUP_NONE) {   /* hub model modal */
@@ -10573,8 +10673,8 @@ static void dispatch_key(App *ap, Key *k) {
             int is_question = t && !strcmp(t->appr_kind, "question");
             int is_exec = t && ux_perm_is_exec(t->appr_tool, t->appr_title), is_host = t && !strcmp(t->appr_kind, "network");
             UxPermOption opts[UX_PERM_OPTION_COUNT];
-            int nopts = is_plan ? 3 : ux_perm_options(is_host ? UX_PERM_FOR_HOST
-                                                          : t && t->appr_tool && !strcmp(t->appr_tool, "EnterPlanMode") ? UX_PERM_ONLY_ONCE
+            int nopts = is_plan ? 3 : ux_perm_options(ap->cfg.managed_rules_only || (t && t->appr_tool && !strcmp(t->appr_tool, "EnterPlanMode"))
+                                                          ? UX_PERM_ONLY_ONCE : is_host ? UX_PERM_FOR_HOST
                                                           : is_exec && t->appr_no_auto ? 2 : is_exec, opts);
             /* Tab opens/closes the comment field (Claude Code approval UX) */
             if (ap->appr_comment_open) {
@@ -10823,9 +10923,12 @@ static void dispatch_key(App *ap, Key *k) {
 /* discover SKILL.md files and expose each as a "/" command */
 static void skills_load(App *ap) {
     ux_command_clear_dynamic();
+    if (ap->state == ST_SKILLS) ap->state = ap->cur ? ST_CONVERSATION : ST_AGENTS_HUB;     /* its rows are gone */
     skills_free(&ap->skills);
     skills_init(&ap->skills);
-    size_t n = skills_discover(&ap->skills, ap->root);
+    Config *c = app_rules_of(ap, ap->root);         /* skillOverrides, of the project too */
+    size_t n = skills_for(&ap->skills, ap->root, c);
+    free(c);
     for (size_t i = 0; i < n; i++) {
         const Skill *sk = &ap->skills.v[i];
         if (!skills_menu_visible(sk)) continue;
@@ -11124,6 +11227,10 @@ int app_run(App *ap) {
     ux_command_clear_dynamic();
     keymap_free();
     skills_free(&ap->skills);
+    free(ap->skill_dirs);
+    free(ap->skills_state);
+    ap->skill_dirs = NULL;
+    ap->skills_state = NULL;
     app_popup_close(ap);
     fileindex_free(ap->files);        /* cancels a running index build */
     ap->files = NULL;

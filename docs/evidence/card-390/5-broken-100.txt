@@ -1,0 +1,40 @@
+fdx: the managed settings of this machine cannot be used, so fdx does not start.
+/etc/claude-code/managed-settings.d/10-team.json: is not valid JSON
+Ask whoever administers this machine.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

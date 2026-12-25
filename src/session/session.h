@@ -80,6 +80,7 @@ typedef struct FdxSession {
     unsigned goal_told;        /* the goal_version() the terminals know */
     int leaving;                       /* /clear left it: it stops when its work is done */
     int print_mode;            /* started for one `fdx -p`: ends when that is gone */
+    int print_waits;           /* its work is done but for commands in the background */
     int64_t print_gone;        /* since when it is */
     struct Titles *titles;     /* the title that is being made (titles.h), or NULL */
     int titled, title_asked;   /* the first prompt has been here; /rename waits for a name */
@@ -182,7 +183,6 @@ JVal *sagent_rewind_points(FdxSession *s, int msg_id);
  * were put back (code_reverted) and which were not (skipped). Returns 0 ok,
  * -1 no such message, -2 the agent is busy, -3 no checkpoint for the files. */
 int  sagent_rewind(FdxSession *s, int to_msg_id, int what, JVal *out);
-#define FDX_SUMMARIZED_NOTE  "Summarized conversation (ctrl+o to see the summary)."
 /* The messages from to_msg_id on became `summary`, which the model has. */
 void sagent_summarized(FdxSession *s, int to_msg_id, const char *summary);
 /* engine internal-event bridge: publishes engine events via sess_publish */

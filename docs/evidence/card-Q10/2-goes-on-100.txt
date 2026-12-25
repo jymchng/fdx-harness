@@ -1,0 +1,30 @@
+● done
+> find the login code
+
+∴ Thinking
+
+● I look.
+⏺ Spawning subagent Explore · Find the login code  ✓
+
+● I look.
+⏺ Waiting for subagent all  ✓
+
+● done
+> now ask it about logout
+
+∴ Thinking
+
+● I look.
+⏺ Message to subagent Explore-2  ✓
+
+● I look.
+⏺ Waiting for subagent all  ✓
+
+● I look.
+⏺ Listing subagents  ✓
+
+● done
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

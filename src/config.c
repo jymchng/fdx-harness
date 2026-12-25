@@ -4,6 +4,7 @@
 #define _GNU_SOURCE
 #endif
 #include "config.h"
+#include "managed.h"
 #include "agent/effort.h"
 #include "trust.h"
 #include "runopts.h"
@@ -58,8 +59,9 @@ void config_defaults(Config *c) {
 
     /* Phase 3: execution engine defaults (PRD section 16, illustrative defaults) */
     c->agents_max_concurrent = 5;
+    c->agents_max_subagents = sysconf(_SC_PHYS_PAGES) / 1024 * (sysconf(_SC_PAGESIZE) / 1024) > 4096 ? 64 : 32;
     c->agents_dynamic_spawn = 1;
-    c->agents_max_delegation_depth = 4;
+    c->agents_max_delegation_depth = 3;
     snprintf(c->orch_strategy, sizeof c->orch_strategy, "dynamic");
     c->orch_continuous = 1;
     snprintf(c->ws_strategy, sizeof c->ws_strategy, "hybrid");
@@ -164,8 +166,16 @@ static void rule_refused(Config *c, const char *list, const char *rule, int sour
 static void rule_add(Config *c, const char *list, const char *rule, int source) {
     PermRuleSet *set = !strcmp(list, "deny") ? &c->perm_deny
                      : !strcmp(list, "ask") ? &c->perm_ask : &c->perm_allow;
+    if (c->managed_rules_only && source != PERM_SRC_MANAGED && source != PERM_SRC_RUNTIME && set != &c->perm_allow) return;
     if (config_perm_add(set, rule, source) != 0)
         rule_refused(c, list, rule, source, config_perm_valid(rule));
+}
+
+/* A positive whole number in plain digits; anything else is ignored. */
+static void env_whole(const char *name, int *to) {
+    const char *v = getenv(name);
+    size_t n = v ? strspn(v, "0123456789") : 0;
+    if (n && n < 9 && !v[n] && atoi(v) > 0) *to = atoi(v);
 }
 
 static void apply(Config *c, const char *section, const char *key, const char *val) {
@@ -250,9 +260,12 @@ static void apply(Config *c, const char *section, const char *key, const char *v
         else if (!strcmp(key, "shutdown_timeout_seconds")) c->shutdown_timeout_seconds = ival > 0 ? ival : 5;
         else if (!strcmp(key, "heartbeat_interval_seconds")) c->heartbeat_interval_seconds = ival > 0 ? ival : 10;
     } else if (!strcmp(section, "agents")) {
-        if (!strcmp(key, "max_concurrent")) c->agents_max_concurrent = ival > 0 && ival <= 32 ? ival : 5;
+        if (!strcmp(key, "max_concurrent")) {
+            c->agents_max_concurrent = ival > 0 && ival <= 32 ? ival : 5;
+            if (ival > 0) c->agents_max_subagents = ival;
+        }
         else if (!strcmp(key, "dynamic_spawn")) c->agents_dynamic_spawn = bval;
-        else if (!strcmp(key, "max_delegation_depth")) c->agents_max_delegation_depth = ival > 0 && ival <= 16 ? ival : 4;
+        else if (!strcmp(key, "max_delegation_depth")) c->agents_max_delegation_depth = ival > 0 && ival <= 16 ? ival : 3;
     } else if (!strcmp(section, "orchestration")) {
         if (!strcmp(key, "strategy")) {
             if (!strcmp(val, "dynamic") || !strcmp(val, "lead_workers") ||
@@ -629,6 +642,11 @@ static int env_key_reserved(const char *k, const char *v) {
  * project are always read, so that /hooks can show them; whether they run is
  * for hooks_trusted() to say. */
 static void settings_apply_hooks(Config *c, JVal *o, int source, HookSource hook_src) {
+    if (source == PERM_SRC_MANAGED) {       /* the lists: managed_begin() */
+        const JVal *none = j_obj_get(o, "disableAllHooks");
+        if (none) c->hooks.disabled = c->hooks.managed_off = j_as_bool(none, 0);
+        return;
+    }
     if (c->restrict_only) {             /* a file that is left out can only switch them off */
         if (j_as_bool(j_obj_get(o, "disableAllHooks"), 0) &&
             settings_may(c, source, PROJECT_TRUSTED, j_obj_get(o, "disableAllHooks"))) c->hooks.disabled = 1;
@@ -660,7 +678,8 @@ static void settings_apply_hooks(Config *c, JVal *o, int source, HookSource hook
 
 /* permissions.additionalDirectories: the lists of all files count. */
 static void settings_apply_dirs(Config *c, JVal *dirs, int source) {
-    if (!settings_may(c, source, PROJECT_TRUSTED, dirs)) return;
+    if (c->managed_again || !settings_may(c, source, PROJECT_TRUSTED, dirs)) return;
+    if (c->box.project_adds_none && (source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL)) return;
     for (size_t i = 0; i < j_arr_len(dirs); i++) {
         const char *dir = j_as_str(j_arr_get(dirs, i), "");
         size_t used = strlen(c->perm_add_dirs), len = strlen(dir);
@@ -692,7 +711,7 @@ static void settings_apply_restrictions(Config *c, const JVal *o, int source) {
     if (!from_project)               /* it would keep the person from answering */
         c->perm_deny_prompts |= j_as_bool(j_obj_get(perms, "denyInsteadOfPrompting"), 0);
     /* a project that is trusted decides about its own commands, as documented */
-    int lifts = (!from_project || c->project_level >= PROJECT_TRUSTED) && !c->restrict_only;
+    int lifts = (!from_project || (c->project_level >= PROJECT_TRUSTED && !c->box.project_adds_none)) && !c->restrict_only;
     int on = j_as_bool(j_obj_get(box, "enabled"), c->sandbox_enabled);
     int must = j_as_bool(j_obj_get(box, "failIfUnavailable"), c->sandbox_required);
     c->sandbox_enabled = on || (!lifts && c->sandbox_enabled);
@@ -704,6 +723,7 @@ static void settings_apply_restrictions(Config *c, const JVal *o, int source) {
 static void box_path(Config *c, const char *path, int what, int source, int claude) {
     int of_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
     BoxSettings *b = &c->box;
+    if (what == BOX_ALLOW_READ && b->managed_reads && source != PERM_SRC_MANAGED) return;
     char *home = fs_home_dir(), *full = NULL;
     if (!strcmp(path, "~") || !strncmp(path, "~/", 2)) full = xstrdupf("%s/%s", home, path[1] ? path + 2 : "");
     else if (path[0] == '/') full = xstrdup(path);
@@ -761,7 +781,8 @@ static void settings_apply_sandbox(Config *c, const JVal *o, int source, int cla
     const JVal *box = j_obj_get(o, "sandbox"), *fs = j_obj_get(box, "filesystem"), *net = j_obj_get(box, "network"),
                *cred = j_obj_get(box, "credentials"), *v;
     int from_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
-    int gives = !c->restrict_only && (!from_project || c->project_level >= PROJECT_TRUSTED);
+    int gives = !c->restrict_only && (!from_project || (c->project_level >= PROJECT_TRUSTED && !c->box.project_adds_none));
+    int opens = !c->box.managed_hosts || source == PERM_SRC_MANAGED;
     BoxSettings *b = &c->box;
     if (!box || box->t != J_OBJ) return;
     box_paths(c, j_obj_get(fs, "denyWrite"), BOX_DENY_WRITE, source, claude);
@@ -789,10 +810,11 @@ static void settings_apply_sandbox(Config *c, const JVal *o, int source, int cla
         if (*path) box_path(c, path, write ? BOX_DENY_WRITE : BOX_DENY_READ, source, claude);
     }
     box_hosts(b, j_obj_get(net, "deniedDomains"), 1, from_project);
+    const char *bwrap = source == PERM_SRC_MANAGED ? j_as_str(j_obj_get(box, "bwrapPath"), "") : "";
+    if (*bwrap == '/') snprintf(b->bwrap, sizeof b->bwrap, "%s", bwrap);
     if (!from_project) {
         if ((v = j_obj_get(net, "strictAllowlist"))) b->only_listed = j_as_bool(v, 1);
-        /* fdx has no managed settings: in the person's own file it means the same as the other */
-        if (j_as_bool(j_obj_get(net, "allowManagedDomainsOnly"), 0)) b->only_listed = 1;
+        if (b->managed_hosts) b->only_listed = 1;
     }
     if ((v = j_obj_get(box, "allowUnsandboxedCommands"))) {
         int strict = !j_as_bool(v, 1);
@@ -811,9 +833,11 @@ static void settings_apply_sandbox(Config *c, const JVal *o, int source, int cla
         if (*s && strlen(s) < sizeof b->commands[0] && b->ncommands < FDX_BOX_COMMANDS)
             snprintf(b->commands[b->ncommands++], sizeof b->commands[0], "%s", s);
     }
-    box_hosts(b, j_obj_get(net, "allowedDomains"), 0, from_project);
-    box_port(j_obj_get(net, "httpProxyPort"), from_project, &b->http_port, &b->http_of_project);
-    box_port(j_obj_get(net, "socksProxyPort"), from_project, &b->socks_port, &b->socks_of_project);
+    if (opens) {
+        box_hosts(b, j_obj_get(net, "allowedDomains"), 0, from_project);
+        box_port(j_obj_get(net, "httpProxyPort"), from_project, &b->http_port, &b->http_of_project);
+        box_port(j_obj_get(net, "socksProxyPort"), from_project, &b->socks_port, &b->socks_of_project);
+    }
     box_paths(c, j_obj_get(net, "allowUnixSockets"), BOX_SOCKET, source, claude);
     b->local_binding = j_as_bool(j_obj_get(net, "allowLocalBinding"), b->local_binding);
     b->weak_proc = j_as_bool(j_obj_get(box, "enableWeakerNestedSandbox"), b->weak_proc);
@@ -824,33 +848,39 @@ static void settings_apply_sandbox(Config *c, const JVal *o, int source, int cla
     if ((v = j_obj_get(cred, "preset"))) b->show_credentials = !strcmp(j_as_str(v, ""), "none");
 }
 
+#define ONLY_MANAGED "it counts only in the managed settings of an organization"
+
 /* The others that Claude Code documents. `off` is the value that restricts
  * nothing ("[]": an empty list; in the other lists it leaves nothing over). */
-static const struct { const char *name, *off, *instead; } UNREAD[] = {
-    { "availableModels", NULL, "every model can be chosen" },
-    { "availableModelsMatch", NULL, "every model can be chosen" },
-    { "enforceAvailableModels", NULL, "every model can be chosen" },
-    { "deniedModels", "[]", "every model can be chosen" },
-    { "requiredMinimumVersion", NULL, "fdx has version numbers of its own and does not check them" },
-    { "requiredMaximumVersion", NULL, "fdx has version numbers of its own and does not check them" },
-    { "allowedProviders", NULL, "every provider can be used" },
-    { "enforceAnthropicSignIn", NULL, "every provider and key can be used" },
-    { "forceLoginMethod", NULL, "every provider and key can be used" },
-    { "forceLoginOrgUUID", NULL, "every provider and key can be used" },
-    { "allowManagedPermissionRulesOnly", NULL, "fdx has no managed settings; the rules of every file count" },
-    { "allowManagedHooksOnly", NULL, "fdx has no managed settings; the hooks of every trusted file run" },
-    { "strictKnownMarketplaces", NULL, "fdx has no managed settings; every marketplace can be added" },
-    { "blockedMarketplaces", NULL, "fdx has no managed settings; every marketplace can be added" },
-    { "allowManagedMcpServersOnly", NULL, "fdx has no managed settings; allowedMcpServers of every file counts" },
-    { "strictPluginOnlyCustomization", "[]", "skills, hooks and MCP servers of the person and the project still load" },
-    { "disableSideloadFlags", NULL, "no option is refused" },
-    { "skillOverrides", "on", "write disable-model-invocation or user-invocable in the SKILL.md, or a deny rule Skill(name)" },
-    { "crossSessionInbound", "accept", "messages of other sessions are delivered" },
-    { "isolatePeerMachines", NULL, "use an ask rule for RemoteFDXSession" },
-    { "disableAgentView", NULL, "the hub and background sessions stay available" },
-    { "autoMode.soft_deny", "[]", "auto mode of fdx has no classifier; use ask rules, or disableAutoMode" },
-    { "autoMode.hard_deny", "[]", "auto mode of fdx has no classifier; use deny rules, or disableAutoMode" },
-    { "autoMode.classifyAllShell", NULL, "auto mode of fdx has no classifier; use ask rules, or disableAutoMode" },
+static const struct { const char *name, *off, *instead; int in_managed; /* 1: there it is followed */ } UNREAD[] = {
+    { "availableModels", NULL, "every model can be chosen", 0 },
+    { "availableModelsMatch", NULL, "every model can be chosen", 0 },
+    { "enforceAvailableModels", NULL, "every model can be chosen", 0 },
+    { "deniedModels", "[]", "every model can be chosen", 0 },
+    { "requiredMinimumVersion", NULL, "fdx has version numbers of its own and does not check them", 0 },
+    { "requiredMaximumVersion", NULL, "fdx has version numbers of its own and does not check them", 0 },
+    { "allowedProviders", NULL, "every provider can be used", 0 },
+    { "enforceAnthropicSignIn", NULL, "every provider and key can be used", 0 },
+    { "forceLoginMethod", NULL, "every provider and key can be used", 0 },
+    { "forceLoginOrgUUID", NULL, "every provider and key can be used", 0 },
+    { "allowManagedPermissionRulesOnly", NULL, ONLY_MANAGED, 1 },
+    { "allowManagedHooksOnly", NULL, ONLY_MANAGED, 1 },
+    { "allowManagedMcpServersOnly", NULL, ONLY_MANAGED, 1 },
+    { "strictPluginOnlyCustomization", "[]", ONLY_MANAGED, 1 },
+    { "disableSideloadFlags", NULL, ONLY_MANAGED, 1 },
+    { "sandbox.network.allowManagedDomainsOnly", NULL, ONLY_MANAGED "; strictAllowlist does the same for you", 1 },
+    { "sandbox.filesystem.allowManagedReadPathsOnly", NULL, ONLY_MANAGED, 1 },
+    { "strictKnownMarketplaces", NULL, ONLY_MANAGED, 1 },
+    { "allowedMarketplaces", NULL, ONLY_MANAGED, 1 },
+    { "blockedMarketplaces", NULL, ONLY_MANAGED, 1 },
+    { "disableCommandPluginSources", NULL, ONLY_MANAGED, 1 },
+    { "managedMcpServers", NULL, ONLY_MANAGED, 1 },
+    { "crossSessionInbound", "accept", "messages of other sessions are delivered", 0 },
+    { "isolatePeerMachines", NULL, "use an ask rule for RemoteFDXSession", 0 },
+    { "disableAgentView", NULL, "the hub and background sessions stay available", 0 },
+    { "autoMode.soft_deny", "[]", "auto mode of fdx has no classifier; use ask rules, or disableAutoMode", 0 },
+    { "autoMode.hard_deny", "[]", "auto mode of fdx has no classifier; use deny rules, or disableAutoMode", 0 },
+    { "autoMode.classifyAllShell", NULL, "auto mode of fdx has no classifier; use ask rules, or disableAutoMode", 0 },
 };
 
 static int restricts(const JVal *v, const char *off) {
@@ -863,17 +893,17 @@ static int restricts(const JVal *v, const char *off) {
     return 0;
 }
 
-static void settings_note_unread(Config *c, const JVal *o, const char *path) {
+static void settings_note_unread(Config *c, const JVal *o, const char *path, int managed) {
     if (!o || o->t != J_OBJ) return;
     for (size_t i = 0; i < sizeof UNREAD / sizeof *UNREAD; i++) {
-        const char *key = UNREAD[i].name, *dot = strchr(key, '.');
-        char first[32];
-        snprintf(first, sizeof first, "%.*s", (int)strcspn(key, "."), key);
-        const JVal *v = j_obj_get(o, first);
-        if (v && dot) v = v->t == J_OBJ ? j_obj_get(v, dot + 1) : NULL;
+        const JVal *v = o;
+        char name[64], *save = NULL;
+        if (managed && UNREAD[i].in_managed) continue;
+        snprintf(name, sizeof name, "%s", UNREAD[i].name);
+        for (char *k = strtok_r(name, ".", &save); k && v; k = strtok_r(NULL, ".", &save)) v = j_obj_get(v, k);
         if (!restricts(v, UNREAD[i].off) || c->nunread++ >= FDX_MAX_UNREAD) continue;
         UnreadSetting *u = &c->unread[c->nunread - 1];
-        u->name = key;
+        u->name = UNREAD[i].name;
         u->instead = UNREAD[i].instead;
         snprintf(u->file, sizeof u->file, "%s", path);
     }
@@ -1050,6 +1080,11 @@ static void settings_apply_documented(Config *c, const JVal *o, int source) {
         if (n >= COMPACT_WINDOW_MIN) c->autocompact_window = n;
         else if (!c->ui_only) fprintf(stderr, "fdx: ignoring autoCompactWindow: not a number of tokens from 100000 on\n");
     }
+    if ((v = j_obj_get(o, "bashOutputMaxChars"))) {
+        long n = j_as_long(v, 0);
+        if (n > 0) c->bash_output_chars = n < 4000 ? 4000 : n > 128000 ? 128000 : n;
+        else if (!c->ui_only) fprintf(stderr, "fdx: ignoring bashOutputMaxChars: not a number of characters\n");
+    }
     /* it deletes conversations of the person: no project decides that */
     if (!from_project && (v = j_obj_get(o, "cleanupPeriodDays"))) {
         long n = j_as_long(v, 0);
@@ -1140,7 +1175,42 @@ static void settings_apply_env(Config *c, const JVal *env, int from_project) {
     }
 }
 
-static void settings_apply_skills(Config *c, const JVal *o) {
+/* skillOverrides by what each value hides */
+static const char *const SKILL_STATE[] = { "on", "name-only", "user-invocable-only", "off", NULL };
+
+int config_skill_state(const char *states, const char *name) {
+    int st = -1;
+    size_t n = strlen(name);
+    for (const char *p = states ? states : ""; *p;) {
+        size_t word = strcspn(p, " \n"), len = strcspn(p, "\n");
+        if (p[word] == ' ' && len - word - 1 == n && !strncmp(p + word + 1, name, n))
+            for (int i = 0; SKILL_STATE[i]; i++)
+                if (strlen(SKILL_STATE[i]) == word && !strncmp(SKILL_STATE[i], p, word)) st = i;
+        p += len + (p[len] == '\n');
+    }
+    return st;
+}
+
+static void skill_override(Config *c, const char *name, const JVal *v, int source) {
+    int st = 0, now = config_skill_state(c->skill_states, name);
+    while (SKILL_STATE[st] && strcmp(SKILL_STATE[st], j_as_str(v, ""))) st++;
+    if (!SKILL_STATE[st]) {
+        fprintf(stderr, "fdx: skillOverrides: %.80s: \"%.40s\" is not on, name-only, user-invocable-only or off\n", name,
+                j_as_str(v, "?"));
+        return;
+    }
+    if (!*name || strchr(name, '\n')) return;
+    /* nobody untrusted shows what the person hid */
+    if (st < now && !settings_may(c, source, PROJECT_TRUSTED, v)) return;
+    size_t used = strlen(c->skill_states), need = strlen(name) + strlen(SKILL_STATE[st]) + 2;
+    if (used + need >= sizeof c->skill_states) {
+        fprintf(stderr, "fdx: too many skillOverrides: %.80s and those behind it are ignored\n", name);
+        return;
+    }
+    snprintf(c->skill_states + used, sizeof c->skill_states - used, "%s %s\n", SKILL_STATE[st], name);
+}
+
+static void settings_apply_skills(Config *c, const JVal *o, int source) {
     const JVal *v;
     if ((v = j_obj_get(o, "disableSkillShellExecution")))   /* no file can undo another's */
         c->skill_shell_off |= j_as_bool(v, 0);
@@ -1148,6 +1218,8 @@ static void settings_apply_skills(Config *c, const JVal *o) {
     if (chars > 0 && chars <= 100000) c->skill_desc_max = (int)chars;
     v = j_obj_get(o, "skillListingBudgetFraction");
     if (v && v->t == J_NUM && v->num > 0 && v->num <= 1) c->skill_budget = v->num;
+    v = j_obj_get(o, "skillOverrides");
+    for (size_t i = 0; v && v->t == J_OBJ && i < v->n; i++) skill_override(c, v->keys[i], v->items[i], source);
 }
 
 /* What fdx follows in a settings file of Claude Code. Its other keys are named
@@ -1155,10 +1227,10 @@ static void settings_apply_skills(Config *c, const JVal *o) {
 static const char *const CLAUDE_KEYS[] = {
     "$schema", "model", "agent", "env", "theme", "permissions", "hooks", "disableAllHooks", "allowedHttpHookUrls",
     "httpHookAllowedEnvVars", "trustProjectHooks", "disableSkillShellExecution", "skillListingMaxDescChars",
-    "skillListingBudgetFraction", "disableAutoMode", "allowedMcpServers", "deniedMcpServers",
+    "skillListingBudgetFraction", "skillOverrides", "disableAutoMode", "allowedMcpServers", "deniedMcpServers",
     "enabledMcpjsonServers", "disabledMcpjsonServers", "enableAllProjectMcpServers",
     "effortLevel", "maxEffortLevel", "modelSettings", "alwaysThinkingEnabled", "showThinkingSummaries",
-    "autoCompactEnabled", "autoCompactWindow", "cleanupPeriodDays", "attribution", "includeCoAuthoredBy",
+    "autoCompactEnabled", "autoCompactWindow", "bashOutputMaxChars", "cleanupPeriodDays", "attribution", "includeCoAuthoredBy",
     "language", "editorMode", "apiKeyHelper", "showTurnDuration", "spinnerVerbs", "prefersReducedMotion",
     "terminalProgressBarEnabled", "verbose", "preferredNotifChannel",
     "spinnerTipsEnabled",           /* fdx shows no tips */
@@ -1191,6 +1263,11 @@ static int claude_key_known(const char *key) {
     return 0;
 }
 
+/* what fdx follows in the managed settings alone */
+static int managed_key_known(const char *key) {
+    return !strcmp(key, "claudeMd") || !strcmp(key, "modelPricing") || !strcmp(key, "fallbackModel");
+}
+
 /* A project's file as seen from the project, any other from the home folder. */
 static char *settings_shown(const SettingsFile *file) {
     if (file->source != PERM_SRC_PROJECT && file->source != PERM_SRC_LOCAL) return path_tilde(file->path);
@@ -1204,7 +1281,8 @@ static void note_unused(Config *c, const JVal *o, const SettingsFile *file) {
     int n = 0;
     char *name = settings_shown(file);
     for (size_t i = 0; i < o->n && at < sizeof c->unused_keys; i++) {
-        if (claude_key_known(o->keys[i]) || (!file->claude && fdx_key_known(o->keys[i]))) continue;
+        if (claude_key_known(o->keys[i]) || (file->source == PERM_SRC_MANAGED && managed_key_known(o->keys[i])) ||
+            (!file->claude && fdx_key_known(o->keys[i]))) continue;
         at += (size_t)snprintf(c->unused_keys + at, sizeof c->unused_keys - at, "%s%s%.60s",
                                n ? ", " : name, n ? "" : ": ", o->keys[i]);
         n++;
@@ -1263,6 +1341,7 @@ static void settings_apply_style(Config *c, const JVal *o, int source) {
 static void settings_apply_automem(Config *c, const JVal *o, int source, int claude) {
     JVal *on = j_obj_get(o, "autoMemoryEnabled"), *dir = j_obj_get(o, "autoMemoryDirectory");
     if (on) c->auto_memory_off = !settings_switch(c, source, on, !c->auto_memory_off);
+    c->auto_memory_locked = source == PERM_SRC_MANAGED && c->auto_memory_off && on;
     int from_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
     if (!settings_may(c, source, PROJECT_TRUSTED, dir)) return;
     if (from_project && c->perm_block_reads) return;
@@ -1302,9 +1381,9 @@ static void settings_apply_claude(Config *c, JVal *o, const SettingsFile *file) 
     if (settings_may(c, source, PROJECT_TRUSTED, agent))
         set_text(c->agent, sizeof c->agent, "agent", j_as_str(agent, ""));
     settings_apply_style(c, o, source);
-    settings_apply_automem(c, o, source, 1);
+    settings_apply_automem(c, o, source, source != PERM_SRC_MANAGED);
     settings_apply_effort(c, o, source);
-    settings_apply_skills(c, o);
+    settings_apply_skills(c, o, source);
     settings_apply_documented(c, o, source);
     settings_apply_worktree(c, o);
     settings_apply_hooks(c, o, source, file->scope);
@@ -1322,6 +1401,7 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     }
     if (c->permissions_only || c->restrict_only) {
         settings_apply_permissions(c, o, source, 0);
+        if (!c->restrict_only) settings_apply_skills(c, o, source);
         if (c->restrict_only) {
             settings_apply_hooks(c, o, source, hook_src);
             settings_apply_effort(c, o, source);
@@ -1418,7 +1498,7 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
         setting_note_source(c, "persistShell", source);
     }
 
-    settings_apply_skills(c, o);
+    settings_apply_skills(c, o, source);
     settings_apply_documented(c, o, source);
     settings_apply_permissions(c, o, source, 0);
     settings_apply_hooks(c, o, source, hook_src);
@@ -1461,11 +1541,12 @@ static void settings_load_file(Config *c, const SettingsFile *file) {
         else if (c->restrict_only) {
             settings_apply_hooks(c, root, file->source, file->scope);
             settings_apply_effort(c, root, file->source);
-        } else if (!c->permissions_only) settings_apply_claude(c, root, file);
+        } else if (c->permissions_only) settings_apply_skills(c, root, file->source);
+        else settings_apply_claude(c, root, file);
         c->project_level = level;
     }
     if (root && root->t == J_OBJ && !c->restrict_only) note_unused(c, root, file);
-    settings_note_unread(c, root, file->path);
+    settings_note_unread(c, root, file->path, 0);
     j_free(root);
 }
 
@@ -1620,6 +1701,8 @@ int config_status_load(StatusCommand *to, const char *project_root) {
     int trusted = project_root && project_root[0] && trust_is_trusted(project_root);
     hooks_begin(c, project_root, trusted ? PROJECT_TRUSTED : PROJECT_UNTRUSTED);
     /* first what every file says about hooks: it holds for this command, too */
+    const ManagedSettings *managed = managed_settings(0);
+    c->hooks.managed_only = managed_flag(managed, "allowManagedHooksOnly");
     for (int i = 0; i < nfiles; i++) {
         if (!settings_file_begin(c, &files[i])) continue;
         int of_project = files[i].source == PERM_SRC_PROJECT || files[i].source == PERM_SRC_LOCAL;
@@ -1642,7 +1725,9 @@ int config_status_load(StatusCommand *to, const char *project_root) {
         j_free(root[i]);
     }
     status_apply(&now, j_obj_get(run->settings, "statusLine"));
-    if (c->hooks.disabled || run->bare) memset(&now, 0, sizeof now);
+    settings_apply_hooks(c, managed->root, PERM_SRC_MANAGED, HOOK_SRC_MANAGED);
+    if (c->hooks.disabled || c->hooks.managed_only || run->bare) memset(&now, 0, sizeof now);
+    if (!c->hooks.managed_off && !run->bare) status_apply(&now, j_obj_get(managed->root, "statusLine"));
     hooks_clear(&c->hooks);
     free(c);
     int other = strcmp(now.command, to->command) || now.padding != to->padding ||
@@ -1659,9 +1744,9 @@ void config_project_has(const ProjectHooks *ph, Sb *out) {
         { ph->dirs, "added folder", "added folders" },
         { ph->mode, "permission mode", "permission modes" }, { ph->env, "variable", "variables" },
         { ph->status, "status line command", "status line commands" },
-        { ph->skills, "skill with commands or rules", "skills with commands or rules" },
-        { ph->agents, "agent with a permission mode or a name that is taken",
-          "agents with permission modes or names that are taken" },
+        { ph->skills, "skill with commands, rules or hooks", "skills with commands, rules or hooks" },
+        { ph->agents, "agent with a permission mode, hooks or a name that is taken",
+          "agents with permission modes, hooks or names that are taken" },
         { ph->plugins, "plugin", "plugins" },
         { ph->styles, "output style", "output styles" },
         { ph->other, "more setting", "more settings" },
@@ -1676,6 +1761,8 @@ void config_project_has(const ProjectHooks *ph, Sb *out) {
 void config_sources_report(const Config *c, const char *project_root, Sb *out) {
     SettingsFile files[FDX_SETTINGS_FILES];
     int nfiles = config_settings_files(project_root, files), n = 0;
+    const char *managed = managed_source_name(managed_settings(0));
+    if (managed) { sb_add(out, managed); n++; }
     for (int i = 0; i < nfiles; i++) {
         if (!(c->settings_read & 1u << i)) continue;
         char *path = settings_shown(&files[i]);
@@ -1724,6 +1811,71 @@ int config_settings_files(const char *project_root, SettingsFile out[FDX_SETTING
     return n;
 }
 
+/* ---- managed settings ----
+ *
+ * They are read twice. First what locks something, and their lists, so that
+ * nobody can fill a list and leave no room for them; at the end the single
+ * values, over those of everybody else. */
+static void managed_begin(Config *c, const ManagedSettings *m) {
+    JVal *o = m->root, *perms = j_obj_get(o, "permissions"), *box = j_obj_get(o, "sandbox"),
+         *net = j_obj_get(box, "network"), *unboxed = j_obj_get(box, "allowUnsandboxedCommands");
+    c->managed_rules_only = managed_flag(m, "allowManagedPermissionRulesOnly");
+    c->hooks.managed_only = managed_flag(m, "allowManagedHooksOnly") || managed_locks(m, "hooks");
+    c->box.managed_hosts = j_as_bool(j_obj_get(net, "allowManagedDomainsOnly"), 0);
+    c->box.managed_reads = j_as_bool(j_obj_get(j_obj_get(box, "filesystem"), "allowManagedReadPathsOnly"), 0);
+    c->box.project_adds_none = j_as_bool(j_obj_get(box, "enabled"), 0) &&
+                               (c->box.managed_hosts || (unboxed && !j_as_bool(unboxed, 1)));
+    if (c->managed_rules_only) {            /* those of config.toml are there already */
+        PermRuleSet *sets[] = { &c->perm_deny, &c->perm_ask };
+        for (int s = 0; s < 2; s++) {
+            int n = 0;
+            for (int i = 0; i < sets[s]->n; i++)
+                if (sets[s]->v[i].source == PERM_SRC_RUNTIME) sets[s]->v[n++] = sets[s]->v[i];
+            sets[s]->n = n;
+        }
+    }
+    if (!o) return;
+    static const char *const RULES[] = { "deny", "ask", "allow" };
+    for (int i = 0; i < 3 && !c->ui_only; i++)
+        settings_apply_rule_list(c, RULES[i], j_obj_get(perms, RULES[i]), PERM_SRC_MANAGED);
+    settings_apply_dirs(c, j_obj_get(perms, "additionalDirectories"), PERM_SRC_MANAGED);
+    settings_apply_sandbox(c, o, PERM_SRC_MANAGED, 1);
+    hooks_parse(&c->hooks, j_obj_get(o, "hooks"), HOOK_SRC_MANAGED);
+    const JVal *urls = j_obj_get(o, "allowedHttpHookUrls"), *env = j_obj_get(o, "httpHookAllowedEnvVars");
+    hooks_parse_http_limits(&c->hooks, urls, env);
+    if (urls) c->hooks.http_urls_limited = 2;
+    if (env) c->hooks.http_env_limited = 2;
+}
+
+static void managed_end(Config *c, const ManagedSettings *m) {
+    if (!m->root) return;
+    SettingsFile file = { .source = PERM_SRC_MANAGED, .scope = HOOK_SRC_MANAGED, .claude = 1 };
+    snprintf(file.path, sizeof file.path, "managed settings");
+    if (c->ui_only) { settings_apply_documented(c, m->root, PERM_SRC_MANAGED); return; }
+    BoxSettings *b = &c->box;
+    int paths = b->npaths, commands = b->ncommands, vars = b->nvars, hosts = b->nhosts, over = b->overflow;
+    c->managed_again = 1;
+    settings_apply_permissions(c, m->root, PERM_SRC_MANAGED, 1);
+    c->managed_again = 0;
+    b->npaths = paths; b->ncommands = commands; b->nvars = vars; b->nhosts = hosts; b->overflow = over;
+    if (!c->permissions_only) {
+        const JVal *rates = j_obj_get(m->root, "modelPricing");
+        if (rates) c->nrates = 0, c->rate_multiplier = 0;       /* the person's do not mix with them */
+        settings_apply_pricing(c, rates);
+        if (!run_options()->fallback) settings_apply_fallback(c, j_obj_get(m->root, "fallbackModel"));
+        settings_apply_claude(c, m->root, &file);
+    }
+    else settings_apply_skills(c, m->root, PERM_SRC_MANAGED);
+    note_unused(c, m->root, &file);
+    settings_note_unread(c, m->root, "managed settings", 1);
+}
+
+/* What fdx alone has and that saves the same questions as an allow rule. */
+static void managed_rules_hold(Config *c) {
+    if (!c->managed_rules_only) return;
+    c->auto_approve_writes = c->auto_approve_commands = c->perm_network = 0;
+}
+
 JVal *config_enabled_plugins(const char *project_root, int project_counts) {
     JVal *out = j_obj();
     Config *c = xcalloc(1, sizeof *c);
@@ -1746,6 +1898,8 @@ JVal *config_enabled_plugins(const char *project_root, int project_counts) {
         j_free(read);
     }
     free(c);
+    const JVal *org = j_obj_get(managed_settings(0)->root, "enabledPlugins");       /* nobody changes these */
+    for (size_t k = 0; org && k < org->n; k++) j_obj_set(out, org->keys[k], j_bool(j_as_bool(org->items[k], 0)));
     return out;
 }
 
@@ -1754,11 +1908,12 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     c->project_sends[0] = 0;
     c->agent[0] = 0;
     c->output_style[0] = 0;
-    c->auto_memory_off = c->auto_memory_dir[0] = c->auto_memory_claude[0] = 0;
+    c->auto_memory_off = c->auto_memory_locked = c->auto_memory_dir[0] = c->auto_memory_claude[0] = 0;
     c->perm_add_dirs[0] = 0;
     c->perm_disable_auto = c->perm_deny_prompts = c->perm_block_reads = c->perm_block_writes = 0;
     c->sandbox_enabled = c->sandbox_required = 0;
     memset(&c->box, 0, sizeof c->box);
+    c->managed_again = 0;
     snprintf(c->box_root, sizeof c->box_root, "%s", project_root ? project_root : "");
     c->claude_model[0] = c->unused_keys[0] = 0;
     c->settings_read = 0;
@@ -1767,15 +1922,19 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     c->rate_multiplier = 0;
     c->autocompact_off = c->cleanup_days = c->attribution_given = c->attribution_old_off = 0;
     c->autocompact_window = c->autocompact_fixed = 0;
+    c->bash_output_chars = 0;
     c->autocompact_env = 0;
     c->language[0] = c->api_key_helper[0] = c->attribution_commit[0] = c->attribution_pr[0] = 0;
     c->vim = c->reduced_motion = c->hide_turn_time = c->hide_progress = c->verbose = c->notif = 0;
     c->nverbs = c->verbs_only = 0;
     c->wt_from_head = c->wt_links[0] = 0;
+    c->skill_states[0] = 0;
     /* the list first: an "env" block in one file must not choose the others */
     SettingsFile files[FDX_SETTINGS_FILES];
     int nfiles = config_settings_files(project_root, files);
     hooks_begin(c, project_root, project_level);
+    const ManagedSettings *managed = managed_settings(1);
+    managed_begin(c, managed);
     /* provider and custom-theme definitions are re-read from every scope */
     c->nproviders = 0;
     c->ncustom_themes = 0;
@@ -1790,9 +1949,11 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     }
     c->restrict_only = 0;
     settings_apply_obj(c, (JVal *)run->settings, PERM_SRC_FLAG, HOOK_SRC_EXPLICIT);
-    settings_note_unread(c, run->settings, "--settings");
+    settings_note_unread(c, run->settings, "--settings", 0);
     settings_apply_fallback(c, run->fallback);
-    if (run->bare) hooks_clear(&c->hooks);
+    if (run->bare) hooks_keep_managed(&c->hooks);
+    managed_end(c, managed);
+    managed_rules_hold(c);
     if (c->permissions_only || c->ui_only) return;
     /* environment variables keep their per-key precedence (Claude: a paired
      * env var overrides the settings key) */
@@ -1800,6 +1961,8 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     const char *chosen = getenv("ANTHROPIC_MODEL");     /* before the settings, behind fdx's own name */
     if (chosen && *chosen) snprintf(c->claude_model, sizeof c->claude_model, "%s", chosen);
     if (c->autocompact_off || env_bool(getenv("DISABLE_AUTO_COMPACT"), 0)) c->autocompact_pct = 0;
+    env_whole("CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS", &c->agents_max_subagents);
+    env_whole("CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH", &c->agents_max_delegation_depth);
     c->autocompact_fixed = run->compact_window;
     const char *full = getenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW");
     if (full && *full) {
@@ -1917,6 +2080,7 @@ static unsigned char scope_from_source(int source) {
         case PERM_SRC_LOCAL:   return CONFIG_SCOPE_LOCAL;
         case PERM_SRC_ENV:
         case PERM_SRC_FLAG:    return CONFIG_SCOPE_ENV;
+        case PERM_SRC_MANAGED: return CONFIG_SCOPE_MANAGED;
         default:               return CONFIG_SCOPE_DEFAULT;
     }
 }
@@ -1938,6 +2102,7 @@ const char *config_setting_scope_label(const Config *c, int index) {
         case CONFIG_SCOPE_PROJECT: return "project";
         case CONFIG_SCOPE_LOCAL:   return "project (local)";
         case CONFIG_SCOPE_ENV:     return "env-managed";
+        case CONFIG_SCOPE_MANAGED: return "managed settings";
         default:                  return "default";
     }
 }
@@ -2629,6 +2794,7 @@ const char *config_perm_source_name(int source) {
         case PERM_SRC_ENV:     return "env";
         case PERM_SRC_FLAG:    return "--settings";
         case PERM_SRC_RUNTIME: return "runtime";
+        case PERM_SRC_MANAGED: return "managed";
     }
     return "unknown";
 }
@@ -2700,8 +2866,18 @@ int config_perm_add(PermRuleSet *set, const char *rule, int source) {
     char text[FDX_PERM_RULE_MAX];
     if (rule_canonical(tool, spec, text, sizeof text) != 0) return -1;
     for (int i = 0; i < set->n; i++)
-        if (!strcmp(set->v[i].text, text)) return 0;
-    if (set->n >= FDX_PERM_MAX_RULES) return -1;
+        if (!strcmp(set->v[i].text, text)) {
+            if (source == PERM_SRC_MANAGED) set->v[i].source = PERM_SRC_MANAGED;
+            return 0;
+        }
+    if (set->n >= FDX_PERM_MAX_RULES) {
+        /* a full list of the person must not keep the organization's rule out */
+        int at = set->n - 1;
+        while (source == PERM_SRC_MANAGED && at >= 0 && set->v[at].source == PERM_SRC_MANAGED) at--;
+        if (source != PERM_SRC_MANAGED || at < 0) return -1;
+        memmove(&set->v[at], &set->v[at + 1], (size_t)(set->n - at - 1) * sizeof set->v[0]);
+        set->n--;
+    }
     snprintf(set->v[set->n].text, FDX_PERM_RULE_MAX, "%s", text);
     set->v[set->n].source = (unsigned char)source;
     set->n++;
@@ -2873,6 +3049,36 @@ int config_style_save(const char *path, const char *name) {
     if (!path || !*path || !name) return -1;
     JVal *root = settings_root_load(path);
     j_obj_set(root, "outputStyle", j_str(name));
+    return settings_root_store(path, root);
+}
+
+int config_skill_states_add(Config *c, const char *more) {
+    size_t used = strlen(c->skill_states);
+    if (used + strlen(more) >= sizeof c->skill_states) return -1;
+    memcpy(c->skill_states + used, more, strlen(more) + 1);
+    const JVal *org = j_obj_get(managed_settings(0)->root, "skillOverrides");       /* nobody changes these */
+    for (size_t i = 0; org && org->t == J_OBJ && i < org->n; i++)
+        skill_override(c, org->keys[i], org->items[i], PERM_SRC_MANAGED);
+    return 0;
+}
+
+int config_skill_states_save(const char *path, const char *states) {
+    if (!path || !*path) return -1;
+    JVal *root = settings_root_load(path), *all = j_obj_get(root, "skillOverrides");
+    if (!all || all->t != J_OBJ) {
+        j_obj_set(root, "skillOverrides", j_obj());
+        all = j_obj_get(root, "skillOverrides");
+    }
+    for (const char *p = states; *p;) {
+        size_t word = strcspn(p, " \n"), len = strcspn(p, "\n");
+        if (p[word] == ' ') {
+            char *state = xstrndup(p, word), *name = xstrndup(p + word + 1, len - word - 1);
+            j_obj_set(all, name, j_str(state));
+            free(state);
+            free(name);
+        }
+        p += len + (p[len] == '\n');
+    }
     return settings_root_store(path, root);
 }
 

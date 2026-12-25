@@ -66,6 +66,32 @@ Every merge is a release of its own; the number in brackets is the pull request.
   searches, counted in `/cost`), at most 200 calls a session, and takes
   `allowed_domains` or `blocked_domains`. Where nothing can search, the tool is
   no longer offered.
+- Skills come from every folder up to the root of the repository, and from a
+  folder below once a file there is used; `/folder:name` when the name is taken.
+- `hooks` in the front matter of skills and agents. Those of a skill run from its
+  use to `/clear`, those of an agent while it works. A project's skill follows the
+  rule for its settings files; hooks of its agents always take your trust.
+- `/skills` changes who sees a skill: Space, then Esc saves it as `skillOverrides`
+  in the project's local settings.
+- `model` and `effort` for one `Agent` call.
+- `SendMessage`: the model goes on with a subagent that has finished, with all it
+  knew, or tells one at work something; also after `--resume`. One that you stopped
+  takes messages from you only. `ListAgents` names them.
+- Managed settings: rules for everybody on a machine from
+  `/etc/claude-code/` (macOS: `/Library/Application Support/ClaudeCode/`), as
+  Claude Code documents them: `managed-settings.json`, `managed-settings.d/`,
+  `managed-mcp.json` and `CLAUDE.md`. They win over every file and option, and the
+  keys that count only there work, such as `allowManagedHooksOnly` and
+  `strictKnownMarketplaces`. Only files that nobody but root can change count, and
+  one that cannot be read ends the start with its name. `/status` shows that they
+  are in force.
+- A command that reaches its time limit goes on in the background instead of being
+  stopped; the model gets the file with its output and hears of its end. A
+  subagent's command moves after 3 minutes. `fdx -p` waits for commands in the
+  background, 10 minutes each unless the model asks for more, and prints what the
+  model says about their end; `json` output has the earlier answers in
+  `earlier_results`.
+- `bashOutputMaxChars`: how much of a good command's output the model gets.
 - MCP servers can ask you something during a call, with a form or a link; the hooks
   `Elicitation` and `ElicitationResult` can answer. Only `http://` and `https://`
   links are opened.
@@ -83,6 +109,13 @@ Every merge is a release of its own; the number in brackets is the pull request.
   the page and only its answer goes into the conversation. A long page is read in
   parts of 100,000 characters, a page is kept for 15 minutes, and Esc ends a
   download.
+- `Agent` without a type starts `general-purpose`, which works in the project itself,
+  not `coder` in a copy. 64 subagents may work at once (32 with 4 GB of memory or
+  less), three levels deep; `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` and
+  `CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH` change that.
+- A project's skill with hooks, and an agent file with hooks, count as something that
+  asks for trust. In a folder nobody has decided about, `fdx -p` runs such hooks of
+  skills and says so on stderr.
 - Documentation: a short README for new users; settings, permissions, sandbox, MCP
   servers, themes, worktrees, auto memory and architecture have pages of their own;
   the pages on the command line, commands, keys, providers, print mode, skills and

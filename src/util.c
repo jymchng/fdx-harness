@@ -497,6 +497,12 @@ int fuzzy_match(const char *pattern, const char *text) {
 }
 
 /* ---- misc ---- */
+long bash_output_setting(long set) {
+    static long now;
+    if (set >= 0) __atomic_store_n(&now, set, __ATOMIC_RELAXED);
+    return __atomic_load_n(&now, __ATOMIC_RELAXED);
+}
+
 long env_number(const char *name, long dflt) {
     const char *v = getenv(name);
     char *end;
