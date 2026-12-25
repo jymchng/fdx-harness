@@ -149,7 +149,7 @@ static int header_lines(App *ap, SegLine *out, int max) {
     if (hub) {
         const TuiSession *t = ap->cur;
         char effort[32] = "";
-        if (t && t->effort[0] && strcmp(t->effort, "auto") && (!t->model[0] || !strcmp(t->model, ap->cfg.default_model)))
+        if (t && t->effort[0] && strcmp(t->effort, "auto") && (!t->model[0] || strstr(t->model, id)))
             snprintf(effort, sizeof effort, " · %.15s effort", t->effort);
         if (W >= 50) snprintf(text[nt++], sizeof text[0], "New sessions: %s%s · %s", model, effort, ap->root_label);
         else {
