@@ -673,6 +673,7 @@ static void http_server_stop(void) {
 }
 
 /* how often this text is in the server's log */
+static McpSet *local_set(const char *kind);
 static int logged(const char *what) {
     char *text = NULL;
     size_t n;
@@ -1067,6 +1068,96 @@ static void test_changed_lists(void) {
         mcp_set_free(m);
         if (http) http_server_stop();
     }
+}
+
+/* Our folders for a server that asks: none for one that nobody agreed to. */
+static void test_roots(void) {
+    char want[900], err[400] = "", *out = NULL, *extra = path_join(ROOT, "a b");
+    fs_mkdir_p(extra);
+    CHECK(workdirs_add(PROJ, extra, WORKDIR_SESSION, err, sizeof err) == 0);
+    snprintf(want, sizeof want, "\"uri\": \"file://%s\"", PROJ);
+    for (int modern = 0; modern < 2; modern++) {
+        reset_dirs();
+        McpSet *m;
+        if (modern) m = local_set("new");
+        else {
+            write_text(USER_SETTINGS, "{\"mcpServers\":{\"r\":{\"command\":\"python3\",\"args\":"
+                       "[\"tests/fixtures/mcp_test_server.py\"]}}}");
+            m = connect_set(0, 8000);
+        }
+        for (int unasked = 0; unasked < 2; unasked++) {
+            m->srv[0].cfg.unasked = unasked;
+            CHECK(mcp_call_tool(m, modern ? "mcp__r__ask" : "mcp__r__tool_0", "{\"roots\":1}", &out, err, sizeof err) == 0);
+            if (!out || !strstr(out, "roots") || (!strstr(out, want)) != unasked || (!strstr(out, "/a%20b\"")) != unasked) {
+                fprintf(stderr, "roots %d %d: '%s', error '%s'\n", modern, unasked, out ? out : "", err);
+                fails++;
+            }
+            free(out);
+            out = NULL;
+        }
+        mcp_set_free(m);
+    }
+    workdirs_clear();
+    free(extra);
+}
+
+/* Tends the set until the server is up (1), being tried (2) or has failed (0). */
+static int tend_until(McpSet *m, int want) {
+    for (int64_t end = now_ms() + 8000; now_ms() < end; msleep(5)) {
+        mcp_tend(m);
+        JVal *st = mcp_status_json(m), *a = j_arr_get(st->t == J_ARR ? st : j_obj_get(st, "servers"), 0);
+        int is = j_as_bool(j_obj_get(a, "connecting"), 0) ? 2
+                 : j_as_bool(j_obj_get(a, "alive"), 0) && mcp_tool_count(m) ? 1 : 0;
+        int last = j_as_bool(j_obj_get(a, "retrying"), 0);
+        j_free(st);
+        if (is == want && (want || last)) return 1;
+    }
+    return 0;
+}
+
+/* A remote server that goes away is tried again without a call; after five
+ * tries it has failed and its tools are gone, until it comes back. */
+static void test_comes_back(void) {
+    setenv("FDX_MCP_RETRY_MS", "40", 1);
+    reset_dirs();
+    http_server_start();
+    write_remote(USER_SETTINGS, "http", "/mcp", "");
+    McpSet *m = connect_set(1, 8000);
+    char err[400] = "", *out = NULL;
+    Sb names; sb_init(&names);
+    CHECK(mcp_reconnect_all(m, &names) == 0 && !names.len);
+    /* the call itself, its new connection, and two of ours */
+    check_echo(m, "{\"down\":4}", "echo {\"down\": 4}");
+    CHECK(mcp_call_tool(m, "mcp__r__echo", "{}", &out, err, sizeof err) != 0 && !m->srv[0].alive);
+    free(out);
+    out = NULL;
+    CHECK(tend_until(m, 2) && mcp_tool_count(m) == 1);
+    CHECK(tend_until(m, 1));
+    check_echo(m, "{\"down\":1000}", "echo {\"down\": 1000}");
+    CHECK(mcp_call_tool(m, "mcp__r__echo", "{}", &out, err, sizeof err) != 0);
+    free(out);
+    CHECK(tend_until(m, 0) && mcp_tool_count(m) == 0);
+    /* the person decides: at once, in the background */
+    int64_t t0 = now_ms();
+    CHECK(mcp_reconnect_all(m, &names) == 1 && names.s && !strcmp(names.s, "r") && now_ms() - t0 < 3000);
+    CHECK(!m->srv[0].retrying);
+    sb_free(&names);
+    mcp_set_free(m);
+    http_server_stop();
+    unsetenv("FDX_MCP_RETRY_MS");
+}
+
+/* Revision 2025-11-25: a stream may end before the answer and go on later. */
+static void test_goes_on(void) {
+    reset_dirs();
+    http_server_start();
+    write_remote(USER_SETTINGS, "http", "/resume", "");
+    McpSet *m = connect_set(1, 8000);
+    check_echo(m, "{\"park\":1}", "echo {\"park\": 1}");
+    CHECK(logged("GET /resume") >= 1 && logged(" e1\n") == 1 && logged("tools/call") == 1);
+    check_echo(m, "{}", "echo {}");
+    mcp_set_free(m);
+    http_server_stop();
 }
 
 /* ---- the project's .mcp.json ---- */
@@ -1625,6 +1716,9 @@ int main(void) {
     test_modern_stdio();
     test_modern_http();
     test_older_servers();
+    test_roots();
+    test_comes_back();
+    test_goes_on();
     char cmd[600];
     snprintf(cmd, sizeof cmd, "rm -rf %s", ROOT);
     if (system(cmd) != 0) { /* best effort */ }

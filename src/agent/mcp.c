@@ -1226,8 +1226,38 @@ static JVal *ask_person(McpServer *s, const JVal *params, volatile int *cancel) 
     return said;
 }
 
+static void add_root(JVal *all, const char *path) {
+    Sb uri; sb_init(&uri);
+    sb_add(&uri, "file://");
+    for (const char *p = path; *p; p++) {
+        if (isalnum((unsigned char)*p) || strchr("/-._~", *p)) sb_addch(&uri, *p);
+        else sb_addf(&uri, "%%%02X", (unsigned char)*p);
+    }
+    const char *slash = strrchr(path, '/');
+    JVal *o = j_obj();
+    j_obj_set(o, "uri", j_str(uri.s));
+    j_obj_set(o, "name", j_str(slash && slash[1] ? slash + 1 : path));
+    j_arr_add(all, o);
+    sb_free(&uri);
+}
+
+/* roots/list: the project and the folders that were added. A server that nobody
+ * has agreed to, which only fdx -p starts, is told of none. */
+static JVal *our_roots(const McpServer *s) {
+    JVal *all = j_arr(), *o = j_obj();
+    const char *folder = s->set ? s->set->folder ? s->set->folder : s->set->root : NULL;
+    if (folder && *folder && !s->cfg.unasked) {
+        add_root(all, folder);
+        char *dirs = workdirs_list(WORKDIR_SESSION | WORKDIR_SETTINGS), *save = NULL;
+        for (char *d = strtok_r(dirs, "\n", &save); d; d = strtok_r(NULL, "\n", &save)) add_root(all, d);
+        free(dirs);
+    }
+    j_obj_set(o, "roots", all);
+    return o;
+}
+
 /* What a server asks of us: a ping is answered, a question goes to the person,
- * the rest is not there. */
+ * it is told of our folders, the rest is not there. */
 static void mcp_reply(McpServer *s, JVal *id, const char *method, const JVal *params, volatile int *cancel) {
     if (s->modern) {                /* it has no such messages, and none for an answer */
         log_msg(LOG_WARN, "mcp: '%s': %s is no message of " MCP_MODERN, s->cfg.name, method);
@@ -1241,6 +1271,7 @@ static void mcp_reply(McpServer *s, JVal *id, const char *method, const JVal *pa
     j_obj_set(o, "id", idc ? idc : j_null());
     if (!strcmp(method, "ping")) j_obj_set(o, "result", j_obj());
     else if (!strcmp(method, "elicitation/create")) j_obj_set(o, "result", ask_person(s, params, cancel));
+    else if (!strcmp(method, "roots/list")) j_obj_set(o, "result", our_roots(s));
     else {
         JVal *err = j_obj();
         j_obj_set(err, "code", j_num(-32601));
@@ -1442,9 +1473,10 @@ static int mcp_request_cancel(McpServer *s, const char *method, JVal *params,
         int64_t from = now_ms();
         for (size_t i = 0; ask && ask->t == J_OBJ && i < ask->n && !why; i++) {
             const char *what = j_as_str(j_obj_get(ask->items[i], "method"), "");
-            if (strcmp(what, "elicitation/create")) { why = "it asks for something that fdx does not have"; break; }
-            JVal *said = ask_person(s, j_obj_get(ask->items[i], "params"), cancel);
-            if (!strcmp(j_as_str(j_obj_get(said, "action"), ""), "cancel")) refused = 1;
+            int roots = !strcmp(what, "roots/list");
+            if (!roots && strcmp(what, "elicitation/create")) { why = "it asks for something that fdx does not have"; break; }
+            JVal *said = roots ? our_roots(s) : ask_person(s, j_obj_get(ask->items[i], "params"), cancel);
+            if (!roots && !strcmp(j_as_str(j_obj_get(said, "action"), ""), "cancel")) refused = 1;
             if (!answers) answers = j_obj();
             j_obj_set(answers, ask->keys[i], said);
         }
@@ -1485,7 +1517,7 @@ static void take_instructions(McpServer *s, const JVal *res) {
 
 static int mcp_initialize(McpServer *s, int timeout_ms) {
     JVal *params = j_obj();
-    j_obj_set(params, "protocolVersion", j_str("2025-06-18"));
+    j_obj_set(params, "protocolVersion", j_str(MCP_NEWEST_OLDER));
     j_obj_set(params, "capabilities", mcp_client_can());
     j_obj_set(params, "clientInfo", mcp_client_info());
 
@@ -1916,9 +1948,11 @@ static int remote_connect(McpServer *s, int64_t deadline) {
             if (s->rejected && !s->token) mcp_oauth_drop_token(&s->cfg, s->rejected);
             forget_rejected(s);
             mcp_oauth_told(&s->cfg, 0);
+            s->was_up = 1;
             return 0;
         }
-        int st = mcp_http_status(s->http), again = transient(s) && !older;
+        int st = mcp_http_status(s->http), again = transient(s) && !older && !s->retrying;
+        s->last_status = st;
         if (st == 401 && s->token && !s->rejected) {
             s->rejected = s->token;
             s->token = NULL;
@@ -2009,6 +2043,105 @@ static void connect_in_background(McpSet *m, McpServer *s, int timeout_ms) {
     free(f);
 }
 
+/* As documented: five tries, after 1, 2, 4, 8 and 16 seconds; then the server
+ * has failed and its tools go. One that was only out of reach is tried now and
+ * then for a day, in fdx -p for half an hour. */
+static void *reconnect_thread(void *arg) {
+    FirstConnection f = *(FirstConnection *)arg;
+    free(arg);
+    McpServer *s = f.s;
+    int64_t end = now_ms() + (f.m->print_mode ? 30 : 24 * 60) * 60000LL;
+    const char *first = getenv("FDX_MCP_RETRY_MS");         /* for tests */
+    int wait = first && atoi(first) > 0 ? atoi(first) : 1000, back = 0;
+    for (int n = 1; !back && now_ms() < end; n++) {
+        for (int64_t until = now_ms() + wait; now_ms() < until && !s->stop; ) msleep(20);
+        if (s->stop) break;
+        wait = n < 5 ? wait * 2 : n == 5 ? 60000 : wait < 1800000 ? wait * 2 : wait;
+        pthread_mutex_lock(&s->io);
+        if (s->alive) {                             /* a call was quicker */
+            if (s->retrying == 2) fetch_lists(f.m, s, MCP_ALL, f.timeout_ms);
+            back = 1;
+        } else {
+            mcp_server_stop(s);
+            s->rbuf.len = 0;
+            back = mcp_server_connect(f.m, s, f.timeout_ms) == 0;
+        }
+        int hopeless = !back && (s->needs_auth || (s->last_status / 100 == 4 && s->last_status != 408 && s->last_status != 429));
+        if (!back && !s->stop && (n == 5 || (hopeless && !s->needs_auth))) {
+            log_msg(LOG_WARN, "mcp: '%s' does not come back: %s", s->cfg.name, s->err);
+            pthread_mutex_lock(&f.m->mx);
+            mcp_server_clear_catalog(s);
+            mcp_recount(f.m);
+            pthread_mutex_unlock(&f.m->mx);
+            s->retrying = 2;
+        }
+        pthread_mutex_unlock(&s->io);
+        if (hopeless) break;
+    }
+    if (back) log_msg(LOG_INFO, "mcp: '%s' is back", s->cfg.name);
+    s->retrying = 0;
+    return NULL;
+}
+
+/* Ends the tries of a server that the person now decides about. */
+static void leave_alone(McpServer *s) {
+    if (!s->alive) s->was_up = 0;
+    if (!s->has_th || !s->retrying) return;
+    s->stop = 1;
+    pthread_join(s->th, NULL);
+    s->has_th = s->stop = 0;
+}
+
+void mcp_tend(McpSet *m) {
+    for (int i = 0; m && i < m->n; i++) {
+        McpServer *s = &m->srv[i];
+        const McpServerCfg *c = &s->cfg;
+        if (!c->url || c->disabled || c->blocked || c->pending || c->rejected || s->connecting || s->retrying) continue;
+        if (pthread_mutex_trylock(&s->io) != 0) continue;
+        int gone = s->was_up && !s->alive && !s->needs_auth;
+        if (gone) s->was_up = 0;
+        pthread_mutex_unlock(&s->io);
+        if (!gone) continue;
+        if (s->has_th) pthread_join(s->th, NULL);
+        s->has_th = 0;
+        FirstConnection *f = xmalloc(sizeof *f);
+        *f = (FirstConnection){ m, s, mcp_start_timeout(FDX_MCP_PRINT_TIMEOUT_MS) };
+        s->retrying = 1;
+        log_msg(LOG_WARN, "mcp: '%s' went away, trying again", c->name);
+        if (pthread_create(&s->th, NULL, reconnect_thread, f) == 0) { s->has_th = 1; continue; }
+        s->retrying = 0;
+        free(f);
+    }
+}
+
+int mcp_reconnect_all(McpSet *m, Sb *names) {
+    if (mcp_server_find(m, "all")) return -1;
+    int n = 0;
+    for (int i = 0; m && i < m->n; i++) {
+        McpServer *s = &m->srv[i];
+        const McpServerCfg *c = &s->cfg;
+        if (!c->name[0] || c->disabled || c->blocked || c->pending || c->rejected || c->unusable || s->connecting) continue;
+        leave_alone(s);
+        if (pthread_mutex_trylock(&s->io) != 0) continue;       /* it works */
+        int failed = !s->alive || s->needs_auth;
+        if (failed) {
+            pthread_mutex_lock(&m->mx);
+            mcp_server_stop(s);
+            mcp_server_clear_catalog(s);
+            mcp_recount(m);
+            pthread_mutex_unlock(&m->mx);
+            s->rbuf.len = 0;
+        }
+        pthread_mutex_unlock(&s->io);
+        if (!failed) continue;
+        if (s->has_th) pthread_join(s->th, NULL);
+        s->has_th = 0;
+        sb_addf(names, "%s%s", n++ ? ", " : "", c->name);
+        connect_in_background(m, s, mcp_start_timeout(c->url ? FDX_MCP_PRINT_TIMEOUT_MS : FDX_MCP_DEFAULT_TIMEOUT_MS));
+    }
+    return n;
+}
+
 static int blocked(const McpServer *s, char *err, size_t errn) {
     if (err && errn)
         snprintf(err, errn, "server '%s' is blocked by the settings (allowedMcpServers or deniedMcpServers)",
@@ -2048,6 +2181,7 @@ int mcp_reload_plugins(McpSet *m, int apply, Sb *changed, char *err, size_t errn
         for (int i = 0; i < now->n; i++) again |= comes[i] && !strcmp(now->srv[i].cfg.name, s->cfg.name);
         if (!again) sb_addf(changed, "%s%s", changed->len ? ", " : "", s->cfg.name);
         if (!apply) continue;
+        leave_alone(s);
         rc = mcp_server_claim(s, err, errn);
         held[k] = rc == 0;
     }
@@ -2101,6 +2235,7 @@ int mcp_reconnect(McpSet *m, const char *server, int timeout_ms,
         s->cfg.disabled = s->cfg.off;
     }
     if (s->cfg.disabled) { if (err && errn) snprintf(err, errn, "server '%s' is disabled", s->cfg.name); return -1; }
+    leave_alone(s);
     if (timeout_ms <= 0) timeout_ms = FDX_MCP_DEFAULT_TIMEOUT_MS;
     if (mcp_server_claim(s, err, errn) != 0) return -1;
     pthread_mutex_lock(&m->mx);
@@ -2125,6 +2260,7 @@ int mcp_set_disabled(McpSet *m, const char *server, int disabled, int timeout_ms
     if (!s) { if (err && errn) snprintf(err, errn, "unknown MCP server '%s'", server ? server : ""); return -1; }
     if (s->cfg.blocked && !disabled) return blocked(s, err, errn);
     if ((s->cfg.pending || s->cfg.rejected) && !disabled && !approved_meanwhile(m, s, err, errn)) return -1;
+    leave_alone(s);
     if (timeout_ms <= 0) timeout_ms = FDX_MCP_DEFAULT_TIMEOUT_MS;
     if (mcp_server_claim(s, err, errn) != 0) return -1;
     int rc = 0;
@@ -2404,7 +2540,7 @@ int mcp_discover(McpSet *m, int timeout_ms) {
         fresh[i] = 1;
     }
     for (int i = 0; i < m->n; i++)
-        if (m->srv[i].has_th && (fresh[i] || m->print_mode)) {
+        if (m->srv[i].has_th && !m->srv[i].retrying && (fresh[i] || m->print_mode)) {
             pthread_join(m->srv[i].th, NULL);
             m->srv[i].has_th = 0;
         }
@@ -2695,6 +2831,11 @@ static int loads_upfront(const McpServerCfg *c, const McpTool *t) {
     return t->always_load > 0;
 }
 
+/* Pending: its first connection, or one of the five tries after it went away. */
+static int on_its_way(const McpServer *s) {
+    return s->connecting || (s->retrying == 1 && !(s->alive && s->initialized));
+}
+
 JVal *mcp_notes_json(McpSet *m, int wait_ms, volatile int *cancel) {
     JVal *arr = j_arr();
     if (!m) return arr;
@@ -2702,7 +2843,7 @@ JVal *mcp_notes_json(McpSet *m, int wait_ms, volatile int *cancel) {
     for (;; usleep(50 * 1000)) {
         int busy = 0;
         pthread_mutex_lock(&m->mx);
-        for (int i = 0; i < m->n; i++) busy |= m->srv[i].connecting;
+        for (int i = 0; i < m->n; i++) busy |= on_its_way(&m->srv[i]);
         if (!busy || now_ms() >= end || (cancel && *cancel)) break;
         pthread_mutex_unlock(&m->mx);
     }
@@ -2714,10 +2855,11 @@ JVal *mcp_notes_json(McpSet *m, int wait_ms, volatile int *cancel) {
         mcp_sanitize_name(c->name, name, sizeof name);
         JVal *o = j_obj();
         j_obj_set(o, "name", j_str(name));
-        j_obj_set(o, "connecting", j_bool(s->connecting));
+        int soon = on_its_way(s);
+        j_obj_set(o, "connecting", j_bool(soon));
         j_obj_set(o, "instructions", j_str(s->alive && s->instructions ? s->instructions : ""));
         const char *why = s->err[0] ? s->err : c->problem[0] ? c->problem : "it did not start, or it has ended";
-        j_obj_set(o, "problem", j_str(s->alive || s->connecting ? "" : why));
+        j_obj_set(o, "problem", j_str(s->alive || soon ? "" : why));
         j_arr_add(arr, o);
     }
     pthread_mutex_unlock(&m->mx);
@@ -2944,7 +3086,8 @@ JVal *mcp_status_json(McpSet *m) {
         free(shown);
         j_obj_set(o, "type", j_str(s->cfg.type));
         j_obj_set(o, "project", j_bool(s->cfg.project));
-        j_obj_set(o, "connecting", j_bool(s->connecting));
+        j_obj_set(o, "connecting", j_bool(on_its_way(s)));
+        j_obj_set(o, "retrying", j_bool(s->retrying == 2));
         j_obj_set(o, "needs_auth", j_bool(s->needs_auth && !s->cfg.disabled));
         j_obj_set(o, "helper_off", j_bool(s->cfg.helper_off));
         char *origin = s->cfg.url ? mcp_http_origin(s->cfg.url) : NULL;
@@ -2952,7 +3095,8 @@ JVal *mcp_status_json(McpSet *m) {
         free(origin);
         j_obj_set(o, "where", j_str(mcp_where(&s->cfg, 0)));
         const char *err = s->alive && !s->needs_auth ? "" : s->err, *set = s->cfg.problem;
-        char *problem = xstrdupf("%s%s%s", set, *set && *err ? "; " : "", err);
+        char *problem = xstrdupf("%s%s%s%s", set, *set && *err ? "; " : "", err,
+                                 s->retrying == 2 && *err ? "; fdx goes on trying" : "");
         j_obj_set(o, "problem", j_str(s->cfg.blocked ? "blocked by allowedMcpServers or deniedMcpServers" : problem));
         free(problem);
         j_obj_set(o, "withheld", j_bool(s->cfg.withheld));
@@ -2997,6 +3141,7 @@ McpSet *mcp_set_new(void) {
         m->srv[i].in_fd = -1;
         m->srv[i].out_fd = -1;
         pthread_mutex_init(&m->srv[i].io, NULL);
+        m->srv[i].set = m;
     }
     pthread_mutex_init(&m->mx, NULL);
     pthread_cond_init(&m->idle, NULL);

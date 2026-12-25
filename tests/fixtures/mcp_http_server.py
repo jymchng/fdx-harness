@@ -16,11 +16,14 @@ without one) and JSON-RPC method.
   /moved    307 to /mcp        /away   307 to /mcp under another host name
   /key      401                /busy   503 twice, then as /mcp
   /push     as /mcp, with a stream (GET) on which the server speaks by itself
+  /resume   as /mcp in revision 2025-11-25; a call with {"park": 1} is answered
+            in the stream of a GET that names the last event
   /big      an answer that never ends  /hang  no answer
 
 The tool "echo" gives back its arguments; {"forget": 1} makes /mcp forget the
 session afterwards, {"sleep": s} waits first, {"grow": 1} adds the tool "more"
-and announces it on the stream of /push.
+and announces it on the stream of /push; {"down": n} lets the next n requests
+end without an answer.
 """
 import json
 import os
@@ -33,7 +36,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 LOG = open(sys.argv[2], "a", buffering=1)
 LOCK = threading.Lock()
-STATE = {"sessions": set(), "n": 0, "busy": 2}
+STATE = {"sessions": set(), "n": 0, "busy": 2, "down": 0, "parked": None}
 PONG = threading.Event()
 OLD = queue.Queue()
 TOOLS = [{"name": "echo", "description": "gives back its arguments", "inputSchema": {"type": "object"}}]
@@ -51,6 +54,7 @@ def answer(msg):
     elif m == "tools/call":
         a = msg["params"].get("arguments", {})
         time.sleep(a.get("sleep", 0))
+        STATE["down"] = a.get("down", 0)
         if a.get("grow"):
             TOOLS.append(dict(TOOLS[0], name="more"))
             OLD.put('{"jsonrpc":"2.0","method":"notifications/tools/list_changed"}')
@@ -95,7 +99,10 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.flush()
 
     def do_GET(self):
-        self.note("-")
+        self.note(self.headers.get("Last-Event-ID", "-"))
+        if self.path == "/resume" and STATE["parked"] and self.headers.get("Last-Event-ID") == "e1":
+            self.stream()
+            return self.event(STATE["parked"])
         if self.path not in ("/old", "/oldaway", "/push"):
             return self.reply(405)
         self.stream()
@@ -119,6 +126,10 @@ class Handler(BaseHTTPRequestHandler):
         msg = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.note(msg.get("method", "reply"))
         path = self.path.split("?")[0]
+        if STATE["down"]:
+            STATE["down"] -= 1
+            self.close_connection = True
+            return None
         if path in ("/old", "/oldaway"):
             return self.reply(405)
         if path == "/inbox":
@@ -154,9 +165,16 @@ class Handler(BaseHTTPRequestHandler):
             STATE["sessions"].add(head["Mcp_Session_Id"])
         elif sid not in STATE["sessions"]:
             return self.reply(404 if sid else 400)
-        elif self.headers.get("MCP-Protocol-Version") != "2025-06-18":
+        elif self.headers.get("MCP-Protocol-Version") != ("2025-11-25" if path == "/resume" else "2025-06-18"):
             return self.reply(400)
         got = answer(msg)
+        if path == "/resume" and msg.get("method") == "initialize":
+            got["result"]["protocolVersion"] = msg["params"]["protocolVersion"]
+        if path == "/resume" and got and msg.get("params", {}).get("arguments", {}).get("park"):
+            STATE["parked"] = json.dumps(got)
+            self.stream()
+            self.wfile.write(b"id: e1\nretry: 50\ndata:\n\n")
+            return None
         if not got:
             if msg.get("id") == "ping-1" and "result" in msg:
                 PONG.set()

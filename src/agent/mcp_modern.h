@@ -11,6 +11,7 @@
 #include "../ipc/json.h"
 
 #define MCP_MODERN "2026-07-28"
+#define MCP_NEWEST_OLDER "2025-11-25"     /* what the handshake asks for */
 #define MCP_MAX_MIRRORED 32         /* arguments of one tool that go into headers */
 
 /* What a list of revisions means for us. */

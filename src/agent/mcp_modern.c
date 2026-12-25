@@ -42,6 +42,7 @@ JVal *mcp_client_can(void) {
     j_obj_set(modes, "form", j_obj());
     j_obj_set(modes, "url", j_obj());
     j_obj_set(can, "elicitation", modes);
+    j_obj_set(can, "roots", j_obj());
     return can;
 }
 

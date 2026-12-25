@@ -13,6 +13,10 @@ Every merge is a release of its own; the number in brackets is the pull request.
   handshake: tools, questions, prompts, resources and changed lists, over stdio
   and HTTP. fdx asks each server first and uses the handshake with the others;
   `MCP_PROTOCOL_NEGOTIATION=legacy` turns the question off.
+- A remote MCP server that goes away is connected again in the background, and
+  `/mcp reconnect all` tries every server that failed or needs a sign-in. A
+  server may ask for the project's folders (`roots/list`), and the handshake
+  offers protocol revision 2025-11-25.
 - `fdx -p --permission-prompt-tool mcp__<server>__<tool>`: an MCP tool answers what
   a person would be asked. It allows, denies with a message or changes the input,
   and answers `AskUserQuestion` and plans. `--permission-prompts none` denies

@@ -70,6 +70,10 @@ def call(p, notify):
     if name == "ask":
         if a.get("strange"):
             return {"resultType": "input_required", "inputRequests": {"q": {"method": "sampling/createMessage", "params": {}}}}
+        if a.get("roots"):
+            got = p.get("inputResponses")
+            return text(json.dumps(got["where"])) if got else {
+                "resultType": "input_required", "inputRequests": {"where": {"method": "roots/list"}}}
         r = questions(p, a.get("times", 1))
         return text(r) if isinstance(r, str) else r
     if name == "later":
