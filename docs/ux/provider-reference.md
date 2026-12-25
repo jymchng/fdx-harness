@@ -33,8 +33,8 @@ models have that window anyway. `opusplan` is not known.
 | Fable, Sonnet 5 and later, Haiku 5.5, Opus 4.7 and later | 1M | 367,000 tokens; `auto` is a window of 400,000 |
 | other Claude models | 200,000 | 170,000 tokens, 85 % |
 
-`/autocompact 1M` takes the whole window, and fdx compacts at 85 % of it, as of every
-window you set. `CLAUDE_CODE_DISABLE_1M_CONTEXT=1`
+`/autocompact 1M` takes the whole window, and fdx compacts at 967,000 tokens. It
+keeps 33,000 free in every window from 400,000 on; smaller ones are compacted at 85 %. `CLAUDE_CODE_DISABLE_1M_CONTEXT=1`
 makes the window 200,000 for all of them.
 
 **Behind any other address** a Claude model has 200,000 tokens, as fdx cannot

@@ -40,6 +40,8 @@ int mcp_http_poll(McpHttp *h, char **msg);
 
 /* After initialize: the version that the server chose, sent from then on. */
 void mcp_http_set_version(McpHttp *h, const char *version);
+/* A server whose entry sets a time limit may be silent for that long. */
+void mcp_http_patient(McpHttp *h, int ms);
 
 /* Why the last call failed; never holds the address or a header. */
 const char *mcp_http_error(const McpHttp *h);

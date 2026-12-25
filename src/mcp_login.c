@@ -78,7 +78,7 @@ static int listen_at(int port, int *got, char *said, size_t n) {
     return -1;
 }
 
-static int has_browser(void) {
+int mcp_has_browser(void) {
     static const char *const SSH[] = { "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY", NULL };
     for (int i = 0; SSH[i]; i++) if (getenv(SSH[i])) return 0;
 #ifdef __APPLE__
@@ -91,7 +91,7 @@ static int has_browser(void) {
 
 /* No shell sees the address. The browser may stay in the foreground of its
  * process and outlive fdx. 0 = it was started. */
-static int open_browser(const char *url) {
+int mcp_open_browser(const char *url) {
     const char *own = getenv("BROWSER");
 #ifdef __APPLE__
     const char *usual = "open";
@@ -249,7 +249,7 @@ static int sign_in(const McpServerCfg *c, const char *shown, int no_browser, cha
                      "take it out first", shown);
             return 1;
         }
-    int typed = isatty(STDIN_FILENO) || no_browser, browser = !no_browser && has_browser();
+    int typed = isatty(STDIN_FILENO) || no_browser, browser = !no_browser && mcp_has_browser();
     if (!typed && !browser) {
         snprintf(said, n, "there is no browser here, and no terminal to paste the answer into; "
                  "over SSH connect with `ssh -t`");
@@ -269,7 +269,7 @@ static int sign_in(const McpServerCfg *c, const char *shown, int no_browser, cha
     McpSignIn in;
     int rc = mcp_oauth_begin(&in, c, port, &STOP, why, sizeof why);
     if (rc == 0) {
-        int opened = browser && open_browser(in.url) == 0;
+        int opened = browser && mcp_open_browser(in.url) == 0;
         int link = isatty(STDOUT_FILENO);
         printf(opened ? "\nYour browser opens to sign in. If it does not, open this address yourself:\n\n"
                       : "\nOpen this address in a browser to sign in:\n\n");

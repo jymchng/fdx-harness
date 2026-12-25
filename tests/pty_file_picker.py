@@ -275,14 +275,18 @@ def behaviour():
         check("/recap summarizes the conversation",
               app.wait(lambda t: "Recap ·" in t, 3), app)
 
-        # /init writes a starter AGENTS.md, and refuses to overwrite it
+        # /init asks the model (what it asks for: test_tool_search.py init). The
+        # simulated one wants to run something then, which gets a no.
         app.send("/init\r")
-        check("/init creates AGENTS.md",
-              app.wait(lambda t: "Created AGENTS.md" in t, 3) and
-              os.path.exists(os.path.join(proj, "AGENTS.md")), app)
-        app.send("/init\r")
-        check("/init refuses to overwrite",
-              app.wait(lambda t: "already exists" in t, 3), app)
+        check("/init asks the model",
+              app.wait(lambda t: "write a CLAUDE.md in its top folder" in t or "proceed?" in t, 5), app)
+        for _ in range(20):
+            if "proceed?" in app.scr.text():
+                app.send("\x1b")
+            elif "esc to interrupt" not in app.scr.text():
+                break
+            app.send("", 0.5)
+        check("/init writes no file by itself", not os.path.exists(os.path.join(proj, "CLAUDE.md")), app)
 
         # /cd moves the TUI's project directory (last: it changes the index)
         app.send("\x15")

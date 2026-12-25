@@ -46,6 +46,9 @@ void provider_adopt_history(Provider *to, Provider *from);
  * messages tokens, prompt-cache usage of the last request and compaction
  * counters, as keys on `out` (an object). No-op for a non-HTTP provider. */
 void provider_context_stats(Provider *p, JVal *out);
+/* The conversation as text (malloc'd), for another model to read: what was said,
+ * the tool calls and their results. At most `max` bytes, the newest. */
+char *provider_transcript(Provider *p, size_t max);
 /* Besides, for /context: tools and results as [{name, tokens}], mcp_tokens, skills_tokens. */
 void provider_context_detail(Provider *p, JVal *out);
 

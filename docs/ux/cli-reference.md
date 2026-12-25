@@ -216,12 +216,14 @@ name the files that were read and the keys in them that do nothing in fdx.
 | `apiKeyHelper` | a command that prints the API key, for the provider `anthropic`. It runs again after five minutes (`CLAUDE_CODE_API_KEY_HELPER_TTL_MS`) and when the key is refused. From project files only once you agreed to run their hooks |
 | `verbose` | tool calls with all their input and output |
 | `showTurnDuration`, `terminalProgressBarEnabled` | `false` takes away the row "Worked for 1m 6s", or the mark on the tab in ConEmu, Ghostty and iTerm2 |
+| `preferredNotifChannel` | how you hear that a question has waited for six seconds, or an answer for a minute, while you did nothing in fdx: `auto` (a desktop notification in iTerm2, Ghostty and Kitty, nothing elsewhere), `terminal_bell`, `iterm2`, `iterm2_with_bell`, `kitty`, `ghostty`, `notifications_disabled`. Also in `/config`. In tmux it needs `set -g allow-passthrough on`; with `set -g focus-events on` fdx says nothing while you look at it |
 | `spinnerVerbs`, `prefersReducedMotion` | other words while the model works; no animation |
 
 | Variable | |
 | --- | --- |
 | `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL` (`SONNET`, `HAIKU`) | address and model for the provider `anthropic`. `FDX_BASE_URL` and `FDX_MODEL` go first |
 | `CLAUDE_CODE_SUBAGENT_MODEL` | the model of subagents whose definition names none; with `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1` of all of them |
+| `CLAUDE_CODE_GOAL_CHECKIN_MINUTES` | how long work in the background may keep a `/goal` waiting, 30 without it; `0`: no check-ins and no tries after an error |
 | `CLAUDE_CODE_DISABLE_1M_CONTEXT` | `1`: the window of every Claude model is 200,000 tokens |
 | `ANTHROPIC_AUTH_TOKEN` | sent as `Authorization: Bearer`; goes before `ANTHROPIC_API_KEY`, and that before `apiKeyHelper` |
 | `ANTHROPIC_CUSTOM_HEADERS` | `Name: value`, one a line |
