@@ -81,6 +81,8 @@ def test_title(w):
     assert "the login form is broken" in asked["messages"][-1]["content"] and not asked.get("tools"), asked
     a.say("/status")
     a.see("Task: Repair the login form")
+    a.keys("\x1b")
+    a.gone("Session kind")
     a.say("second prompt")
     a.see("ANSWER to second prompt")
     a.pump(1)
@@ -140,7 +142,10 @@ def test_status(w):
     shown = a.text()
     assert "Version: " in shown and "Model: stand-in" in shown, shown
     assert "Provider: openai · 127.0.0.1:%d" % w.server.server_port in shown and "Key: OPENAI_API_KEY" in shown, shown
-    assert "esc to interrupt" in shown and "SECRET" not in shown, shown
+    assert "SECRET" not in shown and "Esc to close" in shown, shown
+    a.keys("\x1b")
+    a.gone("Session kind")
+    a.see("esc to interrupt")
 
 
 def test_usage(w):
@@ -166,6 +171,8 @@ def test_usage(w):
         a.see("%s: 2.0k input · 22 output · 5 cache · $0.50 and what has no known price" % (today - datetime.timedelta(days=2)))
         a.see("last 30 days")
         assert re.search(r"today: \d.*k input · \d+ output", a.text()), a.text()
+        a.keys("\x1b")
+        a.gone("By day")
     assert not os.path.exists(old)
     new = "%s/%s.jsonl" % (folder, today)
     assert stat.S_IMODE(os.stat(new).st_mode) == 0o600

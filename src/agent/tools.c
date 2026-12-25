@@ -1038,7 +1038,7 @@ static int64_t web_env_ms(const char *name, int64_t usual, int64_t zero) {
 /* Run curl without a shell and collect at most WEB_MAX_BYTES of its output.
  * Returns curl's exit code, 28 after the deadline, 63 when it is too much,
  * and of its own -2 after a cancel, -3 when nothing came for too long. */
-static int web_curl(char *const argv[], int64_t deadline, volatile int *cancel, Sb *out) {
+static int web_curl(char *const argv[], int net, int64_t deadline, volatile int *cancel, Sb *out) {
     int fds[2];
     if (pipe(fds) != 0) return -1;
     fcntl(fds[0], F_SETFD, FD_CLOEXEC);
@@ -1050,6 +1050,7 @@ static int web_curl(char *const argv[], int64_t deadline, volatile int *cancel, 
         int null = open("/dev/null", O_RDWR);
         if (null >= 0) { dup2(null, 0); dup2(null, 2); }
         dup2(fds[1], 1);
+        if (net >= 0) fcntl(net, F_SETFD, 0);
         execvp(argv[0], argv);
         _exit(127);
     }
@@ -1117,6 +1118,10 @@ static char *web_get(const WebUrl *u, int64_t deadline, volatile int *cancel, Sb
     int n = 0;
     argv[n++] = "curl";
     argv[n++] = "-q";                /* ~/.curlrc could name another proxy or host */
+    char way[40];
+    int net = net_curl_open(u->url, 0);
+    snprintf(way, sizeof way, "/dev/fd/%d", net);
+    if (net >= 0) { argv[n++] = "-K"; argv[n++] = way; }
     argv[n++] = "-gsS";              /* -g: {a,b} and [1-3] are not patterns */
     argv[n++] = "--proto";           argv[n++] = "=http,https";
     argv[n++] = "--max-time";        argv[n++] = secs;
@@ -1130,7 +1135,8 @@ static char *web_get(const WebUrl *u, int64_t deadline, volatile int *cancel, Sb
     argv[n++] = "-w";                argv[n++] = WEB_MARK "%{http_code} %{redirect_url}";
     argv[n++] = "--url";             argv[n++] = u->url;
     argv[n] = NULL;
-    int rc = web_curl((char *const *)argv, deadline, cancel, body);
+    int rc = web_curl((char *const *)argv, net, deadline, cancel, body);
+    if (net >= 0) close(net);
     sb_free(&pin);
     if (rc == -2) return xstrdup("WebFetch: cancelled");
     if (rc == -3)

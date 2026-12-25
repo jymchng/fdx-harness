@@ -703,9 +703,9 @@ void agents_discover(AgentSet *s, const char *project, int level, int print, Sb 
     real_home(real);
     AgentSet own = { 0 };
     Scan mine = { .set = &own, .problems = problems };
-    user_places(&mine, real);
+    if (!run->plain) user_places(&mine, real);
     c.own = &own;
-    if (!run->bare && project && *project && (run->sources & SETTINGS_PROJECT) &&
+    if (!run->plain && project && *project && (run->sources & SETTINGS_PROJECT) &&
         !managed_locks(managed_settings(0), "agents")) {
         c.source = AGENT_SRC_PROJECT;
         config_project_folders(project, "agents", level, print, project_folder, &c);

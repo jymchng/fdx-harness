@@ -27,6 +27,7 @@
 #include "plugin_store.h"
 #include "styles.h"
 #include "app.h"
+#include "doctor.h"
 #include "runopts.h"
 #include "engine/engine.h"
 #include "render.h"
@@ -958,6 +959,9 @@ static const char *app_mode_off(const App *ap, UxMode mode, const char *project)
 
 /* Say which permission rules are not understood and which restricting settings
  * have no effect: they protect nothing. */
+#define SAFE_MODE_OFF "CLAUDE.md, skills, plugins, hooks, agents, MCP servers, output styles, themes, keys and " \
+                      "status line of yours and of the project are off"
+
 static void app_report_rules(App *ap, const char *project) {
     Config *c = app_rules_of(ap, project);
     Sb b; sb_init(&b);
@@ -996,6 +1000,10 @@ const char *app_start_refused(const App *ap) {
 void app_rules_at_start(App *ap) {
     const char *project = ap->cur ? ap->cur->project : ap->root;
     if (app_mode_off(ap, ap->mode, project)) ap->mode = UX_MODE_MANUAL;
+    if (run_options()->safe) {
+        if (ap->cur) sys_msg(ap, "Safe mode: " SAFE_MODE_OFF ".");
+        else snprintf(ap->hub_note, sizeof ap->hub_note, "Safe mode: /doctor in a session names what is off");
+    }
     if (ap->cur) { app_report_rules(ap, project); return; }
     Config *c = app_rules_of(ap, project);
     Sb b; sb_init(&b);
@@ -1202,8 +1210,6 @@ static int run_mcp_prompt(App *ap, const char *cmd, const char *arg) {
     j_free(list);
     return found;
 }
-
-#define IMAGES_MESSAGE_MAX 7000000
 
 /* What goes to the model for text and its attachments: prompt gets the pasted
  * texts (PRD 14.1), the result is the list of the attachments. *images: the
@@ -3722,6 +3728,18 @@ void app_doctor_text(Sb *b, const Config *c, const Config *rules, const char *pr
     sb_addf(b, "\n· config: %s", fs_exists(path) ? path : "(defaults) (none loaded)");
     free(path);
     free(home);
+    char wrong[300];
+    const char *way = net_proxy(c->provider_base_url[0] ? c->provider_base_url : "https://api.anthropic.com/");
+    if (way) {
+        const char *login = strrchr(way, '@'), *host = strstr(way, "://");
+        char *shown = utf8_visible(login ? login + 1 : host ? host + 3 : way);
+        sb_addf(b, "\n· proxy to the provider: %s%s", shown, login ? " (with a login)" : "");
+        free(shown);
+    }
+    if (net_ca_problem(wrong, sizeof wrong)) sb_addf(b, "\n✗ certificates: %s", wrong);
+    else if (getenv("NODE_EXTRA_CA_CERTS") && *getenv("NODE_EXTRA_CA_CERTS"))
+        sb_addf(b, "\n· certificates: the system's and those of %s", getenv("NODE_EXTRA_CA_CERTS"));
+    if (run_options()->safe) sb_add(b, "\n· safe mode: " SAFE_MODE_OFF);
     sb_add(b, "\n· settings files: ");
     config_sources_report(rules, project, b);
     const ManagedSettings *org = managed_settings(0);
@@ -3795,6 +3813,7 @@ static void cmd_doctor(App *ap) {
     pthread_mutex_unlock(&ap->smgr_mx);
     app_doctor_agents(&b, ap->cur ? ap->cur->project : ap->root, c->project_level);
     app_doctor_styles(&b, ap->cur ? ap->cur->project : ap->root, c->project_level);
+    doctor_problems(&b, c, ap->cur ? ap->cur->project : ap->root);
     free(c);
     sys_msg(ap, b.s);
     sb_free(&b);
@@ -4210,6 +4229,23 @@ static void text_row(TextRows *r, char *item, char *desc, char *text) {
     r->texts[r->n++] = text;
 }
 
+/* A text to read in the place of the prompt. Takes it. */
+static void show_text(App *ap, int kind, char *text) {
+    char **items = NULL, **descs = NULL;
+    size_t n = 0;
+    for (char *p = text, *end; p; p = end ? end + 1 : NULL) {
+        end = strchr(p, '\n');
+        items = xrealloc(items, (n + 1) * sizeof *items);
+        descs = xrealloc(descs, (n + 1) * sizeof *descs);
+        items[n] = end ? xstrndup(p, (size_t)(end - p)) : xstrdup(p);
+        descs[n++] = xstrdup("");
+    }
+    free(text);
+    popup_set_owned(ap, kind, items, descs, n);
+    snprintf(ap->popup.notice, sizeof ap->popup.notice, "↑/↓ to scroll · Esc to close");
+    ap->dirty = 1;
+}
+
 static void open_text_popup(App *ap, int kind, TextRows *r, const char *notice) {
     popup_set_owned(ap, kind, r->items, r->descs, r->n);
     ap->popup.payload = r->texts;
@@ -4275,7 +4311,7 @@ static void copy_reply(App *ap, const char *arg) {
             v[i].text = NULL;
             free(first);
         }
-        open_text_popup(ap, POPUP_COPY, &rows, "enter copies · w writes a file · esc");
+        open_text_popup(ap, POPUP_COPY, &rows, "Enter to copy · w to write a file · Esc to cancel");
     }
     copy_blocks_free(v, n);
     free(text);
@@ -4294,7 +4330,7 @@ static void cmd_export(App *ap, const char *arg) {
         TextRows rows = { 0 };
         text_row(&rows, xstrdup("Copy to clipboard"), xstrdupf("%zu characters", utf8_len(text)), xstrdup(text));
         text_row(&rows, xstrdup("Save to a file"), xstrdupf("fdx-session-%.40s.txt in the project", t->id), text);
-        open_text_popup(ap, POPUP_EXPORT, &rows, "enter · /export <file> chooses the name · esc");
+        open_text_popup(ap, POPUP_EXPORT, &rows, "Enter to select · /export <file> names it · Esc to cancel");
         free(name);
         return;
     }
@@ -5681,7 +5717,7 @@ static void cmd_keybindings(App *ap) {
         sys_msg_error(ap, "Could not write keybindings.json.");
     } else {
         int rc = run_editor(ap, path);
-        keymap_refresh();
+        if (!run_options()->safe) keymap_refresh();
         sys_msg_owned(ap, xstrdupf("%s %s%s\n%s", made ? "Made" : "Opened", path,
                                    rc ? "; the editor ended with an error" : "", ux_keybinding_help()));
     }
@@ -6150,8 +6186,7 @@ void app_do_command(App *ap, const char *line) {
                  t->op[0] ? t->op : "-",
                  t->state, t->project, ux_mode_label(ap->mode), files.s);
         sb_free(&files);
-        sys_msg(ap, msg.s);
-        sb_free(&msg);
+        show_text(ap, POPUP_STATUS, msg.s);
     } else if (!strcmp(cmd, "/permissions")) cmd_permissions(ap, arg);
     else if (!strcmp(cmd, "/hooks")) cmd_hooks(ap);
     else if (!strcmp(cmd, "/sandbox")) cmd_sandbox(ap, arg);
@@ -6448,7 +6483,9 @@ void app_do_command(App *ap, const char *line) {
     }
     else if (!strcmp(cmd, "/usage")) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
-        say(ap, cmdtext_usage(ap->cur), 0);
+        char *text = cmdtext_usage(ap->cur);
+        if (!strncmp(text, "Usage\n", 6)) memmove(text, text + 6, strlen(text + 6) + 1);     /* the title says it */
+        show_text(ap, POPUP_USAGE, text);
     }
     else if (!strcmp(cmd, "/bg")) send_to_background(ap);
     else if (!strcmp(cmd, "/recap")) {
@@ -7019,7 +7056,7 @@ static void dispatch_conversation(App *ap, Key *k) {
                 return;
             case K_PGUP: case K_PGDN: case K_HOME: case K_END: {
                 if (popup_over_prompt(&ap->popup)) break;       /* the text is what they move in */
-                int page = ap->popup.kind == POPUP_JOB_OUTPUT ? 15 : 8;
+                int page = popup_is_text(&ap->popup) ? 15 : 8;
                 popup_move(ap, k->code == K_PGUP ? -page : k->code == K_PGDN ? page
                              : k->code == K_HOME ? -(int)ap->popup.n : (int)ap->popup.n);
                 return;
@@ -7049,7 +7086,7 @@ static void dispatch_conversation(App *ap, Key *k) {
                 }
                 break;
             case K_ENTER:
-                if (ap->popup.kind == POPUP_JOB_OUTPUT) { app_popup_close(ap); return; }
+                if (popup_is_text(&ap->popup)) { app_popup_close(ap); return; }
                 if (ap->popup.kind == POPUP_THEME) {
                     if (ap->popup.theme_mode == 1) {
                         int role = ap->popup.theme_role;
@@ -9231,7 +9268,7 @@ static void form_question(App *ap, TuiSession *t, const Key *k) {
 static void dispatch(App *ap, Key *k) {
     int typing;
     unsigned contexts = key_contexts(ap, &typing);
-    if (k->code != K_MOUSEMOVE) keymap_refresh();
+    if (k->code != K_MOUSEMOVE && !run_options()->safe) keymap_refresh();
     /* the names of settings.json, unless the file has something for the key */
     int kb = key_binding_index(ap, k);
     if (kb >= 0 && !keymap_pending() && !(contexts && keymap_names(k, contexts, typing))) {
@@ -10989,7 +11026,7 @@ static void dispatch_key(App *ap, Key *k) {
             int is_question = t && !strcmp(t->appr_kind, "question");
             int is_exec = t && ux_perm_is_exec(t->appr_tool, t->appr_title), is_host = t && !strcmp(t->appr_kind, "network");
             UxPermOption opts[UX_PERM_OPTION_COUNT];
-            int nopts = is_plan ? 3 : ux_perm_options(ap->cfg.managed_rules_only || (t && t->appr_tool && !strcmp(t->appr_tool, "EnterPlanMode"))
+            int nopts = is_plan ? 3 : ux_perm_options(ap->cfg.managed_rules_only || (t && t->appr_once) || (t && t->appr_tool && !strcmp(t->appr_tool, "EnterPlanMode"))
                                                           ? UX_PERM_ONLY_ONCE : is_host ? UX_PERM_FOR_HOST
                                                           : is_exec && t->appr_no_auto ? 2 : is_exec, opts);
             /* Tab opens/closes the comment field (Claude Code approval UX) */

@@ -785,6 +785,12 @@ void ux_tokens_short(long tokens, char *buf, size_t n);
 long ux_estimate_tokens(size_t chars);
 /* "↓ 123 tokens" / "↓ 1.2k tokens". */
 void ux_token_counter(long tokens, char *buf, size_t n);
+/* How an agent's operation begins that says why nothing happens. */
+#define OP_RETRY "retrying "
+#define OP_WAIT  "Waiting for API response · "
+int op_waits(const char *op);
+/* Such a line `gone_ms` after it was written: its "in 217s" counts down, "3m 37s" to 0. */
+void ux_countdown(const char *op, long gone_ms, char *buf, size_t n);
 /* " · <cwd> · N exports" state suffix for the shell badge. */
 void ux_shell_state_suffix(const char *cwd, int exports, char *buf, size_t n);
 /* Notice shown after an opt-in shell restore. */
@@ -792,6 +798,9 @@ void ux_shell_restored_notice(const char *cwd, int exports, char *buf, size_t n)
 /* Render AskUserQuestion arguments ({questions:[{question,header,options,
  * multiSelect}]}) for the approval pane. NULL when malformed/no questions. */
 char *ux_questions_text(const char *json);
+/* The answers of a program to such questions: {"answers": {question: label or
+ * labels}} or {"response": text}, for the model (malloc'd). NULL: none. */
+char *ux_answers_text(const JVal *in);
 /* Parse /autocompact's argument: 1 = apply a new pct, 0 = just show the
  * current one (empty/status), -1 = invalid. */
 int ux_autocompact_parse(const char *arg, int current, int *pct);

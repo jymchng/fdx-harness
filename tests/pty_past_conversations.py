@@ -286,6 +286,11 @@ def test_purge(w):
     a.close()
     w.stop_all()
     os.makedirs(memory + "/x")
+    log = w.home + "/.fdx/debug/%s.txt"           # of --debug
+    os.makedirs(os.path.dirname(log))
+    for sid in (here, other):
+        with open(log % sid, "w") as f:
+            f.write("a log\n")
     os.symlink(w.other, memory + "/x/link")
     # the name is a hash of the folder; let fdx say it
     rc, out, err = purge(w, w.main)
@@ -307,6 +312,7 @@ def test_purge(w):
     rc, _, err = w.run("-p", "--resume", here, "x")
     assert rc == 1 and "No conversation found" in err, err
     assert not [p for p in w.kept("share/fdx/*/*") + w.kept("state/fdx/*") + w.kept("state/fdx/*/*") if here in p]
+    assert not os.path.exists(log % here) and os.path.exists(log % other)
     with open(w.env["FDX_TRUST_FILE"]) as f:
         assert json.load(f)["trusted"] == sorted([w.other, w.tree])
     assert os.path.isdir(w.main + "/.git") and os.path.isdir(memory + "/x")

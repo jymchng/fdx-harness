@@ -1,7 +1,7 @@
 /* fdx - runopts.h: what the command line changes for one run.
  *
  * --settings, --setting-sources, --mcp-config, --strict-mcp-config, --tools,
- * --disable-slash-commands, --bare, the system prompt flags, --max-budget-usd,
+ * --disable-slash-commands, --bare, --safe-mode, the system prompt flags, --max-budget-usd,
  * --json-schema, --fallback-model, --effort, --autocompact, --no-session-persistence, --agent and
  * --agents. `fdx` reads
  * and checks them once, before anything starts, and keeps them as one JSON
@@ -24,6 +24,9 @@ typedef struct RunOptions {
     int strict_mcp;           /* only the servers of --mcp-config */
     int no_commands;          /* no skills, no commands */
     int bare;
+    int safe;                 /* --safe-mode: every tool, but nothing of what follows */
+    int plain;                /* bare or safe: no skills, plugins, agents, styles, hooks,
+                               * memory files or MCP servers from files */
     int rebuild_prompt;       /* --system-prompt-snapshot off */
     const char *system;       /* replaces the default prompt, or NULL */
     const char *append;       /* follows it, or NULL */
@@ -32,10 +35,15 @@ typedef struct RunOptions {
     const JVal *fallback;     /* --fallback-model: names, or NULL */
     int effort;               /* --effort, EFFORT_* or 0 */
     long compact_window;      /* --autocompact, tokens or 0 */
+    const char *debug;        /* --debug: the filter, "" for everything, or NULL */
+    const char *debug_file;   /* --debug-file, or NULL */
     int no_save;              /* --no-session-persistence */
     const char *setup;        /* --init, --maintenance: "init", "maintenance" or NULL */
     int init_only;            /* --init-only: the hooks of the start and nothing else */
     const JVal *agents;       /* --agents: name -> definition, checked, or NULL */
+    const char *prompt_tool;  /* --permission-prompt-tool: mcp__server__tool, or NULL */
+    int hook_events, subagent_text;     /* --include-hook-events, --forward-subagent-text */
+    int no_prompts;           /* --permission-prompts none */
     const char *agent;        /* --agent: what the session runs as, or NULL */
     const JVal *plugin_dirs;  /* --plugin-dir: absolute paths, or NULL */
 } RunOptions;
@@ -69,5 +77,11 @@ unsigned run_prompt_version(void);
 /* 1 when the flags of this run have no effect yet, because the conversation
  * keeps the texts it began with. */
 int run_prompt_kept(const char *project, const char *id);
+
+/* Where the debug log of a session is, malloc'd: --debug-file, then
+ * CLAUDE_CODE_DEBUG_LOGS_DIR, then ~/.fdx/debug/<id>.txt. */
+char *run_debug_path(const char *id);
+/* Make the file, for its owner only, if it is not there. -1: errno says why. */
+int run_debug_begin(const char *path);
 
 #endif

@@ -60,13 +60,16 @@ Print mode in detail: `headless-sdk-reference.md`.
 | `--tools <list>` | the built-in tools the model has: `"Bash,Read"`, `""` for none, `default` |
 | `--disable-slash-commands` | no skills and no commands |
 | `--bare` | no hooks, skills, commands, MCP servers or memory files; only Bash, Read and Edit |
+| `-d`, `--debug[=<list>]` | write a debug log: see below |
+| `--debug-file <path>` | the same into this file |
+| `--safe-mode` | without your and the project's additions, to find what causes trouble: see below |
 | `--autocompact <tokens>` | the size of the context at which fdx compacts by itself in this run: `200000`, `500k`, `1M`, from 100k on |
 | `--effort <level>` | how much the model thinks: `low`, `medium`, `high`, `xhigh`, `max` |
 | `--fallback-model <list>` | models to go on with when the model is overloaded or not available |
 | `--init-only` | run the `Setup` and `SessionStart` [hooks](hooks-reference.md#events) and end, without a conversation |
 | `-v`, `--version`; `-h`, `--help` | |
 | `--verbose` | tool calls with all their input and output, as the setting `verbose`; with `-p` accepted, `stream-json` output is complete without it |
-| `--output-format`, `--input-format`, `--max-turns`, `--allowed-tools`, `--disallowed-tools`, `--max-budget-usd`, `--json-schema`, `--include-partial-messages`, `--no-session-persistence`, `--init`, `--maintenance` | only with `-p` ([print mode](headless-sdk-reference.md)): an error in the TUI, where they would do nothing |
+| `--output-format`, `--input-format`, `--max-turns`, `--allowed-tools`, `--disallowed-tools`, `--max-budget-usd`, `--json-schema`, `--include-partial-messages`, `--include-hook-events`, `--forward-subagent-text`, `--replay-user-messages`, `--permission-prompt-tool`, `--permission-prompts`, `--no-session-persistence`, `--init`, `--maintenance` | only with `-p` ([print mode](headless-sdk-reference.md)): an error in the TUI, where they would do nothing |
 
 `--option value` and `--option=value` are the same.
 
@@ -114,6 +117,25 @@ was allowed.
 - **`--tools`** decides what the model is offered. A tool that is left out cannot
   be called either, whatever the rules allow. MCP tools are not affected. An
   unknown name gives a warning.
+- **`--debug`** writes what a session does into `~/.fdx/debug/<session>.txt`: the
+  settings files that count, each hook with its result, its time and what it
+  wrote, what MCP servers do and say on stderr, each request to the provider with
+  its status. Nothing of it goes to the terminal; `/debug` lets the model read the file.
+  `--debug=mcp,hooks` keeps only these lines (`mcp`, `hooks`, `api`, `startup`),
+  `--debug='!mcp'` all others. `DEBUG=1` does the same as `--debug`.
+  `CLAUDE_CODE_DEBUG_LOG_LEVEL` is `verbose`, `debug`, `info`, `warn` or `error`,
+  `CLAUDE_CODE_DEBUG_LOGS_DIR` another folder or file. Values of variables that
+  are named like a secret, and what looks like a token, are left out of fdx's own
+  lines, but what an MCP server writes is kept as it is: read the file before you
+  give it away.
+- **`--safe-mode`** (or `CLAUDE_CODE_SAFE_MODE=1`) starts without CLAUDE.md and the
+  other memory files, skills, commands of your own, plugins, hooks, agents, MCP
+  servers, output styles, themes, key bindings and the status line, also those
+  that the command line gives. Sign-in, model, permission rules and all built-in
+  tools work as ever, so a hook that forbids something is off as well. If the
+  trouble is gone, one of these caused it. Of the [managed
+  settings](../managed-settings.md) rules, hooks, the hooks of plugins that they
+  turn on and the status line stay; their skills, MCP servers and CLAUDE.md do not.
 - **`--bare`** still reads settings and rules, but in a folder that is not trusted
   only what they forbid. Use it with `-p` in a folder you do not know: without it
   `fdx -p` runs the hooks, servers and skills that the folder brings along. There are no background commands.
@@ -124,7 +146,7 @@ was allowed.
   **`--agents JSON`** defines agents for this run, with `-p` also from a file
   ([Subagents](subagents.md)).
 - **`--fallback-model a,b`** (setting: `fallbackModel`, a list) names up to three
-  models. When the model answers with a server error (5xx, after the usual
+  models. When the model answers with a server error (5xx, after two
   retries) or is not there (404), the next one answers instead, for this prompt;
   the next prompt begins with the first model again. fdx says so in the
   conversation. The models are asked at the same address with the same key.
@@ -194,8 +216,7 @@ an option without its value, and one used where it has no effect. (`-p --verbose
 without `stream-json` prints a note.)
 
 Options of Claude Code that fdx does not have yet are named as such. For those
-that restrict a run (`--restricted`, `--safe-mode`,
-`--permission-prompts`, ...) this is a matter of safety: running without them
+that restrict a run (`--restricted`, ...) this is a matter of safety: running without them
 would do more than was allowed.
 
 | Exit code | |
@@ -266,7 +287,11 @@ All keys, files and variables: [settings.md](../settings.md).
 
 Prints what `/doctor` shows (runtime folder, sessions, model, theme, settings
 file, settings that restrict something and have no effect in fdx) without starting
-a session or asking a model.
+a session or asking a model. Then it names what is wrong, with the file and what
+to do: files that are not valid JSON, with line and column (nothing in such a file
+counts), rules that match nothing, hooks whose program is missing or whose matcher
+names no tool, MCP servers that cannot start or wait for your yes, and agents and
+skills with a name that is taken. It starts and changes nothing.
 
 ## Differences from Claude Code
 

@@ -110,6 +110,8 @@ void agent_hooks_config_own(void);
  * session that waits for the user, a background hook that wakes it. */
 void agent_hooks_tick(AgentMgr *m);
 /* The process of the session begins and ends. */
+/* A text for an event: its first 64 KB, whole characters. */
+JVal *agent_told_text(const char *s);
 void agent_hooks_start(AgentMgr *m);
 void agent_hooks_stop(AgentMgr *m, const char *reason);
 

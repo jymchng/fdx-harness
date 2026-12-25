@@ -66,6 +66,8 @@ static int session_mcp_call(void *ud, const char *tool, const char *args_json,
     return rc;
 }
 
+static int session_mcp_person(void *ud, const char *tool) { return mcp_needs_person(((FdxSession *)ud)->mcp, tool); }
+
 static JVal *session_mcp_tools(void *ud) {
     FdxSession *s = ud;
     if (!s || !s->mcp) return NULL;
@@ -641,6 +643,7 @@ int sess_run(FdxSession *s) {
 
     /* ---- MCP servers (stdio discovery + tool calls through the engine) ---- */
     s->mcp = mcp_set_new();
+    s->mcp->folder = s->project;
     s->mcp->untrusted = s->cfg.project_level != PROJECT_TRUSTED;
     s->mcp->print_mode = s->print_mode;
     /* a server is a command to start: not from a directory nobody trusted */
@@ -656,6 +659,7 @@ int sess_run(FdxSession *s) {
     }
     engine_set_mcp(s->eng, session_mcp_call, session_mcp_tools, s);
     s->eng->mcp_notes = session_mcp_notes;
+    s->eng->mcp_person = session_mcp_person;
     s->eng->mcp_loaded = session_mcp_loaded;
 
     /* metadata (PRD 21.3 atomic write) */
@@ -723,6 +727,7 @@ int sess_run(FdxSession *s) {
          * boundaries, and every few seconds while an agent works (below). */
         if (!mgr_working_count(&s->mgr)) sagent_flush(s);
 
+        mcp_tend(s->mcp);
         int64_t now = now_ms();
         if (sess_print_run_gone(s, now)) {
             log_msg(LOG_INFO, "the fdx -p of this session has gone: stopping");

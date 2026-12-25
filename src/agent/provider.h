@@ -30,6 +30,17 @@ typedef enum {
     LIMIT_SCHEMA         /* --json-schema: no answer that fits it */
 } TurnLimit;
 
+/* A failed request that is sent again. */
+typedef struct {
+    int attempt, max;    /* which repetition it is, from 1, and of how many */
+    long delay_ms;       /* until then */
+    const char *reason;  /* short: "HTTP 429 · Retry-After" */
+    int status;          /* HTTP status, 0 = there was no answer */
+    const char *error;   /* one of the documented names, such as "rate_limit" */
+    long waited_ms;      /* no head of an answer came for so long, or 0 */
+    long next_wait_ms;   /* and it is waited for so long the next time */
+} RetryNote;
+
 typedef struct AgentOps {
     void *ud; /* engine context */
     void *prov_ctx; /* Provider.ctx of the provider driving this run */
@@ -44,12 +55,15 @@ typedef struct AgentOps {
     char *(*next_message)(void *ud);
     /* current operation description (shows as "⠋ <desc>" while running) */
     void (*op)(void *ud, const char *desc);
-    /* Optional: a transient failure is being retried. attempt is the
-     * upcoming attempt (2-based), delay_ms the wait before it, reason a
-     * short label such as "HTTP 429 · Retry-After". The wait is cancellable
-     * through cancel, so the UI can offer an interrupt. */
-    void (*retry)(void *ud, int attempt, int max_attempts, long delay_ms,
-                  const char *reason);
+    /* Optional: the request failed and is sent again after a wait, which
+     * `cancel` ends. */
+    void (*retry)(void *ud, const RetryNote *note);
+    /* Optional: nothing has come for a while. In left_ms the request is given
+     * up; -1 = something came after all. */
+    void (*quiet)(void *ud, long left_ms);
+    /* Optional: the text of this step so far is void, the answer begins anew. */
+    void (*anew)(void *ud);
+    int unattended;             /* nobody can say "go on" to an answer that was cut off */
     /* request a tool execution. name/p/q/r semantics per tool:
          list   p=directory        read    p=file
          search p=term             git     p=status|diff|log

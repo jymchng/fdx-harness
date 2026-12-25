@@ -15,6 +15,11 @@ Behaviour is scripted by the LAST user message only:
   - contains "MOCK_FAULT=<status>x<count>[:ra=<seconds>]": the next <count>
     matching requests fail with that HTTP status (and optional Retry-After)
     before the scripted reply, so clients can exercise retry paths
+  - contains "MOCK_BREAK=<what>x<count>": the next <count> answers (Messages
+    API) are lost on the way: "text" in the middle of the text, "block" behind a
+    complete block of text, "tool" behind a complete call, "think" behind the
+    thinking, "error" with an overloaded error after some text, "stall" by
+    silence after the first event, "silent" without any answer
   - contains "MOCK_STEPS=<json>": a scripted agent loop, in both dialects. The
     JSON is a list of steps, each a list of [tool name, arguments] calls sent
     in one turn; after the last step the final text turn is sent. A string
@@ -133,6 +138,53 @@ def injected_fault(messages):
             return None
         FAULT_STATE[spec] = remaining - 1
     return status, retry_after
+
+
+BREAK_RE = re.compile(r"MOCK_BREAK=(\w+?)x(\d+)")
+
+
+def injected_break(messages):
+    """How the answer to this request is lost, or None."""
+    match = None
+    for match in BREAK_RE.finditer(json.dumps(messages)):
+        pass                                          # the last one counts
+    if not match:
+        return None
+    with FAULT_LOCK:
+        remaining = FAULT_STATE.get(match.group(0), int(match.group(2)))
+        if remaining <= 0:
+            return None
+        FAULT_STATE[match.group(0)] = remaining - 1
+    return match.group(1)
+
+
+def broken_events(what, model):
+    """The part of an answer that arrives."""
+    if what == "stall":
+        return [msg_start(model)]
+    if what == "think":
+        blocks = [{"type": "content_block_start", "index": 0,
+                   "content_block": {"type": "thinking", "thinking": "", "signature": ""}},
+                  {"type": "content_block_delta", "index": 0,
+                   "delta": {"type": "thinking_delta", "thinking": "A LOST THOUGHT"}},
+                  {"type": "content_block_delta", "index": 0,
+                   "delta": {"type": "signature_delta", "signature": "c2ln"}},
+                  {"type": "content_block_stop", "index": 0}]
+        return [msg_start(model)] + [sse(b) for b in blocks]
+    content = [{"type": "text", "text": "THE FIRST PART"}]
+    if what == "tool":
+        content.append({"type": "tool_use", "id": "toolu_whole", "name": "Read", "input": {"file_path": "whole"}})
+    events = message_events(model, content)[:-2]      # without message_delta and message_stop
+    if what in ("block", "tool"):
+        events += [sse({"type": "content_block_start", "index": 7,
+                        "content_block": {"type": "tool_use", "id": "toolu_half", "name": "Read", "input": {}}}),
+                   sse({"type": "content_block_delta", "index": 7,
+                        "delta": {"type": "input_json_delta", "partial_json": "{\"file_pa"}})]
+        return events
+    events = events[:-1]                               # its block is still open
+    if what == "error":
+        events.append(sse({"type": "error", "error": {"type": "overloaded_error", "message": "Overloaded"}}))
+    return events
 
 
 def fault_error_type(status):
@@ -780,6 +832,16 @@ class H(BaseHTTPRequestHandler):
                        if retry_after is not None else None)
             return self._error(status, "injected mock fault %d" % status,
                                fault_error_type(status), headers)
+
+        lost = None if openai else injected_break(messages)
+        if lost:
+            if lost != "silent" and self._start_sse():
+                for event in broken_events(lost, model):
+                    self._chunk(event.encode())
+            if lost in ("stall", "silent"):
+                time.sleep(60)
+            self.close_connection = True      # without the end of the chunked body
+            return
 
         if path == "/v1/messages/count_tokens":
             return self._json({"input_tokens": max(1, len(raw) // 4)})

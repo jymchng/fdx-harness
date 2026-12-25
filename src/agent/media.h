@@ -18,12 +18,18 @@ typedef struct MediaSlot {
  * documents. */
 #define MEDIA_IMAGE_MAX 3750000
 
+/* The pictures of one message together, as base64: the session takes 8 MB. */
+#define IMAGES_MESSAGE_MAX 7000000
+
 /* Media type of the picture in this file, or NULL. `head` holds 16 bytes. */
 const char *media_peek_image(const char *abs, char *head, size_t n);
 
 /* Read a picture for the model. Returns base64 (malloc'd) and sets *type, or
  * NULL with a message that says what to do. */
 char *media_load_image(const char *abs, const char **type, char *err, size_t errn);
+
+/* The same for one that came as base64: what is returned has no line breaks. */
+char *media_check_image(const char *base64, const char **type, char *err, size_t errn);
 
 /* One content block with base64 data: "image" or "document". */
 JVal *media_block(const char *kind, const char *type, const char *data);

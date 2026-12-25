@@ -200,7 +200,7 @@ public documentation and changelog **[D]**. So the wording and the colours are f
 | Footer while working | Mode pill + `esc to interrupt` **[O]** (25/37) | Mode pill + `esc to interrupt` **[F]** (`draw_footer`) | Match |
 | Turn completion | `✻ {Verb} for {n}s · done {h:mm AM/PM}` **[O]** (29/32) | The same **[F]** (`note_turn_time`) | Match |
 | Interrupt | Partial text + `⎿ Interrupted · What should Claude do instead?` **[O]** (37/40) | The same **[F]** | Match |
-| Waiting / retry | `✻ Waiting for API response · will retry in 3m 37s · check your network` **[O]** (27) | `✻ Thinking… (4s) · retrying in 3s · attempt 2/3 · HTTP 429` **[F]** (`draw_status_row`) | Close |
+| Waiting / retry | `✻ Waiting for API response · will retry in 3m 37s · check your network` **[O]** (27) | The same words; between two tries the verb and `retrying in 8s · attempt 4/10 · HTTP 529` **[F]** (`ux_countdown`) | Close |
 | Queued message | `⎿ Queued · ctrl+x ctrl+s to send now` **[O]** (27) | The same row; no edit with Up **[F]** | Close |
 | Resize mid-stream | Re-wraps, work continues **[O]** (39) | Same; visual screen 21-part-B asserts `esc to interrupt` and live content after a resize **[F]** | Match |
 

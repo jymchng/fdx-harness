@@ -18,6 +18,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
+#include <unistd.h>
 
 typedef enum {
     ARG_NONE,
@@ -37,8 +39,10 @@ enum {
     O_NAME, O_MODEL, O_PERMISSION_MODE, O_SKIP_PERMISSIONS, O_OUTPUT_FORMAT,
     O_INPUT_FORMAT, O_MAX_TURNS, O_ALLOWED, O_DISALLOWED, O_VERBOSE, O_ADD_DIR,
     O_SYSTEM, O_SYSTEM_FILE, O_APPEND, O_APPEND_FILE, O_SNAPSHOT, O_SETTINGS, O_SOURCES,
-    O_MCP, O_STRICT_MCP, O_TOOLS, O_NO_COMMANDS, O_BARE,
-    O_BUDGET, O_SCHEMA, O_FALLBACK, O_PARTIAL, O_NO_SAVE, O_AGENT, O_AGENTS, O_WORKTREE, O_EFFORT, O_PLUGIN_DIR, O_AUTOCOMPACT, O_INIT, O_INIT_ONLY, O_MAINTENANCE, O_COUNT
+    O_MCP, O_STRICT_MCP, O_TOOLS, O_NO_COMMANDS, O_BARE, O_DEBUG, O_DEBUG_FILE, O_SAFE,
+    O_BUDGET, O_SCHEMA, O_FALLBACK, O_PARTIAL, O_NO_SAVE, O_AGENT, O_AGENTS, O_WORKTREE, O_EFFORT, O_PLUGIN_DIR, O_AUTOCOMPACT, O_INIT, O_INIT_ONLY, O_MAINTENANCE, O_PROMPTS, O_PROMPT_TOOL,
+    O_HOOK_EVENTS, O_SUBAGENT_TEXT, O_REPLAY,
+    O_COUNT
 };
 
 typedef struct {
@@ -81,9 +85,17 @@ static const Option OPTIONS[] = {
     { O_TOOLS,             "--tools",             NULL,                ARG_VALUE,    IN_ALL },
     { O_NO_COMMANDS,       "--disable-slash-commands", NULL,                ARG_NONE,     IN_ALL },
     { O_BARE,              "--bare",              NULL,                ARG_NONE,     IN_ALL },
+    { O_DEBUG,             "--debug",             "-d",                ARG_ATTACHED, IN_ALL },
+    { O_DEBUG_FILE,        "--debug-file",        NULL,                ARG_VALUE,    IN_ALL },
+    { O_SAFE,              "--safe-mode",         NULL,                ARG_NONE,     IN_ALL },
     { O_BUDGET,            "--max-budget-usd",    NULL,                ARG_VALUE,    IN_PRINT },
     { O_SCHEMA,            "--json-schema",       NULL,                ARG_VALUE,    IN_PRINT },
     { O_PARTIAL,           "--include-partial-messages", NULL,         ARG_NONE,     IN_PRINT },
+    { O_PROMPTS,           "--permission-prompts", NULL,               ARG_VALUE,    IN_PRINT },
+    { O_PROMPT_TOOL,       "--permission-prompt-tool", NULL,           ARG_VALUE,    IN_PRINT },
+    { O_HOOK_EVENTS,       "--include-hook-events", NULL,              ARG_NONE,     IN_PRINT },
+    { O_SUBAGENT_TEXT,     "--forward-subagent-text", NULL,            ARG_NONE,     IN_PRINT },
+    { O_REPLAY,            "--replay-user-messages", NULL,             ARG_NONE,     IN_PRINT },
     { O_NO_SAVE,           "--no-session-persistence", NULL,           ARG_NONE,     IN_PRINT },
     { O_INIT,              "--init",              NULL,                ARG_NONE,     IN_PRINT },
     { O_MAINTENANCE,       "--maintenance",       NULL,                ARG_NONE,     IN_PRINT },
@@ -101,8 +113,6 @@ static const Option OPTIONS[] = {
  * more than the person allowed. */
 static const struct { const char *name; int limits; } NOT_YET[] = {
     { "--restricted", 1 },
-    { "--safe-mode", 1 },
-    { "--permission-prompts", 1 }, { "--permission-prompt-tool", 1 },
     { "--no-chrome", 1 },
     { "--append-subagent-system-prompt", 0 },
     { "--append-subagent-system-prompt-file", 0 },
@@ -111,15 +121,14 @@ static const struct { const char *name; int limits; } NOT_YET[] = {
     { "--allow-dangerously-skip-permissions", 0 },
     { "--ax-screen-reader", 0 }, { "--betas", 0 }, { "--bg", 0 }, { "--background", 0 },
     { "--channels", 0 }, { "--chrome", 0 }, { "--cloud", 0 }, { "--correlation-id", 0 },
-    { "--dangerously-load-development-channels", 0 }, { "--debug", 0 }, { "-d", 0 },
-    { "--debug-file", 0 }, { "--desktop", 0 },
+    { "--dangerously-load-development-channels", 0 },
+    { "--desktop", 0 },
     { "--enable-auto-mode", 0 }, { "--environment", 0 }, { "--exec", 0 },
-    { "--forward-subagent-text", 0 }, { "--from-pr", 0 },
-    { "--ide", 0 }, { "--include-hook-events", 0 },
+    { "--from-pr", 0 }, { "--ide", 0 },
     { "--metadata", 0 }, { "--plugin-url", 0 },
     { "--prompt-suggestions", 0 }, { "--ref", 0 }, { "--remote", 0 },
     { "--remote-control", 0 }, { "--rc", 0 },
-    { "--remote-control-session-name-prefix", 0 }, { "--replay-user-messages", 0 },
+    { "--remote-control-session-name-prefix", 0 },
     { "--teleport", 0 }, { "--teammate-mode", 0 }, { "--tmux", 0 },
 };
 
@@ -229,10 +238,33 @@ static int set_option(CliArgs *a, const Option *o, const char *v) {
         case O_TOOLS:            a->tools = v; break;
         case O_NO_COMMANDS:      a->no_commands = 1; break;
         case O_BARE:             a->bare = 1; break;
+        case O_DEBUG:            a->debug = v ? v : ""; break;
+        case O_DEBUG_FILE:       a->debug_file = v; break;
+        case O_SAFE:             setenv("CLAUDE_CODE_SAFE_MODE", "1", 1); break;
         case O_SCHEMA:           a->json_schema = v; break;
         case O_FALLBACK:         a->fallback = v; break;
         case O_PARTIAL:          a->partial = 1; break;
         case O_AGENT:            a->agent = v; break;
+        case O_HOOK_EVENTS:      a->hook_events = 1; break;
+        case O_SUBAGENT_TEXT:    a->subagent_text = 1; break;
+        case O_REPLAY:           a->replay = 1; break;
+        case O_PROMPTS:
+            if (strcmp(v, "host") && strcmp(v, "none")) {
+                fprintf(stderr, "fdx: unknown --permission-prompts '%s' (expected host or none)\n", v);
+                return 2;
+            }
+            a->no_prompts = !strcmp(v, "none");
+            break;
+        case O_PROMPT_TOOL: {
+            const char *sep = strncmp(v, "mcp__", 5) ? NULL : strstr(v + 5, "__");
+            if (!sep || sep == v + 5 || !sep[2]) {
+                fprintf(stderr, "fdx: --permission-prompt-tool: '%s' is not the full name of an MCP tool "
+                                "(mcp__<server>__<tool>)\n", v);
+                return 2;
+            }
+            a->prompt_tool = v;
+            break;
+        }
         case O_WORKTREE:
             a->worktree = 1;
             if (v && *v) a->worktree_name = v;
@@ -426,6 +458,17 @@ int cli_parse(int argc, char **argv, CliArgs *a) {
                         "needs --fork-session\n");
         return 2;
     }
+    int streams = a->output_format && !strcmp(a->output_format, "stream-json");
+    const char *wants = a->hook_events ? "--include-hook-events" : a->subagent_text ? "--forward-subagent-text"
+                      : a->replay ? "--replay-user-messages" : NULL;
+    if (wants && !streams) {
+        fprintf(stderr, "fdx: %s needs --output-format stream-json\n", wants);
+        return 2;
+    }
+    if (a->replay && !(a->input_format && !strcmp(a->input_format, "stream-json"))) {
+        fprintf(stderr, "fdx: --replay-user-messages needs --input-format stream-json\n");
+        return 2;
+    }
     if (a->partial && !(a->output_format && !strcmp(a->output_format, "stream-json"))) {
         fprintf(stderr, "fdx: --include-partial-messages needs --output-format stream-json\n");
         return 2;
@@ -587,6 +630,31 @@ static JVal *agents_value(const CliArgs *a) {
     return o;
 }
 
+static int truthy(const char *v) {
+    return v && (!strcmp(v, "1") || !strcasecmp(v, "true") || !strcasecmp(v, "yes") || !strcasecmp(v, "on"));
+}
+
+/* The file can be written, and later from another folder. */
+static int debug_file(JVal *doc, const char *given) {
+    char *home = fs_home_dir(), cwd[PATH_MAX];
+    char *path = given[0] == '~' && given[1] == '/' ? path_join(home, given + 2)
+               : given[0] == '/' || !getcwd(cwd, sizeof cwd) ? xstrdup(given) : path_join(cwd, given);
+    char *dir = xstrdup(path);
+    char *slash = strrchr(dir, '/');
+    if (slash && slash > dir) { *slash = 0; fs_mkdir_p(dir); }
+    int bad = run_debug_begin(path) != 0;
+    if (bad) fprintf(stderr, "fdx: --debug-file: %s: %s\n", given, strerror(errno));
+    j_obj_set(doc, "debugFile", j_str(path));
+    free(dir);
+    free(path);
+    free(home);
+    return bad;
+}
+
+int cli_safe_mode(void) {
+    return truthy(getenv("CLAUDE_CODE_SAFE_MODE"));
+}
+
 int cli_run_options(const CliArgs *a) {
     JVal *doc = j_obj();
     int rc = prompt_text(doc, "system", "--system-prompt-file", a->system_file, a->system);
@@ -646,12 +714,28 @@ int cli_run_options(const CliArgs *a) {
     if (a->max_budget > 0) j_obj_set(doc, "maxBudgetUsd", j_num(a->max_budget));
     if (a->effort) j_obj_set(doc, "effort", j_str(a->effort));
     if (a->compact_window) j_obj_set(doc, "compactWindow", j_num((double)a->compact_window));
+    if (a->prompt_tool) j_obj_set(doc, "promptTool", j_str(a->prompt_tool));
+    if (a->hook_events) j_obj_set(doc, "hookEvents", j_bool(1));
+    const char *fwd = getenv("CLAUDE_CODE_FORWARD_SUBAGENT_TEXT");
+    if (a->subagent_text || (a->print && fwd && *fwd && strcmp(fwd, "0") && strcasecmp(fwd, "false")))
+        j_obj_set(doc, "subagentText", j_bool(1));
+    if (a->no_prompts) j_obj_set(doc, "noPrompts", j_bool(1));
     if (a->no_save) j_obj_set(doc, "noSave", j_bool(1));
     if (a->setup) j_obj_set(doc, "setup", j_str(a->setup));
     if (a->init_only) j_obj_set(doc, "initOnly", j_bool(1));
     if (a->strict_mcp) j_obj_set(doc, "strictMcp", j_bool(1));
     if (a->no_commands) j_obj_set(doc, "noCommands", j_bool(1));
     if (a->bare) j_obj_set(doc, "bare", j_bool(1));
+    if (a->debug || truthy(getenv("DEBUG"))) j_obj_set(doc, "debug", j_str(a->debug ? a->debug : ""));
+    if (!rc && a->debug_file) rc = debug_file(doc, a->debug_file);
+    if (cli_safe_mode()) {
+        j_obj_set(doc, "safe", j_bool(1));
+        const struct { int given; const char *name; } OUT[] = {
+            { a->nmcp_config > 0, "--mcp-config" }, { a->nplugin_dir > 0, "--plugin-dir" }, { a->agents != NULL, "--agents" },
+        };
+        for (int i = 0; !rc && i < 3; i++)
+            if (OUT[i].given) fprintf(stderr, "fdx: warning: safe mode leaves out %s\n", OUT[i].name);
+    }
     if (a->input_format && !strcmp(a->input_format, "stream-json")) j_obj_set(doc, "streamInput", j_bool(1));
     if (a->snapshot) j_obj_set(doc, "promptSnapshot", j_bool(a->snapshot > 0));
     if (!rc && doc->n) {

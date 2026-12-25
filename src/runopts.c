@@ -34,6 +34,8 @@ int run_options_set(const char *json) {
         n.tools = j_obj_get(n.doc, "tools");
         n.sources = (unsigned)j_as_long(j_obj_get(n.doc, "sources"), SETTINGS_ALL);
         n.bare = j_as_bool(j_obj_get(n.doc, "bare"), 0);
+        n.safe = j_as_bool(j_obj_get(n.doc, "safe"), 0);
+        n.plain = n.bare || n.safe;
         n.strict_mcp = n.bare || j_as_bool(j_obj_get(n.doc, "strictMcp"), 0);
         n.no_commands = j_as_bool(j_obj_get(n.doc, "noCommands"), 0);
         /* as documented, a bare run keeps no prompt unless it is told to */
@@ -45,10 +47,18 @@ int run_options_set(const char *json) {
         n.fallback = j_obj_get(n.doc, "fallbackModel");
         n.agents = j_obj_get(n.doc, "agents");
         n.agent = text_of(n.doc, "agent");
+        n.prompt_tool = text_of(n.doc, "promptTool");
+        n.hook_events = j_as_bool(j_obj_get(n.doc, "hookEvents"), 0);
+        n.subagent_text = j_as_bool(j_obj_get(n.doc, "subagentText"), 0);
+        n.no_prompts = j_as_bool(j_obj_get(n.doc, "noPrompts"), 0);
         n.plugin_dirs = j_obj_get(n.doc, "pluginDirs");
         n.effort = effort_parse(j_as_str(j_obj_get(n.doc, "effort"), ""));
         n.compact_window = j_as_long(j_obj_get(n.doc, "compactWindow"), 0);
+        n.debug_file = text_of(n.doc, "debugFile");
+        const JVal *debug = j_obj_get(n.doc, "debug");
+        n.debug = debug || n.debug_file ? j_as_str(debug, "") : NULL;
         n.no_save = j_as_bool(j_obj_get(n.doc, "noSave"), 0);
+        if (n.safe) n.mcp = n.agents = n.plugin_dirs = NULL;     /* additions, too */
         n.setup = text_of(n.doc, "setup");
         n.init_only = j_as_bool(j_obj_get(n.doc, "initOnly"), 0);
     }
@@ -58,10 +68,27 @@ int run_options_set(const char *json) {
     return 0;
 }
 
+char *run_debug_path(const char *id) {
+    if (G.debug_file) return xstrdup(G.debug_file);
+    const char *at = getenv("CLAUDE_CODE_DEBUG_LOGS_DIR");
+    size_t n = at ? strlen(at) : 0;
+    if (n && at[n - 1] != '/' && !fs_is_dir(at)) return xstrdup(at);
+    char *home = fs_home_dir();
+    char *path = n ? xstrdupf("%s/%s.txt", at, id) : xstrdupf("%s/.fdx/debug/%s.txt", home, id);
+    free(home);
+    return path;
+}
+
+int run_debug_begin(const char *path) {
+    int fd = open(path, O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+    if (fd >= 0) close(fd);
+    return fd < 0 ? -1 : 0;
+}
+
 int run_tool_offered(const char *name) {
     static const char *const BARE[] = { "Bash", "Read", "Edit", NULL };
     if (!name || !strncmp(name, "mcp__", 5)) return 1;
-    if ((G.no_commands || G.bare) && !strcasecmp(name, "Skill")) return 0;
+    if ((G.no_commands || G.plain) && !strcasecmp(name, "Skill")) return 0;
     if (G.tools) {
         for (size_t i = 0; i < j_arr_len(G.tools); i++)
             if (!strcasecmp(j_as_str(j_arr_get(G.tools, i), ""), name)) return 1;

@@ -35,6 +35,26 @@ Every merge is a release of its own; the number in brackets is the pull request.
   and the kind of the session.
 - `/copy` offers the code blocks and quotes of a reply one by one; `w` writes the
   choice into a file. `/export` without a name asks: clipboard or file.
+- MCP servers that speak only protocol revision 2026-07-28, which has no
+  handshake: tools, questions, prompts, resources and changed lists, over stdio
+  and HTTP. fdx asks each server first and uses the handshake with the others;
+  `MCP_PROTOCOL_NEGOTIATION=legacy` turns the question off.
+- A remote MCP server that goes away is connected again in the background, and
+  `/mcp reconnect all` tries every server that failed or needs a sign-in. A
+  server may ask for the project's folders (`roots/list`), and the handshake
+  offers protocol revision 2025-11-25.
+- `fdx -p --permission-prompt-tool mcp__<server>__<tool>`: an MCP tool answers what
+  a person would be asked. It allows, denies with a message or changes the input,
+  and answers `AskUserQuestion` and plans. `--permission-prompts none` denies
+  instead and tells the model not to try again. `stream-json` has a
+  `permission_denied` line for each call that was not allowed.
+- `stream-json` of `fdx -p` tells of a tool call when it begins, of what subagents do
+  and of `SessionStart` hooks. `--include-hook-events` adds the other hooks,
+  `--forward-subagent-text` what subagents say and think, `--replay-user-messages`
+  the messages of stdin. Those may have pictures.
+- An MCP tool that its server marks with `anthropic/requiresUserInteraction` asks a
+  person on every call, whatever rules, hooks and modes allow; in `fdx -p` it is
+  denied.
 - `--worktree "#12"`, or the address of a pull or merge request, starts at that
   change. Hooks for `WorktreeCreate` and `WorktreeRemove` make worktrees without
   git. fdx removes old worktrees of subagents and background sessions that hold
@@ -89,6 +109,30 @@ Every merge is a release of its own; the number in brackets is the pull request.
   searches, counted in `/cost`), at most 200 calls a session, and takes
   `allowed_domains` or `blocked_domains`. Where nothing can search, the tool is
   no longer offered.
+- An answer survives a bad network: a request that fails on the way or finds no
+  room is sent again up to 10 times instead of 2, with growing waits
+  (`CLAUDE_CODE_MAX_RETRIES`, `CLAUDE_CODE_RETRY_WATCHDOG`). When the connection
+  breaks in the middle, what was complete is kept and a complete tool call runs
+  once; a subagent and `fdx -p` go on by themselves.
+- The status line says when nothing comes from the provider and counts down to the
+  next try. `API_TIMEOUT_MS`, `CLAUDE_STREAM_IDLE_TIMEOUT_MS` and their relatives
+  set the times; `fdx -p` tells of each retry with `system`/`api_retry`.
+- Behind a company's proxy: `NODE_EXTRA_CA_CERTS` adds its certificate to those of
+  the system, `CLAUDE_CODE_CLIENT_CERT` and its relatives show one of yours to the
+  provider. Every request of fdx takes the same proxy, now also from `HTTP_PROXY`;
+  this machine is reached without one. `/doctor` names proxy and certificates.
+- `--debug`, `--debug=mcp,hooks` and `--debug-file <path>` write what a session does
+  into a file: settings that count, each hook with its result and time, what MCP
+  servers say, each request. Keys are left out. `DEBUG=1` and Claude Code's
+  variables for level and folder count.
+- `--safe-mode` and `CLAUDE_CODE_SAFE_MODE=1` start fdx without your and the
+  project's CLAUDE.md, skills, plugins, hooks, agents, MCP servers, output styles,
+  themes, keys and status line, to find which of them causes trouble. Permission
+  rules, model, sign-in and the hooks of managed settings stay.
+- `/doctor` and `fdx doctor` say what is wrong: settings files that are no JSON,
+  with line and column, rules that match nothing, hooks whose program is missing
+  or whose matcher names no tool, MCP servers that cannot start, and skills whose
+  name is taken.
 - Skills come from every folder up to the root of the repository, and from a
   folder below once a file there is used; `/folder:name` when the name is taken.
 - `hooks` in the front matter of skills and agents. Those of a skill run from its
@@ -134,6 +178,15 @@ Every merge is a release of its own; the number in brackets is the pull request.
   tool search is off.
 
 ### Changed
+- Other keys in the list of past conversations, as in Claude Code: Ctrl+E archives
+  (was Ctrl+D), Ctrl+S shows the archived ones (was Ctrl+A). `j` and `k` move;
+  any other letter, or `/`, begins a search, and Esc ends it first.
+- A prompt to an archived conversation brings it back into the list.
+- `/export <file>` refuses a file that exists already instead of replacing it.
+- `WebFetch` answers the question it was called with: the small fast model reads
+  the page and only its answer goes into the conversation. A long page is read in
+  parts of 100,000 characters, a page is kept for 15 minutes, and Esc ends a
+  download.
 - Approvals, plan approval and questions stand below the conversation, in place
   of the prompt, instead of on a page of their own. A command that is longer than
   the screen scrolls with PgUp and PgDn, a note is written into the answer, and
@@ -153,15 +206,6 @@ Every merge is a release of its own; the number in brackets is the pull request.
   working (`spinnerTipsEnabled`), the effort above the input.
 - `/resume` looks like Claude Code's: a screen of its own with the title, age,
   branch and number of messages of each conversation, and the keys below.
-- Other keys in the list of past conversations, as in Claude Code: Ctrl+E archives
-  (was Ctrl+D), Ctrl+S shows the archived ones (was Ctrl+A). `j` and `k` move;
-  any other letter, or `/`, begins a search, and Esc ends it first.
-- A prompt to an archived conversation brings it back into the list.
-- `/export <file>` refuses a file that exists already instead of replacing it.
-- `WebFetch` answers the question it was called with: the small fast model reads
-  the page and only its answer goes into the conversation. A long page is read in
-  parts of 100,000 characters, a page is kept for 15 minutes, and Esc ends a
-  download.
 - `Agent` without a type starts `general-purpose`, which works in the project itself,
   not `coder` in a copy. 64 subagents may work at once (32 with 4 GB of memory or
   less), three levels deep; `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` and
@@ -210,8 +254,9 @@ Every merge is a release of its own; the number in brackets is the pull request.
   the last change at once. (#357)
 
 ### Fixed
-- A key pressed right after the question of an MCP server appeared could be lost, so
-  that Enter gave another answer than the one chosen.
+- `fdx -p --input-format stream-json` answers a subagent that asks for a permission
+  between two messages; it waited for the next message. `permission_denials` has the
+  id and the whole input of every call.
 - Conversations in a folder with an apostrophe in its name, or with a very long
   path, are saved.
 - The model learns that it can start a session on another machine over SSH

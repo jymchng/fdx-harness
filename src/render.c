@@ -289,11 +289,17 @@ static void draw_status_row(App *ap, int y, const SegLines *tip) {
         char took[32] = "", counter[48] = "";
         if (ap->cur->turn_started && !ap->shell_busy) ux_duration((long)((now_ms() - ap->cur->turn_started) / 1000), took, sizeof took);
         long tokens = ux_estimate_tokens((size_t)ap->cur->turn_output_chars);
-        if (tokens > 0) ux_token_counter(tokens, counter, sizeof counter);
+        if (tokens > 0 && !ap->cur->retry_note[0]) ux_token_counter(tokens, counter, sizeof counter);
         if (took[0] || counter[0]) snprintf(more, sizeof more, " (%s%s%s)", took, took[0] && counter[0] ? " · " : "", counter);
         if (ap->cur->retry_note[0] && !ap->shell_busy) {
+            char note[sizeof ap->cur->retry_note + 8];
+            ux_countdown(ap->cur->retry_note, (long)(now_ms() - ap->cur->retry_at), note, sizeof note);
             size_t used = strlen(more);
-            snprintf(more + used, sizeof more - used, " · %s", ap->cur->retry_note);
+            /* a long silence is all there is to say: it needs the width */
+            if (!strncmp(note, OP_WAIT, strlen(OP_WAIT))) {
+                snprintf(line, sizeof line, "%s %.230s", ux_spin(ap->spin, ap->cfg.animation), note);
+                more[0] = 0;
+            } else snprintf(more + used, sizeof more - used, " · %s", note);
         }
     }
     y += term_h() >= 14;
@@ -649,7 +655,6 @@ static int draw_popup(App *ap, int y_bottom) {
     ap->popup_hit_n = 0;
     int note_y = y_bottom - 1;
     if (ap->popup.kind == POPUP_EFFORT || ap->popup.kind == POPUP_STYLE || ap->popup.kind == POPUP_MEMORY ||
-        ap->popup.kind == POPUP_COPY || ap->popup.kind == POPUP_EXPORT ||
         (ap->popup.kind == POPUP_SETTINGS && ap->popup.notice[0])) y_bottom--;     /* all its rows and the line below */
     int avail = y_bottom - 1;              /* never overwrite the top row */
     if (avail < 2) return 0;
@@ -3111,7 +3116,7 @@ static int draw_approval(App *ap, TuiSession *t) {
     dlg_text(&d, 1, "Do you want to proceed?", FG_DEFAULT, 0, DLG_KEEP);
 
     UxPermOption opts[UX_PERM_OPTION_COUNT];
-    int nopts = ux_perm_options(ap->cfg.managed_rules_only || !strcmp(t->appr_tool ? t->appr_tool : "", "EnterPlanMode") ? UX_PERM_ONLY_ONCE
+    int nopts = ux_perm_options(ap->cfg.managed_rules_only || t->appr_once || !strcmp(t->appr_tool ? t->appr_tool : "", "EnterPlanMode") ? UX_PERM_ONLY_ONCE
                                 : is_host ? UX_PERM_FOR_HOST : is_exec && t->appr_no_auto ? 2 : is_exec, opts);
     int mcp = t->appr_tool && !strncmp(t->appr_tool, "mcp__", 5);
     for (int i = 0; i < nopts; i++) {
@@ -3183,11 +3188,13 @@ static int draw_picker(App *ap) {
         { POPUP_MEMORY, "Memory", NULL, NULL },
         { POPUP_JOB_OUTPUT, "Shell output", NULL, "(no output)" },
         { POPUP_COPY, "Copy", NULL, NULL },
-        { POPUP_EXPORT, "Export conversation", NULL, NULL },
+        { POPUP_EXPORT, "Export the conversation", NULL, NULL },
+        { POPUP_STATUS, "Status", NULL, NULL },
+        { POPUP_USAGE, "Usage", NULL, NULL },
     };
     Popup *p = &ap->popup;
     int W = term_w(), widest = 0, model = p->kind == POPUP_MODEL;
-    int gallery = p->kind == POPUP_THEME && p->theme_mode != 1, output = p->kind == POPUP_JOB_OUTPUT;
+    int gallery = p->kind == POPUP_THEME && p->theme_mode != 1, output = popup_is_text(p);
     const char *title = "", *about = NULL, *none = NULL;
     for (size_t i = 0; i < sizeof HEAD / sizeof *HEAD; i++)
         if (HEAD[i].kind == p->kind) { title = HEAD[i].title; about = HEAD[i].about; none = HEAD[i].none; }
