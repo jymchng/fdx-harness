@@ -89,7 +89,13 @@ def check(ok, what, *more):
 
 
 class World:
+    made = 0
+
     def __init__(self, port):
+        # a command that is known by its line and belongs to this world alone:
+        # other scripts run beside this one, and close() kills what left() finds
+        World.made += 1
+        self.sleep = "sleep 4%03d%07d" % (World.made % 1000, os.getpid())
         self.d = os.path.realpath(tempfile.mkdtemp(prefix="fdx-print-", dir="/tmp"))
         self.home, self.proj = self.d + "/home", self.d + "/proj"
         for p in (self.home + "/.config/fdx", self.proj, self.d + "/run"):
@@ -119,10 +125,10 @@ class World:
         return p.returncode, out, err
 
     def left(self):
-        """Processes of this world: its folder stands in their arguments."""
+        """Processes of this world: its folder or its sleep stands in their arguments."""
         r = subprocess.run(["ps", "-axww", "-o", "pid=,command="], stdout=subprocess.PIPE, text=True)
         return [ln.strip() for ln in r.stdout.splitlines()
-                if (self.d in ln or "sleep 4317" in ln) and "ps -axww" not in ln]
+                if (self.d in ln or self.sleep in ln) and "ps -axww" not in ln]
 
     def gone(self, seconds):
         end = time.time() + seconds
@@ -217,7 +223,7 @@ def live_session(w):
 
 
 def signals(w):
-    sleep = 'call: bash {"command":"sleep 4317"}'
+    sleep = 'call: bash {"command":"%s"}' % w.sleep
     for sig, mode, prompt, rc in ((signal.SIGTERM, "hang", "hi", 143), (signal.SIGHUP, "hang", "hi", 129),
                                   (signal.SIGTERM, "ok", sleep, 143), (signal.SIGINT, "ok", sleep, 130)):
         p = w.start("-p", prompt, "--permission-mode", "bypassPermissions", mode=mode)
@@ -241,6 +247,20 @@ def signals(w):
     time.sleep(2)
     p.kill(); p.communicate()
     check(w.gone(15), "a killed fdx -p leaves no session for good", w.left())
+
+
+def neighbours(w):
+    """Another script that ends beside this one leaves the runs of this one alone."""
+    p, other = w.start("-p", 'call: bash {"command":"%s"}' % w.sleep, "--permission-mode", "bypassPermissions"), World(w.port)
+    end = time.time() + 20
+    while not any(ln.endswith(" " + w.sleep) for ln in w.left()) and time.time() < end:
+        time.sleep(.05)
+    other.close()
+    time.sleep(.3)
+    check(p.poll() is None, "still runs when another world has closed", p.returncode)
+    p.send_signal(signal.SIGINT)
+    p.communicate(timeout=20)
+    check(p.returncode == 130 and w.gone(15), "and Ctrl+C ends it", p.returncode, w.left())
 
 
 def failures(w):
@@ -416,7 +436,7 @@ def commands(w):
           "--disable-slash-commands", rc, res, err)
 
 
-TESTS = [arguments, piped, resume, commands, compaction, still_ending, live_session, signals, failures, lost_output, mcp]
+TESTS = [arguments, piped, resume, commands, compaction, still_ending, live_session, signals, neighbours, failures, lost_output, mcp]
 
 
 def main():
