@@ -78,6 +78,10 @@ still can, with your leave. That covers what is there when the command starts an
 is named itself, not what such a script reads or starts in turn, and not a link in
 the top folder of the project. Other things you run later, `make` or `npm run` for
 example, can be changed inside too. List such files under `filesystem.denyWrite`.
+
+**Close folders, not single files.** On Linux a file that is closed by its name can
+be read again when another program replaces it while a command runs. A closed
+folder stays closed.
 When a program that a hook names has to be replaced, as by `npm install`, run that
 command outside.
 

@@ -593,6 +593,14 @@ static void test_cli(void) {
     unsetenv("OPENAI_API_KEY");
     CHECK(auth_load("openai", &l) == 0 && !strcmp(l.api_key, secret));
 
+    /* a key in the place of a name: never printed, nothing stored */
+    static const char *const AS_NAME[][3] = { { "sk-ant-cli-secret-1234567890abcd" }, { "login", "sk-ant-cli-secret-1234567890abcd" }, { "logout", "sk-ant-cli-secret-1234567890abcd" }, { "refresh", "sk-ant-cli-secret-1234567890abcd" },
+        { "set", "sk-ant-cli-secret-1234567890abcd" }, { "login", "--sk-ant-cli-secret-1234567890abcd" }, { "login", "0123456789abcdef0123456789abcdef" } };
+    for (size_t i = 0; i < sizeof AS_NAME / sizeof *AS_NAME; i++) {
+        CHECK(cli(out, sizeof out, "k", AS_NAME[i][0], AS_NAME[i][1], NULL, NULL) == 2);
+        CHECK(strstr(out, "looks like a key") && !strstr(out, "secret") && !strstr(out, "abcdef"));
+    }
+
     /* nothing given, or too much */
     CHECK(cli(out, sizeof out, "", "login", "anthropic", NULL, NULL) == 2 && strstr(out, "no key given"));
     CHECK(cli(out, sizeof out, "", "login", NULL, NULL, NULL) == 2 && cli(out, sizeof out, "", "logout", NULL, NULL, NULL) == 2);
