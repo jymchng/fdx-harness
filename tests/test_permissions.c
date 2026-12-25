@@ -723,6 +723,22 @@ static void test_outside(void) {
     }
     workdirs_clear();
     rmdir(lib);
+    /* fdx's own keys: no rule opens them, whichever file holds them */
+    char *was = getenv("HOME") ? xstrdup(getenv("HOME")) : NULL;
+    char keys_home[] = "/tmp/fdx_keys_home_XXXXXX", at[256];
+    CHECK(mkdtemp(keys_home) != NULL);
+    setenv("HOME", keys_home, 1);
+    static const char *const KEYS[] = { ".fdx/auth.json", ".fdx/auth.json.tmpAbC123", ".fdx/auth/credentials.json", ".config/fdx/auth.json" };
+    for (size_t i = 0; i < sizeof KEYS / sizeof *KEYS; i++) {
+        snprintf(at, sizeof at, "%s/%s", keys_home, KEYS[i]);
+        if (!perm_path_closed(root, at, NULL)) { fprintf(stderr, "open: %s\n", KEYS[i]); fails++; }
+    }
+    snprintf(at, sizeof at, "%s/.fdx/skills/a/SKILL.md", keys_home);
+    CHECK(!perm_path_closed(root, at, NULL));
+    if (was) setenv("HOME", was, 1);
+    else unsetenv("HOME");
+    free(was);
+    rmdir(keys_home);
     static const char *const MADE[] = { "other", "link", ".fdx/settings.json", ".fdx", "sub", "" };
     for (size_t i = 0; i < sizeof MADE / sizeof *MADE; i++) {
         snprintf(path, sizeof path, "%s/%s", root, MADE[i]);
