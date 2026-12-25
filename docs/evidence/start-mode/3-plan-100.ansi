@@ -1,0 +1,24 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.154[0m
+[1m[36m █  ✻   █  [0m[90msession-ec1163c7 ✓ · stand-in[39m
+[1m[36m ▜██████▛  [0;2m[90m/home/user/proj[0m
+
+[1m> [0mrun: sh -c 'date > made'
+[1m[31m⏺ Denied Execute command · sh -c 'date > made' (plan mode)  ✗[0m
+
+[1m[36m● [0mThe command said: Error: plan mode: read-only; present a plan with ExitPlanMode
+
+
+
+
+
+
+
+
+
+
+
+
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ plan mode on (shift+tab to cycle)[0m

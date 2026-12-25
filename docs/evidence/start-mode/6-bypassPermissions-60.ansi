@@ -1,0 +1,24 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.154[0m
+[1m[36m █  ✻   █  [0m[90msession-4a9ba389 ✓ · stand-in[39m
+[1m[36m ▜██████▛  [0;2m[90m/home/user/proj[0m
+
+[1m> [0mrun: sh -c 'date > made'
+[2m[90m· Auto-approved by bypass permissions mode.[0m
+[1m[36m⏺ [39mRan `sh -c 'date > made'`[0;2m[32m  ✓[0m
+
+[1m[36m● [0mThe command said: Done (no output).
+
+
+
+
+
+
+
+
+
+
+
+[90m────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────
+[2m  ⏵⏵⏵ bypass permissions on (shift+tab to cycle)[0m
