@@ -1,0 +1,24 @@
+✻ fdx / Agents                                                                              2 agents
+› ▢ lead-1              lead            Completed   call: Agent {"description":"review it...      4s
+  ▢ └ code-reviewer-2   code-reviewer   Completed   review it                                     4s
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ↑↓ agent · enter expand · V view · S stop · M message · R resume · A ack · esc back

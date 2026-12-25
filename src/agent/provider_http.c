@@ -913,12 +913,12 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
         /* Claude Code's Agent/Task tool -> fdx subagent delegation */
         const char *desc = j_as_str(j_obj_get(in, "description"), "");
         rc = ops->tool(ops->ud, "spawn_agent", j_as_str(j_obj_get(in, "prompt"), desc),
-                       perm_agent_role(j_as_str(j_obj_get(in, "subagent_type"), "")),
+                       j_as_str(j_obj_get(in, "subagent_type"), ""),
                        desc, out, &outlen, fail);
     } else if (!strcasecmp(name, "spawn_agent")) {
         rc = ops->tool(ops->ud, "spawn_agent",
                        j_as_str(j_obj_get(in, "prompt"), j_as_str(j_obj_get(in, "task"), "")),
-                       perm_agent_role(j_as_str(j_obj_get(in, "role"), "")),
+                       j_as_str(j_obj_get(in, "role"), ""),
                        j_as_str(j_obj_get(in, "label"), ""), out, &outlen, fail);
     } else if (!strcasecmp(name, "TaskOutput") || !strcasecmp(name, "wait_agent")) {
         char tb[32];
@@ -2133,6 +2133,10 @@ static void refresh_tools(HttpCtx *h, AgentOps *ops) {
                                           ops->only_tools);
     JVal *mcp = ops->mcp_tools ? ops->mcp_tools(ops->ud) : NULL;
     if (mcp) tool_schema_add_mcp(ntools, mcp, anthropic);
+    if (ops->offered) tool_schema_keep(ntools, anthropic, ops->offered, ops->ud);
+    JVal *kinds = ops->agent_kinds ? ops->agent_kinds(ops->ud) : NULL;
+    if (kinds) tool_schema_set_agents(ntools, kinds, anthropic);
+    j_free(kinds);
     if (!h->subagent) tool_schema_add_output(ntools, run_options()->schema, anthropic);
     j_free(mcp);
     char *now = j_dump(ntools);
@@ -2157,7 +2161,8 @@ static void refresh_system(HttpCtx *h, const AgentOps *ops, const char *root) {
     unsigned version = h->subagent ? 0 : run_prompt_version();
     unsigned dirs = workdirs_version();
     if (h->system && !strcmp(h->system_root, root) && h->system_version == version && h->system_dirs == dirs) return;
-    char *nsys = ops->system ? xstrdup(ops->system) : h->subagent ? sysprompt_build(root) : sysprompt_build_main(root);
+    char *nsys = ops->system ? xstrdup(ops->system)
+                             : sysprompt_build_agent(root, !h->subagent, ops->agent_prompt, ops->no_memory);
     char *nroot = xstrdup(root);
     if (h->system && strcmp(h->system, nsys)) forget_thinking(h);
     pthread_mutex_lock(&h->hx);
@@ -2597,6 +2602,7 @@ void provider_context_stats(Provider *p, JVal *out) {
         j_obj_set(out, "used_pct", j_num((double)(est * 100 / window)));
     j_obj_set(out, "history_messages", j_num(h->msgs ? (double)h->msgs->n : 0));
     j_obj_set(out, "cache_prompt_tokens", j_num((double)h->last_cache.prompt_tokens));
+    j_obj_set(out, "output_tokens", j_num((double)h->last_cache.output_tokens));
     j_obj_set(out, "cache_read_tokens", j_num((double)h->last_cache.cached_tokens));
     j_obj_set(out, "cache_write_tokens", j_num((double)h->last_cache.cache_write_tokens));
     j_obj_set(out, "compactions", j_num(h->compactions));

@@ -45,7 +45,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/memory",      "",          "Show memory files and session notes", 0 },
     { "/loop",        "[<interval>] [<prompt>]", "Repeat a prompt, on an interval or self-paced (/loop stop)", 0 },
     { "/findings",      "[id|waive <id>]", "List, show or waive code-review findings", 0 },
-    { "/statusline",  "[template|clear]", "Set the footer status line template", 0 },
+    { "/statusline",  "[description|clear]", "Set up the status line: say what it should show", 0 },
     { "/notifications", "",        "List the current session notifications", 0 },
     { "/bug",         "[description]", "Write a bug report with environment details", 0 },
     { "/code-review", "[focus]",    "Ask the agent to review the working-tree diff", 0 },
@@ -623,6 +623,45 @@ char *ux_review_finding_text(JVal *f) {
     if (fix[0]) sb_addf(&b, "  suggested: %s\n", fix);
     return b.s;
 }
+int ux_statusline_is_template(const char *text) {
+    static const char *const HAS[] = { "{model}", "{mode}", "{cwd}", "{session}", "{project}" };
+    for (int i = 0; i < 5; i++) if (strstr(text, HAS[i])) return 1;
+    return 0;
+}
+
+char *ux_statusline_prompt(const char *wish) {
+    Sb b; sb_init(&b);
+    sb_add(&b, "Set up the status line of fdx, the program you run in. ");
+    if (wish && wish[0]) sb_addf(&b, "It should show this: %s\n\n", wish);
+    else sb_add(&b, "It should show what my shell prompt shows: read PS1 (or PROMPT) in ~/.zshrc, ~/.bashrc, "
+                    "~/.bash_profile or ~/.profile, and turn its escapes into commands (\\u is $(whoami), "
+                    "\\h is $(hostname -s), \\w is the working directory, \\W its last part). Leave out a "
+                    "$ or > at the end. If there is no such prompt, ask me what to show.\n\n");
+    sb_add(&b, "How it works: fdx runs a shell command and shows its stdout below the input. Several lines, "
+               "ANSI colours and OSC 8 links are fine. The command gets one JSON object on stdin with\n"
+               "- model.id, model.display_name, version, session_id, session_name\n"
+               "- cwd, workspace.current_dir, workspace.project_dir, workspace.added_dirs, "
+               "workspace.git_worktree, workspace.repo.host, .owner and .name\n"
+               "- context_window.used_percentage, .remaining_percentage, .total_input_tokens, "
+               ".total_output_tokens, .context_window_size, .current_usage\n"
+               "- cost.total_cost_usd, .total_duration_ms, .total_api_duration_ms, .total_lines_added, "
+               ".total_lines_removed\n"
+               "- effort.level, vim.mode, exceeds_200k_tokens\n"
+               "A value may be null or missing: have a fallback for each. COLUMNS has the width of the "
+               "terminal; four columns of it are not available. It runs often, so keep it fast.\n\n"
+               "Do this:\n"
+               "1. Write the script to ~/.config/fdx/statusline.sh and make it executable. If there is one "
+               "already, change that one. Use jq only if it is installed.\n"
+               "2. Try it with an example of that JSON on stdin.\n"
+               "3. In ~/.config/fdx/settings.json set \"statusLine\" to {\"type\": \"command\", \"command\": "
+               "\"~/.config/fdx/statusline.sh\"} and keep everything else in the file. \"padding\" (columns) and "
+               "\"refreshInterval\" (seconds, for a clock) are optional.\n"
+               "Both files are outside of the project, so use Bash for them. fdx shows the new status line by "
+               "itself. Then tell me in one or two sentences what it shows, and that I can ask for changes with "
+               "/statusline.");
+    return b.s;
+}
+
 char *ux_statusline_format(const char *tmpl, const char *model, const char *mode,
                            const char *cwd, const char *session, const char *project) {
     if (!tmpl) return NULL;

@@ -1,0 +1,24 @@
+$ cd ../work; fdx -p --agent reviewer 'who are you'; echo code $?
+fdx: warning: your own 'reviewer' counts, not /work/.claude/age
+nts/reviewer.md: the folder is not trusted (fdx trust grant)
+answer to <who are you>
+code 0
+$
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
