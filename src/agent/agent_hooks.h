@@ -75,6 +75,8 @@ void agent_hooks_settle(void);
 /* The commands of this session run this file first (CLAUDE_ENV_FILE). The path
  * is malloc'd; NULL when there is nothing in it. */
 char *agent_hooks_env_file(AgentMgr *m);
+/* The folder of this session's long tool results, malloc'd; NULL without a session. */
+char *agent_results_dir(const AgentMgr *m);
 
 /* Called again and again by the session's main loop: files that changed, a
  * session that waits for the user, a background hook that wakes it. */

@@ -1,5 +1,5 @@
-/* fdx - shellwords.c: see shellwords.h. Commands run with /bin/sh, which is
- * dash on some systems and bash or zsh on others; where they read a line
+/* fdx - shellwords.c: see shellwords.h. Commands run with the person's bash or
+ * zsh, or with /bin/sh, which is dash on some systems; where they read a line
  * differently the line is marked opaque. */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
@@ -353,8 +353,11 @@ size_t shell_skip_wrappers(const ShellCmd *c, int all) {
             for (k++; k < c->nw && c->w[k].s[0] == '-'; k++)
                 if (!strcmp(c->w[k].s, "-k") || !strcmp(c->w[k].s, "-s")) k++;
             k++;                                       /* the duration */
-        } else if (all && (is_keyword(&c->w[k]) || is_assignment(s))) {
+        } else if (all && (is_keyword(&c->w[k]) || is_assignment(s) ||
+                           !strcmp(s, "noglob") || !strcmp(s, "nocorrect") || !strcmp(s, "-"))) {     /* zsh */
             k++;
+        } else if (all && !strcmp(s, "repeat")) {
+            k += 2;
         } else if (all && (!strcmp(b, "env") || !strcmp(b, "exec") || !strcmp(b, "sudo") ||
                            !strcmp(b, "xargs") || !strcmp(b, "setsid") ||
                            !strcmp(b, "busybox"))) {
