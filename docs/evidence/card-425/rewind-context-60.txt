@@ -1,0 +1,36 @@
+✻ fdx / Rewind                                  1 checkpoint
+  > remember the login
+    Left alone:
+      login.c (changed outside of fdx)
+
+    1. Restore conversation
+  ❯ 2. Summarize from here  keep the names
+    3. Summarize up to here  add context (optional)
+    4. Never mind
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ↑↓ or number select · enter confirm · esc back

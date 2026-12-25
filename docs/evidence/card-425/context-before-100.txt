@@ -1,0 +1,44 @@
+ ▟██████▙  fdx 4.0.162
+ █  ✻   █  session-41ed1799 ✓ · standin-1
+ ▜██████▛  /tmp/demo
+
+> read: big.txt
+⏺ Read big.txt  ✓
+
+● ANSWER to words to read
+  1500 some words to read
+· Context openai · standin-1
+  system prompt 8517 tok (est.)
+  memory files 8251 tok (est.)
+  tools 3686 tok (est.)
+  messages 10585 tok (est.) (4 in history)
+  -----------------------------
+  used 22788 tok of 200000 (11%) · estimated
+  free 177212 tok
+  autocompact at 170000 tok (85%)
+  /compact frees space; /clear starts fresh.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

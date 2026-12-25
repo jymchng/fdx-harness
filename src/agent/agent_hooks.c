@@ -288,6 +288,8 @@ static const struct { const char *model, *name; } TOOLS[] = {
     { "WebSearch", "WebSearch" }, { "Skill", "Skill" }, { "AskUserQuestion", "AskUserQuestion" },
     { "ExitPlanMode", "ExitPlanMode" }, { "EnterPlanMode", "EnterPlanMode" }, { "TaskCreate", "TaskCreate" },
     { "TaskGet", "TaskGet" }, { "TaskList", "TaskList" }, { "TaskUpdate", "TaskUpdate" },
+    { "CronCreate", "CronCreate" }, { "CronList", "CronList" },
+    { "CronDelete", "CronDelete" },
     { "EnterWorktree", "EnterWorktree" }, { "ExitWorktree", "ExitWorktree" }, { NULL, NULL }
 };
 

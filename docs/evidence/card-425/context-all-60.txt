@@ -1,0 +1,44 @@
+  □ □ □ □ □ □ □ □ □ □
+  □ □ □ □ □ ▨ ▨ ▨ ▨ ▨
+  ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨
+  ■ System prompt: 265 (0.1%)
+  ▣ Tools: 4k (2.0%)
+  ▥ Instruction files: 14k (7.0%)
+  ● Messages: 10.5k (5.2%)
+  □ Free: 141k (70.5%)
+  ▨ Kept free for compacting: 30k (15.0%)
+  ! Instruction files take 14k of 200k tokens in every
+  request. Shorten them, or move parts to .claude/rules with
+  paths:, which load only when they are needed.
+  Tools
+  473 Grep
+  367 Agent
+  258 LocalFDXSession
+  242 Bash
+  239 NotebookEdit
+  230 AskUserQuestion
+  213 Read
+  186 EnterWorktree
+  178 RemoteFDXSession
+  169 Edit
+  146 TaskOutput
+  146 TodoWrite
+  134 Skill
+  133 ExitWorktree
+  124 WebFetch
+  124 ExitPlanMode
+  120 Glob
+  114 Write
+  107 BashOutput
+  83 TaskStop
+  78 WebSearch
+  74 LS
+  70 KillShell
+  Instruction files
+  14k CLAUDE.md
+  Returned by tools
+  10.5k Read
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

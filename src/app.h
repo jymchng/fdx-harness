@@ -49,13 +49,18 @@ typedef enum {
     ST_EXIT
 } AppState;
 
-enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS, POPUP_PROFILES, POPUP_SHELL, POPUP_JOB_OUTPUT, POPUP_EMOJI, POPUP_AUTOCOMPACT, POPUP_EFFORT };
+enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS, POPUP_PROFILES, POPUP_SHELL, POPUP_JOB_OUTPUT, POPUP_EMOJI, POPUP_AUTOCOMPACT, POPUP_EFFORT, POPUP_STYLE };
 
 /* one rewind checkpoint (a user message); the label is a one-line excerpt */
 typedef struct {
-    int msg_id;
+    int msg_id;                /* 0: the entry of the session that /clear left */
+    int turn;                  /* it has a checkpoint of the files */
+    int files;                 /* changed by its turn */
     char label[200];
 } RewindItem;
+
+/* what can be done at a checkpoint, in the order of the menu */
+enum { RW_BOTH, RW_CONVERSATION, RW_CODE, RW_SUM_LATER, RW_SUM_EARLIER, RW_NEVER, RW_N };
 
 typedef struct {
     int kind;
@@ -169,11 +174,6 @@ typedef struct {
     char profile_import_json[4096];
     char profile_import_preview[512];
     int profile_import_ready;
-    /* /loop: repeat a prompt while the session is idle */
-    int loop_active;
-    long loop_interval_ms;
-    int64_t loop_next_ms;
-    char loop_prompt[512];
     /* Optional host-provided scope ids for workspace/board theme overrides. */
     char workspace_id[64];
     char board_id[64];
@@ -267,6 +267,7 @@ typedef struct {
     char launch_key_env[FDX_KEY_ENV_MAX];
     UxToastStack toasts;             /* transient notices, newest first */
     char hub_note[256];              /* last spawn result / error */
+    char *sched_note;          /* what becomes of the scheduled prompts now that the person leaves */
     int hub_note_err;
     int hub_spawn_active;            /* A prompt owns the keys */
     Editor hub_spawn_ed;
@@ -452,7 +453,10 @@ typedef struct {
         char *prompt;                /* /fork <prompt>, or NULL */
         JVal *attachments;           /* of that prompt */
         int was_working;             /* the original, at that moment */
+        int scheduled;               /* prompts for later that stay with it (/clear) */
     } copy;
+    char cleared_from[FDX_SESSION_ID_LEN + 1];   /* /clear left this session ... */
+    char cleared_in[FDX_SESSION_ID_LEN + 1];     /* ... for this one */
     Attachment **cmd_atts;           /* what the command that runs names: borrowed */
     size_t cmd_natt;
     char *resend;                    /* prompt that waits for the session to come back */
@@ -489,7 +493,11 @@ typedef struct {
     /* rewind menu: checkpoints captured from the attached conversation */
     RewindItem *rewind_v; size_t rewind_n;
     int rewind_sel;
-    int rewind_code;                 /* also restore the files */
+    int rewind_open;                 /* the actions of the selected one are shown */
+    int rewind_act[RW_N], rewind_nact, rewind_at;   /* RW_* shown, and the selected row */
+    char *rewind_text;               /* the chosen prompt */
+    JVal *rewind_files;              /* what restoring the code does (sagent_rewind_points) */
+    Editor rewind_ed;                /* instructions for a summary */
     char rewind_note[256];
 
     char *attach_id;                 /* fdx session attach <id> */
@@ -523,6 +531,7 @@ void app_doctor_text(Sb *b, const Config *c, const Config *rules, const char *pr
                      const char *runtime_dir, int sessions);
 /* The agents of a project's and the person's own files, and what is wrong with them. */
 void app_doctor_agents(Sb *b, const char *project, int level);
+void app_doctor_styles(Sb *b, const char *project, int level);
 /* the resume picker with a filter already typed */
 void app_open_resume_picker_for(App *ap, const char *name);
 enum { COPY_NONE, COPY_BRANCH, COPY_FORK, COPY_CLEAR };
@@ -548,6 +557,8 @@ Attachment *app_add_attachment(App *ap, const char *content);
 void app_start_shell(App *ap, TuiSession *t, const char *cmd);  /* `!` shell mode */
 void app_show_help(App *ap);
 void app_open_resume_picker(App *ap);   /* persisted conversations of ap->root */
+const char *app_rewind_action(int act);
+char *app_rewind_file(const App *ap, const JVal *f);   /* one file of rewind_files, for the menu; owned */
 void app_open_rewind(App *ap);          /* checkpoints of the attached session */
 
 /* helpers shared with render.c */

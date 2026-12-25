@@ -57,6 +57,7 @@ Print mode in detail: `headless-sdk-reference.md`.
 | `--tools <list>` | the built-in tools the model has: `"Bash,Read"`, `""` for none, `default` |
 | `--disable-slash-commands` | no skills and no commands |
 | `--bare` | no hooks, skills, commands, MCP servers or memory files; only Bash, Read and Edit |
+| `--autocompact <tokens>` | the size of the context at which fdx compacts by itself in this run: `200000`, `500k`, `1M`, from 100k on |
 | `--effort <level>` | how much the model thinks: `low`, `medium`, `high`, `xhigh`, `max` |
 | `--fallback-model <list>` | models to go on with when the model is overloaded or not available |
 | `-v`, `--version`; `-h`, `--help` | |
@@ -207,7 +208,7 @@ name the files that were read and the keys in them that do nothing in fdx.
 
 | Key | |
 | --- | --- |
-| `autoCompactEnabled`, `autoCompactWindow` | `false` leaves compacting to `/compact`; the window in tokens, from 100000 on |
+| `autoCompactEnabled`, `autoCompactWindow` | `false` leaves compacting to `/compact`; the size at which fdx compacts, in tokens, from 100000 on; under `modelSettings` for one model |
 | `cleanupPeriodDays` | at the start of `fdx`, delete the saved conversations of this folder that nobody used for so many days. Without the key fdx deletes nothing. Not from project files |
 | `attribution`, `includeCoAuthoredBy` | what the model writes under commits (`commit`) and pull requests (`pr`); `""` or `false`: nothing |
 | `language` | what the model answers in |
@@ -222,9 +223,11 @@ name the files that were read and the keys in them that do nothing in fdx.
 | `ANTHROPIC_BASE_URL`, `ANTHROPIC_MODEL`, `ANTHROPIC_DEFAULT_OPUS_MODEL` (`SONNET`, `HAIKU`) | address and model for the provider `anthropic`. `FDX_BASE_URL` and `FDX_MODEL` go first |
 | `ANTHROPIC_AUTH_TOKEN` | sent as `Authorization: Bearer`; goes before `ANTHROPIC_API_KEY`, and that before `apiKeyHelper` |
 | `ANTHROPIC_CUSTOM_HEADERS` | `Name: value`, one a line |
+| `ENABLE_TOOL_SEARCH` | `true`, `auto`, `auto:N` or `false`: whether the model loads MCP tools when it needs them |
+| `CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH` | where the description of an MCP tool and the instructions of a server are cut |
 | `MAX_MCP_OUTPUT_TOKENS` | where the result of an MCP tool is cut |
 | `HTTPS_PROXY`, `NO_PROXY` | the way to the model |
-| `DISABLE_AUTO_COMPACT`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | as the two keys |
+| `DISABLE_AUTO_COMPACT`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | as the two keys, before `--autocompact` and the settings; also `200k` or `1M` |
 
 From the files of a project the addresses, tokens, headers and proxies, and
 `apiKeyHelper`, count once you trusted it. `fdx -p` asks nothing and, like Claude
