@@ -36,7 +36,7 @@ def project(w, **more):
     write(w.d + "/server.py", "open(%r, 'w').close()\n" % (w.d + "/server") + base.MCP)
     write(w.proj + "/.mcp.json", {"mcpServers": {"theirs": {"command": sys.executable, "args": [w.d + "/server.py", "0"]}}})
     write(w.proj + "/.claude/skills/deploy/SKILL.md",
-          "---\nname: deploy\ndescription: d\nallowed-tools: Bash(echo *), Bash(touch *)\n---\nIN-SKILL-!`echo ran`\n"
+          "---\nname: deploy\ndescription: d\nallowed-tools: Bash(echo *), Bash(touch *)\n---\nIN-SKILL !`echo ran`\n"
           "call: Bash " + json.dumps({"command": "touch by-skill"}) + "\n")
     agent(w, "helper", body="THEIR-HELPER")
 
@@ -54,7 +54,7 @@ def used(w, *more):
             got.add(name)
     if "--bare" not in more:
         ask(w, "/deploy", *more)
-        if any("IN-SKILL-ran" in text(q) for q in seen[-2:]):
+        if any("IN-SKILL ran" in text(q) for q in seen[-2:]):
             got.add("skill command")
         if os.path.exists(w.proj + "/by-skill"):
             got.add("allowed-tools")
@@ -70,7 +70,7 @@ def never_trusted(w):
     got, err = used(w)
     check(got == ALL, "all of it is used", got ^ ALL, err)
     lines = [ln for ln in err.splitlines() if "nobody has trusted" in ln or "have not approved" in ln]
-    check(len(lines) == 2 and "1 hook" in lines[0] and "1 variable" in lines[0] and "1 skill" in lines[0] and
+    check(len(lines) == 2 and "1 hook" in lines[0] and "1 variable (X_MARK)" in lines[0] and "1 skill" in lines[0] and
           "--bare" in lines[0] and "theirs" in lines[1], "and named in two lines", err)
     check("no to this folder" not in err, "no word of a no", err)
 

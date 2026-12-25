@@ -1176,7 +1176,9 @@ int headless_main(const char *project, const char *prompt_arg,
         ProjectHooks ph = project_brings(proj);
         Sb has; sb_init(&has);
         if (level == PROJECT_PRINT) {   /* nobody has said yes to these */
-            ProjectHooks runs = { .env = ph.env, .skills = skills_project_acting(proj) };
+            ProjectHooks runs = ph;
+            runs.n = runs.allow = runs.dirs = runs.mode = runs.other = runs.status = runs.agents = 0;
+            runs.skills = skills_project_acting(proj);
             if (hooks_trusted(&eff.hooks, HOOK_SRC_PROJECT) && !eff.hooks.disabled) runs.n = ph.n;
             config_project_has(&runs, &has);
             int taken = agents_replacing(proj, level);

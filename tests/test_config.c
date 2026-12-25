@@ -90,7 +90,9 @@ static void test_claude_files(void) {
     for (int level = PROJECT_UNTRUSTED; level <= PROJECT_PRINT; level++) {
         config_defaults(&c);
         config_load_settings(&c, "/tmp/fdx_claude_proj", level);
-        CHECK(!hooks_trusted(&c.hooks, HOOK_SRC_PROJECT) && !hooks_trusted(&c.hooks, HOOK_SRC_LOCAL));
+        /* `fdx -p` does not ask about a folder nobody decided about */
+        CHECK(hooks_trusted(&c.hooks, HOOK_SRC_PROJECT) == (level == PROJECT_PRINT));
+        CHECK(hooks_trusted(&c.hooks, HOOK_SRC_LOCAL) == (level == PROJECT_PRINT));
         CHECK(hooks_trusted(&c.hooks, HOOK_SRC_USER));
     }
     /* the user said no: a project cannot say yes */
