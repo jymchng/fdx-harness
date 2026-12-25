@@ -98,7 +98,7 @@ class World:
         self.env = {k: v for k, v in os.environ.items()
                     if not k.startswith(("FDX", "MCP_", "XDG_", "OPENAI", "ANTHROPIC"))}
         self.env.update(HOME=self.home, XDG_RUNTIME_DIR=self.d + "/run", FDX_RUNTIME_DIR=self.d + "/rt",
-                        FDX_SESSION_BIN=FDX + "-session", FDX_CONFIG="/dev/null", FDX_PROVIDER="openai",
+                        FDX_SESSION_BIN=FDX + "-session", FDX_CONFIG="/dev/null", FDX_PROVIDER="openai", ENABLE_TOOL_SEARCH="false",
                         FDX_MODEL="stand-in-1", OPENAI_API_KEY="stand-in")
 
     def start(self, *args, mode="ok", stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, **env):

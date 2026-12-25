@@ -63,10 +63,10 @@ static int role_allows(ClientRole role, const char *method) {
     static const char *controller_ok[] = {
         "schedule.loop", "schedule.stop_loops", "schedule.stop_wakeup", "session.background",
         "agent.send_message", "agent.interrupt", "agent.approve", "agent.reject",
-        "agent.revert_change", "agent.rewind", "agent.clear_history", "agent.compact", "session.cancel",
+        "agent.revert_change", "agent.rewind", "agent.rewind_points", "agent.clear_history", "agent.compact", "session.cancel",
         "session.rename", "session.copy_terms", "session.adopt_terms", "session.leave",
         "session.set_model",
-        "agent.run_skill",
+        "agent.run_skill", "agent.background", "agent.send_now",
         "session.set_mode",
         "session.add_rule",
         "session.add_dir", "session.remove_dir",
@@ -390,6 +390,26 @@ static void context_clear(void) {
 
 /* ---- dispatch ---- */
 
+/* The instruction files that are loaded at the start, for /context. */
+static JVal *memory_sizes(FdxSession *s) {
+    JVal *arr = j_arr();
+    Sb text;
+    sb_init(&text);
+    Memory *m = memory_open(&s->cfg, s->agent && s->agent->root ? s->agent->root : s->mgr.root, &text);
+    for (size_t i = 0; i < m->n; i++) {
+        if (m->v[i].why) continue;
+        char *shown = memory_shown(m, m->v[i].path);
+        JVal *o = j_obj();
+        j_obj_set(o, "name", j_str(shown));
+        j_obj_set(o, "tokens", j_num((double)(m->v[i].chars / 4)));
+        j_arr_add(arr, o);
+        free(shown);
+    }
+    memory_free(m);
+    sb_free(&text);
+    return arr;
+}
+
 void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
                         size_t len, void *ud) {
     (void)srv;
@@ -548,6 +568,14 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         sagent_interrupt(s);
         j_obj_set(resp, "interrupted", j_bool(1));
 
+    } else if (!strcmp(method, "agent.background")) {
+        j_obj_set(resp, "moved", j_bool(sagent_background(s)));
+
+    } else if (!strcmp(method, "agent.send_now")) {
+        int moved = 0;
+        j_obj_set(resp, "sent", j_num(sagent_send_now(s, &moved)));
+        j_obj_set(resp, "moved", j_bool(moved));
+
     } else if (!strcmp(method, "agent.send_message")) {
         s->leaving = 0;
         const char *text = j_as_str(j_obj_get(pl, "text"), "");
@@ -645,20 +673,23 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         ok = rrc == 0;
         j_obj_set(resp, "reverted", j_bool(rrc == 0));
 
+    } else if (!strcmp(method, "agent.rewind_points")) {
+        j_free(resp);
+        resp = sagent_rewind_points(s, (int)j_as_long(j_obj_get(pl, "to_msg_id"), -1));
+
     } else if (!strcmp(method, "agent.rewind")) {
         int to = (int)j_as_long(j_obj_get(pl, "to_msg_id"), -1);
-        int code = j_as_bool(j_obj_get(pl, "code"), 0);
-        int nrev = 0;
-        int rrc = sagent_rewind(s, to, code, &nrev);
-        if (rrc == -2) {
+        int what = (j_as_bool(j_obj_get(pl, "code"), 0) ? REWIND_CODE : 0) |
+                   (j_as_bool(j_obj_get(pl, "conversation"), 1) ? REWIND_CONVERSATION : 0);
+        int rrc = sagent_rewind(s, to, what, resp);
+        if (rrc != 0) {
             ok = 0; j_free(resp); resp = NULL;
-            respond_error(cl, rid, "busy", "agent is working; interrupt before rewinding");
-        } else if (rrc != 0) {
-            ok = 0; j_free(resp); resp = NULL;
-            respond_error(cl, rid, "not_found", "no checkpoint with that message id");
+            respond_error(cl, rid, rrc == -2 ? "busy" : "not_found",
+                          rrc == -2 ? "agent is working; interrupt before rewinding"
+                          : rrc == -3 ? "there is no checkpoint of the files for that message"
+                                      : "no checkpoint with that message id");
         } else {
             j_obj_set(resp, "rewound", j_bool(1));
-            j_obj_set(resp, "code_reverted", j_num(nrev));
         }
 
     } else if (!strcmp(method, "agent.clear_history")) {
@@ -696,6 +727,10 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
                 j_obj_set(resp, "total_usage", usage_total_json());
             }
             sagent_status_facts(s, resp);
+            if (j_as_bool(j_obj_get(pl, "detail"), 0)) {
+                provider_context_detail(a->prov, resp);
+                j_obj_set(resp, "files", memory_sizes(s));
+            }
             j_obj_set(resp, "available", j_bool(1));
         } else {
             j_obj_set(resp, "available", j_bool(0));
@@ -718,17 +753,27 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
                 free(text);
             } else {
                 char *all = more ? xstrdupf("%s%s%s", focus, focus[0] ? "\n" : "", more) : NULL;
-                if (provider_compact(a->prov, all ? all : focus, resp) != 0) {
+                int at = (int)j_as_long(j_obj_get(pl, "at"), 0), later = j_as_bool(j_obj_get(pl, "later"), 0);
+                if (at && at < a->summary_from) {
+                    j_obj_set(resp, "compacted", j_bool(0));
+                    j_obj_set(resp, "error", j_str("that message is part of an earlier summary already"));
+                } else if (provider_summarize(a->prov, all ? all : focus, at, later, resp) != 0) {
                     ok = 0; j_free(resp); resp = NULL;
                     respond_error(cl, rid, "unsupported", "provider keeps no compactable history");
                 } else if (j_as_bool(j_obj_get(resp, "compacted"), 0)) {
                     const char *summary = j_as_str(j_obj_get(resp, "summary"), "");
-                    agent_set_summary(a, summary, (int)j_as_long(j_obj_get(resp, "from_message"), 0));
-                    sagent_notice(s, FDX_COMPACTED_NOTE, summary);
-                    JVal *evpl = j_obj();
-                    j_obj_set(evpl, "text", j_str(FDX_COMPACTED_NOTE));
-                    j_obj_set(evpl, "detail", j_str(summary));
-                    sess_publish(s, "agent.compacted", evpl);
+                    const char *note = at ? FDX_SUMMARIZED_BEFORE : FDX_COMPACTED_NOTE;
+                    if (at && later) {
+                        sagent_summarized(s, at, summary);
+                        provider_mark_last(a->prov, a->conv.msgs[a->conv.n - 1]->id);
+                    } else {
+                        agent_set_summary(a, summary, (int)j_as_long(j_obj_get(resp, "from_message"), 0));
+                        sagent_notice(s, note, summary);
+                        JVal *evpl = j_obj();
+                        j_obj_set(evpl, "text", j_str(note));
+                        j_obj_set(evpl, "detail", j_str(summary));
+                        sess_publish(s, "agent.compacted", evpl);
+                    }
                     j_obj_set(resp, "noted", j_bool(1));
                     agent_hooks_post_compact(&s->mgr, NULL, "manual", summary);
                 }
@@ -872,7 +917,12 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         free(why);
     } else if (!strcmp(method, "session.set_autocompact")) {
         int pct = (int)j_as_long(j_obj_get(pl, "pct"), -1);
-        if (pct < 0 || pct > 100) {
+        const char *of = j_as_str(j_obj_get(pl, "model"), NULL);
+        if (of) {                           /* the window for that model */
+            s->cfg.autocompact_live = j_as_long(j_obj_get(pl, "window"), 0);
+            snprintf(s->cfg.autocompact_model, sizeof s->cfg.autocompact_model, "%s", of);
+            if (a && a->prov) provider_set_compact_window(a->prov, s->cfg.autocompact_model, s->cfg.autocompact_live);
+        } else if (pct < 0 || pct > 100) {
             ok = 0; j_free(resp); resp = NULL;
             respond_error(cl, rid, "bad_request", "pct must be 0-100");
         } else {

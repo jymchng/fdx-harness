@@ -168,6 +168,10 @@ void pm_free(ProcMgr *m);
 /* start /bin/sh -c cmd in cwd (own process group). Returns proc id >= 0. */
 int  pm_start(ProcMgr *m, const char *cwd, const char *cmd, const char *agent,
               char *err, size_t errn);
+/* take over a command that runs already: pid leads its process group, fd is the
+ * non-blocking pipe with its output, of which out was read. -1: no room. */
+int  pm_adopt(ProcMgr *m, const char *cmd, const char *agent, pid_t pid, int fd,
+              const char *out, size_t n);
 /* pump output + reap exits; call periodically from the owning thread */
 void pm_pump(ProcMgr *m);
 /* The Monitor tool: a background command whose lines are for the model of
@@ -460,6 +464,11 @@ typedef struct Engine {
     int (*mcp_call)(void *ud, const char *tool, const char *args_json,
                     volatile int *cancel, char **out, char *err, size_t errn);
     JVal *(*mcp_tools)(void *ud);
+    /* as mcp_notes_json(); may be NULL */
+    JVal *(*mcp_notes)(void *ud, int wait_ms, volatile int *cancel);
+    /* the names of the tools that the conversation has loaded: write them, or
+     * read them with NULL (malloc'd or NULL); may be NULL */
+    char *(*mcp_loaded)(void *ud, const char *names);
     void *mcp_ud;
     Mission mission;
 

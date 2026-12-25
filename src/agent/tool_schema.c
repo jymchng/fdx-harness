@@ -6,6 +6,7 @@
 #define _GNU_SOURCE
 #endif
 #include "tool_schema.h"
+#include "tool_search.h"
 #include "../engine/engine.h"
 #include "../runopts.h"
 #include "prompt_cache.h"
@@ -333,7 +334,7 @@ void tool_schema_add_output(JVal *arr, const JVal *schema, int anthropic) {
 int tool_schema_known(const char *name) {
     for (size_t i = 0; i < NTOOLS; i++) if (!strcasecmp(TOOLS[i].name, name)) return 1;
     /* declared only while an MCP server has resources */
-    return !strcasecmp(name, "ListMcpResourcesTool") || !strcasecmp(name, "ReadMcpResourceTool");
+    return !strcasecmp(name, TOOL_SEARCH) || !strcasecmp(name, "ListMcpResourcesTool") || !strcasecmp(name, "ReadMcpResourceTool");
 }
 
 /* Documented limits: Messages API names are up to 128 characters; Chat
@@ -350,20 +351,26 @@ static int declared(const JVal *arr, const char *name, int anthropic) {
     return 0;
 }
 
-int tool_schema_add_mcp(JVal *arr, const JVal *mcp, int anthropic) {
+size_t tool_schema_room(int anthropic) { return anthropic ? SIZE_MAX : OPENAI_TOOLS_MAX; }
+
+static void left_out(JVal *left, const char *name) {
+    log_msg(LOG_WARN, "mcp: tool not offered to the model: %s", name);
+    if (left) j_arr_add(left, j_str(name));
+}
+
+int tool_schema_add_mcp(JVal *arr, const JVal *mcp, int anthropic, JVal *left) {
     int added = 0;
     for (size_t i = 0; i < j_arr_len(mcp); i++) {
         const JVal *t = j_arr_get(mcp, i);
         const char *name = j_as_str(j_obj_get(t, "name"), "");
         if (!name[0] || declared(arr, name, anthropic)) continue;
         if (!anthropic && strlen(name) > OPENAI_NAME_MAX) {
-            log_msg(LOG_WARN, "mcp: tool not offered, its name is over %d characters: %s",
-                    OPENAI_NAME_MAX, name);
+            left_out(left, name);
             continue;
         }
-        if (!anthropic && j_arr_len(arr) >= OPENAI_TOOLS_MAX) {
-            log_msg(LOG_WARN, "mcp: only the first %d tools are offered", OPENAI_TOOLS_MAX);
-            break;
+        if (j_arr_len(arr) >= tool_schema_room(anthropic)) {
+            left_out(left, name);
+            continue;
         }
         const JVal *given = j_obj_get(t, "input_schema");
         JVal *schema = given && given->t == J_OBJ ? prompt_cache_clone(given) : j_obj();

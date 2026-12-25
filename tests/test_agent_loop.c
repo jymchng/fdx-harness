@@ -327,7 +327,7 @@ static void test_mcp_schema(void) {
     for (int anthropic = 0; anthropic < 2; anthropic++) {
         JVal *a = tool_schema_build(anthropic);
         size_t own = j_arr_len(a);
-        CHECK(tool_schema_add_mcp(a, mcp, anthropic) == (anthropic ? 4 : 3));
+        CHECK(tool_schema_add_mcp(a, mcp, anthropic, NULL) == (anthropic ? 4 : 3));
         for (size_t i = own; i < j_arr_len(a); i++) {
             JVal *d = j_arr_get(a, i);
             if (!anthropic) d = j_obj_get(d, "function");
@@ -2091,6 +2091,7 @@ static void test_compact_pictures(void) {
 
 int main(int argc, char **argv) {
     (void)argc;
+    setenv("ENABLE_TOOL_SEARCH", "false", 1);     /* tests/test_tool_search.py has it */
     const char *base = getenv("TMPDIR");
     char made[200];
     snprintf(made, sizeof made, "%s/fdxloopXXXXXX", base && *base ? base : "/tmp");

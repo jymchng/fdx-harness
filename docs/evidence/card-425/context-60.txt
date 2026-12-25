@@ -1,0 +1,44 @@
+ ▟██████▙  fdx 4.0.168
+ █  ✻   █  session-fde113e0 ✓ · standin-1
+ ▜██████▛  /tmp/demo
+
+> read: big.txt
+⏺ Read big.txt  ✓
+
+● ANSWER to words to read
+  1500 some words to read
+· Context · standin-1 · 28.9k of 200k tokens (14%),
+  estimated
+  ■ ▣ ▣ ▥ ▥ ▥ ▥ ▥ ▥ ▥
+  ● ● ● ● ● □ □ □ □ □
+  □ □ □ □ □ □ □ □ □ □
+  □ □ □ □ □ □ □ □ □ □
+  □ □ □ □ □ □ □ □ □ □
+  □ □ □ □ □ □ □ □ □ □
+  □ □ □ □ □ □ □ □ □ □
+  □ □ □ □ □ □ □ □ □ □
+  □ □ □ □ □ ▨ ▨ ▨ ▨ ▨
+  ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨
+  ■ System prompt: 265 (0.1%)
+  ▣ Tools: 4k (2.0%)
+  ▥ Instruction files: 14k (7.0%)
+  ● Messages: 10.5k (5.2%)
+  □ Free: 141k (70.5%)
+  ▨ Kept free for compacting: 30k (15.0%)
+  ! Instruction files take 14k of 200k tokens in every
+  request. Shorten them, or move parts to .claude/rules with
+  paths:, which load only when they are needed.
+  /context all lists the tools, the instruction files and
+  what tools returned.
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

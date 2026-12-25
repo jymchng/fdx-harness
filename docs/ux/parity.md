@@ -30,7 +30,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | --- | --- | --- |
 | `/add-dir` | partly | adds a folder to the session, also `remove <path>`; no panel, no trust question, does not write the settings; `test_added_folder`, `docs/evidence/card-370` |
 | `/agents` | partly | opens the Agents Hub; own subagents are files, `/doctor` lists them |
-| `/autocompact` | partly | on, off or a percentage; no token count (`src/app.c:4229`, golden 44) |
+| `/autocompact` | same | besides on, off and a percentage; fdx compacts at 85 % of the window that is set; not saved to an account (`pty_context`, `test_config`) |
 | `/background` | partly | goes to the hub, the session keeps running; takes no prompt (`src/app.c:4200`) |
 | `/branch` | partly | a copy of the conversation, you are in it; work in the background stays with the original, as its turn does (`pty_branch_fork`, `docs/evidence/card-377`) |
 | `/btw` | partly | a subagent that only reads answers from a copy of the conversation text (`src/app.c:3551`) |
@@ -42,7 +42,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/color` | partly | alias of `/theme`; documented is the colour of the prompt bar (`src/ux.c`, alias table) |
 | `/compact` | same | with focus text (`src/app.c:3590`) |
 | `/config` | partly | panel and `key=value`; only the settings fdx has (`src/config.c:800`) |
-| `/context` | partly | text with the parts; no grid, no hints, no `all` (`src/app.c:2870`) |
+| `/context` | same | grid, hints and `all`; the counts are estimates (`pty_context`, `test_contextview`) |
 | `/copy` | partly | Nth reply; no choice between code blocks (`src/app.c:4390`) |
 | `/debug` | partly | prints paths, versions and the log file; does not look for the problem (`src/app.c:2819`) |
 | `/diff` | same | `src/app.c:4033` |
@@ -61,7 +61,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/import` | missing | |
 | `/init` | partly | writes a starter `AGENTS.md` from a template, without the model (`src/app.c:3458`) |
 | `/insights` | same | HTML report of the sessions on this machine (`src/app.c:4118`) |
-| `/keybindings` | partly | prints the keys; there is no keybindings file; card 387 |
+| `/keybindings` | same | makes `keybindings.json` when it is not there and opens it; `tests/pty_keys.py` keybindings_command |
 | `/list-agents` | partly | alias of `/agents` |
 | `/loop` | same | with an interval, or paced by the model; `loop.md` or a maintenance prompt; kept by the session (`pty_schedule`, `test_schedule`) |
 | `/mcp` | partly | list, sign in and out, reconnect, enable, disable, as commands: no menu for one server; `mcp_login_in_session`, goldens 41 and 42 |
@@ -78,7 +78,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/rename` | partly | needs a name, makes none up (`src/app.c:4373`) |
 | `/restart` | missing | after an update; `fdx session restart` exists |
 | `/resume` | partly | picker, or an id or name (`pty_new_conversation`); the mode is the one of the conversation, not of the session you come from; a folder that is not trusted has to be opened from the shell |
-| `/rewind` | partly | conversation and files; no "summarize from here"; `/undo` takes back the last file change instead of being its alias (`test_rewind`) |
+| `/rewind`, `/undo` | partly | the same menu; files can go back only while the session runs, and one changed outside of fdx is left alone (`pty_rewind`, `test_checkpoint`, `docs/evidence/card-425`) |
 | `/run`, `/verify`, `/run-skill-generator` | missing | |
 | `/sandbox` | missing | run: unknown command; card 385 |
 | `/scroll-speed` | missing | |
@@ -101,7 +101,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/dataviz`, `/claude-api` | missing | reference skills that come with Claude Code |
 | `/ship`, `/steward` | missing | |
 
-Commands of fdx alone: `/files`, `/findings`, `/todos`, `/trust`, `/undo`.
+Commands of fdx alone: `/files`, `/findings`, `/todos`, `/trust`.
 
 Not for fdx: `/access`, `/advisor`, `/artifact-capabilities`,
 `/artifact-diagramming`, `/artifacts`, `/auto-mode-setup`, `/autofix-pr`,
@@ -175,7 +175,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `--tmux` | missing | |
 | `--bg`, `--background`, `--exec` | missing | `fdx session spawn` starts a session in the background |
 | `--allow-dangerously-skip-permissions` | missing | |
-| `--autocompact` | missing | only as `/autocompact` and in the settings |
+| `--autocompact` | same | `pty_context` |
 | `--ax-screen-reader` | missing | |
 | `--init`, `--init-only`, `--maintenance` | missing | they belong to the Setup hook |
 | `--from-pr`, `--ide`, `--teammate-mode` | missing | |
@@ -222,7 +222,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `EnterWorktree`, `ExitWorktree` | partly | the settings stay those of the folder the session was started in; the conversation stays listed there; only the main conversation has them; `test_print_mode.py` worktree_tools, worktree_rules |
 | `CronCreate`, `CronList`, `CronDelete`, `ScheduleWakeup` | same | `test_schedule`, `pty_schedule`; no `.claude/scheduled_tasks.json` |
 | `Monitor` | partly | `test_background`, `pty_schedule`; no WebSocket source; in `fdx -p` the lines come only while the turn runs |
-| `ToolSearch`, `WaitForMcpServers` | missing | card 384 |
+| `ToolSearch`, `WaitForMcpServers` | partly | `ToolSearch` also waits for a server that still connects; no `WaitForMcpServers` for when it is off (`test_tool_search.py`) |
 | `ListMcpResourcesTool`, `ReadMcpResourceTool` | partly | text only: an image or other data is named, not shown; `test_mcp_resources` |
 | `LSP`, `Workflow`, `REPL`, `PushNotification` | missing | |
 | `ReportFindings` | missing | fdx keeps findings of its own reviews: `/findings` |
@@ -287,7 +287,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | Changed lists of tools, prompts and resources (`list_changed`) | same | fetched before the next request to the model, with `-p` only the tools; `test_changed_lists` |
 | Elicitation | missing | |
 | Limits: `MCP_TIMEOUT`, `MCP_TOOL_TIMEOUT`, `MAX_MCP_OUTPUT_TOKENS` | partly | a longer result is cut, not saved to a file: at 50,000 characters, or at `MAX_MCP_OUTPUT_TOKENS` times four |
-| Tool search | missing | tools over 128 are left out for OpenAI-compatible providers; card 384 |
+| Tool search | same | done by fdx, for every provider; loading a tool costs the prompt cache once, as the request changes (`test_tool_search.py`) |
 | MCP tasks, channels, skills from servers, the program itself as a server | missing | |
 | Connectors of claude.ai | not for fdx | |
 
@@ -347,16 +347,17 @@ A `#` at the start of a message is fdx's own: a note for the session.
 | --- | --- | --- |
 | Ctrl+C, Ctrl+D | partly | interrupt, clear, leave; the last Ctrl+C ends the session, Ctrl+D twice leaves it running (`src/app.c:5236`) |
 | Ctrl+L, Ctrl+O, Ctrl+R, Ctrl+S, Ctrl+Z | same | `src/app.c:5200`, `tests/pty_suspend.py` |
-| Ctrl+G | partly | opens the Agents Hub; the editor is on Ctrl+X Ctrl+E; card 387 makes it the editor |
-| Ctrl+B | partly | goes to the hub; does not send a running command to the background (`src/app.c:5270`); card 387 |
+| Ctrl+G | same | the prompt in the editor, in the hub too; `tests/pty_keys.py` editor |
+| Ctrl+B | same | the running command, or the wait for an agent, goes to the background and the turn goes on; `tests/pty_keys.py` background_command, background_wait. A command that ends there is not announced to the model |
 | Ctrl+T | partly | opens the board of agents; the checklist is `/todos` |
 | Ctrl+V for an image | partly | with `wl-paste`, `xclip` or `osascript`, else it names the package; in a session, not yet in the Agents Hub; `docs/evidence/card-375` (macOS and Wayland not run) |
-| Ctrl+X Ctrl+E | same | `src/app.c`, `ctrl_x_armed` |
-| Ctrl+X Ctrl+K, Ctrl+X Ctrl+S, Ctrl+Enter | missing | card 387 |
+| Ctrl+X Ctrl+E | same | `src/keymap.c`, `test_keymap` |
+| Ctrl+X Ctrl+K, Ctrl+X Ctrl+S, Ctrl+Enter, Ctrl+X Enter | same | `tests/pty_keys.py` kill_agents, send_now; Ctrl+Enter needs a terminal that reports it, fdx asks for that (`src/term.c`) |
+| ← on an empty prompt | partly | opens the Agents Hub, with a second press after a deletion or a walk through the history; → does the same; no count of waiting sessions in the footer |
 | Esc, Esc Esc | same | `test_rewind` |
 | Shift+Tab | same | manual, accept edits, plan, auto (`src/ux.c:2139`) |
 | Alt+P | same | model picker |
-| Alt+T, Shift+Up, Shift+Down, Ctrl+X `=` and `-` (thinking, effort) | same | `tests/pty_thinking.py` keys; they cannot be bound to other keys |
+| Alt+T, Shift+Up, Shift+Down, Ctrl+X `=` and `-` (thinking, effort) | same | `tests/pty_thinking.py` keys |
 | Alt+O (fast mode) | not for fdx | |
 | Tab, arrows, Ctrl+P, Ctrl+N | same | `src/app.c:5318` |
 | Ctrl+A, Ctrl+E, Ctrl+K, Ctrl+U, Ctrl+W, Ctrl+Y, Alt+Y, Alt+B, Alt+F, Alt+D, Ctrl+_ | same | `src/app.c:5262`, `test_input` |
@@ -364,7 +365,7 @@ A `#` at the start of a message is fdx's own: a note for the session.
 | `/`, `!`, `@`, `:`, `?` at the start | same | goldens 11, 12, 14, 30 |
 | Transcript: `?`, `{`, `}`, `[`, `v`, `q` | same | `src/app.c` |
 | Vim mode | partly | motions, counts, `d`, `c`, `y`, text objects, registers, `.`, visual mode; not compared key by key (`src/input.c:818`, `test_input`) |
-| `keybindings.json` | missing | six actions in `settings.json`; card 387 |
+| `keybindings.json` | partly | contexts, chords, `null`, `command:<name>`, read again when it changes, warnings in the log; `test_keymap`, `tests/pty_keys.py` file. Actions for things fdx does not have (fast mode, voice, panes, the footer, plugins, text selection) are named in the log and leave the key as it is |
 | Voice | not for fdx | |
 
 ## Settings
@@ -402,7 +403,7 @@ managed settings, and `/doctor` names the keys without effect.
 | `subagentPromptCacheTtl` | missing | |
 | `worktree.baseRef`, `worktree.symlinkDirectories`, and the file `.worktreeinclude` | same | `test_worktree` |
 | `worktree.sparsePaths`, `worktree.bgIsolation`, `worktree.location` | missing | |
-| `autoCompactEnabled`, `autoCompactWindow` | partly | fdx compacts at 85 % of the window (`/autocompact` changes that); no window in `modelSettings`, no row in `/config` |
+| `autoCompactEnabled`, `autoCompactWindow` | partly | also for one model in `modelSettings`; fdx compacts at 85 % of the window (`/autocompact` changes that); no row in `/config` |
 | `autoScrollEnabled` | partly | `autoScroll` |
 | `editorMode` | same | `test_documented_settings.py` screen |
 | `prefersReducedMotion` | same | `test_config` |
@@ -460,14 +461,14 @@ is likely to set.
 | `DISABLE_AUTO_COMPACT`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | same | `test_config` |
 | `HTTPS_PROXY`, `NO_PROXY` | same | `curl` reads them; `test_documented_settings.py` proxy |
 | `API_TIMEOUT_MS` | missing | no card; a silent connection ends after a fixed time |
-| `ENABLE_TOOL_SEARCH` | missing | card 384 |
+| `ENABLE_TOOL_SEARCH` | same | |
 | `NO_COLOR`, `EDITOR`, `VISUAL` | same | `src/app.c:2617` |
 
 ## Everything else
 
 | Feature | Status | Difference, and proof |
 | --- | --- | --- |
-| Checkpoints: conversation and files | same | `test_rewind` |
+| Checkpoints: conversation and files | same | `test_rewind`, `test_checkpoint` |
 | Compaction by itself, and by hand | same | golden 44; a resume keeps it: `test_resume_compacted.py` |
 | Extended thinking, effort | partly | asked for, sent back unchanged, dropped when refused (`test_thinking.py`), folded on the screen (`pty_thinking.py`); a thought is shown when it is complete, not while it streams |
 | Prompt cache | same | `test_prompt_cache` |
@@ -477,7 +478,7 @@ is likely to set.
 | Worktrees for sessions | partly | only for fdx's own workers (`src/engine/workspace.c:207`); card 380 |
 | Many sessions at once | same | the Agents Hub, goldens 25, 26 and 35 to 40 |
 | Images in a prompt | partly | Ctrl+V, the pasted path of the file, or `@picture.png` for one in the project; a PDF file is not attached by `@`, the model reads it; `test_agent_loop`, `docs/evidence/card-375` |
-| Messages typed while the model works | partly | read after the current step; no key to send them at once; card 387 |
+| Messages typed while the model works | same | read after the current step, or at once with Ctrl+Enter or Ctrl+X Ctrl+S; `tests/pty_keys.py` send_now |
 | Plugins and marketplaces | missing | |
 | Connection to an editor (IDE) | missing | |
 | OpenTelemetry | missing | |
@@ -506,7 +507,7 @@ Each line is one pull request.
 | 380 | Worktrees |
 | 382 | Task tools and `EnterPlanMode` |
 | 383 | Output styles (done) |
-| 384 | Tool search |
+| 384 | Tool search (done) |
 | 385 | Sandbox for commands |
 | 386 | MCP login |
 | 387 | Keys as documented, `keybindings.json` |

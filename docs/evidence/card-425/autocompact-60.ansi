@@ -1,0 +1,44 @@
+[2m[90m  □ □ □ □ □ ▨ ▨ ▨ ▨ ▨[0m
+[2m[90m  ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨[0m
+[2m[90m  [0m[33m■[2m[90m System prompt: 265 (0.1%)[0m
+[2m[90m  [0m[36m▣[2m[90m Tools: 4k (2.0%)[0m
+[2m[90m  [0m[33m▥[2m[90m Instruction files: 14k (7.0%)[0m
+[2m[90m  [0m[36m●[2m[90m Messages: 10.5k (5.2%)[0m
+[2m[90m  □ Free: 141k (70.5%)[0m
+[2m[90m  ▨ Kept free for compacting: 30k (15.0%)[0m
+[2m[90m  ! Instruction files take 14k of 200k tokens in every[0m
+[2m[90m  request. Shorten them, or move parts to .claude/rules with
+  paths:, which load only when they are needed.[0m
+[2m[90m  Tools[0m
+[2m[90m  473 Grep[0m
+[2m[90m  367 Agent[0m
+[2m[90m  258 LocalFDXSession[0m
+[2m[90m  242 Bash[0m
+[2m[90m  239 NotebookEdit[0m
+[2m[90m  230 AskUserQuestion[0m
+[2m[90m  213 Read[0m
+[2m[90m  186 EnterWorktree[0m
+[2m[90m  178 RemoteFDXSession[0m
+[2m[90m  169 Edit[0m
+[2m[90m  146 TaskOutput[0m
+[2m[90m  146 TodoWrite[0m
+[2m[90m  134 Skill[0m
+[2m[90m  133 ExitWorktree[0m
+[2m[90m  124 WebFetch[0m
+[2m[90m  124 ExitPlanMode[0m
+[2m[90m  120 Glob[0m
+[2m[90m  114 Write[0m
+[2m[90m  107 BashOutput[0m
+[2m[90m  83 TaskStop[0m
+[2m[90m  78 WebSearch[0m
+[2m[90m  74 LS[0m
+[2m[90m  70 KillShell[0m
+[2m[90m  Instruction files[0m
+[2m[90m  14k CLAUDE.md[0m
+[2m[90m  Returned by tools[0m
+[2m[90m  10.5k Read[0m
+[2m[90m· Auto-compact window: 120k tokens · saved for standin-1[0m
+[90m────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

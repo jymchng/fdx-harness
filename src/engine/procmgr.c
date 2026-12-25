@@ -154,9 +154,9 @@ void pm_free(ProcMgr *m) {
     free(m);
 }
 
-static int start(ProcMgr *m, const char *cwd, const char *cmd, const char *agent,
-                 Watch *w, char *err, size_t errn) {
-    pthread_mutex_lock(&m->mx);
+/* A place for one more; NULL when all run. The caller holds the lock and
+ * counts it (n++) once its process is there. */
+static BgProc *pm_slot(ProcMgr *m, const char *cmd, const char *agent, char *err, size_t errn) {
     /* reap finished slots first */
     for (int i = 0; i < m->n; i++) {
         BgProc *p = &m->p[i];
@@ -177,8 +177,7 @@ static int start(ProcMgr *m, const char *cwd, const char *cmd, const char *agent
             }
         if (!freed) {
             snprintf(err, errn, "too many background processes (limit %d)", PM_MAX_PROCS);
-            pthread_mutex_unlock(&m->mx);
-            return -1;
+            return NULL;
         }
     }
     BgProc *p = &m->p[m->n];
@@ -189,6 +188,15 @@ static int start(ProcMgr *m, const char *cwd, const char *cmd, const char *agent
     snprintf(p->cmd, sizeof p->cmd, "%s", cmd);
     snprintf(p->agent, sizeof p->agent, "%s", agent ? agent : "?");
     p->started = time(NULL);
+    p->exit_code = -1;
+    return p;
+}
+
+static int start(ProcMgr *m, const char *cwd, const char *cmd, const char *agent,
+                 Watch *w, char *err, size_t errn) {
+    pthread_mutex_lock(&m->mx);
+    BgProc *p = pm_slot(m, cmd, agent, err, errn);
+    if (!p) { pthread_mutex_unlock(&m->mx); return -1; }
 
     int outp[2], inp[2];
     if (pipe(outp) != 0) { snprintf(err, errn, "pipe failed"); pthread_mutex_unlock(&m->mx); return -1; }
@@ -221,7 +229,6 @@ static int start(ProcMgr *m, const char *cwd, const char *cmd, const char *agent
     p->fd_out = outp[0];
     p->fd_in = inp[1];
     p->running = 1;
-    p->exit_code = -1;
     p->watch = w;
     sb_init(&p->out);
     m->n++;
@@ -296,6 +303,25 @@ void pm_stop_watches(ProcMgr *m, const char *agent) {
     }
     pthread_mutex_unlock(&m->mx);
     for (int i = 0; i < n; i++) pm_stop(m, id[i]);
+}
+
+int pm_adopt(ProcMgr *m, const char *cmd, const char *agent, pid_t pid, int fd,
+             const char *out, size_t n) {
+    char err[80];
+    pthread_mutex_lock(&m->mx);
+    BgProc *p = pm_slot(m, cmd, agent, err, sizeof err);
+    int id = p ? p->id : -1;
+    if (p) {
+        p->pid = pid;
+        p->fd_out = fd;
+        p->running = 1;
+        sb_init(&p->out);
+        if (n) sb_addn(&p->out, out, n);
+        m->n++;
+        log_msg(LOG_INFO, "command moved to bg proc %d (agent %s)", id, p->agent);
+    }
+    pthread_mutex_unlock(&m->mx);
+    return id;
 }
 
 void pm_pump(ProcMgr *m) {

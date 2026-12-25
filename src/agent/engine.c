@@ -46,6 +46,7 @@
 #include "prompt_cache.h"
 #include "provider_registry.h"
 #include "tool_schema.h"
+#include "tool_search.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -904,6 +905,20 @@ static void note_fail(EngCtx *c, const char *tool, const char *target) {
     ev_post(EV_STATUS, a->id);
 }
 
+/* ---- what a person can send to the background (Ctrl+B) ---- */
+
+static int moving_allowed(EngCtx *c) {
+    const char *off = getenv("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS");
+    return !(off && !strcmp(off, "1")) && !run_options()->bare && !c->cfg->print_mode;
+}
+
+static void can_move(EngCtx *c, int on) {
+    eng_lock(c->a);
+    c->a->movable = on;
+    if (!on && c->a->move == MOVE_ONCE) c->a->move = MOVE_NO;
+    eng_unlock(c->a);
+}
+
 /* ---- subagent delegation tools (PRD 3.2D) ----
  * spawn_agent starts a worker and returns its name immediately; wait_agent
  * blocks (bounded) until it finishes and returns its result message. The
@@ -1011,8 +1026,11 @@ static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
         }
     } else {
         int timeout = q && *q ? atoi(q) : 30000;
+        int may = moving_allowed(c);
+        if (may) can_move(c, 1);
         ok = engine_agent_wait(e, a, p && *p ? p : "all", timeout, &result,
                                err, sizeof err) == 0;
+        if (may) can_move(c, 0);
     }
     if (!ok)
         result = xstrdupf("error: %s", err[0] ? err : "subagent operation failed");
@@ -1215,6 +1233,10 @@ static void skill_row(EngCtx *c, const char *summary, const char *detail, ActSta
     eng_unlock(c->a);
     storage_note_activity(c->a, m);
     ev_post(EV_ACT, c->a->id);
+}
+
+static void eng_say(void *ud, const char *line, const char *detail, int bad) {
+    skill_row(ud, line, detail, bad ? ACT_FAIL : ACT_DONE);
 }
 
 static SkillVars skill_vars(EngCtx *c) {
@@ -1583,6 +1605,8 @@ static char *skill_fork(EngCtx *c, const Skill *sk, const JVal *item, int *wait,
     eng_op(c, op);
     Agent *child = mgr_by_name(c->mgr, nm);
     char *out = NULL;
+    int may = moving_allowed(c);
+    if (may) can_move(c, 1);
     for (int going = 1; going && child;) {
         free(out);
         out = NULL;
@@ -1591,7 +1615,17 @@ static char *skill_fork(EngCtx *c, const Skill *sk, const JVal *item, int *wait,
         eng_lock(child);
         going = child->status != AG_DONE && child->status != AG_FAILED && child->status != AG_STOPPED;
         eng_unlock(child);
+        if (going && may && c->a->move) {   /* it is one in the background from now on */
+            eng_lock(child);
+            child->report_due = 2;
+            eng_unlock(child);
+            *wait = 0;
+            free(out);
+            out = NULL;
+            break;
+        }
     }
+    if (may) can_move(c, 0);
     return out;
 }
 
@@ -2604,6 +2638,11 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         }
         eng_lock(a);
         agent_changes_add(a, p, before, before_len, after, after_len);
+        if (!a->parent_id && p) {
+            char *abs = p[0] == '/' ? xstrdup(p) : path_join(root, p);
+            steps_add(&a->steps, abs, before, before_len, after, after_len);
+            free(abs);
+        }
         eng_unlock(a);
         /* Show what changed inline: numbered content for a whole-file write,
          * a red/green diff for edits and deletes. */
@@ -3328,13 +3367,28 @@ static char *line_there(EngCtx *c, const char *cmd) {
     return line;
 }
 
+typedef struct { EngCtx *c; const char *cmd; } Moving;
+
+static int adopt_command(void *ud, pid_t pid, int fd, const char *out, size_t n) {
+    Moving *v = ud;
+    return pm_adopt(v->c->mgr->eng->pm, v->cmd, v->c->a->name, pid, fd, out, n);
+}
+
 static ToolResult run_bash(EngCtx *c, const char *cmd, const char *ms) {
     const char *root = a_root(c), *off = getenv("CLAUDE_BASH_MAINTAIN_PROJECT_WORKING_DIR");
     const char *cwd = bash_cwd(c);
     char *env = agent_hooks_env_file(c->mgr);       /* what the hooks wrote into $CLAUDE_ENV_FILE */
     BashCall b = { .root = root, .cwd = cwd ? cwd : root, .cmd = cmd, .env_file = env, .results = c->results,
                    .timeout_ms = ms ? atol(ms) : 0, .effort = effort_name(provider_effort_now(c->a->prov)), .cancel = &c->a->cancel };
+    Moving v = { c, c->typed ? c->typed : cmd };
+    if (!c->answer && c->mgr->eng && c->mgr->eng->pm && moving_allowed(c)) {
+        b.move = &c->a->move;
+        b.adopt = adopt_command;
+        b.adopt_ud = &v;
+    }
+    if (b.move) can_move(c, 1);
     ToolResult t = tool_bash(&b);
+    if (b.move) can_move(c, 0);
     free(env);
     if (b.ended_in && is_lead(c) && !c->answer && !(off && !strcmp(off, "1"))) {
         char real[PATH_MAX];
@@ -3848,6 +3902,7 @@ static char *eng_next_message(void *ud) {
     /* a skill the person runs is a prompt of its own, with its own terms */
     int stays = c->a->paused || c->a->cancel || (c->a->nq && c->a->queue[0][0] == AGENT_ITEM);
     char *m = stays ? NULL : agent_pop_queue(c->a);
+    if (m && !c->a->nq) c->a->move = MOVE_NO;
     eng_unlock(c->a);
     if (!m) return NULL;
     c->tool_calls = 0;          /* the call budget is per message */
@@ -3876,6 +3931,19 @@ static JVal *eng_mcp_tools(void *ud) {
     }
     j_free(all);
     return arr;
+}
+
+static JVal *eng_mcp_notes(void *ud, int wait_ms) {
+    EngCtx *c = ud;
+    Engine *e = c->mgr ? c->mgr->eng : NULL;
+    return e && e->mcp_notes ? e->mcp_notes(e->mcp_ud, wait_ms, &c->a->cancel) : NULL;
+}
+
+/* A subagent begins anew each time: only the main conversation is kept. */
+static char *eng_mcp_loaded(void *ud, const char *names) {
+    EngCtx *c = ud;
+    Engine *e = c->mgr ? c->mgr->eng : NULL;
+    return e && e->mcp_loaded && is_lead(c) ? e->mcp_loaded(e->mcp_ud, names) : NULL;
 }
 
 /* ---- a model that answers a hook ---- */
@@ -4075,6 +4143,9 @@ static void *engine_main(void *arg) {
     c.ops.tool_json = eng_tool_json;
     c.ops.media = &c.media;
     c.ops.mcp_tools = eng_mcp_tools;
+    c.ops.mcp_notes = eng_mcp_notes;
+    c.ops.mcp_loaded = eng_mcp_loaded;
+    c.ops.say = eng_say;
     c.ops.before_tool = eng_before_tool;
     c.ops.changed_input = eng_changed_input;
     c.ops.after_tool = eng_after_tool;
@@ -4113,6 +4184,7 @@ next_prompt:
 
         eng_lock(c.a);
         char *prompt = agent_pop_queue(c.a);
+        c.a->move = MOVE_NO;
         eng_unlock(c.a);
         if (!prompt) {
             /* paused with an empty queue: keep waiting instead of exiting */
@@ -4128,6 +4200,13 @@ next_prompt:
         if (c.a->cancel) { free(prompt); break; }
         engine_agent_tree_again(c.mgr->eng, c.a);
         c.ops.root = a_root(&c);
+        if (!c.a->parent_id) {      /* a checkpoint for /rewind */
+            int id = eng_prompt_msg(&c);
+            eng_lock(c.a);
+            steps_sync(&c.a->steps, 0);     /* what the prompt before did, in this thread */
+            steps_turn(&c.a->steps, id);
+            eng_unlock(c.a);
+        }
         c.tool_calls = 0;   /* the call budget is per prompt */
         c.ops.turns = c.ops.turn_limit = 0;
         eng_lock(c.a);
@@ -4161,6 +4240,7 @@ next_prompt:
             continue;
         }
         c.ops.model = c.model ? c.model : c.a->model;
+        c.ops.no_tool_search = perm_evaluate(c.cfg, TOOL_SEARCH, "") == PERM_DENY;
         c.ops.effort = c.effort ? c.effort : c.a->def ? c.a->def->effort : 0;
         c.ops.ultrathink = ultra > 1 && c.cfg->print_mode ? 1 : ultra;
         int stop_active = 0;
@@ -4210,6 +4290,7 @@ next_prompt:
         eng_lock(c.a);
         if (c.a->nq && !c.a->cancel) { eng_unlock(c.a); goto next_prompt; }
     }
+    steps_sync(&c.a->steps, 0);
     free(c.a->op); c.a->op = NULL;
     AgentStatus st;
     if (c.a->cancel) st = AG_STOPPED;
@@ -4243,6 +4324,7 @@ next_prompt:
 void engine_start(AgentMgr *m, Agent *a) {
     eng_lock(a);
     if (a->thread_state == 1) { eng_unlock(a); return; }
+    steps_sync(&a->steps, 1);
     a->thread_state = 1;        /* before the thread is there: a short turn is over at once, and says 2 */
     a->cancel = 0;
     free(a->last_error); a->last_error = NULL;

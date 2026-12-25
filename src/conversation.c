@@ -247,6 +247,27 @@ static void push_line(SegLines *sl, SegLine l) {
     sl->lines[sl->n++] = l;
 }
 
+/* The glyphs of /context in the colour of their part. */
+static void colour_glyphs(SegLine *l) {
+    SegLine out = { 0 };
+    for (size_t i = 0; i < l->n; i++) {
+        const char *p = l->segs[i].text, *plain = p;
+        while (*p) {
+            int slot = ux_context_slot(p);
+            if (slot < 0) { p++; continue; }
+            size_t n = strlen("■");
+            if (p > plain) seg_addn(&out, plain, (size_t)(p - plain), l->segs[i].fg, l->segs[i].attr);
+            seg_addn(&out, p, n, ux_color((UxColorSlot)slot), slot == UXC_DIM ? AT_DIM : 0);
+            plain = p += n;
+        }
+        if (p > plain) seg_addn(&out, plain, (size_t)(p - plain), l->segs[i].fg, l->segs[i].attr);
+        free(l->segs[i].text);
+        free(l->segs[i].link);
+    }
+    free(l->segs);
+    *l = out;
+}
+
 /* A plan shown as a bordered block, like the reference's rejected-plan box.
  * Long lines are clipped to the pane; the box hugs the widest shown line. */
 static void push_plan_box(SegLines *sl, const char *text, int width, int fg, int attr) {
@@ -1498,6 +1519,8 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
             wrap_text(all, width, fp.s, FG_GRAY, AT_DIM, rp.s, FG_GRAY, AT_DIM,
                       FG_GRAY, AT_DIM, &m->cache);
             free(all);
+            if (m->act.detail_kind == ACT_DETAIL_GRID)
+                for (size_t i = 0; i < m->cache.n; i++) colour_glyphs(&m->cache.lines[i]);
             sb_free(&fp); sb_free(&rp);
             break;
         }

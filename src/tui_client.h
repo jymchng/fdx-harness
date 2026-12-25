@@ -128,6 +128,10 @@ int  tui_send(TuiSession *t, const char *text, JVal *attachments, int *queued);
 /* Run a skill as the person: /name args. */
 int  tui_run_skill(TuiSession *t, const char *name, const char *args, char *err, size_t errn);
 int  tui_interrupt(TuiSession *t);
+/* What the agent waits for goes to the background: 1, 0 = nothing can, -1 failed. */
+int  tui_move_work(TuiSession *t);
+/* The queued messages now: how many there were, -1 failed. */
+int  tui_send_now(TuiSession *t, int *moved);
 void tui_approve(TuiSession *t, int always);
 void tui_approve_ex(TuiSession *t, int always, const char *comment);  /* Tab comment */
 void tui_reject_ex(TuiSession *t, const char *comment);               /* decline w/ comment */
@@ -135,12 +139,18 @@ void tui_reject(TuiSession *t);
 /* fetch the change list (and optionally the diff for one file) */
 int  tui_refresh_changes(TuiSession *t, int diff_index);
 int  tui_revert_change(TuiSession *t, int index);
-int  tui_rewind(TuiSession *t, int to_msg_id, int code, int *nrev);
+/* The checkpoints, and what going back to msg_id does to files
+ * (sagent_rewind_points); NULL: no answer. Owned. */
+JVal *tui_rewind_points(TuiSession *t, int msg_id);
+/* Go back to before the prompt to_msg_id: the files (code), the conversation or
+ * both. The owned answer has code_reverted and skipped; NULL with err. */
+JVal *tui_rewind(TuiSession *t, int to_msg_id, int code, int conversation, char *err, size_t errn);
 /* The conversation is left for a new one: its session stops when nothing runs
  * in it any more. */
 void tui_leave(TuiSession *t, const char *socket_path);
 /* context accounting for /context; owned JVal or NULL (no provider stats) */
 JVal *tui_context_stats(TuiSession *t);
+JVal *tui_context_detail(TuiSession *t);      /* with what /context lists */
 JVal *tui_context_stats_within(TuiSession *t, int timeout_ms);
 /* Code-review findings: method is "review.list", "review.get" or
  * "review.waive"; params is the payload (ownership passes to the request).
@@ -160,6 +170,8 @@ JVal *tui_loop(TuiSession *t, TuiLoop what, long seconds, const char *prompt, ch
 JVal *tui_todos(TuiSession *t);
 /* compact the provider history for /compact [focus]; owned stats or NULL */
 JVal *tui_compact(TuiSession *t, const char *focus, char *err, size_t errn);
+/* What is before the message at becomes a summary, or (later) it and all after it. */
+JVal *tui_summarize(TuiSession *t, const char *focus, int at, int later, char *err, size_t errn);
 int  tui_rename(TuiSession *t, const char *socket_path, const char *name);
 /* `err`: why a hook of the session refused, else "". */
 int  tui_set_model(TuiSession *t, const Config *c, const char *source, const char *requested,
@@ -175,6 +187,7 @@ int  tui_effort(TuiSession *t, const char *level, TuiEffort *out);
 int  tui_toggle_thinking(TuiSession *t, TuiEffort *out);
 /* Push the auto-compaction threshold (0 = off) to the attached session. */
 int  tui_set_autocompact(TuiSession *t, int pct);
+int  tui_set_compact_window(TuiSession *t, const char *model, long tokens);
 /* Push a theme to one running session; force also replaces its override. */
 int  tui_set_theme(TuiSession *t, const char *theme, int force);
 /* Drop a session's theme pin so global changes apply again. */

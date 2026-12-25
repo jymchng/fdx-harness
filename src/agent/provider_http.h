@@ -46,6 +46,8 @@ void provider_adopt_history(Provider *to, Provider *from);
  * messages tokens, prompt-cache usage of the last request and compaction
  * counters, as keys on `out` (an object). No-op for a non-HTTP provider. */
 void provider_context_stats(Provider *p, JVal *out);
+/* Besides, for /context: tools and results as [{name, tokens}], mcp_tokens, skills_tokens. */
+void provider_context_detail(Provider *p, JVal *out);
 
 /* What all requests of this agent used (usage_sum_json), NULL when it does
  * not ask a model over HTTP. */
@@ -58,7 +60,14 @@ JVal *provider_structured(Provider *p);
  * for the summary. Fills `out` with before/after token counts, dropped
  * messages and shortened tool results. Returns 0, or -1 when the provider
  * keeps no compactable history. The caller must ensure the agent is idle. */
+/* /autocompact <tokens> for a model; 0: its whole window. */
+void provider_set_compact_window(Provider *p, const char *model, long tokens);
 int provider_compact(Provider *p, const char *focus, JVal *out);
+/* The same for what is before the conversation message `at`, or (later) for it
+ * and all that follows; at 0 = provider_compact(). */
+int provider_summarize(Provider *p, const char *focus, int at, int later, JVal *out);
+/* The last entry of the history is the conversation message `id`. */
+void provider_mark_last(Provider *p, int id);
 
 /* Drop the provider history (/clear). Returns 0 on success. */
 int provider_reset(Provider *p);

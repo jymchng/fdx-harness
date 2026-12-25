@@ -39,7 +39,10 @@ int tool_schema_check(const char *name, const JVal *input, char *err, size_t err
  * that is a duplicate or too long for the dialect is left out, and a schema
  * that is not an object is replaced by an empty one. Returns the number of
  * tools added. */
-int tool_schema_add_mcp(JVal *arr, const JVal *mcp, int anthropic);
+/* `left` (or NULL) gets the names that this dialect cannot take. */
+int tool_schema_add_mcp(JVal *arr, const JVal *mcp, int anthropic, JVal *left);
+/* How many tools one request may declare. */
+size_t tool_schema_room(int anthropic);
 
 /* Tell the Agent tool which kinds there are: [{"name", "description"}]. */
 void tool_schema_set_agents(JVal *arr, const JVal *kinds, int anthropic);
