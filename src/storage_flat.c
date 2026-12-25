@@ -462,3 +462,13 @@ int storage_copy_session(const char *project_root, const char *from,
     free(tmp);
     return rc;
 }
+
+int storage_delete_session(const char *project_root, const char *id) {
+    char *home = fs_home_dir();
+    char *path = xstrdupf("%s/.local/share/fdx/sessions/%016llx-%s.fdx", home,
+                          (unsigned long long)hash_str(project_root), id);
+    int rc = remove(path);
+    free(path);
+    free(home);
+    return rc;
+}

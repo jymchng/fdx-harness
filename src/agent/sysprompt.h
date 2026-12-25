@@ -2,6 +2,8 @@
 #ifndef FDX_SYSPROMPT_H
 #define FDX_SYSPROMPT_H
 
+#include "../config.h"
+
 #include <stddef.h>
 
 struct Config;
@@ -20,5 +22,9 @@ char *sysprompt_build(const char *root);
  * --system-prompt wins over it. cfg has the Read deny rules. */
 char *sysprompt_build_agent(const struct Config *cfg, const char *root, int lead, const char *prompt,
                             int no_memory);
+
+/* What the settings say to the model: its language, and what it writes under
+ * commits and pull requests. Nothing when they say nothing. */
+void sysprompt_settings(const Config *c, Sb *out);
 
 #endif
