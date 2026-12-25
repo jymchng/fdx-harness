@@ -1061,7 +1061,7 @@ static void draw_help(App *ap, int y0, int rows) {
         { "Ctrl+R",          "search prompt history" },
         { "Ctrl+T",          "show / hide the task list" },
         { "Ctrl+G",          "write the prompt in your editor" },
-        { "←",               "Agents Hub (empty prompt)" },
+        { "←",               "agents view (empty prompt)" },
         { "Ctrl+B",          "send what runs to the background" },
         { "Ctrl+Enter",      "send queued messages now (Ctrl+X Ctrl+S)" },
         { "Ctrl+X Ctrl+K",   "stop the subagents (press twice)" },
@@ -1146,7 +1146,7 @@ static void draw_help(App *ap, int y0, int rows) {
         snprintf(foot, sizeof foot, "↑↓ PgUp/PgDn scroll · rows %d-%d of %d · ? close",
                  start_row + 1, start_row + maxrows, nrows);
     else
-        snprintf(foot, sizeof foot, "%s", hub ? "? close · esc back to the hub" : "? close");
+        snprintf(foot, sizeof foot, "%s", hub ? "? close · esc back to the agents view" : "? close");
     put_text(0, y0 + rows - 1, foot, FG_GRAY, AT_DIM, W);
 }
 
@@ -1249,7 +1249,7 @@ static void draw_footer(App *ap, int y0) {
                 hints = hubhints;
             }
         } else if (ap->state == ST_RESUME)
-            hints = "type to filter · ↑↓ select · enter resume · ctrl+r rename · ctrl+d archive · tab agents hub · esc cancel";
+            hints = "type to filter · ↑↓ select · enter resume · ctrl+r rename · ctrl+d archive · tab agents view · esc cancel";
         else if (ap->state == ST_REWIND)
             hints = ap->rewind_open ? "↑↓ or number select · enter confirm · esc back"
                                     : "↑↓ select · enter choose · esc cancel";
@@ -2311,7 +2311,7 @@ static void draw_resume(App *ap, int y0, int rows) {
     if (ap->resume_n == 0) {
         put_text(2, y0, "No saved conversations for this project.", FG_GRAY, AT_DIM, W - 2);
         if (y0 + 1 < ymax)
-            put_text(2, y0 + 1, "Open the hub (tab) and type a task to start one.",
+            put_text(2, y0 + 1, "Open the agents view (tab) and type a task to start one.",
                      FG_GRAY, AT_DIM, W - 2);
     } else if (ap->resume_m == 0) {
         char line[256];
@@ -2396,7 +2396,7 @@ static void draw_resume(App *ap, int y0, int rows) {
     } else {
         put_text(0, fy + 1,
                  "enter resume · ctrl+r rename · ctrl+d archive · "
-                 "ctrl+a archived view · tab agents hub · esc cancel",
+                 "ctrl+a archived view · tab agents view · esc cancel",
                  FG_GRAY, AT_DIM, W);
     }
 }

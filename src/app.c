@@ -3652,7 +3652,7 @@ static void cmd_help(App *ap) {
     sb_add(&b, "\nInput:  ! shell mode   @ file mention   # note   [paste chip]\n");
     sb_add(&b, "Keys:   Ctrl+C interrupt/clear/exit · Esc interrupt · Esc Esc clear draft\n");
     sb_add(&b, "        Ctrl+R history search · Ctrl+O transcript · ? shortcuts\n");
-    sb_add(&b, "        Shift+Tab mode · ← hub · PgUp/PgDn scroll\n");
+    sb_add(&b, "        Shift+Tab mode · ← agents · PgUp/PgDn scroll\n");
     sb_add(&b, "Sessions are independent processes: they keep running when you exit.");
     sys_msg(ap, b.s);
     sb_free(&b);
@@ -6988,7 +6988,7 @@ static void *create_thread_main(void *arg) {
     if (rc != 0) {
         if (rc == SMGR_ERR_LIMIT)
             snprintf(ap->create_err, sizeof ap->create_err,
-                     "Session limit reached — stop one first (hub: ctrl+x twice).");
+                     "Session limit reached — stop one first (agents view: ctrl+x twice).");
         else
             snprintf(ap->create_err, sizeof ap->create_err, "%s", smgr_strerror(rc));
     }

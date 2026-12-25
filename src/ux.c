@@ -36,8 +36,8 @@ const UxCmd UX_COMMANDS[] = {
     { "/permissions", "",          "Show permission rules and mode", 0 },
     { "/mcp",         "[login|logout|reconnect|enable|disable <server>]", "Show MCP servers, sign in, turn them on or off", 0 },
     { "/trust",       "",          "Show, revoke and reset trusted folders", 0 },
-    { "/background",  "",          "Move this session to the Agents Hub (it keeps running)", 0 },
-    { "/agents",      "",          "Open the Agents Hub", 0 },
+    { "/background",  "",          "Move this session to the background (it keeps running)", 0 },
+    { "/agents",      "",          "Open the agents view: all sessions", 0 },
     { "/tasks",       "",          "Show the agent task board", 0 },
     { "/files",       "",          "List project files", 0 },
     { "/diff",        "",          "Review working-tree changes", 0 },
@@ -145,7 +145,7 @@ const char *ux_keybinding_help(void) {
              "Keybindings:\n"
              "  Enter send · Alt+Enter/Ctrl+J newline · Esc interrupt · Esc Esc clear draft\n"
              "  Ctrl+C interrupt/clear/exit · Ctrl+D exit · Ctrl+R history search\n"
-             "  Ctrl+O transcript · Ctrl+G editor · ← on an empty prompt Agents Hub · Ctrl+S stash · Ctrl+_ undo · Ctrl+V image\n"
+             "  Ctrl+O transcript · Ctrl+G editor · ← on an empty prompt agents view · Ctrl+S stash · Ctrl+_ undo · Ctrl+V image\n"
              "  Shift+Tab permission mode · Ctrl+B run in the background · ? help\n"
              "  Ctrl+Enter or Ctrl+X Ctrl+S send queued messages now · Ctrl+X Ctrl+K stop subagents\n"
              "  ↑/↓ history · Tab complete · @ mention · / commands · ! shell · # note\n"

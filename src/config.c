@@ -881,7 +881,7 @@ static const struct { const char *name, *off, *instead; int in_managed; /* 1: th
     { "managedMcpServers", NULL, ONLY_MANAGED, 1 },
     { "crossSessionInbound", "accept", "messages of other sessions are delivered", 0 },
     { "isolatePeerMachines", NULL, "use an ask rule for RemoteFDXSession", 0 },
-    { "disableAgentView", NULL, "the hub and background sessions stay available", 0 },
+    { "disableAgentView", NULL, "the agents view and background sessions stay available", 0 },
     { "autoMode.soft_deny", "[]", "auto mode of fdx has no classifier; use ask rules, or disableAutoMode", 0 },
     { "autoMode.hard_deny", "[]", "auto mode of fdx has no classifier; use deny rules, or disableAutoMode", 0 },
     { "autoMode.classifyAllShell", NULL, "auto mode of fdx has no classifier; use ask rules, or disableAutoMode", 0 },
