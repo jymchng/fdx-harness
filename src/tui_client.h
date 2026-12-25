@@ -161,9 +161,11 @@ JVal *tui_review_request(TuiSession *t, const char *method, JVal *params,
  * it has, or -1. */
 int   tui_background(TuiSession *t);
 int   tui_scheduled(TuiSession *t, int *background);
-/* /loop: a prompt every `seconds`; 0 = {"tasks":[…]} as sched_list() has them,
- * -1 = stop the loops ({"stopped": n}). NULL and err when it fails. */
-JVal *tui_loop(TuiSession *t, long seconds, const char *prompt, char *err, size_t errn);
+/* /loop. START: the prompt every `seconds`, or 0 = as the model paces it; an
+ * empty prompt is loop.md or the built-in one. The STOPs give {"stopped": n}:
+ * all loops, or the self-paced one that waits. NULL and err when it fails. */
+typedef enum { TUI_LOOP_START, TUI_LOOP_STOP, TUI_LOOP_STOP_WAKEUP } TuiLoop;
+JVal *tui_loop(TuiSession *t, TuiLoop what, long seconds, const char *prompt, char *err, size_t errn);
 /* The model's todo checklist ({"todos":[{content,status,activeForm}]}) or NULL. */
 JVal *tui_todos(TuiSession *t);
 /* compact the provider history for /compact [focus]; owned stats or NULL */

@@ -25,6 +25,22 @@
 #define PM_MAX_PROCS      16
 #define PM_OUTPUT_CAP     (256 * 1024)
 
+/* What a watched command has written and the model does not know yet. More
+ * than this at a time is held back: only its number is told. */
+#define WATCH_LINES  100
+#define WATCH_BYTES  8000
+#define WATCH_LINE   1000
+#define WATCH_SETTLE_MS 200                /* lines that come together are told together */
+
+typedef struct {
+    char desc[200];
+    int64_t deadline, kill_at;             /* kill_at: it was asked to end then */
+    Sb line, lines;                        /* the line being written; whole ones */
+    int n, held;
+    int64_t since;                         /* of the oldest untold line */
+    int ended, told;                       /* told: also the end, nothing more comes */
+} Watch;
+
 typedef struct BgProc {
     int id;
     pid_t pid;                 /* leader pid == process group id */
@@ -37,6 +53,7 @@ typedef struct BgProc {
     Sb out;
     time_t started;
     time_t ended;              /* when it stopped, 0 while running */
+    Watch *watch;              /* its lines go to the model */
 } BgProc;
 
 struct ProcMgr {
@@ -51,6 +68,53 @@ ProcMgr *pm_new(void) {
     pthread_mutex_init(&m->mx, NULL);
     m->next_id = 1;
     return m;
+}
+
+static void watch_free(BgProc *p) {
+    if (!p->watch) return;
+    sb_free(&p->watch->line);
+    sb_free(&p->watch->lines);
+    free(p->watch);
+    p->watch = NULL;
+}
+
+static void watch_line_done(Watch *w) {
+    Sb *l = &w->line;
+    while (l->len && l->s[l->len - 1] == '\r') l->s[--l->len] = 0;
+    if (!l->len) return;
+    if (!w->n && !w->held) w->since = now_ms();
+    if (w->n >= WATCH_LINES || w->lines.len + l->len > WATCH_BYTES) w->held++;
+    else {
+        char *whole = xstrncut(l->s, WATCH_LINE);
+        sb_addf(&w->lines, "%s%s\n", whole, l->len > WATCH_LINE ? "…" : "");
+        free(whole);
+        w->n++;
+    }
+    sb_clear(l);
+}
+
+static void watch_feed(Watch *w, const char *buf, size_t n) {
+    for (size_t i = 0; i < n; i++) {
+        if (buf[i] == '\n') watch_line_done(w);
+        else if (w->line.len <= WATCH_LINE) sb_addch(&w->line, buf[i] ? buf[i] : ' ');
+    }
+}
+
+/* Deadline and end of a watched command. */
+static void watch_tick(BgProc *p) {
+    Watch *w = p->watch;
+    int64_t now = now_ms();
+    if (w->ended) return;
+    if (p->running && !w->kill_at && now >= w->deadline) {
+        kill(-p->pid, SIGTERM);
+        w->kill_at = now + 1000;
+    } else if (p->running && w->kill_at && now >= w->kill_at) {
+        kill(-p->pid, SIGKILL);
+    } else if (!p->running && (p->fd_out < 0 || time(NULL) > p->ended + 1)) {
+        watch_line_done(w);
+        w->ended = 1;
+        if (p->fd_out >= 0) { close(p->fd_out); p->fd_out = -1; }
+    }
 }
 
 static void pm_close_fds(BgProc *p) {
@@ -82,6 +146,7 @@ void pm_free(ProcMgr *m) {
         if (p->running) kill(-p->pid, SIGKILL);
         pm_close_fds(p);
         sb_free(&p->out);
+        watch_free(p);
     }
     m->n = 0;
     pthread_mutex_unlock(&m->mx);
@@ -95,16 +160,17 @@ static BgProc *pm_slot(ProcMgr *m, const char *cmd, const char *agent, char *err
     /* reap finished slots first */
     for (int i = 0; i < m->n; i++) {
         BgProc *p = &m->p[i];
-        if (!p->running) { pm_close_fds(p); p->pid = -1; }
+        if (!p->running) { if (!p->watch || p->watch->told) pm_close_fds(p); p->pid = -1; }
         else pm_reap_one(p);
     }
     if (m->n >= PM_MAX_PROCS) {
         /* drop the oldest finished proc */
         int freed = 0;
         for (int i = 0; i < m->n && !freed; i++)
-            if (!m->p[i].running) {
+            if (!m->p[i].running && (!m->p[i].watch || m->p[i].watch->told)) {
                 pm_close_fds(&m->p[i]);
                 sb_free(&m->p[i].out);
+                watch_free(&m->p[i]);
                 memmove(m->p + i, m->p + i + 1, (size_t)(m->n - i - 1) * sizeof(BgProc));
                 m->n--;
                 freed = 1;
@@ -126,8 +192,8 @@ static BgProc *pm_slot(ProcMgr *m, const char *cmd, const char *agent, char *err
     return p;
 }
 
-int pm_start(ProcMgr *m, const char *cwd, const char *cmd, const char *agent,
-             char *err, size_t errn) {
+static int start(ProcMgr *m, const char *cwd, const char *cmd, const char *agent,
+                 Watch *w, char *err, size_t errn) {
     pthread_mutex_lock(&m->mx);
     BgProc *p = pm_slot(m, cmd, agent, err, errn);
     if (!p) { pthread_mutex_unlock(&m->mx); return -1; }
@@ -165,6 +231,7 @@ int pm_start(ProcMgr *m, const char *cwd, const char *cmd, const char *agent,
     p->fd_out = outp[0];
     p->fd_in = inp[1];
     p->running = 1;
+    p->watch = w;
     sb_init(&p->out);
     m->n++;
     /* not the command: it can hold a password */
@@ -172,6 +239,72 @@ int pm_start(ProcMgr *m, const char *cwd, const char *cmd, const char *agent,
     int id = p->id;
     pthread_mutex_unlock(&m->mx);
     return id;
+}
+
+int pm_start(ProcMgr *m, const char *cwd, const char *cmd, const char *agent,
+             char *err, size_t errn) {
+    return start(m, cwd, cmd, agent, NULL, err, errn);
+}
+
+int pm_watch(ProcMgr *m, const char *cwd, const char *cmd, const char *agent, const char *desc,
+             long ms, char *err, size_t errn) {
+    Watch *w = xcalloc(1, sizeof *w);
+    char *d = xstrncut(desc && *desc ? desc : cmd, sizeof w->desc - 1);
+    for (char *c = d; *c; c++) if ((unsigned char)*c < ' ') *c = ' ';
+    snprintf(w->desc, sizeof w->desc, "%s", d);
+    free(d);
+    w->deadline = now_ms() + ms;
+    sb_init(&w->line);
+    sb_init(&w->lines);
+    int id = start(m, cwd, cmd, agent, w, err, errn);
+    if (id < 0) {
+        BgProc p = { .watch = w };
+        watch_free(&p);
+    }
+    return id;
+}
+
+char *pm_watch_take(ProcMgr *m, const char *agent, int settled, char **shown) {
+    Sb b, s;
+    sb_init(&b);
+    sb_init(&s);
+    pthread_mutex_lock(&m->mx);
+    int64_t now = now_ms();
+    for (int i = 0; i < m->n; i++) {
+        BgProc *p = &m->p[i];
+        Watch *w = p->watch;
+        if (!w || w->told || strcmp(p->agent, agent)) continue;
+        if (!w->ended && ((!w->n && !w->held) || (settled && now - w->since < WATCH_SETTLE_MS))) continue;
+        sb_addf(&b, "%sproc-%d, %s:\n%s", b.len ? "\n" : "", p->id, w->desc, w->lines.s);
+        if (w->held) sb_addf(&b, "[%d more lines came at once and are left out; BashOutput shows the end of the output]\n", w->held);
+        sb_addf(&s, "%sMonitor: %s", s.len ? " · " : "", w->desc);
+        if (w->n + w->held) sb_addf(&s, ", %d line%s", w->n + w->held, w->n + w->held == 1 ? "" : "s");
+        if (w->ended) {
+            if (w->kill_at) sb_add(&b, "The time limit is reached and the monitor has ended. Start it again if it is still needed.\n");
+            else sb_addf(&b, "The command has ended with exit code %d, and the monitor with it.\n", p->exit_code);
+            sb_add(&s, w->kill_at ? ", time limit reached" : ", ended");
+            w->told = 1;
+        }
+        sb_clear(&w->lines);
+        w->n = w->held = 0;
+    }
+    pthread_mutex_unlock(&m->mx);
+    if (!b.len) { sb_free(&b); sb_free(&s); return NULL; }
+    *shown = s.s;
+    return b.s;
+}
+
+void pm_stop_watches(ProcMgr *m, const char *agent) {
+    int id[PM_MAX_PROCS], n = 0;
+    pthread_mutex_lock(&m->mx);
+    for (int i = 0; i < m->n; i++) {
+        BgProc *p = &m->p[i];
+        if (!p->watch || strcmp(p->agent, agent)) continue;
+        p->watch->told = 1;
+        if (p->running) id[n++] = p->id;
+    }
+    pthread_mutex_unlock(&m->mx);
+    for (int i = 0; i < n; i++) pm_stop(m, id[i]);
 }
 
 int pm_adopt(ProcMgr *m, const char *cmd, const char *agent, pid_t pid, int fd,
@@ -197,11 +330,19 @@ void pm_pump(ProcMgr *m) {
     pthread_mutex_lock(&m->mx);
     for (int i = 0; i < m->n; i++) {
         BgProc *p = &m->p[i];
-        if (p->fd_out < 0) continue;
+        if (p->fd_out < 0 && (!p->watch || p->watch->ended)) continue;
         char buf[4096];
-        for (;;) {
+        while (p->fd_out >= 0) {
             ssize_t rn = read(p->fd_out, buf, sizeof buf);
             if (rn > 0) {
+                if (p->watch) {
+                    watch_feed(p->watch, buf, (size_t)rn);
+                    if (p->out.len + (size_t)rn > PM_OUTPUT_CAP) {      /* what came last counts */
+                        size_t keep = PM_OUTPUT_CAP / 2;
+                        memmove(p->out.s, p->out.s + p->out.len - keep, keep + 1);
+                        p->out.len = keep;
+                    }
+                }
                 if ((size_t)p->out.len < PM_OUTPUT_CAP)
                     sb_addn(&p->out, buf, (size_t)rn);
             } else if (rn == 0 || (rn < 0 && errno != EAGAIN && errno != EWOULDBLOCK)) {
@@ -226,6 +367,7 @@ void pm_pump(ProcMgr *m) {
         }
         /* finished: release stdin, keep output + exit code for listing */
         if (!p->running && p->fd_in >= 0) { close(p->fd_in); p->fd_in = -1; }
+        if (p->watch) watch_tick(p);
     }
     pthread_mutex_unlock(&m->mx);
 }
@@ -295,6 +437,7 @@ int pm_stop(ProcMgr *m, int id) {
         p->ended = time(NULL);
         pm_close_fds(p);
         p->pid = -1;
+        if (p->watch) p->watch->ended = p->watch->told = 1;      /* who stopped it knows */
         rc = 0;
     }
     pthread_mutex_unlock(&m->mx);
@@ -379,6 +522,7 @@ JVal *pm_list_json(ProcMgr *m) {
         j_obj_set(o, "proc_id", j_str(idbuf));
         j_obj_set(o, "command", j_str(p->cmd));
         j_obj_set(o, "agent", j_str(p->agent));
+        if (p->watch) j_obj_set(o, "monitor", j_str(p->watch->desc));
         j_obj_set(o, "running", j_bool(p->running));
         j_obj_set(o, "exit_code", j_num(p->exit_code));
         j_obj_set(o, "output_bytes", j_num((double)p->out.len));

@@ -42,7 +42,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/files",       "",          "List project files", 0 },
     { "/diff",        "",          "Review working-tree changes", 0 },
     { "/memory",      "",          "Show memory files and session notes", 0 },
-    { "/loop",        "<interval> <prompt>", "Repeat a prompt on an interval (/loop stop)", 0 },
+    { "/loop",        "[<interval>] [<prompt>]", "Repeat a prompt, on an interval or self-paced (/loop stop)", 0 },
     { "/findings",      "[id|waive <id>]", "List, show or waive code-review findings", 0 },
     { "/output-style", "[style]", "List the output styles, or switch to one", 0 },
     { "/statusline",  "[description|clear]", "Set up the status line: say what it should show", 0 },

@@ -10,8 +10,15 @@ Every merge is a release of its own; the number in brackets is the pull request.
 
 ### Added
 - Prompts for later: the model can schedule them (CronCreate, CronList,
-  CronDelete), once or repeated. `/loop` runs in the session, also without a
-  window, and `/tasks` lists and stops them. (#350)
+  CronDelete), once or repeated. `/loop` runs in the session. They are sent only
+  while a window is attached or after `/background`; otherwise they wait, and
+  `/resume` brings them back. `/tasks` lists and stops them. (#350)
+- `/loop` without an interval: the model says after each iteration when the next
+  one runs, 1 minute to 1 hour later, or ends the loop; Esc on an empty prompt
+  stops one that waits. Without a prompt it takes `loop.md` or a built-in
+  maintenance prompt.
+- `Monitor`: the model watches a background command, whose lines reach it as they
+  come, for 5 minutes by default and 30 at most. The rules for `Bash` apply.
 - Output styles: `/output-style` lists and switches them. Five are built in, and
   your own Markdown files in `.claude/output-styles/` or `.fdx/output-styles/`
   work. A project's own styles wait for your trust. (#351)

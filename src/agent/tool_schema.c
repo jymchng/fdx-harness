@@ -159,6 +159,18 @@ static const ToolDecl TOOLS[] = {
       "\"activeForm\":{\"type\":\"string\",\"description\":\"Present continuous form shown while in progress\"}},"
       "\"required\":[\"content\",\"status\"]}}},"
       "\"required\":[\"todos\"]}" },
+    { "Monitor",
+      "Run a command in the background and get each line it writes as it comes, "
+      "also after your turn has ended: errors in a log, a changed CI status, new "
+      "files. The command must write only what you want to react to (filter with "
+      "grep --line-buffered; print a polled status only when it changes) and "
+      "end when it is done. Too many lines at once are left out. The "
+      "permission rules of Bash apply. TaskStop with the returned id ends it.",
+      "{\"type\":\"object\",\"properties\":{"
+      "\"command\":{\"type\":\"string\",\"description\":\"The shell command or script\"},"
+      "\"description\":{\"type\":\"string\",\"description\":\"What is watched, in a few words\"},"
+      "\"timeout_ms\":{\"type\":\"integer\",\"description\":\"It ends after this time: 300000 (default) to at most 1800000\"}},"
+      "\"required\":[\"command\",\"description\"]}" },
     { "CronCreate",
       "Schedule a prompt for later in this session: a reminder for once, or "
       "work that repeats. It is sent to you between turns, as if the user had "
@@ -178,6 +190,16 @@ static const ToolDecl TOOLS[] = {
       "{\"type\":\"object\",\"properties\":{"
       "\"id\":{\"type\":\"string\",\"description\":\"The id from CronCreate or CronList\"}},"
       "\"required\":[\"id\"]}" },
+    { "ScheduleWakeup",
+      "Only in a self-paced loop (/loop without an interval): call it at the "
+      "end of every iteration to choose when the next one runs, or with stop "
+      "when the task is complete. Wait briefly while something is about to "
+      "finish, long when nothing is pending. An iteration that ends without "
+      "this call ends the loop.",
+      "{\"type\":\"object\",\"properties\":{"
+      "\"delay_seconds\":{\"type\":\"integer\",\"description\":\"Seconds until the next iteration, 60 to 3600\"},"
+      "\"reason\":{\"type\":\"string\",\"description\":\"Why then, in a few words; the user sees it\"},"
+      "\"stop\":{\"type\":\"boolean\",\"description\":\"true ends the loop\"}}}" },
     { "EnterWorktree",
       "Work in a git worktree: a checkout of its own with its own branch, so that changes "
       "do not touch the main checkout. Only when the user asks for a worktree, or the project's "
@@ -294,7 +316,7 @@ JVal *tool_schema_build_only(int anthropic, int print_mode, const char *const *n
         if (print_mode && (!strcmp(d->name, "AskUserQuestion") || !strcmp(d->name, "ExitPlanMode")))
             continue;
         /* a run of `fdx -p` ends with its turn: nothing would come later */
-        if (!strncmp(d->name, "Cron", 4) && (print_mode || !sched_enabled())) continue;
+        if ((!strncmp(d->name, "Cron", 4) || !strcmp(d->name, "ScheduleWakeup")) && (print_mode || !sched_enabled())) continue;
         if (!run_tool_offered(d->name)) continue;
         add_decl(arr, d->name, d->description,
                  j_parse(d->schema, strlen(d->schema)), anthropic);

@@ -283,7 +283,7 @@ static void test_schema(void) {
         JVal *a = tool_schema_build(anthropic), *b = tool_schema_build(anthropic);
         char *sa = j_dump(a), *sb = j_dump(b);
         CHECK(!strcmp(sa, sb));
-        CHECK(j_arr_len(a) == 26);
+        CHECK(j_arr_len(a) == 28);
         for (size_t i = 0; i < j_arr_len(a); i++) {
             JVal *d = j_arr_get(a, i);
             if (!anthropic) d = j_obj_get(d, "function");
@@ -1744,7 +1744,8 @@ static void test_tools_of_the_talk(int anthropic) {
 static void test_schedule_tools(int anthropic) {
     static const char calls[] =
         "MOCK_STEPS=[[[\"CronCreate\",{\"cron\":\"3 9 * * 1-5\",\"prompt\":\"look\"}],[\"CronList\",{}],"
-        "[\"CronCreate\",{\"cron\":\"soon\",\"prompt\":\"look\"}],[\"CronDelete\",{\"id\":\"0\"}]]]";
+        "[\"CronCreate\",{\"cron\":\"soon\",\"prompt\":\"look\"}],[\"CronDelete\",{\"id\":\"0\"}],"
+        "[\"ScheduleWakeup\",{\"delay_seconds\":90}]]]";
     for (int deny = 0; deny < 2; deny++) {
         Run r;
         Engine eng;
@@ -1758,6 +1759,7 @@ static void test_schedule_tools(int anthropic) {
         JVal *req = check_requests(&r, 2);
         char *res = results_of(&r, req);
         CHECK(strstr(res, "|1|CronDelete: no scheduled task '0'") != NULL);
+        CHECK(strstr(res, "|1|ScheduleWakeup: no self-paced loop runs") != NULL);
         if (deny) {
             CHECK(count(res, "|1|Operation denied by a permission rule.") == 2 && strstr(res, "No scheduled prompts."));
         } else {
@@ -1866,7 +1868,7 @@ static const char *engine_name(const char *name) {
     static const char *const T[][2] = {
         { "TodoWrite", "todo.write" }, { "Skill", "Skill" },
         { "AskUserQuestion", "AskUserQuestion" }, { "ExitPlanMode", "ExitPlanMode" },
-        { "CronCreate", "CronCreate" },
+        { "CronCreate", "CronCreate" }, { "ScheduleWakeup", "ScheduleWakeup" },
     };
     for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) if (!strcmp(T[i][0], name)) return T[i][1];
     return NULL;

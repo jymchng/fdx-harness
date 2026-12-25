@@ -84,16 +84,24 @@ stable message and current message.
 | Write | `file_path`, `content` (creates or replaces) | `write` |
 | Edit | `file_path`, `old_string`, `new_string` (first occurrence) | `edit` |
 | Bash | `command`, `run_in_background` | `run` / `terminal.start` |
+| Monitor | `command`, `description`, `timeout_ms` (300000, at most 1800000; `fdx -p` 600000) | `terminal.watch` |
 | BashOutput | `shell_id`, `filter` | `terminal.read` |
 | KillShell | `shell_id` | `terminal.stop` |
 | Grep | `pattern` (literal, ignores case) | `search` |
 | LS | `path` | `list` |
 | Agent | `description`, `prompt`, `subagent_type` | `spawn_agent` |
 | TaskOutput | `agent`/`task_id`, `block`, `timeout` | `wait_agent` |
-| TaskStop | `agent`/`task_id` | `stop_agent` |
+| TaskStop | `agent`/`task_id` | `stop_agent`, for `proc-N` `terminal.stop` |
 
 Background and delegation notes:
 
+- `Monitor` gives the model each line a background command writes: with the
+  next results of tools while a turn runs, else as a turn of its own, while a window is attached or
+  after `/background`; otherwise they wait. At most
+  100 lines or 8000 bytes at a time, of the rest only the number. The rules of
+  `Bash` apply, and so do those of `Monitor`. It ends with its command, at its
+  time limit, by `TaskStop` or `KillShell`, in `/tasks`, or with the subagent
+  that started it.
 - `Bash` with `run_in_background: true` starts the command through the
   process manager and returns a shell id (`proc-N`). `BashOutput` reads the
   buffered output (optionally filtered per line) and `KillShell` stops the
