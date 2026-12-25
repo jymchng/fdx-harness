@@ -132,7 +132,8 @@ class Model(http.server.BaseHTTPRequestHandler):
                         return
                 self.chunk({}, "stop")
             else:
-                self.chunk({"content": "ANSWER to " + text[-40:]}, "stop")
+                own = re.sub(r"<system-reminder>.*?</system-reminder>", "", text, flags=re.S).strip()
+                self.chunk({"content": "ANSWER to " + (own or text)[-40:]}, "stop")
             self.wfile.write(b"data: [DONE]\n\n")
         except OSError:
             pass
