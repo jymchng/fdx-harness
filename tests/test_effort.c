@@ -35,6 +35,33 @@ static void test_models(void) {
     CHECK(model_same("claude-opus-5-5", "us.anthropic.claude-opus-5.5-v1"));
     CHECK(!model_same("claude-opus-5-5", "claude-opus-5-6") && !model_same("claude-opus-5", "gpt-5"));
     CHECK(model_same("llama3", "llama3"));
+    static const struct { const char *name; long window; } SIZES[] = {
+        { "claude-opus-5-6", 1000000 }, { "claude-sonnet-5", 1000000 }, { "claude-fable-5", 1000000 },
+        { "claude-haiku-5-5", 1000000 }, { "claude-opus-4-7", 1000000 }, { "claude-opus-4-6", 200000 },
+        { "claude-sonnet-4-6", 200000 }, { "claude-haiku-4-5-20251001", 200000 }, { "gpt-5", 0 }, { "claude-x", 0 },
+    };
+    static const char OWN[] = "https://api.anthropic.com";
+    for (size_t i = 0; i < sizeof SIZES / sizeof *SIZES; i++) {
+        long w = SIZES[i].window;
+        if (model_window(SIZES[i].name) != w) fprintf(stderr, "window of '%s'\n", SIZES[i].name);
+        CHECK(model_window(SIZES[i].name) == w);
+        CHECK(model_window_at(OWN, SIZES[i].name, 7) == (w ? w : 7));
+        CHECK(model_window_at("https://api.anthropic.com/v1/messages", SIZES[i].name, 7) == (w ? w : 7));
+        /* behind another address nobody knows */
+        CHECK(model_window_at("https://gw.example", SIZES[i].name, 1000000) == (w ? 200000 : 1000000));
+        CHECK(model_window_at("https://api.anthropic.com.example", SIZES[i].name, 7) == (w ? 200000 : 7));
+        CHECK(compact_window_auto(SIZES[i].name, 1000000) == (w == 1000000 ? 400000 : 1000000));
+        CHECK(compact_window_auto(SIZES[i].name, 200000) == 200000);
+    }
+    CHECK(compact_auto_point(400000, 85) == 367000 && compact_auto_point(400000, 50) == 200000);
+    CHECK(compact_auto_point(200000, 85) == 170000);
+    setenv("CLAUDE_CODE_DISABLE_1M_CONTEXT", "1", 1);
+    CHECK(model_window("claude-opus-5-6") == 200000 && compact_window_auto("claude-opus-5-6", 200000) == 200000);
+    setenv("CLAUDE_CODE_DISABLE_1M_CONTEXT", "0", 1);
+    CHECK(model_window("claude-opus-5-6") == 1000000);
+    unsetenv("CLAUDE_CODE_DISABLE_1M_CONTEXT");
+    CHECK(model_of_family("claude-opus-4-7", "opus") && model_of_family("claude-opus-4-7", "best[1m]"));
+    CHECK(!model_of_family("claude-opus-4-7", "sonnet") && !model_of_family("gpt-5", "opus"));
     char name[64];
     model_plain_name("anthropic/claude-opus-5.5[1m]", name, sizeof name);
     CHECK(!strcmp(name, "claude-opus-5-5"));

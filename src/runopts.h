@@ -35,6 +35,7 @@ typedef struct RunOptions {
     int no_save;              /* --no-session-persistence */
     const JVal *agents;       /* --agents: name -> definition, checked, or NULL */
     const char *agent;        /* --agent: what the session runs as, or NULL */
+    const JVal *plugin_dirs;  /* --plugin-dir: absolute paths, or NULL */
 } RunOptions;
 
 /* The options of this process; never NULL. */

@@ -7,6 +7,7 @@
 #define _GNU_SOURCE
 #endif
 #include "engine.h"
+#include "../agent/sandbox.h"
 #include "../util.h"
 #include "../worktree.h"
 #include "../log.h"
@@ -792,7 +793,7 @@ static int agent_spawn(Engine *e, Agent *parent, const char *prompt, const JVal 
         return -1;
     }
     char why[200] = "";
-    char *model = def && def->model ? engine_model_for(e->cfg, def->model, why, sizeof why) : NULL;
+    char *model = engine_subagent_model(e->cfg, def, pmodel ? pmodel : e->cfg->default_model, why, sizeof why);
     char name[32] = "";
     /* serialized: several workers may delegate at the same time */
     pthread_mutex_lock(&e->spawn_mx);
@@ -1042,6 +1043,9 @@ int engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
     const char *root = engine_agent_root(e, a);
     ToolResult tr;
     struct hide_ctx hide = { e->cfg, root };
+    SandboxUse use = { e->cfg, root, NULL, NULL, NULL };
+    int boxed = sandbox_covers(tool) && sandbox_active(e->cfg) && !sandbox_excluded(e->cfg, p);
+    if (boxed) tools_set_runner(sandbox_exec, &use);
     tools_set_hidden(e->cfg->perm_deny.n ? hide_denied : NULL, &hide);
     if (!strncmp(tool, "mcp__", 5)) {
         if (!e->mcp_call) tr = tr_err("MCP is not available in this session");
@@ -1070,7 +1074,8 @@ int engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
         char perr[256] = "";
         if (!pm) tr = tr_err("terminal tools require the process manager");
         else if (!strcmp(tool, "terminal.start")) {
-            int id = pm_start(pm, root, p ? p : "", a->name, perr, sizeof perr);
+            int id = boxed ? sandbox_start(e->cfg, pm, root, root, p ? p : "", a->name, NULL, 0, NULL, perr, sizeof perr)
+                           : pm_start(pm, root, p ? p : "", a->name, perr, sizeof perr);
             tr = id >= 0 ? tr_ok(xstrdupf("proc-%d", id)) : tr_err("%s", perr);
         } else if (!strcmp(tool, "terminal.read")) {
             if (!p || strncmp(p, "proc-", 5)) tr = tr_err("terminal.read needs a proc id");
@@ -1127,6 +1132,7 @@ int engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
     }
     else tr = tr_err("tool '%s' is not invokable directly", tool);
     tools_set_hidden(NULL, NULL);
+    tools_set_runner(NULL, NULL);
 
     int status = tr.ok ? TI_OK : TI_FAILED;
     char summary[512];

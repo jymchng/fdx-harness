@@ -141,6 +141,9 @@ typedef struct AgentOps {
        the memory files or with them, whether it may use a tool, and the kinds
        of agents it may start: [{"name", "description"}], owned. */
     const char *agent_prompt;
+    /* what the sandbox means to its commands, or NULL; another version when it changed */
+    char *(*box_note)(void *ud);
+    unsigned (*box_version)(void);
     int no_memory;
     int (*offered)(void *ud, const char *tool);
     JVal *(*agent_kinds)(void *ud);

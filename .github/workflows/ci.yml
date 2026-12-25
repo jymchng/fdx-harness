@@ -19,12 +19,22 @@ jobs:
         run: make docs-check
       - name: unit and integration suites
         run: make test
+      - name: the sandbox for commands, with bubblewrap
+        # Ubuntu 24.04 lets no unprivileged program make a user namespace; that
+        # is lifted for this step only
+        run: |
+          sudo apt-get update -q && sudo apt-get install -yq bubblewrap
+          sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=0
+          code=0; FDX_NEED_SANDBOX=1 tests/test_sandbox || code=$?
+          sudo sysctl -q kernel.apparmor_restrict_unprivileged_userns=1
+          sudo apt-get remove -yq bubblewrap
+          exit $code
       - name: installer
         run: make install-check
       - name: mock API
         run: make mock-check
       - name: pty smoke
-        run: make smoke
+        run: make -j3 -k -Otarget smoke
       - name: visual regression
         run: make visual-check
 
@@ -35,7 +45,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04-arm]
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - name: build
@@ -57,7 +67,7 @@ jobs:
         run: make mock-check
       - name: pty smoke
         if: ${{ !cancelled() }}
-        run: make smoke
+        run: make -j3 -k -Otarget smoke
 
   sanitizers:
     runs-on: ubuntu-latest

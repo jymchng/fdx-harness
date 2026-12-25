@@ -714,6 +714,11 @@ int perm_allows(const Config *cfg, PermClass cls) {
     return 0;
 }
 
+char *perm_network_host(const char *target) {
+    const char *end = strrchr(target ? target : "", ':');
+    return end ? xstrndup(target, (size_t)(end - target)) : xstrdup(target ? target : "");
+}
+
 Approval *approval_new(const char *tool, const char *title, const char *target,
                        const char *reason, const char *preview, int destructive) {
     Approval *a = xcalloc(1, sizeof *a);
@@ -843,8 +848,8 @@ static int command_match(const char *pat, const char *txt) {
  * are its other parameters, which Tool(param:value) can name. A tool that is
  * offered to the model and missing here fails tests/test_agent_loop. */
 static const struct { const char *tool, *name, *field, *params; } TOOL_NAMES[] = {
-    { "run",            "Bash",            "command",       "description timeout run_in_background" },
-    { "terminal.start", "Bash",            "command",       "description timeout run_in_background" },
+    { "run",            "Bash",            "command",       "description timeout run_in_background dangerouslyDisableSandbox" },
+    { "terminal.start", "Bash",            "command",       "description timeout run_in_background dangerouslyDisableSandbox" },
     { "terminal.watch", "Monitor",         "command",       "description timeout_ms" },
     { "terminal.read",  "BashOutput",      "",              "shell_id filter" },
     { "terminal.stop",  "KillShell",       "",              "shell_id" },
@@ -868,6 +873,11 @@ static const struct { const char *tool, *name, *field, *params; } TOOL_NAMES[] =
     { "stop_agent",     "TaskStop",        "",              "agent task_id" },
     { "Skill",          "Skill",           "",              "skill args" },
     { "todo.write",     "TodoWrite",       "",              "" },
+    { "TaskCreate",     "TaskCreate",      "",              "subject description activeForm" },
+    { "TaskGet",        "TaskGet",         "",              "taskId" },
+    { "TaskList",       "TaskList",        "",              "" },
+    { "TaskUpdate",     "TaskUpdate",      "",              "taskId status subject description activeForm owner" },
+    { "EnterPlanMode",  "EnterPlanMode",   "",              "" },
     { "CronCreate",     "CronCreate",      "",              "cron prompt recurring" },
     { "CronList",       "CronList",        "",              "" },
     { "CronDelete",     "CronDelete",      "",              "id" },

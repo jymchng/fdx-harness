@@ -1,0 +1,36 @@
+[1m[36m ▟██████▙[0m  [1mfdx 4.0.170[0m
+[1m[36m █  ✻   █[0m  [90mAgents Hub · 2 sessions · 2 completed[39m
+[1m[36m ▜██████▛[0m  [2m[90m/tmp/demo[0m
+[90m  [1m[39mCompleted[0m
+  [2m[90mFinished sessions wait here for review[0m
+[36m  ❯ [31m✗[39m [1msession-73a8cbf6[0m  [2m[90mclaude-opus-5-6 · 0% ctx[0m                                              [90mFAILED
+[39m      [90mhello[39m
+[90m    [31m✗[39m session-d7208762  [2m[90mclaude-opus-5-6 · 0% ctx[0m                                              [90mFAILED
+[39m      [90mhello[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[36m  ❯ [1m[39manthropic/default ✔[0m              model · current · https://api.anthropic.com · 200k ctx
+[90m    [39manthropic/claude-opus-5-5        [2m[90mmodel · Anthropic · 200k ctx · Messages API · flagship coding…[0m
+[90m    [39manthropic/claude-sonnet-5        [2m[90mmodel · Anthropic · 200k ctx · Messages API · fast coding mod…[0m
+[90m    [39mxai/grok-4                       [2m[90mmodel · xAI · 131k ctx · OpenAI-compatible · flagship · no AP…[0m
+[90m    [39mopencode/default                 [2m[90mmodel · OpenCode · OpenAI-compatible · configured default · n…[0m
+[90m    [39mopenai/gpt-5                     [2m[90mmodel · OpenAI · 128k ctx · OpenAI-compatible · flagship · no…[0m
+[90m    [39mgoogle/gemini-2.5-pro            [2m[90mmodel · Google · 1m ctx · OpenAI-compatible endpoint · flagsh…[0m
+[90m    [39mcodex/gpt-5-codex                [2m[90mmodel · Codex · 128k ctx · OpenAI-compatible · Codex subscrip…[0m
+[90m    [39mmock/default                     [2m[90mmodel · Built-in · simulated backend · no key needed[0m
+[90m    [39mdefault                          [2m[90mmodel · Reset to configured default[0m
+
+
+[2m[90m  type a task · enter attach · space reply · ? help · tab details · ctrl+f filter · alt+p model[0m

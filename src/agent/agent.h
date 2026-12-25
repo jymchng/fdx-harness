@@ -220,7 +220,7 @@ const char *agent_status_sym(AgentStatus s);
 
 /* engine (engine.c) */
 void engine_start(AgentMgr *m, Agent *a);
-/* Output of monitored commands (pm_watch_take): a row on the screen, and a
+/* Output and end of commands in the background (pm_watch_take): a row on the screen, and a
  * reminder for the model at the end of *context. Takes text and shown. */
 void engine_monitor_note(Agent *a, char *text, char *shown, char **context);
 

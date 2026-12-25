@@ -1,0 +1,34 @@
+∴ Thinking
+
+● I look.
+
+∴ Thinking
+
+● I look.
+
+∴ Thinking
+
+● done
+> go on
+
+∴ Thinking
+
+● I look.
+
+∴ Thinking
+
+● I look.
+
+∴ Thinking
+
+● done
+  Tasks · 1 of 6 done · /todos shows all · ctrl+t hides
+  ◐ #2 Writing a failing test
+  ☐ #3 Fix the quoting · waits for #2
+  ☐ #4 Run the suite · waits for #3
+  ☐ #5 Update the guide
+  ☐ #6 Write the changelog entry
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

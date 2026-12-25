@@ -1,0 +1,34 @@
+[1m[36m✻ fdx[0m[32m · session-261efb40 ✓[39m                                [90m/work
+[39m
+  [1mPlugins[0m  [90mDiscover[39m  [90mInstalled[39m  [1m[36mMarketplaces[0m  [90mErrors[39m
+
+  [32mSuccessfully installed plugin: deploy-tools@acme (scope: user)[39m
+  [32mThese run with your rights:[39m
+  [32m  hook PostToolUse: "${CLAUDE_PLUGIN_ROOT}/format.sh" || true[39m
+  [32m  programs in bin/: deploy[39m
+
+  [36m❯ [1m[39m+ Add marketplace[0m
+
+  [36m  [39macme
+    [90m/dev/shop · 2 plugins[39m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2m[90m  ↑↓ select · enter details · type to filter · tab next · esc close[0m

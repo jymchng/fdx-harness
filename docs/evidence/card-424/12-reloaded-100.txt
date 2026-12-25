@@ -1,0 +1,34 @@
+ ▟██████▙  fdx 4.0.167
+ █  ✻   █  session-261efb40 ✓ · stand-in-1
+ ▜██████▛  /work
+
+> hello
+
+● answer to <hello>
+· Reloaded: 2 plugins · 2 skills · 5 agents · 2 hooks · 0 plugin MCP servers
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

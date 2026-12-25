@@ -1,0 +1,34 @@
+✻ fdx             /work
+
+  Accessing workspace:
+
+    /work
+
+  Quick safety check: Is this a project you created or one
+  you trust?
+  fdx can read, edit and execute files in this folder.
+  If you trust it, commands that come with the project run
+  by themselves: hooks, MCP servers and commands in
+  skills.
+  It has 1 plugin: .claude/
+  Trust is remembered for the canonical path above, not fo
+  Trusting a parent or child directory does not trust this
+
+  ❯ No, exit
+    Yes, I trust this folder
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ↑↓ select · enter confirm · esc cancel
