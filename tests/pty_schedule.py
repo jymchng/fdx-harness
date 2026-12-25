@@ -84,6 +84,10 @@ def test_loop(w):
     a.see("*/2 * * *")
     a.close()
     w.cli("session", "stop", sid)
+    end = time.time() + 20
+    while w.pids():                     # it is ending: nothing to attach to
+        assert time.time() < end, "the session did not stop"
+        time.sleep(0.1)
     b = w.app("--resume", sid)
     b.see("hello")
     b.say("/tasks")

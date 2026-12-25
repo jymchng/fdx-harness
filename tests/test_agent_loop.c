@@ -1867,6 +1867,28 @@ static void test_schedule_tools(int anthropic) {
     }
 }
 
+/* A turn can be over before the one who started it goes on. It must not count
+ * as running for ever: no later message would start. */
+static void test_turn_over_at_once(void) {
+    fprintf(stderr, "-- turns that are over at once\n");
+    Run r;
+    run_init(&r, 1);
+    run_open(&r);
+    int hung = 0;
+    for (int i = 0; i < 1000 && !hung; i++) {
+        JVal *item = j_parse("{\"skill\":\"gone\"}", 16);
+        agent_push_item(r.a, item);
+        j_free(item);
+        engine_start(&r.mgr, r.a);
+        int64_t end = now_ms() + 5000;
+        while (r.a->thread_state != 2 && !hung) hung = now_ms() > end;
+        mgr_reap_finished(&r.mgr);
+    }
+    CHECK(!hung);
+    if (hung) { pthread_join(r.a->th, NULL); r.a->thread_state = 0; }
+    mgr_free(&r.mgr);
+}
+
 /* The simulator asked to create something without a file name freed the word
  * twice (found by the allocator or the sanitizers). */
 static void test_mock_create_without_a_name(void) {
@@ -2182,6 +2204,7 @@ int main(int argc, char **argv) {
     setenv("OPENAI_API_KEY", "test-key", 1);
 
     test_mock_create_without_a_name();
+    test_turn_over_at_once();
     test_provider_choice();
     test_schema();
     test_mcp_schema();
