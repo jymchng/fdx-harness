@@ -10,9 +10,9 @@ import http.server
 import json
 import os
 import subprocess
-import time
 import sys
 import threading
+import time
 import traceback
 import urllib.parse
 
@@ -35,7 +35,7 @@ def text(t):
 
 
 class Server(http.server.BaseHTTPRequestHandler):
-    got, script, renewed, refuse, over = [], [], [], None, False
+    got, script, renewed, others, refuse, over = [], [], [], [], None, False
 
     def log_message(self, *a):
         pass
@@ -70,13 +70,31 @@ class Server(http.server.BaseHTTPRequestHandler):
                 return self.answer(400, json.dumps({"error": "invalid_grant"}))
             return self.answer(200, json.dumps({"access_token": "stand-in-token-2", "refresh_token": "r-2", "expires_in": 3600}))
         head = {k.lower(): v for k, v in self.headers.items()}
+        if self.path in ("/v1/chat/completions", "/v1/messages"):       # two other providers
+            Server.others.append((self.path, json.loads(raw), head))
+            if self.path == "/v1/messages":
+                said = [{"type": "message_start", "message": {"usage": {"input_tokens": 9, "output_tokens": 1}}},
+                        {"type": "content_block_start", "index": 0, "content_block": {"type": "tool_use", "id": "toolu_9", "name": "LS", "input": {}}},
+                        {"type": "content_block_stop", "index": 0}, {"type": "message_delta", "delta": {"stop_reason": "tool_use"}, "usage": {"output_tokens": 2}},
+                        {"type": "message_stop"}]
+                if "tool_result" in json.dumps(json.loads(raw)["messages"][-1]):
+                    said[1:3] = [{"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}},
+                                 {"type": "content_block_delta", "index": 0, "delta": {"type": "text_delta", "text": "claude looked"}},
+                                 {"type": "content_block_stop", "index": 0}]
+                    said[4]["delta"]["stop_reason"] = "end_turn"
+            else:
+                said = [{"choices": [{"index": 0, "delta": {"content": "gateway number %d" % len(Server.others)}}]},
+                        {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}]
+            return self.answer(200, "".join("data: %s\n\n" % json.dumps(e) for e in said) + "data: [DONE]\n\n" * (self.path != "/v1/messages"))
         Server.got.append((self.path, head, json.loads(raw)))
         if Server.refuse and head["authorization"] == "Bearer " + Server.refuse:
             return self.answer(401, json.dumps({"detail": "Unauthorized"}))
-        step = Server.script.pop(0) if Server.script else text("fine") + [done()]
+        step = Server.by(json.loads(raw)) if Server.script is None else Server.script.pop(0) if Server.script else text("fine") + [done()]
         if isinstance(step, float):
             time.sleep(step)
             step = [done()]
+        if isinstance(step, tuple) and isinstance(step[1], str):
+            return self.answer(*step)
         if isinstance(step, tuple):
             return self.answer(step[0], json.dumps(step[1]))
         if isinstance(step, dict):
@@ -87,6 +105,7 @@ class Server(http.server.BaseHTTPRequestHandler):
 class World(day.World):
     def __init__(self):
         super().__init__()
+        Server.others = []
         Server.got, Server.script, Server.renewed, Server.refuse, Server.over = [], [], [], None, False
         self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Server)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
@@ -206,6 +225,70 @@ def test_beside(w):
         Server.script = [[ev("response.output_item.done", item=run), done()]] + [says] * (1 if ran else 4) + [text("ok") + [done()]] * 3
         w.fdx("-p", "x", "--permission-mode", "auto", code=None)
         assert os.path.exists(mark) == ran, (says, [g[2]["input"][-1] for g in asked()])
+
+
+def test_unexpected_answers(w):
+    """Whatever comes back: its status and what it says, never the token, and nothing hangs."""
+    page = "<!DOCTYPE html><html><head><title>Just a moment...</title></head><body>secret</body></html>"
+    for step, wanted in (
+            ((403, page), ("HTTP 403", "a web page came instead of an answer", "Just a moment...")),
+            ((404, {"detail": "Not Found"}), ("HTTP 404", "Not Found")),
+            ((400, {"detail": [{"loc": ["body", "input"], "msg": "field required"}]}), ("HTTP 400", "field required")),
+            ((400, {"detail": {"code": "x", "message": "an own message"}}), ("HTTP 400", "an own message")),
+            ((402, {"strange": "Bearer " + TOKEN}), ("HTTP 402", "strange", "*****")),
+            ((418, "x" * 290 + TOKEN), ("HTTP 418", "cannot read: xxx")),
+            ((413, ""), ("HTTP 413",)),
+            ((200, page), ("a web page came instead of an answer",)),
+            ((200, {"strange": 1}), ("strange",)),
+            ((200, "hello there"), ("cannot read: hello there",)),
+            ([ev("response.failed", response={"error": {"code": "content_policy", "message": "not this"}})], ("not this",)),
+            ([ev("response.failed", response={"status": "failed"})], ("failed",)),
+    ):
+        Server.got, Server.script = [], [step]
+        out, err = w.fdx("-p", "x", code=1)
+        said = out + err
+        assert all(x in said for x in wanted) and "secret" not in said and "stand-in" not in said, (step, said)
+        assert len(asked()) == 1, (step, len(asked()))
+    # one of theirs passes when it is asked again
+    for step in ((503, page), (502, "")):
+        Server.got, Server.script = [], [step]
+        assert w.fdx("-p", "x")[0].strip() == "fine" and len(asked()) == 2, step
+
+
+def talk(w, **fields):
+    w.settings(**fields)
+    w.env = {k: v for k, v in w.clean.items() if k != "FDX_START_VIEW"}
+    a = w.app()
+    a.see('Try "', 40)
+    return a
+
+
+def test_keeps_the_conversation(w):
+    a = talk(w)
+    a.say("remember the plum")
+    a.see("fine", 30)
+    Server.script = [(403, "<html><title>Blocked</title></html>")]
+    a.say("second")
+    a.see("Blocked", 30)
+    Server.script = [text("still here") + [done()]]
+    a.say("third")
+    a.see("still here", 30)
+    sent = json.dumps(asked()[-1][2]["input"])
+    assert "remember the plum" in sent and '"text": "fine"' in sent and "third" in sent, sent
+    # Esc while the answer hangs, then it goes on
+    Server.script = [40.0]
+    a.say("wait for it")
+    end = time.time() + 20
+    while not (asked() and "wait for it" in json.dumps(asked()[-1][2]["input"])) and time.time() < end:
+        a.pump(0.2)
+    began = time.time()
+    a.keys("\x1b")
+    a.see("nterrupted", 10)
+    assert time.time() - began < 8
+    Server.script = [text("and on") + [done()]]
+    a.say("fourth")
+    a.see("and on", 30)
+    assert "remember the plum" in json.dumps(asked()[-1][2]["input"])
 
 
 def test_project_address(w):

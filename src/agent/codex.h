@@ -29,6 +29,13 @@ long codex_window(const char *model);
 /* " The limit ends at 17:30 (in 2 h 5 min)." when the error says so, else "" */
 void codex_limit_ends(const JVal *error, char *out, size_t n);
 
+/* What to say of an answer that is no JSON: the title of a web page, else the
+ * beginning of the text. malloc'd. */
+char *codex_page(const char *body);
+
+/* Blots out the token where somebody sent it back. */
+void codex_hide(char *text, const char *token);
+
 /* What a refusal means for the person ("" = the message says enough). */
 void codex_refusal(int status, const char *model, const char *code, const char *said, char *out, size_t n);
 

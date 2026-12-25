@@ -764,7 +764,7 @@ static void codex_final(Stream *s, JVal *r) {
     }
     const char *why = jstr(j_obj_get(r, "incomplete_details"), "reason", "");
     int cut = !strcmp(jstr(r, "status", ""), "incomplete") && (!s->ntool || !*why || !strcmp(why, "max_output_tokens"));
-    snprintf(s->stop, sizeof s->stop, "%s", cut ? "length" : s->ntool ? "tool_calls" : "stop");
+    snprintf(s->stop, sizeof s->stop, "%s", cut && !strcmp(why, "content_filter") ? why : cut ? "length" : s->ntool ? "tool_calls" : "stop");
     s->events = 1;
 }
 
@@ -774,6 +774,7 @@ static void codex_error(Stream *s, JVal *v) {
     if (!e || e->t == J_NULL) e = j_obj_get(r, "error");
     if (!e || e->t != J_OBJ) e = v;
     char *all = j_dump(v), ends[120];
+    if (s->h->auth.token) codex_hide(all, s->h->auth.token);        /* before it is cut */
     const char *said = jstr(e, "message", "");
     s->error = 1;
     s->errmsg.len = 0;
@@ -831,7 +832,15 @@ static int sse_line(void *ud, const char *line) {
         }
         return 0;
     }
-    if (strncmp(line, "data:", 5) != 0) return 0;
+    if (strncmp(line, "data:", 5) != 0) {
+        /* a web page or a sentence of something on the way */
+        if (s->h->dialect == PROV_DIALECT_CODEX && !s->events && has_text(line) && line[0] != ':' && strncmp(line, "event:", 6) &&
+            strncmp(line, "id:", 3) && strncmp(line, "retry:", 6)) {
+            sb_add(&s->body, line);
+            sb_addch(&s->body, '\n');
+        }
+        return 0;
+    }
     const char *data = line + 5;
     while (*data == ' ') data++;
     if (!strcmp(data, "[DONE]")) { s->ended = 1; return 0; }
@@ -860,12 +869,16 @@ static void stream_finish_body(Stream *s) {
     else if (o && s->h->dialect == PROV_DIALECT_CODEX) {
         JVal *whole = j_obj_get(o, "response"), *detail = j_obj_get(o, "detail");
         if (whole || j_obj_get(o, "output")) codex_final(s, whole ? whole : o);
-        else if (detail) {
-            char *text = detail->t == J_STR ? xstrdup(detail->str) : j_dump(detail);
+        else if (detail && detail->t == J_STR) {
             s->error = 1;
-            append_text(&s->errmsg, text);
-            free(text);
-        }
+            append_text(&s->errmsg, detail->str);
+        } else codex_error(s, detail && detail->t == J_OBJ ? detail : o);
+    } else if (!o && s->h->dialect == PROV_DIALECT_CODEX) {
+        if (s->h->auth.token) codex_hide(s->body.s, s->h->auth.token);
+        char *said = codex_page(s->body.s);
+        s->error = 1;
+        append_text(&s->errmsg, said);
+        free(said);
     }
     j_free(body);
 }
@@ -2011,6 +2024,7 @@ static int stream_request(HttpCtx *h, const char *model, const char *payload, St
         stream_clear_turn(s);
     }
     stream_finish_body(s);
+    if (h->auth.token && s->errmsg.len) codex_hide(s->errmsg.s, h->auth.token);
     if (log_debug_on())
         log_msg(LOG_DEBUG, "api: %s %s, %zu bytes: HTTP %d%s%.0d after %lld ms%s%.300s", model, h->url, strlen(payload), cr->status,
                 cr->curl_rc ? ", curl error " : "", cr->curl_rc, (long long)(now_ms() - from),
@@ -3283,7 +3297,7 @@ static int http_run(AgentOps *ops, const char *prompt) {
         pthread_mutex_unlock(&h->hx);
 
         ops->turns++;
-        int had_tools = s.ntool > 0;
+        int had_tools = s.ntool > 0, filtered = !strcmp(s.stop, "content_filter");
         int cut_off = !strcmp(s.stop, "max_tokens") || !strcmp(s.stop, "length") ||
                       !strcmp(s.stop, "model_context_window_exceeded");
         ops->complete = !s.ntool && (!strcmp(s.stop, "stop") || !strcmp(s.stop, "end_turn") || !strcmp(s.stop, "stop_sequence"));
@@ -3305,7 +3319,10 @@ static int http_run(AgentOps *ops, const char *prompt) {
             if (!had_tools) { ask_output(h); if (ops->brk) ops->brk(ops->ud); continue; }
         }
         if (!had_tools) {               /* end_turn / stop */
-            if (cut_off) {
+            if (filtered) {
+                static const char note[] = "\n(The reply was stopped by a content filter of the provider.)";
+                ops->text(ops->ud, note, sizeof note - 1);
+            } else if (cut_off) {
                 static const char note[] = "\n(The reply was cut off at the output limit.)";
                 ops->text(ops->ud, note, sizeof note - 1);
             } else if (broken && ops->unattended && went_on++ < HTTP_GO_ON) {
