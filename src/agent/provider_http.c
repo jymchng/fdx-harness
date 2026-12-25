@@ -30,6 +30,7 @@
 #include "compact.h"
 #include "media.h"
 #include "sysprompt.h"
+#include "tasks.h"
 #include "tool_schema.h"
 #include "tool_search.h"
 #include "json_schema.h"
@@ -833,14 +834,15 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
                                j_as_long(j_obj_get(in, "limit"), 0));
     } else if (!strcasecmp(name, "Bash")) {
         const char *cmd = j_as_str(j_obj_get(in, "command"), "");
+        const char *outside = j_as_bool(j_obj_get(in, "dangerouslyDisableSandbox"), 0) ? "unsandboxed" : NULL;
         if (j_as_bool(j_obj_get(in, "run_in_background"), 0)) {
-            rc = ops->tool(ops->ud, "terminal.start", cmd, NULL, NULL,
+            rc = ops->tool(ops->ud, "terminal.start", cmd, NULL, outside,
                            out, &outlen, fail);
         } else {
             char tbuf[32];
             long tmo = j_as_long(j_obj_get(in, "timeout"), 0);
             snprintf(tbuf, sizeof tbuf, "%ld", tmo);
-            rc = ops->tool(ops->ud, "run", cmd, tmo > 0 ? tbuf : NULL, NULL,
+            rc = ops->tool(ops->ud, "run", cmd, tmo > 0 ? tbuf : NULL, outside,
                            out, &outlen, fail);
         }
     } else if (!strcasecmp(name, "Monitor")) {
@@ -873,9 +875,11 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
     } else if (!strcasecmp(name, "Skill") || !strcasecmp(name, "AskUserQuestion") ||
                !strcasecmp(name, "ExitPlanMode") || !strcasecmp(name, "EnterWorktree") ||
                !strcasecmp(name, "ExitWorktree") || !strncasecmp(name, "Cron", 4) ||
-               !strcasecmp(name, "ScheduleWakeup")) {
+               !strcasecmp(name, "EnterPlanMode") || !strcasecmp(name, "ScheduleWakeup") ||
+               tasks_tool(name)) {
         static const char *const OWN[] = { "Skill", "AskUserQuestion", "ExitPlanMode", "EnterWorktree", "ExitWorktree",
-                                           "CronCreate", "CronList", "CronDelete", "ScheduleWakeup" };
+                                           "CronCreate", "CronList", "CronDelete", "ScheduleWakeup",
+                                           "EnterPlanMode", "TaskCreate", "TaskGet", "TaskList", "TaskUpdate" };
         size_t i = 0;
         while (i < sizeof OWN / sizeof *OWN - 1 && strcasecmp(name, OWN[i])) i++;
         char *args = j_dump(in);
@@ -2004,6 +2008,8 @@ static int plain_user_msg(const JVal *m) {
     return c && c->t == J_STR;
 }
 
+static long autocompact_window(const HttpCtx *h);
+
 /* Ask the model for a summary of the oldest part of the history and, only on
  * success, replace the history with that summary plus the newest complete
  * turns. A failed, cancelled or empty summary leaves h->msgs untouched.
@@ -2032,13 +2038,13 @@ static int compact_with_summary(HttpCtx *h, const char *focus, int at, int later
     }
     JVal *snap = prompt_cache_clone(h->msgs);
     unsigned long gen = h->hist_gen;
-    long window = h->cfg.context_window;
+    long window = h->cfg.context_window, goal = autocompact_window(h);
     long sys = h->system_tokens, tools = h->tools_tokens;
     h->compacting = 1;
     pthread_mutex_unlock(&h->hx);
 
     long before = compact_estimate_messages(snap);
-    long keep = window > 0 ? window / 4 : before / 4;
+    long keep = goal > 0 ? goal / 4 : before / 4;
     if (keep < 1000) keep = 1000;
     if (keep > 32000) keep = 32000;
     size_t cut = at ? at_index : compact_cut_index(snap, keep), last = later ? snap->n : cut;
@@ -2198,10 +2204,27 @@ static int compact_with_summary(HttpCtx *h, const char *focus, int at, int later
     return 0;
 }
 
-/* The auto-compact window that is set, or the window of the model when that is smaller. */
-static long autocompact_window(const Config *c) {
-    long set = compact_window_of(c, c->default_model);
-    return set && set < c->context_window ? set : c->context_window;
+/* The auto-compact window that is set, or the window of the model when that is
+ * smaller, or "auto". The model of this turn may be another one than that of
+ * the conversation, with a window of its own. */
+static long autocompact_window(const HttpCtx *h) {
+    const Config *c = &h->cfg;
+    const char *model = h->turn_model ? h->turn_model : c->default_model;
+    long window = c->context_window;
+    if (h->turn_model && !c->context_window_set && window > 0)
+        window = model_window_at(h->url, model, window);
+    long set = compact_window_of(c, model);
+    if (!set && !c->context_window_set) return compact_window_auto(model, window);
+    return set && set < window ? set : window;
+}
+
+/* The size at which it compacts. */
+static long autocompact_at(const HttpCtx *h) {
+    const Config *c = &h->cfg;
+    long window = autocompact_window(h);
+    if (!c->context_window_set && !compact_window_of(c, h->turn_model ? h->turn_model : c->default_model))
+        return compact_auto_point(window, c->autocompact_pct);
+    return (long)((long long)window * c->autocompact_pct / 100);
 }
 
 /* Auto-compact before a request when the history has reached the configured
@@ -2212,7 +2235,7 @@ static void maybe_autocompact(HttpCtx *h, AgentOps *ops) {
     pthread_mutex_lock(&h->hx);
     long sys = h->system_tokens, tools = h->tools_tokens;
     long total = sys + tools + compact_estimate_messages(h->msgs);
-    int over = compact_over_budget(total, autocompact_window(&h->cfg), h->cfg.autocompact_pct);
+    int over = compact_over_budget(total, autocompact_at(h), 100);
     pthread_mutex_unlock(&h->hx);
     if (!over) return;
     char *instructions = NULL;
@@ -2463,7 +2486,7 @@ static void refresh_tools(HttpCtx *h, AgentOps *ops, int within) {
  * and other texts of the command line may be in force. */
 static void refresh_system(HttpCtx *h, const AgentOps *ops, const char *root) {
     unsigned version = h->subagent ? 0 : run_prompt_version();
-    unsigned dirs = workdirs_version();
+    unsigned dirs = workdirs_version() + (ops->box_version ? ops->box_version() : 0);     /* both only grow */
     /* a style that leaves out a part of it: only where nothing is cached yet */
     int coding = h->subagent ? h->system_coding : sysprompt_coding(ops->agent_prompt);
     if (h->system && !strcmp(h->system_root, root) && h->system_version == version && h->system_dirs == dirs &&
@@ -2473,6 +2496,9 @@ static void refresh_system(HttpCtx *h, const AgentOps *ops, const char *root) {
     Sb notes;
     sb_init(&notes);
     sysprompt_settings(&h->cfg, &notes);
+    char *box = ops->box_note ? ops->box_note(ops->ud) : NULL;
+    if (box) sb_add(&notes, box);
+    free(box);
     if (notes.len) {
         char *both = xstrdupf("%s\n%s", nsys, notes.s);
         free(nsys);
@@ -2908,7 +2934,7 @@ void provider_context_stats(Provider *p, JVal *out) {
     j_obj_set(out, "context_limit", j_num((double)window));
     j_obj_set(out, "autocompact_pct", j_num(h->cfg.autocompact_pct));
     j_obj_set(out, "autocompact_threshold",
-              j_num((double)((long long)autocompact_window(&h->cfg) * h->cfg.autocompact_pct / 100)));
+              j_num((double)autocompact_at(h)));
     /* rows are estimates from the request fdx would send (labelled as such
      * by /context); input_tokens is what the provider actually billed */
     j_obj_set(out, "system_tokens", j_num((double)sys));
@@ -3162,10 +3188,10 @@ Provider *provider_http_new(const Config *cfg) {
     }
     /* the catalog knows the model's window; an explicit
      * [agent] context_window always wins (unknown models keep it) */
-    const ProviderModel *wm = provider_catalog_find(cfg->default_model);
-    if (!cfg->context_window_set && wm && wm->dialect != PROV_DIALECT_MOCK &&
-        wm->context_limit > 0)
-        h->cfg.context_window = wm->context_limit;
+    const ProviderModel *wm = provider_catalog_find(h->cfg.default_model);
+    long known = model_window_at(base, h->cfg.default_model,
+                                 wm && wm->dialect != PROV_DIALECT_MOCK ? wm->context_limit : 0);
+    if (!cfg->context_window_set && known > 0) h->cfg.context_window = known;
     int base_len = (int)strlen(base);
     while (base_len && base[base_len - 1] == '/') base_len--;
 

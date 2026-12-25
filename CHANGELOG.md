@@ -9,19 +9,12 @@ Every merge is a release of its own; the number in brackets is the pull request.
 ## Unreleased
 
 ### Added
-- Prompts for later: the model can schedule them (CronCreate, CronList,
-  CronDelete), once or repeated. `/loop` runs in the session. They are sent only
-  while a window is attached or after `/background`; otherwise they wait, and
-  `/resume` brings them back. `/tasks` lists and stops them. (#350)
 - `/loop` without an interval: the model says after each iteration when the next
   one runs, 1 minute to 1 hour later, or ends the loop; Esc on an empty prompt
   stops one that waits. Without a prompt it takes `loop.md` or a built-in
   maintenance prompt.
 - `Monitor`: the model watches a background command, whose lines reach it as they
   come, for 5 minutes by default and 30 at most. The rules for `Bash` apply.
-- Output styles: `/output-style` lists and switches them. Five are built in, and
-  your own Markdown files in `.claude/output-styles/` or `.fdx/output-styles/`
-  work. A project's own styles wait for your trust. (#351)
 - `/rewind` restores code and conversation, only one of them, or summarizes from
   or up to the prompt you choose. It names the files that would go back first.
   (#357)
@@ -31,9 +24,37 @@ Every merge is a release of its own; the number in brackets is the pull request.
 - Tool search: the model gets the names of the MCP tools and loads the
   definitions it needs, with every provider. `ENABLE_TOOL_SEARCH` and
   `alwaysLoad` count as documented. (#357)
+- The model is told when a command in the background ends, during a turn or with a
+  turn of its own, also one that Ctrl+B moved there or that you stopped in
+  `/tasks`.
 - `~/.claude/keybindings.json` changes keys, and `/keybindings` opens it.
+- Plugins: skills, agents, hooks, MCP servers and programs from a folder
+  (`--plugin-dir`) or a marketplace. `fdx plugin` and `/plugin` install and manage
+  them, `/reload-plugins` takes changes into the session. Plugins of Claude Code
+  are used only after you agree. (#354, #361)
+- Task tools: the model keeps a task list with dependencies; Ctrl+T shows it,
+  `/todos` all of it. It can propose plan mode with `EnterPlanMode`. The hooks
+  `TaskCreated` and `TaskCompleted` run. (#356)
+- Sandbox for commands: `/sandbox` or `sandbox.enabled` keeps the commands of the
+  model, also `Monitor` and those in the background, inside the project, with
+  bubblewrap on Linux and `sandbox-exec` on macOS. They write only there and in
+  the folders you add, and do not read saved credentials. It is off by default.
+  `enableWeakerNestedSandbox`, for containers, protects less. (#355)
+- Commands in the sandbox reach the network through a proxy that checks the host:
+  `sandbox.network.allowedDomains` and `deniedDomains`, and a question for every
+  other host, which `strictAllowlist` refuses instead. It filters by name and does
+  not look into TLS.
 
 ### Changed
+- Claude's current models: `opus`, `sonnet`, `haiku`, `fable` and `best` mean
+  Opus 5.6, Sonnet 5.6, Haiku 5.5 and Fable 5.2, and `/model default` goes back.
+  At Anthropic's own address the models with 1M tokens have that window, and fdx
+  compacts at 367,000 tokens; `/autocompact 1M` uses more of it. Behind another
+  address it stays at 200,000 until `context_window` says more. (#363)
+- `CLAUDE_CODE_SUBAGENT_MODEL` (and `_FORCE`) sets the model of subagents. Hooks
+  of type `prompt` and `agent` without a model use Haiku where it is known to be
+  there.
+- Ctrl+T shows the task list. The board of agents is `/tasks`. (#356)
 - Keys as Claude Code documents them: Ctrl+B sends what runs to the background,
   Ctrl+Enter or Ctrl+X Ctrl+S sends queued messages now, Ctrl+X Ctrl+K twice
   stops the subagents, Ctrl+G opens the editor, and `←` on an empty prompt opens
@@ -57,6 +78,17 @@ Every merge is a release of its own; the number in brackets is the pull request.
 - `allow` rules such as `Bash(find *)` and `Bash(watch *)` no longer cover
   `find` with `-exec`, `-delete` and the like, nor what `watch`, `setsid`,
   `ionice` and `flock` run. A rule with the whole command does.
+
+## 4.0.171 - 2026-12-25
+
+### Added
+- Prompts for later: the model can schedule them (CronCreate, CronList,
+  CronDelete), once or repeated. `/loop` runs in the session. They are sent only
+  while a window is attached or after `/background`; otherwise they wait, and
+  `/resume` brings them back. `/tasks` lists and stops them. (#350)
+- Output styles: `/output-style` lists and switches them. Five are built in, and
+  your own Markdown files in `.claude/output-styles/` or `.fdx/output-styles/`
+  work. A project's own styles wait for your trust. (#351)
 
 ## 4.0.170 - 2026-12-25
 
