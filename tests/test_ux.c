@@ -112,6 +112,9 @@ static void test_command_registry(void) {
     CHECK(clear != NULL && ux_command_find("/reset") == clear);
     CHECK(strcmp(ux_command_alias("/quit"), "/exit") == 0);
     CHECK(ux_command_alias("/help") == NULL);
+    CHECK(strcmp(ux_command_alias("/usage"), "/cost") == 0);
+    CHECK(ux_command_word("/cost") == 5 && ux_command_word("/a:b c\nd") == 4);
+    CHECK(!ux_command_word("/") && !ux_command_word("/-- x") && !ux_command_word("/var/log x") && !ux_command_word("x /y"));
     char abuf[96];
     CHECK(ux_command_aliases("/agents", abuf, sizeof abuf) == 2);
     CHECK(strstr(abuf, "/peers") && strstr(abuf, "/list-agents"));

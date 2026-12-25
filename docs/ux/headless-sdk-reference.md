@@ -229,6 +229,28 @@ line is parsed independently. Accepted user-message shapes:
 - blank lines are ignored;
 - invalid JSON or an empty stream is a usage error (exit 2).
 
+### Commands and skills in a prompt
+
+A prompt that begins with `/name` runs a skill or a command, as in a session.
+
+| Prompt | What happens |
+| --- | --- |
+| `/skill args`, a file of `commands/` | runs it; the rest of the text are its arguments, only the first skill counts. When one of its shell lines fails, the run ends with exit code 1 and nothing goes to the model |
+| `/init`, `/code-review`, `/security-review` | the prompt of the command goes to the model |
+| `/compact [focus]` | summarizes the conversation, useful with `--continue`; `stream-json` has a `compact_boundary` line |
+| `/context [all]`, `/cost` (`/usage`), `/mcp` | print their text |
+| `/model name`, `/effort level` (`auto`, `status`) | count for this session and are not saved |
+| `/config key=value ...`, `/output-style style`, `/rename name` | change it and save it; `/config --help` names the keys, `/output-style` alone the styles |
+| any other command of fdx | an error, exit code 1: it needs the window |
+| a name that nobody knows | goes to the model as a message, with a note that nothing was run |
+| `/-- text`, `/var/log/x` | an ordinary message |
+
+A command that needs no model has a result with `"num_turns":0` and its name in
+`"local_command"`; the names `/help` and `/feedback` are free for skills of your
+own. The `init` line lists `slash_commands`, `skills` and `agents`.
+`--disable-slash-commands` turns all of this off. Prompts of MCP servers are
+plain text here.
+
 ## 4. Turns and limits
 
 `--max-turns N` caps how often the model may answer one message (0 or omitted
@@ -437,6 +459,7 @@ whole table; `tests/test_unknown_project.py` tries each item.
 | `-p/--print`, prompt from stdin | `-p`, `-`, piped stdin, both together | Match |
 | `--output-format text/json` | same result fields (`type`, `subtype`, `result`, `session_id`, `is_error`, `usage`, `modelUsage`, `total_cost_usd`, `num_turns`) | Match; `null` for what is not known |
 | `--output-format stream-json` | `system/init`, `assistant`, `result` events | Adapted (no hook events yet) |
+| `/skill` and commands as a prompt | same | Match; `/fast` and `/color` are not in fdx |
 | `--input-format text/stream-json` | same, multi-turn | Match for user text messages |
 | `--max-turns` | same: answers of the model to one message, `error_max_turns` result | Match |
 | `--allowed-tools/--disallowed-tools` | same rule syntax, both name spellings | Adapted (no wildcard MCP server rules beyond glob) |
@@ -457,5 +480,5 @@ checks: text output and exit code, json result fields, prompt from stdin and
 session id and resume, invalid format handling, timeout and spawn failure.
 
 `python3 tests/test_print_run.py [name...]` (part of `make smoke`) runs them
-against a stand-in model: arguments, piped input, resume, live sessions, signals
+against a stand-in model: arguments, piped input, resume, commands and skills, live sessions, signals
 and what they leave behind, failures, lost output, MCP servers.

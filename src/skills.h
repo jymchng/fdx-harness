@@ -22,6 +22,9 @@
 /* The activity row of a skill in use starts with this; its detail is the text. */
 #define SKILL_ROW "Loaded skill "
 
+/* Begins last_error of an `fdx -p` whose skill could not be put together. */
+#define SKILL_NOT_RUN "The skill did not run"
+
 typedef enum {
     SKILL_SRC_USER = 0,     /* ~/.config/fdx, ~/.claude */
     SKILL_SRC_PROJECT = 1   /* <project>/.fdx, <project>/.claude */

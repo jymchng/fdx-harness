@@ -1951,6 +1951,12 @@ static char *prompt_from_item(EngCtx *c, const char *json) {
         char *s = xstrdupf("The skill %.100s did not run", name);
         skill_row(c, s, why, ACT_FAIL);
         free(s);
+        if (c->cfg->print_mode && is_lead(c)) {     /* there the run has failed */
+            eng_lock(c->a);
+            free(c->a->last_error);
+            c->a->last_error = xstrdupf(SKILL_NOT_RUN ": %s: %s", name, why);
+            eng_unlock(c->a);
+        }
         free(why);
     }
     const char *frame = j_as_str(j_obj_get(in, "frame"), "\x03"), *at = strchr(frame, 3);
@@ -3854,6 +3860,14 @@ static char *open_prompt(EngCtx *c, char *prompt, int *blocked) {
                 eng_unlock(a);
             }
         }
+        /* `fdx -p` sends a name that nobody knows as a message */
+        size_t word = !cmd && !refused && c->cfg->print_mode && !run_options()->no_commands ? ux_command_word(typed) : 0;
+        if (word) {
+            char *none = xstrdupf("There is no command or skill %.*s in this session, so nothing was run for it. "
+                                  "Take the message as it is.", (int)word, typed);
+            add_reminder(&extra, "", none);
+            free(none);
+        }
         free(typed);
     }
     free(cmd); free(args); free(why);
@@ -4407,7 +4421,7 @@ next_prompt:
         if (prompt && c.a->skills_due) prompt = with_skills(&c, prompt);
         if (!prompt) {
             if (c.a->cancel) break;
-            run_rc = refused && c.mgr->eng && c.mgr->eng->print_mode ? -1 : 0;
+            run_rc = c.a->last_error && c.mgr->eng && c.mgr->eng->print_mode ? -1 : 0;
             continue;
         }
         c.ops.model = c.model ? c.model : c.a->model;

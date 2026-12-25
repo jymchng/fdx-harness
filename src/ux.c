@@ -117,12 +117,19 @@ static const struct { const char *alias, *target; } COMMAND_ALIASES[] = {
     { "/detach",        "/exit" },
     { "/settings",      "/config" },
     { "/color",         "/theme" },
+    { "/usage",         "/cost" },
     { "/checkup",       "/doctor" },
     { "/allowed-tools", "/permissions" },
     { "/list-agents",   "/agents" },
     { "/peers",         "/agents" },
     { NULL, NULL }
 };
+
+size_t ux_command_word(const char *text) {
+    size_t n = text[0] == '/' ? strcspn(text, " \t\r\n") : 0;
+    unsigned char first = n > 1 ? (unsigned char)text[1] : 0;
+    return !first || (first < 0x80 && !isalnum(first)) || memchr(text + 1, '/', n - 1) ? 0 : n;
+}
 
 const char *ux_command_arg_hint(const char *name) {
     const UxCmd *c = ux_command_find(name);

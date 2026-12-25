@@ -47,7 +47,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/debug` | partly | prints paths, versions and the log file; does not look for the problem (`src/app.c:2819`) |
 | `/diff` | same | `src/app.c:4033` |
 | `/doctor` | partly | a few facts about runtime and config; no checks of settings, no repairs (`src/app.c:2798`) |
-| `/effort` | partly | levels, `auto`, `status`, saved for the model or for the session only; no `ultracode`, not in `-p` (`tests/test_effort.c`, `tests/test_thinking.py`) |
+| `/effort` | partly | levels, `auto`, `status`, saved for the model or for the session only; with `-p` for that session only; no `ultracode` (`tests/test_effort.c`, `tests/test_thinking.py`, `test_print_run.py` commands) |
 | `/exit` | partly | leaves the session running, as fdx sessions are processes of their own (`src/app.c:4419`) |
 | `/export` | partly | writes a file, replaces an existing one, no dialog (`src/app.c:3179`) |
 | `/fewer-permission-prompts` | missing | |
@@ -68,14 +68,14 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/memory` | partly | lists what is loaded, what waits, what is not loaded and why, and the notes; no editing, no auto memory |
 | `/model` | partly | picker, also for this session only; no effort slider (goldens 13 and 37) |
 | `/notifications` | same | `src/app.c:4053` |
-| `/output-style` | partly | lists and switches; saved in `.fdx/settings.local.json`; not in `-p`, where the setting counts ([Output styles](output-styles.md), `pty_output_style`) |
+| `/output-style` | partly | lists and switches; saved in `.fdx/settings.local.json`; also with `-p` ([Output styles](output-styles.md), `pty_output_style`) |
 | `/permissions` | partly | shows and adds rules by scope; no dialog (`src/app.c:3355`); also card 373 |
 | `/plan` | partly | a task, or `open`; the plan is a part of the conversation, not a file, so a change made in the editor is sent as a message (`pty_branch_fork`) |
 | `/plugin`, `/reload-plugins`, `/plugin-authoring` | missing | no plugins in fdx |
 | `/powerup`, `/team-onboarding` | missing | |
 | `/recap` | partly | put together from the conversation, not written by the model (`src/app.c:4355`) |
 | `/reload-skills` | same | `src/app.c:4362` |
-| `/rename` | partly | needs a name, makes none up (`src/app.c:4373`) |
+| `/rename` | partly | needs a name, makes none up; at most 200 characters, invisible ones become spaces; also with `-p` (`test_print_run.py` commands) |
 | `/restart` | missing | after an update; `fdx session restart` exists |
 | `/resume` | partly | picker, or an id or name (`pty_new_conversation`); the mode is the one of the conversation, not of the session you come from; a folder that is not trusted has to be opened from the shell |
 | `/rewind`, `/undo` | partly | the same menu; files can go back only while the session runs, and one changed outside of fdx is left alone (`pty_rewind`, `test_checkpoint`, `docs/evidence/card-425`) |
@@ -95,7 +95,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/theme` | partly | own names and palettes; which of the documented ones are missing was not compared |
 | `/tui` | missing | fdx has one renderer |
 | `/update-config` | missing | |
-| `/usage`, `/cost`, `/stats` | partly | only `/cost`: tokens and cost of the session by model (`cmd_cost` in `src/app.c`) |
+| `/usage`, `/cost`, `/stats` | partly | tokens and cost of the session by model, also with `-p`; no activity, no `/stats` (`src/cmdtext.c`) |
 | `/vim` | same | removed in Claude Code, where the setting `editorMode` took its place; kept in fdx |
 | `/workflows`, `/workflow-authoring`, `/deep-research` | missing | run: `/workflows` is unknown; there are no workflows |
 | `/dataviz`, `/claude-api` | missing | reference skills that come with Claude Code |
@@ -146,6 +146,8 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | Option | Status | Difference, and proof |
 | --- | --- | --- |
 | `--print`, `-p` | same | `test_headless`, `test_print_run.py` |
+| Skills and commands as a prompt of `-p` | same | a skill or a file of `commands/`, `/compact`, `/context`, `/cost`, `/model`, `/effort`, `/config key=value`, `/mcp`, `/output-style`, `/rename`; an unknown name goes to the model with a note; `test_print_run.py` commands |
+| `slash_commands`, `skills`, `agents` in the `init` line | same | `test_print_run.py` commands |
 | `--output-format`, `--input-format` | partly | see [Output of -p](#output-of--p) |
 | `--max-turns` | same: the model's answers to one message | `test_run_options.py` |
 | `--allowedTools`, `--disallowedTools`, `--allowed-tools`, `--disallowed-tools` | partly | see card 373 |
