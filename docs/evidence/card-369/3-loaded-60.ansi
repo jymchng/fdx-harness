@@ -1,0 +1,40 @@
+ ▟██████▙  fdx 4.0.151
+ █  ✻   █  session-3b4797ec ✓ · standin-1
+ ▜██████▛  /home/me/shop
+
+> hello
+
+● Hello from the stand-in. You said: hello
+> run: cat api/tests/a.c
+⏺ Loaded /home/me/shop/.claude/rul
+
+● The command said: int main(void) { return 0; }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
