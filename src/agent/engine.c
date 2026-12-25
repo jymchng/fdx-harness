@@ -1312,6 +1312,7 @@ static char *skill_model(EngCtx *c, const char *spec, Sb *notes) {
 static int eng_offered(void *ud, const char *tool) {
     EngCtx *c = ud;
     const AgentDef *d = c->a->def;
+    if (!is_lead(c) && !strncasecmp(tool, "Cron", 4)) return 0;      /* prompts go to the main conversation */
     if (!d) return 1;
     if (!is_lead(c)) {
         /* what no subagent gets, also when its kind lists it */
