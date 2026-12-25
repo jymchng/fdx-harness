@@ -3,10 +3,10 @@
 ## Unit / integration suites
 
 ```sh
-make test          # all 56 suites
+make test          # all 57 suites
 ```
 
-The suite list is the `TESTS` variable in the `Makefile` (56 entries).
+The suite list is the `TESTS` variable in the `Makefile` (57 entries).
 
 `make docs-check` verifies that the suite and visual-screen counts quoted in
 the docs match the `Makefile` and `tests/visual_capture.py`.
@@ -68,6 +68,7 @@ python3 tests/pty_command_line.py [name…]  # fdx "do this", -c/-r with a promp
 python3 tests/test_documented_settings.py [name…]  # keys and variables under Claude Code's names: address, token, headers, apiKeyHelper, proxy, screen, cleanup (part of mock-check)
 python3 tests/pty_resume_anywhere.py [name…]  # --resume ID from another folder, a worktree, a folder that is gone (part of smoke)
 python3 tests/pty_mcp_json.py [name…]  # the project's .mcp.json: approval, change, refusal, -p, trust (part of smoke)
+python3 tests/pty_schedule.py [name…]   # CronCreate, /loop and /tasks in the terminal; one test waits for the next minute, with its windows closed (part of smoke)
 python3 tests/pty_daily_use.py [name…]  # a day of real use: crash, hang, 429, resume, late attach, idle stop (part of smoke)
 python3 tests/hooks_events.py [name…]  # every hook event in the real program: what it is told, what its answer does (part of smoke)
 python3 tests/test_run_options.py [name…]  # system prompt, settings, MCP, tools, --bare and --max-turns of one run (part of smoke)

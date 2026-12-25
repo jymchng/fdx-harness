@@ -1,0 +1,36 @@
+✻ fdx / Rewind                                 4 checkpoints
+  > put: login.c int login(void) { return 0; }
+    Left alone:
+      login.c (changed outside of fdx)
+    Restoring code changes:
+      login.h  +1 -1
+
+  ❯ 1. Restore code and conversation
+    2. Restore conversation
+    3. Restore code
+    4. Summarize from here  add context (optional)
+    5. Summarize up to here  add context (optional)
+    6. Never mind
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ↑↓ or number select · enter confirm · esc back
