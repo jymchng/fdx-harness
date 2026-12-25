@@ -433,11 +433,32 @@ static void test_cross_session_message(Config *cfg) {
     CHECK(wait_status(c, "Completed", 15000));
     msleep(200);
 
+    /* while c controls the session, others may only send a message that names
+     * them; the controller sees it and keeps its lease */
+    static const char *const ROLES[] = { "observer", "controller", "administrator" };
+    for (size_t i = 0; i < 3; i++) {
+        FdxIpcClient *o = ipc_client_new(sock, FDX_DEFAULT_MAX_MSG);
+        CHECK(ipc_client_connect(o, 3000) == 0);
+        CHECK(ipc_client_hello(o, "other", ROLES[i], NULL, err, sizeof err) == 0);
+        CHECK(!send_json(o, "{\"text\":\"refused-5\"}"));
+        CHECK(!send_json(o, "{\"text\":\"refused-6\",\"from\":\"\"}"));
+        CHECK(!send_json(o, "{\"text\":\"refused-7\",\"from\":null}"));
+        char msg[96];
+        snprintf(msg, sizeof msg, "{\"text\":\"while open %zu\",\"from\":\"other\"}", i);
+        CHECK(send_json(o, msg));
+        ipc_client_free(o);
+        CHECK(wait_status(c, "Completed", 15000));
+    }
+    CHECK(send_json(c, "{\"text\":\"still in control\"}"));
+    CHECK(wait_status(c, "Completed", 15000));
+    msleep(200);
+
     char *data = NULL;
     size_t n = 0;
     CHECK(fs_read_file(log, &data, &n) == 0);
     if (data) {
         CHECK(strstr(data, "refused-") == NULL);
+        CHECK(strstr(data, "<cross-session-message from=\\\"other\\\">\\nwhile open 2") != NULL);
         char *last = strstr(data, "the build ");
         CHECK(last != NULL);
         CHECK(strstr(data, "\"typed by the user\"") != NULL);
@@ -457,6 +478,7 @@ static void test_cross_session_message(Config *cfg) {
     CHECK(ipc_client_request(c, "agent.get_history", j_obj(), 3000, &ok, &hist) == 0 && ok);
     char *h = j_dump(hist);
     CHECK(strstr(h, "Message from build \\\"box\\\":\\nthe build ") != NULL);
+    CHECK(strstr(h, "Message from other:\\nwhile open 0") != NULL);
     CHECK(strstr(h, "<cross-session-message") == NULL);
     CHECK(strstr(h, "\"next step\"") != NULL);
     CHECK(strstr(h, "Goal:") == NULL);

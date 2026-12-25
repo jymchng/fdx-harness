@@ -100,7 +100,9 @@ in the session process (documented deviations from the minimal §9 list):
   The model then gets the text inside `<cross-session-message from="…"
   reply-to="…">` with a note that it is not from the user and cannot approve
   anything; clients show `Message from …`, and `agent.user_message` carries
-  both fields. Without `from` the message is the user's, as before.
+  both fields. Without `from` the message is the user's, as before, and only
+  the controller may send it. One with `from` is taken from every client, so it
+  arrives while a terminal has the session open; it gives no control.
 - `session.copy_terms` — saves the conversation and returns what a copy of the
   session goes on with (model, effort, thinking, mode, grants of this session, added
   folders, rules added while it ran) and `messages`. `session.adopt_terms`
@@ -109,3 +111,9 @@ in the session process (documented deviations from the minimal §9 list):
 - `agent.user_message` event — keeps observer mirrors in sync with user
   input.
 - `session.get_events_since` — named in §10.3, implemented as a method.
+- `session.set_mode {mode}` — the permission mode belongs to the session. The
+  controller answers `agent.approval_required` by it, as the TUI does. While
+  there is no controller the session does so itself: `acceptEdits` and `auto`
+  approve, `dontAsk` declines. Plans, questions of the model, `ask` rules,
+  destructive commands and protected paths wait for a person (`dontAsk`
+  declines them too, except plans).
