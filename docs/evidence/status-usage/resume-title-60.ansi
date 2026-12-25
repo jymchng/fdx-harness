@@ -1,9 +1,9 @@
-[1m[36m✻ fdx / Resume a conversation[0m                        [90m2 saved
-[36m  ❯ [1m[39msession-1eb5fb24[0m
-      [90mRepair the login form[39m                [2m[90mjust now · 2 msgs
-[0m[90m    [39msession-a9252950
-      [90mlead-1[39m                               [2m[90mjust now · 0 msgs
-[0m
+[1m[38;5;173m✻ fdx / Resume a conversation[0m                        [90m2 saved
+[38;5;173m  ❯ [1m[39msession-fd238f6f[0m
+      [90mlead-1[39m                               [90mjust now · 0 msgs
+    [39msession-fe24cce2
+      [90mRepair the login form[39m                [90mjust now · 2 msgs
+[39m
 
 
 
@@ -33,8 +33,8 @@
 
 
 
-[2m[90m  ⎿ Look:  ```py print(1) print(2) ```  > a quote > of tw...
-Filter: [0;7m [0m
-[2m[90menter resume · ctrl+r rename · ctrl+d archive · ctrl+a archi
-[0m
-[2m[90m  type to filter · ↑↓ select · enter resume · ctrl+r rena...
+[90m  ⎿ (no messages yet)[39m
+[90mFilter: [7m[39m [0m
+[90menter resume · ctrl+r rename · ctrl+d archive · ctrl+a archi
+[39m
+[90m  type to filter · ↑↓ select · enter resume · ctrl+r rename…

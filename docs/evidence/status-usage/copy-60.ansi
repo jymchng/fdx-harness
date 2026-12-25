@@ -1,12 +1,12 @@
-[1m[36m ▟██████▙  [39mfdx 4.0.171[0m
-[1m[36m █  ✻   █  [0m[90msession-1eb5fb24 ✓ · stand-in[39m
-[1m[36m ▜██████▛  [0;2m[90m/tmp/demo/proj[0m
+[1m[38;5;173m ▟██████▙  [39mfdx 4.0.181[0m
+[1m[38;5;173m █  ✻   █  [0m[90msession-fe24cce2 ✓ · stand-in[39m
+[1m[38;5;173m ▜██████▛  [0m[90m/tmp/demo/proj[39m
 
-[1m> [0mblocks please, the login form is broken
+[90m[48;5;237m❯ [39mblocks please, the login form is broken
+[49m
+● Look:
 
-[1m[36m● [0mLook:
-
-[1m[36m● [0mprint(1)
+  print(1)
   print(2)
 
   ▎ a quote
@@ -30,11 +30,11 @@
 
 
 
-[36m  ❯ [1m[39mFull response[0m           copy · 67 characters
-[90m    [39mpy · 2 lines            [2m[90mcopy · print(1)[0m
-[90m    [39mQuote · 2 lines         [2m[90mcopy · a quote[0m
-    [2m[90menter copies · w writes a file · esc[0m
-[90m────────────────────────────────────────────────────────────
-[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
-[90m────────────────────────────────────────────────────────────
-[2m  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab...
+[38;5;147m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+[39m  [1m[38;5;147mCopy[0m
+
+  [38;5;147m❯ Full response             67 characters[39m
+    py · 2 lines              print(1)
+    Quote · 2 lines           a quote
+
+  [90mEnter to copy · w to write a file · Esc to cancel[39m
