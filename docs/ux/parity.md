@@ -56,7 +56,7 @@ events `src/engine/hooks.c`. What is still open stands in
 | `/fork` | partly | a copy as a session in the background; it is not told to make a worktree of its own (`pty_branch_fork`, `docs/evidence/card-377`) |
 | `/goal` | same | also with `-p`; the judging model gets the newest 300,000 bytes of the conversation; when it cannot be asked, the goal waits for your next message; `test_goal`, `pty_goal`, `docs/evidence/goal` |
 | `/heapdump` | not for fdx | no JavaScript heap; the command says so |
-| `/help` | same | golden 14 |
+| `/help` | same | `pty_panels.py` help |
 | `/hooks` | partly | a list, no menu |
 | `/ide` | missing | |
 | `/import` | missing | |
@@ -65,12 +65,12 @@ events `src/engine/hooks.c`. What is still open stands in
 | `/keybindings` | same | makes `keybindings.json` when it is not there and opens it; `tests/pty_keys.py` keybindings_command |
 | `/list-agents` | partly | alias of `/agents` |
 | `/loop` | same | with an interval, or paced by the model; `loop.md` or a maintenance prompt; kept by the session (`pty_schedule`, `test_schedule`) |
-| `/mcp` | partly | list, sign in and out, reconnect, enable, disable, as commands: no menu for one server; `mcp_login_in_session`, goldens 41 and 42 |
+| `/mcp` | partly | the servers in groups, a page for each with its tools, sign-in, reconnect, enable and disable; no `cached` status, a server that waits for approval is approved at the next start; `pty_panels.py` mcp, `mcp_login_in_session` |
 | `/memory` | partly | lists what is loaded, what waits, what is not loaded and why; auto memory on and off; opens a file in the editor. No "Open auto-memory folder": its files are in the list |
 | `/model` | partly | picker, also for this session only; `opus`, `sonnet`, `haiku`, `fable`, `best`, `default`; no `opusplan`, no effort slider (goldens 13 and 37) |
 | `/notifications` | same | `app_do_command()` in `src/app.c` |
 | `/output-style` | partly | lists and switches; saved in `.fdx/settings.local.json`; also with `-p` ([Output styles](output-styles.md), `pty_output_style`) |
-| `/permissions` | partly | shows and adds rules by scope; no dialog (`cmd_permissions()`) |
+| `/permissions` | partly | tabs Allow, Ask, Deny and Workspace, rules added and deleted by file; no tabs Recently blocked and Auto mode; `pty_panels.py` a_rule_comes_and_goes, other_files_stay, workspace |
 | `/plan` | partly | a task, or `open`; the plan is a part of the conversation, not a file, so a change made in the editor is sent as a message (`pty_branch_fork`) |
 | `/plugin` | partly | Discover, Installed, Marketplaces, Errors (`src/plugin_panel.c`, `pty_plugins`); no statistics, favourites or options of a plugin |
 | `/reload-plugins` | same | `pty_plugins.py` servers; no LSP |

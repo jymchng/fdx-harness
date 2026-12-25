@@ -122,6 +122,8 @@ int ux_help_start_row(int off, int nrows, int maxrows);
 /* Register a command at runtime (name includes the leading '/'). Rejected
  * when the name already exists - built-ins always win - or when the name is
  * malformed. Returns 0 on success. The registry owns copies of the strings. */
+/* So many of them are built in; those behind them came from files. */
+size_t ux_command_builtin(void);
 int ux_command_add_dynamic(const char *name, const char *args, const char *desc);
 /* Drop every dynamic command (skills are re-discovered per app run). */
 void ux_command_clear_dynamic(void);

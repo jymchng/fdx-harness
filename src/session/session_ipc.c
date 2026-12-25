@@ -73,7 +73,7 @@ static int role_allows(ClientRole role, const char *method) {
         "session.set_model",
         "agent.run_skill", "agent.background", "agent.send_now", "agent.await_background",
         "session.set_mode",
-        "session.add_rule", "session.reload_sandbox",
+        "session.add_rule", "session.drop_rule", "session.reload_sandbox",
         "session.add_dir", "session.remove_dir",
         "session.set_autocompact", "session.set_effort", "session.set_style", "session.set_skills", "session.set_automemory",
         "session.set_theme",
@@ -108,7 +108,7 @@ static int role_allows(ClientRole role, const char *method) {
 /* Requests that a terminal sends after it has saved a setting itself. */
 static int settings_saved(const char *method) {
     static const char *const AFTER[] = {
-        "session.add_rule", "session.reload_sandbox", "session.set_model", "session.set_autocompact",
+        "session.add_rule", "session.drop_rule", "session.reload_sandbox", "session.set_model", "session.set_autocompact",
         "session.set_effort", "session.set_style", "session.set_skills", "session.set_automemory",
         "session.set_theme", NULL };
     for (int i = 0; AFTER[i]; i++) if (!strcmp(AFTER[i], method)) return 1;
@@ -240,7 +240,7 @@ static void use_model(FdxSession *s, JVal *pl) {
 static JVal *runtime_rules(const PermRuleSet *set) {
     JVal *arr = j_arr();
     for (int i = 0; i < set->n; i++)
-        if (set->v[i].source == PERM_SRC_RUNTIME) j_arr_add(arr, j_str(set->v[i].text));
+        if (set->v[i].source == PERM_SRC_RUNTIME && set->v[i].text[0]) j_arr_add(arr, j_str(set->v[i].text));
     return arr;
 }
 
@@ -930,6 +930,27 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             ok = 0; j_free(resp); resp = NULL;
             respond_error(cl, rid, "bad_request", "expected a deny or ask rule");
         }
+    } else if (!strcmp(method, "session.drop_rule")) {
+        /* Taken out of the settings by the person whose terminal has the session.
+         * It stays when another file has it as well. */
+        const char *list = j_as_str(j_obj_get(pl, "list"), ""), *rule = j_as_str(j_obj_get(pl, "rule"), "");
+        int which = !strcmp(list, "deny") ? 0 : !strcmp(list, "ask") ? 1 : !strcmp(list, "allow") ? 2 : -1;
+        Config *now = xmalloc(sizeof *now);
+        config_load(now, NULL);
+        now->print_mode = s->print_mode;
+        config_load_settings(now, s->project, s->cfg.project_level);
+        PermRuleSet *has[] = { &s->cfg.perm_deny, &s->cfg.perm_ask, &s->cfg.perm_allow };
+        PermRuleSet *read[] = { &now->perm_deny, &now->perm_ask, &now->perm_allow };
+        int still = which < 0;
+        for (int i = 0; !still && i < read[which]->n; i++) still = !strcmp(read[which]->v[i].text, rule);
+        for (int i = 0; !still && i < has[which]->n; i++) {
+            PermRule *r = &has[which]->v[i];
+            int from = r->source;
+            /* emptied where it is: the engine may be going through the list */
+            if (!strcmp(r->text, rule) && (from == PERM_SRC_USER || from == PERM_SRC_PROJECT || from == PERM_SRC_LOCAL ||
+                                           from == PERM_SRC_RUNTIME)) r->text[0] = 0;
+        }
+        free(now);
     } else if (!strcmp(method, "session.reload_sandbox")) {
         Config *now = xmalloc(sizeof *now);
         config_load(now, NULL);

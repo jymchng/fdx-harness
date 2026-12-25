@@ -1007,22 +1007,22 @@ int ui_input_rows(App *ap) {
 }
 
 /* ---- `?` at an empty prompt: the keys in place of the footer ---- */
+static const char *const HELP_KEYS[3][8] = {
+    { "! for shell mode", "/ for commands", "@ for file paths", "/btw for side question" },
+    { "esc esc to clear input", "shift+tab to cycle modes", "ctrl+x =/- to change effort",
+      "ctrl+o to see full transcript", "ctrl+t to toggle tasks", "backslash (\\) then enter for newline" },
+    { "ctrl+shift+_ to undo", "ctrl+z to suspend", "ctrl+v to paste images", "alt+p to switch model",
+      "ctrl+s to stash prompt", "ctrl+g to edit in $EDITOR", "/keybindings to customize" },
+};
 static int help_panel(int y0) {              /* y0 < 0: only count the rows */
-    static const char *const KEYS[3][8] = {
-        { "! for shell mode", "/ for commands", "@ for file paths", "/btw for side question" },
-        { "esc esc to clear input", "shift+tab to cycle modes", "ctrl+x =/- to change effort",
-          "ctrl+o to see full transcript", "ctrl+t to toggle tasks", "backslash (\\) then enter for newline" },
-        { "ctrl+shift+_ to undo", "ctrl+z to suspend", "ctrl+v to paste images", "alt+p to switch model",
-          "ctrl+s to stash prompt", "ctrl+g to edit in $EDITOR", "/keybindings to customize" },
-    };
     /* three columns as measured at 100, closer at 80; fewer when they would not fit */
     int W = term_w(), cols = W >= 80 ? 3 : W >= 60 ? 2 : 1, most = 0, used[3] = { 0, 0, 0 };
     const int AT[3] = { 2, 26, W >= 88 ? 61 : 55 };
     for (int c = 0; c < 3; c++) {
         int col = c < cols ? c : cols - 1, x = AT[col], w = (col + 1 < cols ? AT[col + 1] - 2 : W) - x;
-        for (int i = 0; i < 8 && KEYS[c][i]; i++) {
+        for (int i = 0; i < 8 && HELP_KEYS[c][i]; i++) {
             SegLines sl;
-            wrap_text(KEYS[c][i], w, "", 0, 0, "", 0, 0, 0, 0, &sl);
+            wrap_text(HELP_KEYS[c][i], w, "", 0, 0, "", 0, 0, 0, 0, &sl);
             for (size_t l = 0; l < sl.n; l++, used[col]++) {
                 int at = x;
                 for (size_t s = 0; y0 >= 0 && y0 + used[col] < term_h() && s < sl.lines[l].n; s++) {
@@ -2662,7 +2662,11 @@ static void draw_hub(App *ap, int y0, int height) {
  * conversation stays visible above. The rows are gathered first, so that the
  * dialog is exactly as high as it has to be. */
 enum { DLG_KEEP = 0, DLG_KEYS, DLG_NOTE, DLG_AIR };   /* what goes first when the screen is too small: the last */
-typedef struct { char *text; int x, fg, attr, option, give; uint32_t fill; } DlgRow;
+typedef struct {
+    char *text; int x, fg, attr, option, give; uint32_t fill;
+    char *note; int note_x, note_fg;       /* a second text in the row, in its own colour */
+    int mark_x, mark_w;                    /* the tab that is open */
+} DlgRow;
 typedef struct {
     DlgRow *v;
     int n, cap;
@@ -2752,7 +2756,7 @@ static void dlg_drop(Dlg *d, int give, int over) {
     for (int i = 0; i < d->n; i++) {
         if (i == d->body) body = out;
         int in_body = i >= d->body && i < d->body + d->body_n;
-        if (over > 0 && d->v[i].give == give && !in_body) { free(d->v[i].text); over--; }
+        if (over > 0 && d->v[i].give == give && !in_body) { free(d->v[i].text); free(d->v[i].note); over--; }
         else d->v[out++] = d->v[i];
     }
     d->n = out;
@@ -2801,11 +2805,13 @@ static int dlg_draw(App *ap, Dlg *d, int *off) {
         if (y >= 0) {
             if (r->fill) for (int x = 0; x < W; x++) put_cell(x, y, r->fill, r->fg, 0);
             else put_text(r->x, y, r->text, r->fg, r->attr, W - r->x);
+            if (r->note && r->note_x < W) put_text(r->note_x, y, r->note, r->note_fg, 0, W - r->note_x);
+            for (int x = r->mark_x; x < r->mark_x + r->mark_w && x < W; x++) term_back_buffer()[y * W + x].attr |= AT_REV;
             if (r->option >= 0 && r->option < 8 && ap->appr_opt_y[r->option] < 0) ap->appr_opt_y[r->option] = y;
         }
         y++;
     }
-    for (int i = 0; i < d->n; i++) free(d->v[i].text);
+    for (int i = 0; i < d->n; i++) { free(d->v[i].text); free(d->v[i].note); }
     free(d->v);
     dlg_init(d);
     return top < 0 ? 0 : top;
@@ -2814,6 +2820,33 @@ static int dlg_draw(App *ap, Dlg *d, int *off) {
 static void dlg_open(Dlg *d) {
     dlg_init(d);
     dlg_fill(d, 0x2500, ux_color(UXC_PERMISSION), DLG_KEYS);
+}
+
+/* The title and the tabs behind it, the open one inverse; on a second row when
+ * they do not fit beside it. */
+static void dlg_tabs(Dlg *d, int x, const char *title, const char *const *tabs, int n, int open) {
+    int need = str_disp_width(title) + 2, at = x + need;
+    for (int i = 0; i < n; i++) need += str_disp_width(tabs[i]) + 3;
+    dlg_row(d, x, title, ux_color(UXC_PERMISSION), AT_BOLD, DLG_KEEP);
+    if (x + need > term_w()) at = dlg_row(d, x, "", FG_DEFAULT, 0, DLG_KEEP)->x;
+    DlgRow *row = &d->v[d->n - 1];
+    Sb b; sb_init(&b);
+    for (int i = 0, cx = at; i < n; i++) {
+        int w = str_disp_width(tabs[i]) + 2;
+        sb_addf(&b, " %s  ", tabs[i]);
+        if (i == open) { row->mark_x = cx; row->mark_w = w; }
+        cx += w + 1;
+    }
+    row->note = b.s;
+    row->note_x = at;
+    row->note_fg = FG_DEFAULT;
+}
+
+/* One line: what is searched for, or that one can. */
+static void dlg_search(Dlg *d, int x, const char *what, int len) {
+    char *row = len ? xstrdupf("⌕ %s█", what) : xstrdup("⌕ Search…");
+    dlg_row(d, x, row, len ? FG_DEFAULT : FG_GRAY, 0, DLG_KEEP);
+    free(row);
 }
 
 static void dlg_body_from(Dlg *d) { d->body = d->n; }
@@ -3315,6 +3348,117 @@ static void draw_new_agent(App *ap, int y0, int rows) {
 }
 
 /* Text over as many rows as it needs, broken at spaces. The row after it. */
+/* The first tab of /help: the keys of `?`, side by side where there is room. */
+static void help_general(Dlg *d) {
+    int W = term_w();
+    dlg_text(d, 2, "Shortcuts", FG_DEFAULT, AT_BOLD, DLG_KEEP);
+    dlg_body_from(d);
+    for (int c = 0; c < (W >= 88 ? 1 : 3); c++)
+        for (int i = 0; i < 8 && (W >= 88 || HELP_KEYS[c][i]); i++) {
+            if (W < 88) { dlg_row(d, 2, HELP_KEYS[c][i], FG_GRAY, 0, DLG_KEEP); continue; }
+            const char *k[3];
+            for (int x = 0; x < 3; x++) k[x] = HELP_KEYS[x][i] ? HELP_KEYS[x][i] : "";
+            if (!k[0][0] && !k[1][0] && !k[2][0]) break;
+            char *row = xstrdupf("%-24s%-35s%s", k[0], k[1], k[2]);
+            dlg_row(d, 2, row, FG_GRAY, 0, DLG_KEEP);
+            free(row);
+        }
+    dlg_body_to(d);
+    dlg_air(d);
+    dlg_text(d, 2, "For more help: https://github.com/jymchng/fdx-harness/tree/main/docs", FG_DEFAULT, 0, DLG_NOTE);
+}
+
+/* /help, /permissions, /mcp: a dialog in place of the prompt; returns its first row. */
+static int draw_panel_dialog(App *ap) {
+    Panel *p = &ap->panel;
+    const int TONE[] = { [TONE_PLAIN] = FG_DEFAULT, [TONE_GREY] = FG_GRAY, [TONE_GOOD] = ux_color(UXC_SUCCESS),
+                         [TONE_WARN] = ux_color(UXC_WARNING), [TONE_BAD] = ux_color(UXC_ERROR) };
+    int W = term_w(), widest = 0, found = 0, more = p->kind == PANEL_HELP && !p->tab;
+    Dlg d;
+    dlg_init(&d);
+    dlg_fill(&d, 0x2594, ux_color(UXC_PERMISSION), DLG_KEYS);
+    if (p->ntabs) dlg_tabs(&d, 2, p->title, p->tabs, p->ntabs, p->tab);
+    else dlg_text(&d, 2, p->title ? p->title : "", ux_color(UXC_PERMISSION), AT_BOLD, DLG_KEEP);
+    dlg_air(&d);
+    if (p->about) dlg_text(&d, 2, p->about, p->page ? FG_DEFAULT : FG_GRAY, 0, p->page ? DLG_KEEP : DLG_NOTE);
+    if (p->search) dlg_search(&d, 2, p->ed.buf.s, (int)p->ed.buf.len);
+    if (p->about || p->search) dlg_air(&d);
+    if (more) help_general(&d);
+    if (p->typing) {
+        char *line = p->ed.buf.len ? xstrdupf("%.*s█%s", (int)p->ed.cur, p->ed.buf.s, p->ed.buf.s + p->ed.cur)
+                                   : xstrdupf("█%s", p->hint ? p->hint : "");
+        dlg_wrap(&d, 2, "❯ ", "  ", line, p->ed.buf.len ? FG_DEFAULT : FG_GRAY, 0, DLG_KEEP);
+        free(line);
+    } else if (!more) {
+        for (int i = 0; i < p->n; i++) {
+            int w = str_disp_width(p->v[i].text);
+            if (p->v[i].kind < PR_HEAD && w > widest) widest = w;
+        }
+        int col = widest + 6 > W / 2 ? W / 2 : widest + 6;
+        dlg_body_from(&d);
+        for (int i = 0; i < p->n; i++) {
+            const PanelRow *r = &p->v[i];
+            if (!panel_shown(p, i)) continue;
+            if (r->kind == PR_HEAD) {
+                if (d.n > d.body) dlg_row(&d, 0, "", FG_DEFAULT, 0, DLG_KEEP);
+                dlg_text(&d, 4, r->text, FG_DEFAULT, AT_BOLD, DLG_KEEP);
+                continue;
+            }
+            found += r->kind == PR_CHOICE;
+            if (r->kind == PR_LINE) {
+                if (!r->note) dlg_text(&d, 2, r->text, TONE[r->tone], 0, DLG_KEEP);
+                else if (!strcmp(r->text, "Status:")) {
+                    DlgRow *row = dlg_row(&d, 2, r->text, FG_DEFAULT, 0, DLG_KEEP);
+                    row->note = xstrdup(r->note); row->note_x = 17; row->note_fg = TONE[r->tone];
+                } else {
+                    char *lead = xstrdupf("%-15s", r->text);
+                    dlg_wrap(&d, 2, lead, "               ", r->note, r->tone == TONE_BAD ? TONE[TONE_BAD] : FG_DEFAULT, 0, DLG_KEEP);
+                    free(lead);
+                }
+                continue;
+            }
+            int sel = i == p->sel, fg = sel ? ux_color(UXC_MENTION) : FG_DEFAULT;
+            if (sel) d.follow = d.n - d.body;
+            if (p->columns) {
+                char *name = ellipsis1(r->text, col - 5);
+                char *lead = xstrdupf("%s %s%*s", sel ? "❯" : " ", name, col - 4 - str_disp_width(name), "");
+                char *rest = xstrdupf("%*s", col - 2, "");
+                dlg_wrap(&d, 2, lead, rest, r->note ? r->note : "", fg, 0, DLG_KEEP);
+                free(rest); free(lead); free(name);
+                continue;
+            }
+            dlg_wrap(&d, 2, sel ? "❯ " : "  ", "  ", r->text, fg, 0, DLG_KEEP);
+            int at = 4 + str_disp_width(r->text) + 3;
+            if (r->note && at + str_disp_width(r->note) <= W) {
+                DlgRow *row = &d.v[d.n - 1];
+                row->note = xstrdupf("· %s", r->note);
+                row->note_x = at - 2;
+                row->note_fg = TONE[r->tone];
+            } else if (r->note) dlg_wrap(&d, 6, "", "", r->note, TONE[r->tone], 0, DLG_KEEP);
+        }
+        if (p->search && p->ed.buf.len && !found) dlg_row(&d, 4, "No matches", FG_GRAY, 0, DLG_KEEP);
+        dlg_body_to(&d);
+        d.most = 14;
+    }
+    d.more = "  ↓ %d more";
+    d.more_fg = FG_GRAY;
+    if (p->said) {
+        dlg_air(&d);
+        dlg_text(&d, 2, p->said, p->bad ? ux_color(UXC_ERROR) : FG_GRAY, 0, DLG_KEEP);
+    }
+    dlg_air(&d);
+    const char *esc = p->page || (p->search && p->ed.buf.len) ? "Esc to go back" : "Esc to close";
+    char *keys = p->typing ? xstrdup("Enter to submit · Esc to cancel")
+               : p->kind == PANEL_HELP ? xstrdupf("←/→ to switch tabs · %s%s", p->search ? "Type to search · " : "", esc)
+               : xstrdupf("%s%s%s%s", p->sel >= 0 ? "↑/↓ to navigate · Enter to select · " : "", p->search ? "Type to search · " : "",
+                          p->ntabs ? "←/→ to switch tabs · " : "", esc);
+    dlg_text(&d, 2, keys, FG_GRAY, AT_DIM, DLG_KEYS);
+    free(keys);
+    int top = dlg_draw(ap, &d, &p->off);
+    for (int i = 0; i < 8; i++) ap->appr_opt_y[i] = -1;
+    return top;
+}
+
 /* A question before or after the conversation: the same dialog, from the top. */
 static void ask_open(Dlg *d, const char *title) {
     dlg_init(d);
@@ -3637,8 +3781,9 @@ void ui_render(App *ap) {
         term_flip();
         return;
     }
-    if (ap->state == ST_CONVERSATION && ap->cur && picker_is_dialog(&ap->popup)) {
-        int top = draw_picker(ap);
+    int panel_open = ap->state == ST_PANEL;
+    if (ap->cur && (panel_open || (ap->state == ST_CONVERSATION && picker_is_dialog(&ap->popup)))) {
+        int top = panel_open ? draw_panel_dialog(ap) : draw_picker(ap);
         if (top > 0) draw_conversation(ap, 0, top);
         seglines_free(&tip);
         term_flip();

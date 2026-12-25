@@ -152,6 +152,17 @@ Reference sample: `MARKDOWN` prompt, capture 50. fdx: `docs/evidence/ui-1/50-mar
 | Layout | 3 grouped columns **[O]** (03-help) | 3 columns, 2 below 80 and 1 below 60 **[F]** | Match |
 | Close | `?` again **[O]** (03-help) | `?`, Esc, or any other key, which then does its own work **[F]** | Match |
 
+### `/help`, `/permissions` and `/mcp`
+
+There is no capture of these three screens; what is known of them comes from the
+public documentation and changelog **[D]**. So the wording and the colours are fdx's.
+
+| Surface | Claude Code (documented) | fdx (current) | Verdict |
+|---|---|---|---|
+| `/help` | Tabs with general help, commands and custom commands; a search in the lists **[D]** | The same three tabs **[F]** (`draw_panel_dialog`) | Close |
+| `/permissions` | Tabs Allow, Ask, Deny, Workspace, Recently blocked, Auto mode; rules added and removed, No chosen first when one is deleted **[D]** | The first four **[F]** (`perm_fill`) | Close |
+| `/mcp` | Servers in groups (Plugin MCPs, Other MCPs, ...), a page for each that ends in Back **[D]** | The same; a server that waits for approval has no button for it **[F]** (`mcp_fill`) | Close |
+
 ## 9. Modes
 
 | Surface | Claude Code (observed) | fdx (current) | Verdict |

@@ -105,8 +105,13 @@ form; `ls *` is also the bare `ls`); `Read`/`Edit`/`Write` specifiers match the
 path below the project, however it is written, and the file a link leads to;
 `deny` and `ask` also match a bare name at any depth, everything in a folder, the
 results of searches and the files that commands like `cat` name. `/permissions`
-lists the effective rules with their source and `/permissions allow|deny|ask
-[user|project|local] <rule>` adds one and persists it to that settings scope. A
+opens a dialog with the rules that count here and the folders of the workspace: a
+new rule is typed and saved in the file you choose, and Enter on a rule names its
+file and deletes it. Rules of Claude Code's own files, of managed settings, of
+`config.toml` and of the command line are only shown. `/permissions allow|deny|ask
+[user|project|local] <rule>` adds one without the dialog. A rule that would do
+nothing is refused with the reason. A deleted rule ends at once in this session, in
+others when they start again. A
 `deny` or `ask` rule also holds at once in every running session of the project
 (of every project for `user`), whoever has it open; a session that did not take it
 is named.

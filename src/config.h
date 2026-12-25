@@ -599,6 +599,11 @@ const char *config_perm_source_name(int source);
  * JSON object is preserved; the array is appended to. Returns 0 on success. */
 int  config_perm_settings_add(const char *path, const char *list,
                               const char *rule);
+/* Takes a rule out of such a file. 0 = done, 1 = it is not there, -1 = the file
+ * cannot be read or written. */
+int  config_perm_settings_remove(const char *path, const char *list, const char *rule);
+/* The last of the settings files that has this rule: 1 and `out`, or 0. */
+int  config_perm_file(const char *project, const char *list, const char *rule, SettingsFile *out);
 /* What /sandbox writes into a settings file; -1 leaves a key as it is. */
 int config_sandbox_set(const char *path, int on, int auto_allow, int strict);
 

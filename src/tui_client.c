@@ -816,6 +816,16 @@ int tui_add_rule(TuiSession *t, const char *socket_path, const char *list, const
     return tell_rules(t, socket_path, list, rule);
 }
 
+int tui_drop_rule(TuiSession *t, const char *list, const char *rule) {
+    if (!t->cl || !t->attached || !t->is_controller) return -1;
+    JVal *pl = j_obj(), *resp = NULL;
+    j_obj_set(pl, "list", j_str(list));
+    j_obj_set(pl, "rule", j_str(rule));
+    int ok = 0, rc = ipc_client_request(t->cl, "session.drop_rule", pl, 3000, &ok, &resp);
+    j_free(resp);
+    return rc == 0 && ok ? 0 : -1;
+}
+
 int tui_reload_sandbox(TuiSession *t, const char *socket_path) { return tell_rules(t, socket_path, NULL, NULL); }
 
 static int tell_rules(TuiSession *t, const char *socket_path, const char *list, const char *rule) {

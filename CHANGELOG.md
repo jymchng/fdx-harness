@@ -9,6 +9,10 @@ Every merge is a release of its own; the number in brackets is the pull request.
 ## Unreleased
 
 ### Added
+- `/permissions`, `/mcp` and `/help` are dialogs below the conversation, with tabs
+  and a search. Rules can be deleted there, folders added and removed, and each MCP
+  server has a page of its own. `/permissions allow ...` refuses a rule that would do
+  nothing, and no rule is written over a settings file that cannot be read.
 - `--worktree "#12"`, or the address of a pull or merge request, starts at that
   change. Hooks for `WorktreeCreate` and `WorktreeRemove` make worktrees without
   git. fdx removes old worktrees of subagents and background sessions that hold
