@@ -1878,10 +1878,10 @@ static int enter_worktree(EngCtx *c, const JVal *in, const char *args, PermDecis
                                   "ExitWorktree first.", here.top);
     else if (wt_place(root, &here) != 0)
         snprintf(err, sizeof err, "Can only use a worktree in a git repository.");
-    if (*err) return tree_result(c, NAME, args, NULL, xstrdup(err), 0, out, outlen, fail);
 
+    /* a rule is asked about before anything is answered */
     int ask = pd == PERM_ASK, elsewhere = 0;
-    if (path) {
+    if (path && !*err) {
         char *full = path[0] == '/' ? xstrdup(path) : path_join(root, path);
         if (!realpath(full, real) || wt_place(real, &there) != 0 || strcmp(there.top, real) || !there.linked)
             snprintf(err, sizeof err, "%.300s is not a git worktree.", path);
@@ -1891,8 +1891,7 @@ static int enter_worktree(EngCtx *c, const JVal *in, const char *args, PermDecis
             snprintf(err, sizeof err, "From a worktree only another one under %.250s/.claude/worktrees/ can be entered. "
                                       "Leave this one first (ExitWorktree).", here.main);
         free(full);
-        if (*err) return tree_result(c, NAME, args, NULL, xstrdup(err), 0, out, outlen, fail);
-        elsewhere = !wt_ours(here.main, real);
+        elsewhere = !*err && !wt_ours(here.main, real);
     }
     /* A folder elsewhere takes the right to write along. No rule and no "don't
      * ask again" answers that, only bypass mode. */
@@ -1900,13 +1899,14 @@ static int enter_worktree(EngCtx *c, const JVal *in, const char *args, PermDecis
         char *feedback = NULL, *why = elsewhere
             ? xstrdupf("The session moves to this worktree outside %s/.claude/worktrees/ and may write there.", here.main)
             : xstrdup("A permission rule asks before this tool runs.");
-        int ok = request_approval(c, NAME, "Enter worktree", path ? real : name ? name : "a new worktree", why,
+        int ok = request_approval(c, NAME, "Enter worktree", path ? (*err ? path : real) : name ? name : "a new worktree", why,
                                   NULL, 0, 1, NULL, &feedback);
         free(why);
         c->ran_from = now_ms();
         if (!ok) return user_refused(c, NAME, "Enter worktree", path ? path : name, feedback, out, outlen, fail);
         free(feedback);
     }
+    if (*err) return tree_result(c, NAME, args, NULL, xstrdup(err), 0, out, outlen, fail);
     Worktree w;
     if (!path) {
         WtOptions o = { c->cfg->wt_from_head, c->cfg->wt_links };
@@ -1952,10 +1952,9 @@ static int exit_worktree(EngCtx *c, const JVal *in, const char *args, PermDecisi
         if (busy) snprintf(err, sizeof err, "A subagent or a background command may still work in %.250s. Wait for it or "
                                             "stop it, or pass discard_changes.", here.top);
     }
-    if (*err) return tree_result(c, NAME, args, NULL, xstrdup(err), 0, out, outlen, fail);
-    char *tree = xstrdup(here.top);
-    int work = removes && wt_work(&w, &k);
-    if (removes) wt_work_text(&k, what, sizeof what);
+    char *tree = xstrdup(*err ? a_root(c) : here.top);
+    int work = removes && !*err && wt_work(&w, &k);
+    if (removes && !*err) wt_work_text(&k, what, sizeof what);
     /* With work in it somebody says yes: a person, an allow rule, or the auto
      * and bypass modes. */
     if (pd == PERM_ASK || (work && pd != PERM_ALLOW && !agent_mode_is(c->a, AGM_AUTO) && !agent_mode_is(c->a, AGM_BYPASS))) {
@@ -1971,6 +1970,10 @@ static int exit_worktree(EngCtx *c, const JVal *in, const char *args, PermDecisi
             return user_refused(c, NAME, "Leave worktree", args, feedback, out, outlen, fail);
         }
         free(feedback);
+    }
+    if (*err) {
+        free(tree);
+        return tree_result(c, NAME, args, NULL, xstrdup(err), 0, out, outlen, fail);
     }
     /* back to where the session was started; when that is this very worktree,
      * to the main checkout */

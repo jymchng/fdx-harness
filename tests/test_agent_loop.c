@@ -1931,7 +1931,7 @@ static void check_engine_rule(const char *rule, int ask, const char *tool, const
  * itself, because the list is the one the model gets. */
 static void test_every_tool_heeds_rules(void) {
     JVal *tools = tool_schema_build(1);
-    CHECK(j_arr_len(tools) >= 21);
+    CHECK(j_arr_len(tools) >= 23);
     for (size_t i = 0; i < j_arr_len(tools); i++) {
         JVal *t = j_arr_get(tools, i), *schema = j_obj_get(t, "input_schema");
         const char *name = j_as_str(j_obj_get(t, "name"), "");
