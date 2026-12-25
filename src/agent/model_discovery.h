@@ -16,7 +16,7 @@
 #include <stddef.h>
 #include "../config.h"
 
-/* Parse a /models response body into sorted, deduplicated model ids.
+/* Parse a /models response body into model ids, in its order, each once.
  * Accepted shapes: {"data":[{"id":"..."}]}, {"models":[{"id":"..."}]} or a
  * plain array of objects. Entries without a non-empty string id are ignored.
  * Returns 0 on success (possibly zero ids) and -1 when the body is not JSON
@@ -27,13 +27,21 @@ int model_discovery_parse(const char *body, char ***out, size_t *n);
 void model_discovery_free(char **models, size_t n);
 
 /* Fetch <baseUrl>/models for cfg. On success returns 0 and fills *out and *n
- * with sorted, deduplicated ids. On failure returns -1 and writes a concise,
+ * with the ids in the order of the provider. On failure returns -1 and writes a concise,
  * secret-free reason into err. */
 /* The same, with the HTTP status (0: none came). */
 int model_discovery_ask(const Config *cfg, char ***out, size_t *n,
                         char *err, size_t errn, int *status);
 int model_discovery_fetch(const Config *cfg, char ***out, size_t *n,
                           char *err, size_t errn);
+
+/* What an earlier request brought, without asking for a key or an address:
+ * 0 and a list to free, or -1. */
+int model_discovery_cached(const Config *cfg, char ***out, size_t *n);
+/* The same request beside the caller, one at a time; model_discovery_count()
+ * goes up when one has brought a list. */
+void model_discovery_start(const Config *cfg);
+unsigned model_discovery_count(void);
 
 /* Build the /model picker rows. The configured provider/model is always the
  * first row and marked current (✔), even when it is not in the catalog; its

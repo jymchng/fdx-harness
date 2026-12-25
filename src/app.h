@@ -27,9 +27,12 @@
  * before this covered them, one server of its .mcp.json */
 enum { TRUST_ASK_FOLDER = 0, TRUST_ASK_HOOKS };
 
+#define START_THEMES 7       /* the built-in ones, which ST_THEME_ASK offers */
+
 typedef enum {
     ST_CONVERSATION,
     ST_TRUST,              /* workspace trust prompt (first run in a directory) */
+    ST_THEME_ASK,          /* the very first start: which colours */
     ST_KEY_ASK,            /* use the API key of the environment? */
     ST_SIGN_IN,            /* no login of any kind */
     ST_IMPORT_ASK,         /* may its instruction files import from outside? */
@@ -54,7 +57,8 @@ typedef enum {
     ST_EXIT
 } AppState;
 
-enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS, POPUP_PROFILES, POPUP_SHELL, POPUP_JOB_OUTPUT, POPUP_EMOJI, POPUP_AUTOCOMPACT, POPUP_EFFORT, POPUP_STYLE, POPUP_SANDBOX, POPUP_MEMORY, POPUP_COPY, POPUP_EXPORT, POPUP_STATUS, POPUP_USAGE };
+enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS, POPUP_PROFILES, POPUP_SHELL, POPUP_JOB_OUTPUT, POPUP_EMOJI, POPUP_AUTOCOMPACT, POPUP_EFFORT, POPUP_STYLE, POPUP_SANDBOX, POPUP_MEMORY, POPUP_COPY, POPUP_EXPORT, POPUP_STATUS, POPUP_USAGE,
+       POPUP_HUB /* "/" typed in the agents view */ };
 
 /* one rewind checkpoint (a user message); the label is a one-line excerpt */
 typedef struct {
@@ -104,10 +108,9 @@ typedef struct {
     int theme_nrecent;
     /* POPUP_SETTINGS: search, row mapping, baseline and confirmation state */
     char query[64];
-    int settings_rows[16];
+    int settings_rows[FDX_SETTING_ROWS];
     int settings_count;
-    int settings_before[16];
-    char settings_mode_before[24];
+    char settings_before[FDX_SETTING_ROWS][64];
     int searching;
     int confirm_leave;
     char notice[512];
@@ -220,11 +223,15 @@ typedef struct {
     AppState state;
     AppState help_return;  /* screen to restore when the help overlay closes */
     Popup popup;
-    int signin_sel, signin_step;     /* ST_KEY_ASK, ST_SIGN_IN: the marked answer; 0 which login, 1 which provider, 2 its key */
+    char *typed_command;             /* "/theme …": gets its row when it says something, NULL = has it */
+    int64_t compacting;              /* when /compact began, 0 = it does not run */
+    int signin_sel, signin_step;     /* ST_THEME_ASK, ST_KEY_ASK, ST_SIGN_IN: the marked answer; 0 which login, 1 which provider, 2 its key */
+    char signin_several[300];       /* several providers have a key: which, and how to choose */
     const char *signin_provider, *signin_note;
     Editor signin_ed;
     const char *tree_ask, *tree_work, *tree_branch;    /* of ST_TREE_ASK: folder, what is in it, branch */
     int tree_sel;                    /* 0 = keep, 1 = remove */
+    int files_ignored;                /* the index has what .gitignore names */
     char files_place[PATH_MAX];      /* the folder that files is about */
     FileIndex *files;                /* "@" candidates; created on first use */
     Editor new_ed;                   /* New Session screen */
@@ -451,6 +458,9 @@ typedef struct {
     Sb search_orig;            /* pre-search draft (restored on cancel) */
     /* transcript overlay (Ctrl+O) */
     int transcript_off;
+    int64_t ask_since;                /* the question on the screen waits for a key since then */
+    const void *ask_of;               /* whose question, NULL = none is timed */
+    int ask_left;                     /* seconds until it goes on, 0 = not shown */
     int focus;                        /* focus view: last prompt, tools, reply */
     int help_panel;                   /* `?` at the prompt: the keys stand below it */
     int help_off;                     /* first visible row of the help overlay */
@@ -462,6 +472,8 @@ typedef struct {
     char shell_cmd[4096];
     char shell_id[9];          /* session the shell ran against */
     pthread_t shell_thread;
+    unsigned models_seen;           /* model_discovery_count() of the model picker ... */
+    int models_default;             /* ... and whether it has the row that resets */
     volatile int shell_thread_live;  /* worker created and not yet joined */
 
     /* background session creation (PRD 6.2: TUI stays responsive) */
@@ -600,6 +612,9 @@ void app_open_rewind(App *ap);          /* checkpoints of the attached session *
 TuiSession *app_session_by_id(App *ap, const char *id);
 TuiSession *app_pending_approval_session(App *ap);
 int  app_session_count(App *ap);          /* discovered sessions (PRD 13.3) */
+int app_follow_ground(App *ap);
+void app_toggle_syntax(App *ap);
+void app_save_theme(App *ap, const char *name);      /* for the person, in the user settings */
 void app_sync_sessions(App *ap);          /* adopt discovered sessions; never
                                            * waits for a session */
 

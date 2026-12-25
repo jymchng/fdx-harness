@@ -179,6 +179,14 @@ void prompt_cache_anthropic_apply(JVal *request) {
     mark_messages(j_obj_get(request, "messages"), &m);
 }
 
+void prompt_cache_chat_apply(JVal *request) {
+    JVal *msgs = j_obj_get(request, "messages");
+    if (!msgs || msgs->t != J_ARR || !msgs->n) return;
+    Marks m = { 0, NULL };
+    mark_block(&m, message_last_block(msgs->items[0]));
+    if (msgs->n > 1) mark_messages(msgs, &m);
+}
+
 /* ---- prefix hashing ---- */
 
 static void fnv_byte(unsigned long long *h, unsigned char b) {

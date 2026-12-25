@@ -30,7 +30,7 @@ of it. `--setting-sources` leaves files out
 
 | Key | |
 | --- | --- |
-| `provider`, `model`, `baseUrl`, `dialect`, `apiKeyEnv`, `providers`, `discoverModels` | which model answers: [providers](ux/provider-reference.md), [your own](ux/custom-providers.md), [discovery](ux/model-discovery.md) |
+| `provider`, `model`, `baseUrl`, `dialect`, `apiKeyEnv`, `providers`, `discoverModels` | which model answers. `fdx config` lists the providers and changes these keys: [providers](ux/provider-reference.md), [your own](ux/custom-providers.md), [discovery](ux/model-discovery.md) |
 | `fallbackModel` | models to go on with when the first is overloaded ([options](ux/cli-reference.md#options-for-one-run)) |
 | `modelPricing` | prices of your own for `/cost` ([print mode](ux/headless-sdk-reference.md)) |
 | `env` | variables for the session and its commands |
@@ -43,7 +43,7 @@ of it. `--setting-sources` leaves files out
 | `outputStyle` | [output styles](ux/output-styles.md) |
 | `statusLine` | [the status line](#status-line) |
 | `worktree` | [worktrees](worktrees.md) |
-| `theme`, `themes` | [themes](themes.md) |
+| `theme`, `themes`, `syntaxHighlightingDisabled` | [themes](themes.md) |
 | `keybindings` | six keys; all others in `~/.claude/keybindings.json` ([keys](ux/keyboard-shortcuts.md#keybindingsjson)) |
 | `startView` | `"agents"`: `fdx` opens the agents view and not a conversation; also `FDX_START_VIEW=agents` |
 | `animation`, `showTimestamps`, `autoScroll`, `showActivity` | what the screen shows |
@@ -62,12 +62,20 @@ name the files that were read and the keys in them that do nothing in fdx.
 | `attribution`, `includeCoAuthoredBy` | what the model writes under commits (`commit`) and pull requests (`pr`); `""` or `false`: nothing |
 | `language` | what the model answers in |
 | `editorMode` | `"vim"` |
-| `apiKeyHelper` | a command that prints the API key, for the provider `anthropic`. It runs again after five minutes (`CLAUDE_CODE_API_KEY_HELPER_TTL_MS`) and when the key is refused. From project files only once you agreed to run their hooks |
+| `apiKeyHelper` | a command that prints the API key, for the active provider; in a file of Claude Code for `anthropic`. It runs again after five minutes (`CLAUDE_CODE_API_KEY_HELPER_TTL_MS`) and when the key is refused. A provider can have one of its own. Never from the files of a project |
 | `autoMemoryEnabled`, `autoMemoryDirectory` | [auto memory](auto-memory.md) |
 | `preferredNotifChannel` | how fdx [calls you](#notifications) |
 | `autoMode` | what auto mode is told of your surroundings, and more rules for it: [auto mode](ux/auto-mode.md). Not from project files |
 | `verbose` | tool calls with all their input and output |
 | `showTurnDuration`, `spinnerTipsEnabled`, `terminalProgressBarEnabled` | `false` takes away the row "✻ Worked for 1m 6s · done 8:27 AM", the tip under the spinner, or the mark on the tab in ConEmu, Ghostty and iTerm2 |
+| `askUserQuestionTimeout` | `60s`, `5m` or `10m`: a question of the agent that no key touches for so long goes on without an answer, the last 20 seconds counted down; not while the terminal says that its window is in front. Without it, or with `never`, the question waits. Not from the files of a project |
+| `timeFormat` | `auto`, `12-hour`, `24-hour`, `24-hour-utc`, or a pattern for `strftime` like `%H:%M`; for the times in the conversation |
+| `viewMode` | how a conversation looks at the start: `default`, `verbose` or `focus`; it goes before `verbose`, and `--verbose` before both |
+| `maxProseWidth` | from 40 columns on: paragraphs, headings, lists and quotes of an answer get no wider; tables and code use the whole screen |
+| `respectGitignore` | `false` offers files after `@` that `.gitignore` names |
+| `vimInsertModeRemaps` | `{"jj": "<Esc>"}`: two keys within a second leave INSERT mode. Not from the files of a project |
+| `showClearContextOnPlanAccept` | `true` puts "Yes, clear context and accept edits" first when a plan waits: the plan goes on in a new conversation, the old one stays in `/resume` |
+| `plansDirectory` | the folder in the project where each plan is kept as a file; by default `~/.config/fdx/plans`, also when the folder would be outside the project |
 | `spinnerVerbs`, `prefersReducedMotion` | other words while the model works; no animation |
 
 | Variable | |
@@ -83,7 +91,8 @@ name the files that were read and the keys in them that do nothing in fdx.
 | `MCP_PROTOCOL_NEGOTIATION`, `MCP_SDK_GENERATION` | `legacy`, or `v1`: no MCP server is asked for protocol revision 2026-07-28; `auto`: every one is ([MCP](mcp.md)) |
 | `CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS` | after how long an MCP call goes on in the background ([MCP](mcp.md)) |
 | `CLAUDE_CODE_DISABLE_1M_CONTEXT` | `1`: the window of every Claude model is 200,000 tokens |
-| `ANTHROPIC_AUTH_TOKEN` | sent as `Authorization: Bearer`; goes before `ANTHROPIC_API_KEY`, and that before `apiKeyHelper` |
+| `ANTHROPIC_AUTH_TOKEN` | sent as `Authorization: Bearer`; goes before every other key of `anthropic`, except `FDX_API_KEY` |
+| `FDX_API_KEY` | the key for the active provider, before [all others](ux/custom-providers.md#which-key-is-used) |
 | `ANTHROPIC_CUSTOM_HEADERS` | `Name: value`, one a line |
 | `ENABLE_TOOL_SEARCH` | `true`, `auto`, `auto:N` or `false`: whether the model loads MCP tools when it needs them |
 | `CLAUDE_CODE_MAX_MCP_DESCRIPTION_LENGTH` | where the description of an MCP tool and the instructions of a server are cut |
@@ -95,11 +104,11 @@ name the files that were read and the keys in them that do nothing in fdx.
 | `CLAUDE_CODE_SAFE_MODE` | `1`: as [`--safe-mode`](ux/cli-reference.md), without your and the project's additions |
 | `DISABLE_AUTO_COMPACT`, `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | as the two keys, before `--autocompact` and the settings; also `200k` or `1M` |
 
-From the files of a project the addresses, tokens, headers and proxies, and
-`apiKeyHelper`, count once you trusted it. `fdx -p` asks nothing and, like Claude
-Code, uses them in a folder that nobody decided about, too: **such a folder can
-have your key sent to an address that it names.** stderr shows the address. After
-a no to the folder, and with `--bare`, none of them counts. With `--bare`
+Addresses, tokens, headers, proxies, certificates and `apiKeyHelper` never count
+from the files of a project, trusted or not: **no folder can have your key sent to
+an address that it names.** fdx says what it left out. Claude Code takes them once
+you trust the folder; fdx has OnlyBash's rule here. A `settings.local.json` that git
+does not track is yours and counts in a folder that you trust. With `--bare`
 `apiKeyHelper` comes from `--settings` only.
 
 Effort and thinking (`effortLevel`, `maxEffortLevel`, `modelSettings`,
@@ -180,10 +189,7 @@ Code's documentation takes from a project.
 **In a folder you do not know, do not use `fdx -p`, or use `fdx -p --bare`.** `-p`
 cannot ask, so, like Claude Code, it uses what the project brings along, also in a
 folder you never trusted: hooks and the commands in its skills run, its MCP
-servers start, its `env` and base URL decide where requests and your key go.
-**Such a folder can have your API key sent to an address that it names**
-(`ANTHROPIC_BASE_URL`, `FDX_BASE_URL`, a proxy), and its `apiKeyHelper` runs;
-stderr shows the address. fdx names on stderr what it uses that nobody has
+servers start. Where requests and your key go is never up to it. fdx names on stderr what it uses that nobody has
 approved. With `--bare` nothing of such a folder is used but what it forbids.
 `--setting-sources user` leaves the project's settings and `.mcp.json` out,
 `--settings '{"disableAllHooks": true}'` the hooks. If you said no to a folder, at
@@ -224,7 +230,9 @@ and persist atomically in `~/.config/fdx/settings.json`, preserving unknown keys
 `/config key=value` still works for scripts (`animation`, `timestamps`,
 `auto_scroll`, `activity`, `auto_approve_reads`, `auto_approve_writes`,
 `auto_approve_commands`, `network`, `permission_mode`, `notifications`,
-`persist_shell`, `theme`, `model`); invalid
+`persist_shell`, `question_timeout`, `respect_gitignore`, `time_format`,
+`view_mode`, `prose_width`, `clear_on_plan`, `plans_directory`, `vim_remaps`,
+`theme`, `model`); invalid
 values are rejected with the allowed choices.
 
 `/config export` prints the effective settings as JSON: env-managed values are
@@ -288,7 +296,7 @@ fine. All values are the defaults, except those behind `#`;
 
 ```toml
 [general]
-theme = "dark"              # dark | light | *-daltonized | *-ansi; "mono"/"none" disables color
+theme = "dark"              # auto | dark | light | *-daltonized | *-ansi; "mono"/"none" disables color
 show_timestamps = false
 auto_scroll = true
 

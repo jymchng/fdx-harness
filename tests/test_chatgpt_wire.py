@@ -301,11 +301,11 @@ def test_other_providers(w):
     a = talk(w, provider="gw", model="m1", baseUrl="", providers={
         "gw": {"baseUrl": w.url + "/v1", "dialect": "openai", "models": ["m1"]},
         "cl": {"baseUrl": w.url, "dialect": "anthropic", "models": ["m2"]},
-        "codex": {"baseUrl": w.url + "/codex"}})
+        "chatgpt": {"baseUrl": w.url + "/codex"}})
     a.say("the first plum")
     a.see("gateway number 1", 30)
-    a.say("/model codex/gpt-first")
-    a.see("Model set to codex/gpt-first", 10)
+    a.say("/model chatgpt/gpt-first")
+    a.see("Model set to chatgpt/gpt-first", 10)
     with open(os.path.join(w.proj, "note.txt"), "w") as f:
         f.write("a note\n")
     call = {"type": "function_call", "call_id": "call_A", "name": "Read", "arguments": json.dumps({"file_path": "note.txt"})}
@@ -321,8 +321,8 @@ def test_other_providers(w):
     a.see("claude looked", 30)
     whole = json.dumps(Server.others[-1][1]["messages"])
     assert '"id": "call_A"' in whole and '"tool_use_id": "call_A"' in whole and "chatgpt looked" in whole, whole
-    a.say("/model chatgpt/gpt-later")
-    a.see("Model set to codex/gpt-later", 10)
+    a.say("/model codex/gpt-later")
+    a.see("Model set to chatgpt/gpt-later", 10)
     Server.script = [text("back again") + [done()]]
     a.say("the fourth plum")
     a.see("back again", 30)
@@ -337,6 +337,63 @@ def test_other_providers(w):
     a.until("the gateway was asked", lambda: "the fifth plum" in json.dumps(Server.others[-1][1]), 30)
     assert "back again" in json.dumps(Server.others[-1][1])
     assert "stand-in-token" not in json.dumps(Server.others), "the token went elsewhere"
+
+
+def test_both_names(w):
+    """chatgpt/NAME and codex/NAME: --model, settings, environment, an agent's file and /model, each beside another provider."""
+    gw = {"baseUrl": w.url + "/v1", "dialect": "openai", "models": ["m1"]}
+    two = {"gw": gw, "chatgpt": {"baseUrl": w.url + "/codex"}}
+    gate = dict(provider="gw", model="m1", baseUrl="", providers=two)
+
+    def asks(what, *args, model="gpt-later", **env):
+        Server.got, Server.others, Server.script = [], [], []
+        out = w.fdx("-p", "x", *args, code=None, **env)
+        assert asked() and {g[2]["model"] for g in asked()} == {model} and not Server.others, (what, asked()[:1], Server.others[:1], out)
+
+    folder = os.path.join(w.env["HOME"], ".claude/agents")
+    os.makedirs(folder, exist_ok=True)
+    for name in ("chatgpt", "codex", "chatgpt-oauth"):
+        spec = name + "/gpt-later"
+        w.settings(**gate)
+        asks("--model", "--model", spec)
+        asks("FDX_MODEL", FDX_MODEL=spec)
+        w.settings(**dict(gate, model=spec))
+        asks("settings, another provider is chosen")
+        w.settings(provider="", model=spec, baseUrl="", providers=two)
+        asks("settings, none is chosen")
+        w.settings(provider=name, model=spec, baseUrl="", providers=two)
+        asks("settings, the same provider")
+        with open(os.path.join(folder, "other.md"), "w") as f:
+            f.write("---\nname: other\ndescription: looks\nmodel: %s\n---\nLook.\n" % spec)
+        start = [ev("response.output_item.done", item={"type": "function_call", "call_id": "s1", "name": "Agent", "arguments": json.dumps(
+            {"description": "look", "prompt": "SUBTASK", "subagent_type": "other"})}), done()]
+        wait = [ev("response.output_item.done", item={"type": "function_call", "call_id": "s2", "name": "TaskOutput", "arguments": "{}"}), done()]
+        own = lambda b: "SUBTASK" in json.dumps([i for i in b["input"] if i["type"] == "message"])
+        had = lambda b, i: any(x.get("call_id") == i for x in b["input"])
+        w.settings(provider="chatgpt", model="gpt-first", baseUrl="", providers=two)
+        Server.got, Server.script = [], None
+        Server.by = lambda b: text("ok") + [done()] if own(b) or had(b, "s2") else wait if had(b, "s1") else start
+        w.fdx("-p", "x", "--allowedTools", "Agent")
+        assert {g[2]["model"] for g in asked() if own(g[2])} == {"gpt-later"}, (name, "agent's file")
+        Server.script = []
+        a = talk(w, **gate)
+        a.say("/model " + spec)
+        a.see("Model set to chatgpt/gpt-later", 10)
+        a.close()
+    # a gateway's own names stay whole
+    w.settings(**dict(gate, model="openai/gpt-5"))
+    Server.others = []
+    w.fdx("-p", "x")
+    assert Server.others[0][1]["model"] == "openai/gpt-5", Server.others[0][1]["model"]
+    # a project's file does not choose the provider with a model
+    w.settings(**gate)
+    path = os.path.join(w.proj, ".fdx/settings.json")
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        json.dump({"model": "chatgpt/gpt-later"}, f)
+    Server.got = []
+    w.fdx("-p", "x", code=None)
+    assert not Server.got, Server.got
 
 
 def test_subagent(w):
@@ -467,7 +524,7 @@ def test_first_start(w):
     first = [g for g in asked() if "which word" in json.dumps(g[2]["input"])]
     assert first and first[0][2]["model"] == "gpt-first" and first[0][1]["authorization"] == "Bearer " + TOKEN, first[:1]
     a.say("/model")
-    a.see("codex/gpt-later")
+    a.see("chatgpt/gpt-later")
     assert "gpt-secret" not in a.text() and "gpt-5-codex" not in a.text(), a.text()
     a.keys("\x1b")
     a.see("Kept model")

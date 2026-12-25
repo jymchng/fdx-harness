@@ -6,6 +6,8 @@
 #include "agent/provider_registry.h"
 #include "config.h"
 #include "managed.h"
+#include "providers.h"
+#include "agent/provider_registry.h"
 #include "agent/effort.h"
 #include "trust.h"
 #include "runopts.h"
@@ -20,6 +22,7 @@
 #include <ctype.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <pthread.h>
 #include <unistd.h>
 #include <sys/stat.h>
 
@@ -34,6 +37,7 @@ void config_defaults(Config *c) {
     snprintf(c->update_auto, sizeof c->update_auto, "false");
     snprintf(c->default_model, sizeof c->default_model, "default");
     snprintf(c->provider, sizeof c->provider, "mock");
+    c->discover_models = -1;
     c->max_iterations = 50;
     c->max_concurrent_agents = 4;
     /* Claude Code auto-compacts near the window limit; 85% leaves room for
@@ -42,6 +46,7 @@ void config_defaults(Config *c) {
     c->context_window_set = 0;
     c->autocompact_pct = FDX_AUTOCOMPACT_PCT;
     c->animation = 1;
+    c->respect_gitignore = 1;
     c->show_activity = 1;
     c->auto_approve_reads = 1;
     c->auto_approve_writes = 0;
@@ -99,7 +104,7 @@ static int set_text(char *dst, size_t n, const char *what, const char *val) {
 }
 
 static void set_provider(Config *c, const char *val) {
-    if (set_text(c->provider, sizeof c->provider, "provider", provider_own_name(val))) c->provider_set = 1;
+    if (set_text(c->provider, sizeof c->provider, "provider", val)) c->provider_set = 1;
 }
 
 /* A comma-separated list keeps the whole entries that fit. */
@@ -131,26 +136,6 @@ static void config_set_dialect(Config *c, const char *val) {
     else if (!strcasecmp(val, "codex")) snprintf(c->dialect, sizeof c->dialect, "codex");
     /* anything else keeps the current value; resolution falls back to the
      * catalog and then openai */
-}
-
-/* Trim, lowercase and validate a provider id as [a-z0-9][a-z0-9._-]*. */
-static int provider_slug(const char *in, char *out, size_t n) {
-    if (!in || !out || !n) return -1;
-    while (*in && isspace((unsigned char)*in)) in++;
-    size_t len = strlen(in);
-    while (len && isspace((unsigned char)in[len - 1])) len--;
-    if (len == 0 || len >= n) return -1;
-    for (size_t i = 0; i < len; i++) {
-        unsigned char c = (unsigned char)in[i];
-        char lc = (char)tolower(c);
-        if (i == 0 ? !(lc >= 'a' && lc <= 'z') && !(lc >= '0' && lc <= '9')
-                   : !((lc >= 'a' && lc <= 'z') || (lc >= '0' && lc <= '9') ||
-                       lc == '.' || lc == '_' || lc == '-'))
-            return -1;
-        out[i] = lc;
-    }
-    out[len] = 0;
-    return 0;
 }
 
 static void rule_refused(Config *c, const char *list, const char *rule, int source, int full) {
@@ -345,6 +330,7 @@ static void apply_env_overrides(Config *c) {
     { const char *aw = getenv("FDX_AMBIGUOUS_WIDTH");
       if (aw && *aw) c->ambiguous_width = !strcmp(aw, "wide") ? 2
                                           : !strcmp(aw, "narrow") ? 1 : 0; }
+    if (env_bool(getenv("CLAUDE_CODE_ENABLE_GATEWAY_MODEL_DISCOVERY"), 0)) c->discover_models = 1;
     c->discover_models = env_bool(getenv("FDX_DISCOVER_MODELS"), c->discover_models);
     c->auto_respawn = env_bool(getenv("FDX_AUTO_RESPAWN"), c->auto_respawn);
     { const char *view = getenv("FDX_START_VIEW");
@@ -426,69 +412,51 @@ static void settings_apply_rule_list(Config *c, const char *list, JVal *v, int s
         else rule_refused(c, list, "(not a text)", source, 0);
 }
 
-static CustomProvider *custom_provider_get(Config *c, const char *id) {
-    for (int i = 0; i < c->nproviders; i++)
-        if (!strcmp(c->providers[i].id, id)) return &c->providers[i];
-    if (c->nproviders >= FDX_MAX_CUSTOM_PROVIDERS) return NULL;
-    CustomProvider *p = &c->providers[c->nproviders++];
-    memset(p, 0, sizeof *p);
-    snprintf(p->id, sizeof p->id, "%s", id);
-    return p;
+/* A settings.local.json is the person's own only where git says that it did not
+ * come with the repository; without a repository the trust decides. Kept while
+ * the file stays as it is. */
+static int local_file_own(const char *path) {
+    static pthread_mutex_t mx = PTHREAD_MUTEX_INITIALIZER;
+    static struct { char path[1200]; int64_t ino, size, sec; int own; } kept[4];
+    static int next;
+    struct stat st;
+    if (stat(path, &st) != 0) return 0;
+    pthread_mutex_lock(&mx);
+    int own = -1;
+    for (int i = 0; i < 4 && own < 0; i++)
+        if (!strcmp(kept[i].path, path) && kept[i].ino == (int64_t)st.st_ino && kept[i].size == (int64_t)st.st_size &&
+            kept[i].sec == (int64_t)st.st_mtime) own = kept[i].own;
+    if (own < 0) {
+        own = fs_git_untracked(path);
+        snprintf(kept[next].path, sizeof kept[next].path, "%s", path);
+        kept[next].ino = (int64_t)st.st_ino;
+        kept[next].size = (int64_t)st.st_size;
+        kept[next].sec = (int64_t)st.st_mtime;
+        kept[next].own = own;
+        next = (next + 1) % 4;
+    }
+    pthread_mutex_unlock(&mx);
+    return own;
 }
 
-static void custom_provider_add_model(CustomProvider *cp, const char *model) {
-    if (!model || !*model) return;
-    for (int i = 0; i < cp->nmodels; i++)
-        if (!strcmp(cp->models[i], model)) return;
-    if (cp->nmodels >= FDX_MAX_CUSTOM_MODELS) {
-        fprintf(stderr, "fdx: too many models for provider '%s'; ignoring '%s'\n",
-                cp->id, model);
-        return;
-    }
-    snprintf(cp->models[cp->nmodels++], sizeof cp->models[0], "%s", model);
+/* Can `source` say where requests go, what they carry and how a key is found?
+ * Never what came with a project, trusted or not. */
+static int says_where(Config *c, int source, const char *name) {
+    if ((source != PERM_SRC_PROJECT && source != PERM_SRC_LOCAL) || c->file_is_own) return 1;
+    char one[100];
+    snprintf(one, sizeof one, "%.90s", name);
+    for (char *p = one; *p; p++) if ((unsigned char)*p < 32 || *p == 127) *p = '?';
+    size_t at = strlen(c->project_denied);
+    if (strstr(c->project_denied, one) || at + strlen(one) + 3 > sizeof c->project_denied) return 0;
+    snprintf(c->project_denied + at, sizeof c->project_denied - at, "%s%s", at ? ", " : "", one);
+    return 0;
 }
 
-/* "providers": {"gw": {"baseUrl": ..., "dialect": ..., "apiKeyEnv": ...,
- *                      "models": [...]}}. Definitions merge by id across
- * settings scopes; a later scope overrides the fields it sets. */
-static void settings_apply_providers(Config *c, JVal *provs) {
-    if (!provs || provs->t != J_OBJ) return;
-    for (size_t i = 0; i < provs->n; i++) {
-        char id[FDX_PROVIDER_ID_MAX];
-        if (provider_slug(provs->keys[i], id, sizeof id) != 0) {
-            fprintf(stderr, "fdx: ignoring provider definition with invalid id '%s'\n",
-                    provs->keys[i] ? provs->keys[i] : "");
-            continue;
-        }
-        JVal *def = provs->items[i];
-        if (!def || def->t != J_OBJ) continue;
-        CustomProvider *cp = custom_provider_get(c, provider_own_name(id));
-        if (!cp) {
-            fprintf(stderr, "fdx: too many provider definitions; ignoring '%s'\n", id);
-            continue;
-        }
-        const char *base = j_as_str(j_obj_get(def, "baseUrl"),
-                                    j_as_str(j_obj_get(def, "base_url"), ""));
-        if (base[0]) set_text(cp->base_url, sizeof cp->base_url, "base url", base);
-        const char *dial = j_as_str(j_obj_get(def, "dialect"), "");
-        if (dial[0]) {
-            if (!strcasecmp(dial, "anthropic"))
-                snprintf(cp->dialect, sizeof cp->dialect, "anthropic");
-            else if (!strcasecmp(dial, "openai"))
-                snprintf(cp->dialect, sizeof cp->dialect, "openai");
-            else
-                fprintf(stderr, "fdx: provider '%s': unknown dialect '%s'\n", id, dial);
-        }
-        const char *ke = j_as_str(j_obj_get(def, "apiKeyEnv"),
-                                  j_as_str(j_obj_get(def, "api_key_env"), ""));
-        if (ke[0]) set_text(cp->api_key_env, sizeof cp->api_key_env, "API key variable", ke);
-        JVal *models = j_obj_get(def, "models");
-        if (models && models->t == J_ARR) {
-            cp->nmodels = 0;
-            for (size_t m = 0; m < models->n; m++)
-                custom_provider_add_model(cp, j_as_str(models->items[m], ""));
-        }
-    }
+static void settings_apply_providers(Config *c, const JVal *provs, int source) {
+    int theirs = (source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL) && !c->file_is_own;
+    const char *held;
+    c->provs = provider_set_merge(c->provs, provs, theirs, &held);
+    if (*held) says_where(c, source, held);
 }
 
 static const char *const THEME_ROLE_KEYS[] = {
@@ -591,6 +559,8 @@ static void settings_apply_themes(Config *c, JVal *themes) {
     }
 }
 static void setting_note_source(Config *c, const char *json_path, int source);
+static void setting_from_file(Config *c, const char *json_path, const char *value, int source);
+static int remaps_ok(const char *s);
 
 /* May this file use a key that needs `level`? Counts the ones left out. */
 static int settings_may(Config *c, int source, int level, const JVal *key) {
@@ -1118,6 +1088,33 @@ static void settings_apply_verbs(Config *c, const JVal *o) {
             c->verbs[c->nverbs][0]) c->nverbs++;
 }
 
+/* The rows of /config that Claude Code documents, too. A value that is none is
+ * passed over; two of them are not for the files of a project. */
+static void settings_apply_screen(Config *c, const JVal *o, int from_project, int source) {
+    static const char *const TEXTS[] = { "askUserQuestionTimeout", "timeFormat", "viewMode", "maxProseWidth",
+                                         "plansDirectory", "vimInsertModeRemaps" };
+    const JVal *v;
+    if ((v = j_obj_get(o, "respectGitignore")) && v->t == J_BOOL) {
+        c->respect_gitignore = v->boolean;
+        setting_note_source(c, "respectGitignore", source);
+    }
+    if ((v = j_obj_get(o, "showClearContextOnPlanAccept")) && v->t == J_BOOL) {
+        c->clear_on_plan = v->boolean;
+        setting_note_source(c, "showClearContextOnPlanAccept", source);
+    }
+    for (size_t i = 0; i < sizeof TEXTS / sizeof *TEXTS; i++) {
+        const char *key = TEXTS[i];
+        if (!(v = j_obj_get(o, key)) || (from_project && (i == 0 || i == 5))) continue;
+        char text[256] = "";
+        if (v->t == J_NUM && i == 3 && v->num == (long)v->num) snprintf(text, sizeof text, "%ld", (long)v->num);
+        else if (v->t == J_STR && i != 3 && i != 5 && strlen(v->str) < sizeof text) snprintf(text, sizeof text, "%s", v->str);
+        for (size_t k = 0; i == 5 && v->t == J_OBJ && k < v->n; k++)
+            if (!strcmp(j_as_str(v->items[k], ""), "<Esc>") && remaps_ok(v->keys[k]) && strlen(text) + strlen(v->keys[k]) + 2 < sizeof c->vim_remaps)
+                snprintf(text + strlen(text), sizeof text - strlen(text), "%s%s", *text ? "," : "", v->keys[k]);
+        setting_from_file(c, key, text, source);
+    }
+}
+
 /* Keys that Claude Code documents and that mean the same in fdx's own files. */
 static void settings_apply_documented(Config *c, const JVal *o, int source) {
     int from_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
@@ -1142,6 +1139,7 @@ static void settings_apply_documented(Config *c, const JVal *o, int source) {
     if ((v = j_obj_get(o, "editorMode"))) c->vim = !strcmp(j_as_str(v, ""), "vim");
     if ((v = j_obj_get(o, "prefersReducedMotion"))) c->reduced_motion = j_as_bool(v, 0);
     if ((v = j_obj_get(o, "spinnerTipsEnabled"))) c->hide_tips = !j_as_bool(v, 1);
+    if ((v = j_obj_get(o, "syntaxHighlightingDisabled"))) c->no_syntax = j_as_bool(v, 0);
     if ((v = j_obj_get(o, "showTurnDuration"))) c->hide_turn_time = !j_as_bool(v, 1);
     if ((v = j_obj_get(o, "startView"))) {
         const char *view = j_as_str(v, "");
@@ -1155,6 +1153,7 @@ static void settings_apply_documented(Config *c, const JVal *o, int source) {
     }
     if ((v = j_obj_get(o, "terminalProgressBarEnabled"))) c->hide_progress = !j_as_bool(v, 1);
     if ((v = j_obj_get(o, "verbose"))) c->verbose = j_as_bool(v, 0);
+    settings_apply_screen(c, o, from_project, source);
     /* texts for the model or the screen: from a project once it is trusted */
     if (settings_may(c, source, PROJECT_TRUSTED, v = j_obj_get(o, "language")))
         plain_text(c, v, "language", c->language, sizeof c->language, 0);
@@ -1166,7 +1165,7 @@ static void settings_apply_documented(Config *c, const JVal *o, int source) {
 
 /* apiKeyHelper runs a command: of a project only when its hooks may run, so in
  * `fdx -p` also where nobody has decided, as documented. */
-static void settings_apply_key_helper(Config *c, const JVal *o, int source) {
+static void settings_apply_key_helper(Config *c, const JVal *o, int source, int claude) {
     const JVal *v = j_obj_get(o, "apiKeyHelper");
     if (run_options()->bare && source != PERM_SRC_FLAG) return;         /* as documented */
     if (!settings_may(c, source, PROJECT_PRINT, v)) return;
@@ -1174,17 +1173,21 @@ static void settings_apply_key_helper(Config *c, const JVal *o, int source) {
         c->project_held++;
         return;
     }
+    if (!says_where(c, source, "apiKeyHelper")) return;
     plain_text(c, v, "apiKeyHelper", c->api_key_helper, sizeof c->api_key_helper, 1);
+    c->helper_of_claude = claude;           /* it gives Anthropic's key, whoever is asked now */
 }
 
 /* Variables that say where requests go or what they carry. */
-static int env_key_sends(const char *k) {
+static int env_key_sends(const Config *c, const char *k) {
     static const char *const KEYS[] = {
-        "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS",
-        "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "FDX_BASE_URL", NULL
+        "ANTHROPIC_BASE_URL", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_CUSTOM_HEADERS", "ANTHROPIC_BETAS",
+        "HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "NO_PROXY", "NODE_EXTRA_CA_CERTS", "CLAUDE_CODE_CLIENT_CERT",
+        "CLAUDE_CODE_CLIENT_KEY", "CLAUDE_CODE_CLIENT_KEY_PASSPHRASE", "CURL_HOME", "CURL_CA_BUNDLE", "SSL_CERT_FILE",
+        "SSL_CERT_DIR", "FDX_BASE_URL", "FDX_API_KEY", "FDX_API_KEY_ENV", "FDX_DIALECT", NULL
     };
     for (int i = 0; KEYS[i]; i++) if (!strcasecmp(k, KEYS[i])) return 1;
-    return 0;
+    return !strncasecmp(k, "FDX_AUTH_", 9) || provider_key_env(c, k);
 }
 
 /* Variables that say whom a request believes, or that run something in curl:
@@ -1196,27 +1199,6 @@ static int env_key_trusts(const char *k) {
     };
     for (int i = 0; KEYS[i]; i++) if (!strcmp(k, KEYS[i])) return 1;
     return 0;
-}
-
-/* Such a variable of a project that nobody has trusted counts in `fdx -p`:
- * keep it for the person to read. An address without what could be a secret in
- * it, of the others the name. */
-static void note_sends(Config *c, const char *k, const char *v) {
-    char url[200] = "";
-    if (strcasestr(k, "_URL") || strcasestr(k, "S_PROXY") || strcasestr(k, "P_PROXY") || strcasestr(k, "L_PROXY")) {
-        const char *host = strstr(v, "://"), *at;
-        host = host ? host + 3 : v;
-        size_t scheme = (size_t)(host - v), end = strcspn(host, "/?#");
-        while ((at = memchr(host, '@', end))) { end -= (size_t)(at + 1 - host); host = at + 1; }
-        end += strcspn(host + end, "?#");
-        snprintf(url, sizeof url, "=%.*s%.*s", scheme < 20 ? (int)scheme : 0, v, (int)(end < 150 ? end : 150), host);
-    }
-    char one[280];
-    snprintf(one, sizeof one, "%.60s%s", k, url);
-    for (char *p = one; *p; p++) if ((unsigned char)*p < 32 || *p == 127) *p = '?';
-    if (strstr(c->project_sends, one)) return;          /* two files say the same */
-    size_t at = strlen(c->project_sends);
-    snprintf(c->project_sends + at, sizeof c->project_sends - at, "%s%s", at ? ", " : "", one);
 }
 
 static void note_address(Config *c, const char *key) {
@@ -1231,7 +1213,7 @@ static void note_choice(Config *c, const char *k) {
     if (!strcmp(k, "ANTHROPIC_DEFAULT_SONNET_MODEL")) { c->project_sonnet = 1; return; }
     if (!strcmp(k, "FDX_MODEL") || !strcmp(k, "ANTHROPIC_MODEL")) { c->project_model = 2; return; }
     if (!strncmp(k, "ANTHROPIC_DEFAULT_", 18) || !strcmp(k, "ANTHROPIC_SMALL_FAST_MODEL")) return;
-    int to = env_key_sends(k) || (n > 9 && !strcmp(k + n - 9, "_BASE_URL")) || (n > 6 && !strcasecmp(k + n - 6, "_PROXY"));
+    int to = env_key_sends(c, k) || (n > 9 && !strcmp(k + n - 9, "_BASE_URL")) || (n > 6 && !strcasecmp(k + n - 6, "_PROXY"));
     for (int i = 0; BEGIN[i]; i++) to |= !strncmp(k, BEGIN[i], strlen(BEGIN[i]));
     for (int i = 0; OWN[i]; i++) to |= !strcmp(k, OWN[i]);
     if (to) note_address(c, k);
@@ -1249,11 +1231,12 @@ static void settings_apply_env(Config *c, const JVal *env, int from_project) {
             c->project_held++;
             continue;
         }
-        if (from_project && c->project_level < PROJECT_TRUSTED && env_key_sends(k)) note_sends(c, k, v);
-        if (from_project) note_choice(c, k);
+        if (from_project > 1 && env_key_sends(c, k) && !says_where(c, PERM_SRC_PROJECT, k)) continue;
+        if (from_project > 1) note_choice(c, k);
         setenv(k, v, 1);
-        if (!strcmp(k, "FDX_PROVIDER")) set_provider(c, v);
-        else if (!strcmp(k, "FDX_MODEL")) set_text(c->default_model, sizeof c->default_model, "model", v);
+        if (!strcmp(k, "FDX_PROVIDER")) {
+            if (!from_project || provider_def(c, v)) set_provider(c, v);
+        } else if (!strcmp(k, "FDX_MODEL")) set_text(c->default_model, sizeof c->default_model, "model", v);
         else if (!strcmp(k, "FDX_BASE_URL")) set_text(c->provider_base_url, sizeof c->provider_base_url, "base url", v);
         else if (!strcmp(k, "FDX_DISCOVER_MODELS")) c->discover_models = env_bool(v, c->discover_models);
     }
@@ -1316,8 +1299,10 @@ static const char *const CLAUDE_KEYS[] = {
     "enabledMcpjsonServers", "disabledMcpjsonServers", "enableAllProjectMcpServers",
     "effortLevel", "maxEffortLevel", "modelSettings", "alwaysThinkingEnabled", "showThinkingSummaries",
     "autoCompactEnabled", "autoCompactWindow", "bashOutputMaxChars", "cleanupPeriodDays", "attribution", "includeCoAuthoredBy",
-    "language", "editorMode", "apiKeyHelper", "showTurnDuration", "spinnerVerbs", "prefersReducedMotion",
+    "language", "editorMode", "apiKeyHelper", "showTurnDuration", "syntaxHighlightingDisabled", "spinnerVerbs", "prefersReducedMotion",
     "terminalProgressBarEnabled", "verbose", "preferredNotifChannel",
+    "askUserQuestionTimeout", "respectGitignore", "timeFormat", "viewMode", "maxProseWidth",
+    "showClearContextOnPlanAccept", "plansDirectory", "vimInsertModeRemaps",
     "spinnerTipsEnabled", "claudeMdExcludes", "pluginConfigs", "sandbox", "statusLine", "outputStyle", "worktree",
     "autoMemoryEnabled", "autoMemoryDirectory",
 };
@@ -1349,9 +1334,16 @@ static int claude_key_known(const char *key) {
 }
 
 /* what fdx follows in the managed settings alone */
+static int write_json_atomic(const char *path, const char *dump);
 static int managed_key_known(const char *key) {
     return !strcmp(key, "claudeMd") || !strcmp(key, "modelPricing") || !strcmp(key, "fallbackModel");
 }
+
+int config_key_known(const char *key) {
+    return !strcmp(key, "$schema") || !strcmp(key, "$comment") || fdx_key_known(key) || claude_key_known(key);
+}
+
+int config_write_json(const char *path, const char *text) { return write_json_atomic(path, text); }
 
 /* A project's file as seen from the project, any other from the home folder. */
 static char *settings_shown(const SettingsFile *file) {
@@ -1455,13 +1447,13 @@ static void settings_apply_worktree(Config *c, const JVal *o) {
 static void settings_apply_claude(Config *c, JVal *o, const SettingsFile *file) {
     int source = file->source, shared = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
     JVal *env = j_obj_get(o, "env");
-    if (settings_may(c, source, PROJECT_PRINT, env)) settings_apply_env(c, env, shared);
+    if (settings_may(c, source, PROJECT_PRINT, env)) settings_apply_env(c, env, shared && !c->file_is_own ? 2 : shared);
     const char *model = j_as_str(j_obj_get(o, "model"), ""), *theme = j_as_str(j_obj_get(o, "theme"), "");
     if (model[0]) {
         snprintf(c->claude_model, sizeof c->claude_model, "%s", model);
         c->project_model = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
     }
-    if (ux_theme_find(theme) >= 0) {        /* "auto" and "custom:..." are not fdx's */
+    if (ux_theme_find(theme) >= 0) {        /* "custom:..." is not fdx's */
         snprintf(c->theme, sizeof c->theme, "%s", theme);
         c->theme_source = (unsigned char)source;
     }
@@ -1475,7 +1467,20 @@ static void settings_apply_claude(Config *c, JVal *o, const SettingsFile *file) 
     settings_apply_documented(c, o, source);
     settings_apply_worktree(c, o);
     settings_apply_hooks(c, o, source, file->scope);
-    settings_apply_key_helper(c, o, source);
+    settings_apply_key_helper(c, o, source, 1);
+}
+
+/* Who reads only the rules is told as well what a project's file cannot set. */
+static void note_where(Config *c, const JVal *o, int source, int claude) {
+    static const char *const NAMES[] = { "baseUrl", "base_url", "dialect", "apiKeyEnv", "api_key_env" };
+    if (c->file_is_own) return;
+    for (size_t i = 0; !claude && i < sizeof NAMES / sizeof *NAMES; i++)
+        if (j_obj_get(o, NAMES[i])) says_where(c, source, NAMES[i]);
+    if (j_obj_get(o, "apiKeyHelper")) says_where(c, source, "apiKeyHelper");
+    if (!claude) settings_apply_providers(c, j_obj_get(o, "providers"), source);
+    const JVal *env = j_obj_get(o, "env");
+    for (size_t i = 0; env && env->t == J_OBJ && i < env->n; i++)
+        if (env_key_sends(c, env->keys[i])) says_where(c, source, env->keys[i]);
 }
 
 static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_src) {
@@ -1489,6 +1494,7 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     }
     if (c->permissions_only || c->restrict_only) {
         settings_apply_permissions(c, o, source, 0);
+        if (!c->restrict_only) note_where(c, o, source, 0);
         if (!c->restrict_only) settings_apply_skills(c, o, source);
         if (c->restrict_only) {
             settings_apply_hooks(c, o, source, hook_src);
@@ -1515,31 +1521,29 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     /* where requests and the API key go */
     JVal *to = j_obj_get(o, "provider");
     const char *prov = settings_may(c, source, PROJECT_PRINT, to) ? j_as_str(to, "") : "";
-    if (prov[0]) set_provider(c, prov);
-    if (prov[0] && from_project) note_address(c, "provider");
+    JVal *provdefs = j_obj_get(o, "providers");
+    if (settings_may(c, source, PROJECT_PRINT, provdefs)) settings_apply_providers(c, provdefs, source);
+    /* a project names one that there is */
+    if (prov[0] && (!from_project || provider_def(c, prov))) {
+        set_provider(c, prov);
+        if (from_project && !c->file_is_own) note_address(c, "provider");
+    }
     to = j_obj_get(o, "baseUrl");
     if (!to) to = j_obj_get(o, "base_url");
     const char *base = settings_may(c, source, PROJECT_PRINT, to) ? j_as_str(to, "") : "";
-    if (base[0]) set_text(c->provider_base_url, sizeof c->provider_base_url, "base url", base);
-    if (base[0] && from_project) note_address(c, "baseUrl");
+    if (base[0] && says_where(c, source, "baseUrl")) set_text(c->provider_base_url, sizeof c->provider_base_url, "base url", base);
     JVal *discover = j_obj_get(o, "discoverModels");
     if (!discover) discover = j_obj_get(o, "discover_models");
     if (settings_may(c, source, PROJECT_PRINT, discover)) c->discover_models = j_as_bool(discover, c->discover_models);
 
     const char *dial = j_as_str(j_obj_get(o, "dialect"), "");
-    if (dial[0]) config_set_dialect(c, dial);
+    if (dial[0] && says_where(c, source, "dialect")) config_set_dialect(c, dial);
     to = j_obj_get(o, "apiKeyEnv");
     if (!to) to = j_obj_get(o, "api_key_env");
     const char *kenv = settings_may(c, source, PROJECT_PRINT, to) ? j_as_str(to, "") : "";
-    if (kenv[0]) set_text(c->api_key_env, sizeof c->api_key_env, "API key variable", kenv);
-    JVal *provdefs = j_obj_get(o, "providers");
-    if (settings_may(c, source, PROJECT_PRINT, provdefs)) {
-        settings_apply_providers(c, provdefs);
-        if (from_project && provdefs->t == J_OBJ && provdefs->n) note_address(c, "providers");
-    }
-
+    if (kenv[0] && says_where(c, source, "apiKeyEnv")) set_text(c->api_key_env, sizeof c->api_key_env, "API key variable", kenv);
     JVal *env = j_obj_get(o, "env");
-    if (settings_may(c, source, PROJECT_PRINT, env)) settings_apply_env(c, env, from_project);
+    if (settings_may(c, source, PROJECT_PRINT, env)) settings_apply_env(c, env, from_project && !c->file_is_own ? 2 : from_project);
 
     /* UI settings written by the /config panel. Both Claude-style camelCase
      * and the fdx snake_case spellings are accepted. */
@@ -1596,7 +1600,7 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     settings_apply_documented(c, o, source);
     settings_apply_permissions(c, o, source, 0);
     settings_apply_hooks(c, o, source, hook_src);
-    settings_apply_key_helper(c, o, source);
+    settings_apply_key_helper(c, o, source, 0);
 }
 
 static JVal *settings_read(const char *path) {
@@ -1625,6 +1629,8 @@ static int settings_file_begin(Config *c, const SettingsFile *file) {
 static void settings_load_file(Config *c, const SettingsFile *file) {
     JVal *root = settings_read(file->path);
     if (root && !c->restrict_only) c->settings_read |= 1u << file->index;
+    c->file_is_own = file->source != PERM_SRC_PROJECT && (file->source != PERM_SRC_LOCAL ||
+                     (root && c->project_level == PROJECT_TRUSTED && local_file_own(file->path)));
     if (!file->claude) settings_apply_obj(c, root, file->source, file->scope);
     else if (root && root->t == J_OBJ) {
         int level = c->project_level;
@@ -1635,7 +1641,10 @@ static void settings_load_file(Config *c, const SettingsFile *file) {
         else if (c->restrict_only) {
             settings_apply_hooks(c, root, file->source, file->scope);
             settings_apply_effort(c, root, file->source);
-        } else if (c->permissions_only) settings_apply_skills(c, root, file->source);
+        } else if (c->permissions_only) {
+            settings_apply_skills(c, root, file->source);
+            note_where(c, root, file->source, 1);
+        }
         else settings_apply_claude(c, root, file);
         c->project_level = level;
     }
@@ -1769,7 +1778,9 @@ ProjectHooks config_project_hooks(const char *project_root) {
         settings_apply_hooks(c, root, files[i].source, files[i].scope);
         if (files[i].source == PERM_SRC_PROJECT || files[i].source == PERM_SRC_LOCAL) {
             for (size_t k = before; k < c->hooks.n; k++) hooks[i] += hooks_can_run(c->hooks.h[k]);
-            int helper = !c->restrict_only && j_as_str(j_obj_get(root, "apiKeyHelper"), "")[0];
+            /* one that came with the project never runs, trusted or not */
+            int helper = !c->restrict_only && j_as_str(j_obj_get(root, "apiKeyHelper"), "")[0] &&
+                         files[i].source == PERM_SRC_LOCAL && local_file_own(files[i].path);
             hooks[i] += helper;                 /* a command too, and asked about in the same way */
             ph.helper += helper;
             ph.n += hooks[i];
@@ -2027,39 +2038,56 @@ static JVal *object_in(const char *path) {
     return root;
 }
 
-/* A provider whose login is in `fdx auth`'s store, the first in this order. Only
- * the names are read here, of the file before auth.json too while that has not
- * been taken over (see auth.c). */
-static const char *stored_login(void) {
-    static const char *const ORDER[][3] = { { "anthropic" }, { "codex", "chatgpt" }, { "openai" }, { "google", "gemini" }, { "xai" } };
-    const char *env = getenv("FDX_AUTH_FILE"), *found = NULL;
-    char *home = env && *env ? NULL : fs_home_dir();
-    char *path = env && *env ? xstrdup(env) : home ? path_join(home, ".fdx/auth.json") : NULL;
+/* Nobody chose a provider. As OnlyBash: anthropic when it has a key, else the
+ * only one that `fdx auth login` stored, else the only one with a key in the
+ * settings or in its variable. With several there is no guess: with_key has
+ * them. No helper runs, and only the names are read of the store, of the file
+ * before auth.json too while that has not been taken over (see auth.c). */
+void config_login(Config *c) {
+    if (c->login) snprintf(c->provider, sizeof c->provider, "mock");
+    c->login = LOGIN_CHOSEN;
+    c->with_key[0] = 0;
+    if (c->provider_set || strcmp(c->provider, "mock")) return;
+    const char *key = getenv("ANTHROPIC_API_KEY"), *token = getenv("ANTHROPIC_AUTH_TOKEN"), *all = getenv("FDX_API_KEY");
+    const ProviderDef *home_def = provider_def(c, "anthropic"), *d;
+    c->login = LOGIN_ENV;
+    int here = (key && *key) || (token && *token) || (all && *all) || c->api_key_helper[0] ||
+               (home_def && (*home_def->api_key || *home_def->api_key_helper));
+    const char *file = getenv("FDX_AUTH_FILE");
+    char *home = file && *file ? NULL : fs_home_dir();
+    char *path = file && *file ? xstrdup(file) : home ? path_join(home, ".fdx/auth.json") : NULL;
     char *before = home ? path_join(home, ".fdx/auth/credentials.json") : NULL;
     JVal *root = object_in(path), *old = j_obj_get(root, "taken_over") ? NULL : object_in(before);
     const JVal *in[] = { j_obj_get(root, "credentials"), j_obj_get(root, "providers"), j_obj_get(old, "providers") };
-    for (size_t i = 0; !found && i < sizeof ORDER / sizeof *ORDER; i++)
-        for (int k = 0; k < 2 && ORDER[i][k]; k++)
-            for (int f = 0; f < 3; f++) if (j_obj_get(in[f], ORDER[i][k])) found = ORDER[i][0];
+    int nstored = 0, nother = 0, home_stored = 0;
+    char stored[FDX_PROVIDER_ID_MAX] = "", other[FDX_PROVIDER_ID_MAX] = "", names[2][sizeof c->with_key] = { "", "" };
+    for (size_t i = 0; !here && (d = provider_visible(c, i)); i++) {
+        const char *was = !strcmp(d->id, "chatgpt") ? "codex" : !strcmp(d->id, "gemini") ? "google" : d->id;
+        int kept = 0, has = *d->api_key || *d->api_key_helper;
+        for (size_t f = 0; f < sizeof in / sizeof *in; f++) kept |= j_obj_get(in[f], d->id) || j_obj_get(in[f], was);
+        for (size_t k = 0; d->api_key_env && k < d->api_key_env->n; k++) {
+            const char *v = getenv(d->api_key_env->items[k]->str);
+            has |= v && *v;
+        }
+        if (!kept && !has) continue;
+        if (kept && !strcmp(d->id, "anthropic")) home_stored = 1;
+        if (kept && !nstored++) snprintf(stored, sizeof stored, "%s", d->id);
+        else if (!kept && !nother++) snprintf(other, sizeof other, "%s", d->id);
+        size_t at = strlen(names[!kept]);
+        snprintf(names[!kept] + at, sizeof names[0] - at, "%s%s", at ? ", " : "", d->id);
+    }
+    const char *pick = here || home_stored ? "anthropic" : nstored == 1 ? stored : !nstored && nother == 1 ? other : NULL;
+    if (pick) snprintf(c->provider, sizeof c->provider, "%s", pick);
+    if (pick) c->login = here || (!home_stored && !nstored) ? LOGIN_ENV : LOGIN_STORED;
+    else {
+        c->login = LOGIN_NONE;
+        snprintf(c->with_key, sizeof c->with_key, "%s", names[nstored ? 0 : 1]);
+    }
     j_free(root);
     j_free(old);
     free(path);
     free(before);
     free(home);
-    return found;
-}
-
-/* Nobody chose a provider: the key in the environment decides, as in Claude
- * Code, then what `fdx auth` keeps. */
-void config_login(Config *c) {
-    if (c->login) snprintf(c->provider, sizeof c->provider, "mock");
-    c->login = LOGIN_CHOSEN;
-    if (c->provider_set || strcmp(c->provider, "mock")) return;
-    const char *key = getenv("ANTHROPIC_API_KEY"), *token = getenv("ANTHROPIC_AUTH_TOKEN");
-    int here = (key && *key) || (token && *token) || c->api_key_helper[0];
-    const char *stored = here ? NULL : stored_login();
-    c->login = stored ? LOGIN_STORED : here ? LOGIN_ENV : LOGIN_NONE;
-    if (c->login != LOGIN_NONE) snprintf(c->provider, sizeof c->provider, "%s", stored ? stored : "anthropic");
 }
 
 AsksWhom config_asks(const Config *c) {
@@ -2067,9 +2095,13 @@ AsksWhom config_asks(const Config *c) {
     return !c->print_mode ? ASKS_PERSON : run_options()->prompt_tool ? ASKS_HOST : ASKS_NOBODY;
 }
 
+static void config_model_provider(Config *c);
+
 void config_load_settings(Config *c, const char *project_root, int project_level) {
     c->project_held = 0;
-    c->project_sends[0] = c->project_address[0] = 0;
+    c->project_denied[0] = 0;
+    c->file_is_own = 1;
+    c->project_address[0] = 0;
     c->project_model = c->project_sonnet = 0;
     c->agent[0] = 0;
     c->output_style[0] = 0;
@@ -2092,9 +2124,14 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     c->autocompact_window = c->autocompact_fixed = 0;
     c->bash_output_chars = 0;
     c->autocompact_env = 0;
+    c->helper_of_claude = 0;
     c->language[0] = c->api_key_helper[0] = c->attribution_commit[0] = c->attribution_pr[0] = 0;
     c->vim = c->reduced_motion = c->hide_turn_time = c->hide_tips = c->hide_progress = c->verbose = c->notif = 0;
     c->nverbs = c->verbs_only = 0;
+    c->question_wait[0] = c->time_format[0] = c->view_mode[0] = c->prose_width[0] = 0;
+    c->plans_dir[0] = c->vim_remaps[0] = 0;
+    c->respect_gitignore = 1;
+    c->clear_on_plan = 0;
     c->wt_from_head = c->wt_links[0] = 0;
     c->skill_states[0] = 0;
     /* the list first: an "env" block in one file must not choose the others */
@@ -2104,7 +2141,7 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     const ManagedSettings *managed = managed_settings(1);
     managed_begin(c, managed);
     /* provider and custom-theme definitions are re-read from every scope */
-    c->nproviders = 0;
+    c->provs = NULL;
     c->ncustom_themes = 0;
     c->nworkspace_themes = 0;
     c->nboard_themes = 0;
@@ -2116,6 +2153,7 @@ void config_load_settings(Config *c, const char *project_root, int project_level
         c->restrict_only = 0;
     }
     c->restrict_only = 0;
+    c->file_is_own = 1;
     settings_apply_obj(c, (JVal *)run->settings, PERM_SRC_FLAG, HOOK_SRC_EXPLICIT);
     settings_note_unread(c, run->settings, PERM_SRC_FLAG, "--settings", 0);
     settings_apply_fallback(c, run->fallback);
@@ -2152,6 +2190,7 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     chosen = getenv("FDX_MODEL");
     if (chosen && *chosen) c->claude_model[0] = 0;
     if (chosen && *chosen && c->project_model == 1) c->project_model = 0;
+    config_model_provider(c);
     config_login(c);
     /* a custom provider's defaults fill whatever is still unset */
     config_apply_provider(c);
@@ -2168,51 +2207,86 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     }
 }
 
-const CustomProvider *config_provider_find(const Config *c, const char *id) {
-    if (!c || !id || !*id) return NULL;
-    char norm[FDX_PROVIDER_ID_MAX];
-    if (provider_slug(id, norm, sizeof norm) != 0) return NULL;
-    for (int i = 0; i < c->nproviders; i++)
-        if (!strcmp(c->providers[i].id, norm)) return &c->providers[i];
-    return NULL;
+/* "model": "chatgpt/NAME" in the settings, or FDX_MODEL. ChatGPT is meant by it
+ * whatever provider is chosen; another one only when none is, as a gateway has
+ * models with such names ("openai/gpt-5" of OpenRouter). A project's file
+ * chooses no provider this way. */
+static void config_model_provider(Config *c) {
+    const char *model;
+    const ProviderDef *d = provider_of_model(c, c->default_model, &model);
+    char now[FDX_PROVIDER_ID_MAX];
+    if (!d || (d->auth != PROV_AUTH_CHATGPT && c->provider_set)) return;
+    provider_canonical(c, c->provider, now, sizeof now);
+    if (strcmp(now, d->id)) {
+        if (c->project_model) return;
+        if (c->provider_set) c->provider_base_url[0] = c->dialect[0] = c->api_key_env[0] = 0;       /* of the other one */
+        snprintf(c->provider, sizeof c->provider, "%s", d->id);
+        c->provider_set = 1;
+    }
+    memmove(c->default_model, model, strlen(model) + 1);
 }
 
+/* What the definition of the chosen provider fills in: what a settings file says
+ * of it; the rest of a built-in one is looked up where it is needed. */
 void config_apply_provider(Config *c) {
     if (!c) return;
-    const CustomProvider *p = config_provider_find(c, c->provider);
+    char name[FDX_PROVIDER_ID_MAX];
+    provider_canonical(c, c->provider, name, sizeof name);
+    snprintf(c->provider, sizeof c->provider, "%s", name);
+    snprintf(c->active_provider, sizeof c->active_provider, "%s", name);
+    const ProviderDef *p = provider_def(c, name);
     if (!p) return;
-    if (!c->provider_base_url[0] && p->base_url[0])
-        snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", p->base_url);
-    if (!c->dialect[0] && p->dialect[0])
-        snprintf(c->dialect, sizeof c->dialect, "%s", p->dialect);
-    if (!c->api_key_env[0] && p->api_key_env[0])
-        snprintf(c->api_key_env, sizeof c->api_key_env, "%s", p->api_key_env);
+    if (!c->provider_base_url[0] && p->own_url && !provider_env_base(p->id))
+        set_text(c->provider_base_url, sizeof c->provider_base_url, "base url", p->base_url);
+    if (!c->dialect[0] && p->own) config_set_dialect(c, p->api);
+    if (*p->model && !strcmp(c->default_model, "default"))
+        set_text(c->default_model, sizeof c->default_model, "model", p->model);
 }
 
 /* ---- /config settings rows ---- */
 
-enum { SETTING_BOOL, SETTING_MODE, SETTING_NOTIF };
-#define NOTIF_ROW 10
+/* A folder in the project, as plansDirectory needs one. */
+static int path_inside(const char *p) {
+    if (!*p || *p == '/' || *p == '~' || strchr(p, '\\') || strlen(p) >= sizeof ((Config *)0)->plans_dir) return 0;
+    for (const char *at = p; at; at = strchr(at, '/') ? strchr(at, '/') + 1 : NULL)
+        if (!strncmp(at, "..", 2) && (!at[2] || at[2] == '/')) return 0;
+    for (const char *at = p; *at; at++) if ((unsigned char)*at < 0x20) return 0;
+    return 1;
+}
+
+enum { SETTING_BOOL, SETTING_MODE, SETTING_NOTIF, SETTING_CHOICE };
+/* rows of SETTINGS */
+enum { NOTIF_ROW = 10, ROW_QUESTION, ROW_GITIGNORE, ROW_TIME, ROW_VIEW, ROW_PROSE, ROW_CLEAR, ROW_PLANS, ROW_REMAPS };
 typedef struct {
     const char *key;
     const char *label;
     const char *json_path;
     int kind;
+    const char *choices[5];             /* the first: not given */
 } SettingDef;
 
 static const SettingDef SETTINGS[] = {
-    { "animation",            "Animation",              "animation",                       SETTING_BOOL },
-    { "timestamps",           "Timestamps",             "showTimestamps",                  SETTING_BOOL },
-    { "auto_scroll",          "Auto-scroll",            "autoScroll",                      SETTING_BOOL },
-    { "activity",             "Show activity",          "showActivity",                    SETTING_BOOL },
-    { "auto_approve_reads",    "Auto-approve reads",     "permissions.autoApproveReads",    SETTING_BOOL },
-    { "auto_approve_writes",   "Auto-approve writes",    "permissions.autoApproveWrites",   SETTING_BOOL },
-    { "auto_approve_commands", "Auto-approve commands",  "permissions.autoApproveCommands", SETTING_BOOL },
-    { "network",              "Network access",         "permissions.network",             SETTING_BOOL },
-    { "permission_mode",      "Default permission mode", "permissions.defaultMode",         SETTING_MODE },
-    { "persist_shell",        "Persist shell state",    "persistShell",                    SETTING_BOOL },
-    { "notifications",        "Local notifications",    "preferredNotifChannel",           SETTING_NOTIF },
+    { "animation",            "Animation",              "animation",                       SETTING_BOOL, { NULL } },
+    { "timestamps",           "Timestamps",             "showTimestamps",                  SETTING_BOOL, { NULL } },
+    { "auto_scroll",          "Auto-scroll",            "autoScroll",                      SETTING_BOOL, { NULL } },
+    { "activity",             "Show activity",          "showActivity",                    SETTING_BOOL, { NULL } },
+    { "auto_approve_reads",    "Auto-approve reads",     "permissions.autoApproveReads",    SETTING_BOOL, { NULL } },
+    { "auto_approve_writes",   "Auto-approve writes",    "permissions.autoApproveWrites",   SETTING_BOOL, { NULL } },
+    { "auto_approve_commands", "Auto-approve commands",  "permissions.autoApproveCommands", SETTING_BOOL, { NULL } },
+    { "network",              "Network access",         "permissions.network",             SETTING_BOOL, { NULL } },
+    { "permission_mode",      "Default permission mode", "permissions.defaultMode",         SETTING_MODE, { NULL } },
+    { "persist_shell",        "Persist shell state",    "persistShell",                    SETTING_BOOL, { NULL } },
+    { "notifications",        "Local notifications",    "preferredNotifChannel",           SETTING_NOTIF, { NULL } },
+    { "question_timeout", "Question auto-continue timeout", "askUserQuestionTimeout", SETTING_CHOICE, { "never", "60s", "5m", "10m" } },
+    { "respect_gitignore", "Respect .gitignore in file picker", "respectGitignore", SETTING_BOOL, { NULL } },
+    { "time_format", "Time format", "timeFormat", SETTING_CHOICE, { "auto", "12-hour", "24-hour", "24-hour-utc" } },
+    { "view_mode", "View at the start", "viewMode", SETTING_CHOICE, { "unset", "default", "verbose", "focus" } },
+    { "prose_width", "Width of prose", "maxProseWidth", SETTING_CHOICE, { "terminal", "80", "100", "120" } },
+    { "clear_on_plan", "Offer to clear context with a plan", "showClearContextOnPlanAccept", SETTING_BOOL, { NULL } },
+    { "plans_directory", "Plans directory", "plansDirectory", SETTING_CHOICE, { "home", "plans", "docs/plans" } },
+    { "vim_remaps", "Vim: keys that mean Escape", "vimInsertModeRemaps", SETTING_CHOICE, { "none", "jj", "jk", "kj" } },
 };
+_Static_assert(sizeof SETTINGS / sizeof SETTINGS[0] < FDX_SETTING_ROWS, "room for the rows of /config");
 
 static const char *const PERM_MODES[] = {
     "manual", "acceptEdits", "plan", "auto", "dontAsk", "bypassPermissions",
@@ -2269,6 +2343,18 @@ static void setting_note_source(Config *c, const char *json_path, int source) {
     }
 }
 
+static int choice_ok(int index, const char *v);
+static void choice_put(Config *c, int index, const char *v);
+
+/* A value outside the documented ones counts as not given. */
+static void setting_from_file(Config *c, const char *json_path, const char *value, int source) {
+    for (int i = 0; i < config_setting_count(); i++) {
+        if (strcmp(SETTINGS[i].json_path, json_path)) continue;
+        choice_put(c, i, *value && choice_ok(i, value) ? value : SETTINGS[i].choices[0]);
+        c->setting_source[i] = scope_from_source(source);
+    }
+}
+
 const char *config_setting_scope_label(const Config *c, int index) {
     if (!c || index < 0 || index >= config_setting_count()) return "default";
     switch (c->setting_source[index]) {
@@ -2296,22 +2382,10 @@ int config_setting_filter(const Config *c, const char *query, int *rows, int max
     return count;
 }
 
-int config_setting_state(const Config *c, int index) {
-    if (index == NOTIF_ROW) return c->notif;
-    char value[64];
-    config_setting_value(c, index, value, sizeof value);
-    return !strcmp(value, "on");
-}
-
-int config_setting_diff(const Config *c, int index, int beforeValue, const char *beforeMode,
-                        char *buf, size_t n) {
+int config_setting_diff(const Config *c, int index, const char *before, char *buf, size_t n) {
     if (!c || index < 0 || index >= config_setting_count()) return 0;
     char after[64];
     config_setting_value(c, index, after, sizeof after);
-    char before[64];
-    if (index == 8) snprintf(before, sizeof before, "%s", beforeMode && beforeMode[0] ? beforeMode : "manual");
-    else if (index == NOTIF_ROW) snprintf(before, sizeof before, "%s", ux_notif_name(beforeValue));
-    else snprintf(before, sizeof before, "%s", beforeValue ? "on" : "off");
     if (!strcmp(before, after)) return 0;
     if (buf && n) snprintf(buf, n, "%s %s→%s", SETTINGS[index].label, before, after);
     return 1;
@@ -2341,6 +2415,11 @@ int config_setting_validate(int index, const char *value, char *err, size_t n) {
             used += (size_t)snprintf(err + used, n - used, "%s%s", i ? ", " : "", ux_notif_name(i));
         return -1;
     }
+    if (SETTINGS[index].kind == SETTING_CHOICE) {
+        if (choice_ok(index, value)) return 0;
+        if (err && n) snprintf(err, n, "%s cannot be \"%.60s\"", SETTINGS[index].key, value);
+        return -1;
+    }
     if (strcasecmp(value, "on") && strcasecmp(value, "off") &&
         strcasecmp(value, "true") && strcasecmp(value, "false") &&
         strcmp(value, "1") && strcmp(value, "0")) {
@@ -2361,8 +2440,76 @@ static int *setting_bool_ptr(Config *c, int index) {
         case 6: return &c->auto_approve_commands;
         case 7: return &c->perm_network;
         case 9: return &c->persist_shell;
+        case ROW_GITIGNORE: return &c->respect_gitignore;
+        case ROW_CLEAR: return &c->clear_on_plan;
         default: return NULL;
     }
+}
+
+static char *setting_text_ptr(Config *c, int index, size_t *size) {
+    switch (index) {
+        case ROW_QUESTION: *size = sizeof c->question_wait; return c->question_wait;
+        case ROW_TIME: *size = sizeof c->time_format; return c->time_format;
+        case ROW_VIEW: *size = sizeof c->view_mode; return c->view_mode;
+        case ROW_PROSE: *size = sizeof c->prose_width; return c->prose_width;
+        case ROW_PLANS: *size = sizeof c->plans_dir; return c->plans_dir;
+        case ROW_REMAPS: *size = sizeof c->vim_remaps; return c->vim_remaps;
+        default: *size = 0; return NULL;
+    }
+}
+
+/* "jj,jk": two printable characters each */
+static int remaps_ok(const char *s) {
+    for (;;) {
+        for (int i = 0; i < 2; i++) {
+            unsigned char ch = (unsigned char)*s;
+            size_t len = ch < 0x80 ? 1 : ch < 0xE0 ? 2 : ch < 0xF0 ? 3 : 4;
+            if (ch < 0x20 || ch == 0x7F || (i == 0 && ch == ',')) return 0;
+            while (len--) if (!*s++) return 0;
+        }
+        if (!*s) return 1;
+        if (*s++ != ',') return 0;
+    }
+}
+
+/* Is this a value that the setting can have? Not only those that /config offers. */
+static int choice_ok(int index, const char *v) {
+    const SettingDef *d = &SETTINGS[index];
+    for (int i = 0; i < 5 && d->choices[i]; i++) if (!strcmp(v, d->choices[i])) return 1;
+    switch (index) {
+        case ROW_TIME:                  /* a pattern for strftime(), without what a terminal would act on */
+            for (const char *at = v; *at; at++) if ((unsigned char)*at < 0x20 || *at == 0x7F) return 0;
+            return strchr(v, '%') != NULL && strlen(v) < sizeof ((Config *)0)->time_format;
+        case ROW_PROSE: return strlen(v) < 5 && strspn(v, "0123456789") == strlen(v) && atoi(v) >= 40;
+        case ROW_PLANS: return path_inside(v);
+        case ROW_REMAPS: return strlen(v) < sizeof ((Config *)0)->vim_remaps && remaps_ok(v);
+        default: return 0;
+    }
+}
+
+static void choice_put(Config *c, int index, const char *v) {
+    size_t size;
+    char *to = setting_text_ptr(c, index, &size);
+    snprintf(to, size, "%s", strcmp(v, SETTINGS[index].choices[0]) ? v : "");
+}
+
+/* What stands in the file; NULL: nothing, the key goes. */
+static JVal *setting_json(const Config *c, int index) {
+    size_t size;
+    const char *text = setting_text_ptr((Config *)c, index, &size);
+    if (!text) {
+        char value[64];
+        config_setting_value(c, index, value, sizeof value);
+        return SETTINGS[index].kind != SETTING_BOOL ? j_str(value) : j_bool(!strcmp(value, "on"));
+    }
+    if (!*text) return NULL;
+    if (index == ROW_PROSE) return j_num(atoi(text));
+    if (index != ROW_REMAPS) return j_str(text);
+    JVal *o = j_obj();
+    char all[sizeof c->vim_remaps], *save = NULL;
+    snprintf(all, sizeof all, "%s", text);
+    for (char *one = strtok_r(all, ",", &save); one; one = strtok_r(NULL, ",", &save)) j_obj_set(o, one, j_str("<Esc>"));
+    return o;
 }
 
 void config_setting_value(const Config *c, int index, char *buf, size_t n) {
@@ -2372,6 +2519,12 @@ void config_setting_value(const Config *c, int index, char *buf, size_t n) {
         return;
     }
     if (index == NOTIF_ROW) { snprintf(buf, n, "%s", ux_notif_name(c->notif)); return; }
+    size_t size;
+    const char *text = setting_text_ptr((Config *)c, index, &size);
+    if (text) {
+        snprintf(buf, n, "%s", *text ? text : SETTINGS[index].choices[0]);
+        return;
+    }
     int *value = setting_bool_ptr((Config *)c, index);
     snprintf(buf, n, "%s", value && *value ? "on" : "off");
 }
@@ -2389,6 +2542,16 @@ int config_setting_adjust(Config *c, int index, int delta) {
         c->notif = (c->notif + (delta < 0 ? NOTIF_N - 1 : 1)) % NOTIF_N;
         return 1;
     }
+    if (SETTINGS[index].kind == SETTING_CHOICE) {
+        char now[64];
+        config_setting_value(c, index, now, sizeof now);
+        int count = 0, at = -1;
+        for (; count < 5 && SETTINGS[index].choices[count]; count++)
+            if (!strcmp(now, SETTINGS[index].choices[count])) at = count;
+        if (at < 0) at = delta < 0 ? 1 : -1;    /* one of the file: to the first */
+        choice_put(c, index, SETTINGS[index].choices[(at + (delta < 0 ? -1 : 1) + count) % count]);
+        return 1;
+    }
     int *value = setting_bool_ptr(c, index);
     if (!value) return 0;
     *value = !*value;                 /* Space/Left/Right all toggle a boolean */
@@ -2403,10 +2566,20 @@ int config_setting_set(Config *c, int index, const char *value) {
         return 1;
     }
     if (index == NOTIF_ROW) { c->notif = ux_notif_find(value); return 1; }
+    if (SETTINGS[index].kind == SETTING_CHOICE) { choice_put(c, index, value); return 1; }
     int *target = setting_bool_ptr(c, index);
     if (!target) return 0;
     *target = !strcasecmp(value, "on") || !strcasecmp(value, "true") || !strcmp(value, "1");
     return 1;
+}
+
+void config_screen_copy(Config *to, const Config *from, int index) {
+    if (index <= NOTIF_ROW || index >= config_setting_count()) return;
+    size_t size;
+    const char *text = setting_text_ptr((Config *)from, index, &size);
+    if (text) snprintf(setting_text_ptr(to, index, &size), size, "%s", text);
+    else *setting_bool_ptr(to, index) = *setting_bool_ptr((Config *)from, index);
+    to->setting_source[index] = from->setting_source[index];
 }
 
 int config_setting_reset(Config *c, int index) {
@@ -2417,6 +2590,8 @@ int config_setting_reset(Config *c, int index) {
         snprintf(c->perm_default_mode, sizeof c->perm_default_mode, "%s", defaults.perm_default_mode);
     } else if (index == NOTIF_ROW) {
         c->notif = defaults.notif;
+    } else if (SETTINGS[index].kind == SETTING_CHOICE) {
+        choice_put(c, index, SETTINGS[index].choices[0]);
     } else {
         int *target = setting_bool_ptr(c, index);
         int *initial = setting_bool_ptr(&defaults, index);
@@ -2498,25 +2673,23 @@ static int save_settings_object(JVal *root, const char *path) {
     return rc;
 }
 
+static void setting_write(JVal *root, const Config *c, int index) {
+    JVal *v = setting_json(c, index);
+    if (v) json_set_dotted(root, SETTINGS[index].json_path, v);
+    else j_free(j_obj_take(root, SETTINGS[index].json_path));   /* these stand at the top */
+}
+
 int config_setting_save(const Config *c, int index, const char *path) {
     if (!path || !*path || index < 0 || index >= config_setting_count()) return -1;
     JVal *root = load_json_object(path);
-    char value[64];
-    config_setting_value(c, index, value, sizeof value);
-    JVal *json = SETTINGS[index].kind != SETTING_BOOL ? j_str(value) : j_bool(!strcmp(value, "on"));
-    json_set_dotted(root, SETTINGS[index].json_path, json);
+    setting_write(root, c, index);
     return save_settings_object(root, path);
 }
 
 int config_settings_save_all(const Config *c, const char *path) {
     if (!path || !*path) return -1;
     JVal *root = load_json_object(path);
-    for (int i = 0; i < config_setting_count(); i++) {
-        char value[64];
-        config_setting_value(c, i, value, sizeof value);
-        JVal *json = SETTINGS[i].kind != SETTING_BOOL ? j_str(value) : j_bool(!strcmp(value, "on"));
-        json_set_dotted(root, SETTINGS[i].json_path, json);
-    }
+    for (int i = 0; i < config_setting_count(); i++) setting_write(root, c, i);
     return save_settings_object(root, path);
 }
 
@@ -2648,9 +2821,9 @@ static int build_import_preview(const Config *c, const ImportRow *rows, int coun
 
 int config_settings_preview_json(const Config *c, const char *json, const char *conflict,
                                 char *preview, size_t n, char *err, size_t errn) {
-    ImportRow rows[16];
+    ImportRow rows[FDX_SETTING_ROWS];
     int skipped = 0;
-    int count = parse_settings_import(c, json, conflict, rows, 16, &skipped, err, errn);
+    int count = parse_settings_import(c, json, conflict, rows, FDX_SETTING_ROWS, &skipped, err, errn);
     if (count < 0) return -1;
     return build_import_preview(c, rows, count, skipped, preview, n);
 }
@@ -2658,9 +2831,9 @@ int config_settings_preview_json(const Config *c, const char *json, const char *
 int config_settings_import_save(Config *c, const char *json, const char *conflict,
                                 const char *path, char *preview, size_t n,
                                 char *err, size_t errn) {
-    ImportRow rows[16];
+    ImportRow rows[FDX_SETTING_ROWS];
     int skipped = 0;
-    int count = parse_settings_import(c, json, conflict, rows, 16, &skipped, err, errn);
+    int count = parse_settings_import(c, json, conflict, rows, FDX_SETTING_ROWS, &skipped, err, errn);
     if (count < 0) return -1;
     int changes = build_import_preview(c, rows, count, skipped, preview, n);
     if (changes == 0) return 0;
@@ -3245,6 +3418,13 @@ int config_theme_save(const char *path, const char *theme) {
     if (!path || !*path || !theme) return -1;
     JVal *root = settings_root_load(path);
     j_obj_set(root, "theme", j_str(theme));
+    return settings_root_store(path, root);
+}
+
+int config_syntax_save(const char *path, int off) {
+    if (!path || !*path) return -1;
+    JVal *root = settings_root_load(path);
+    j_obj_set(root, "syntaxHighlightingDisabled", j_bool(off));
     return settings_root_store(path, root);
 }
 

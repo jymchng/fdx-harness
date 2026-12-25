@@ -1,0 +1,44 @@
+      first of /models  Cerebras
+   chatgpt            codex      fdx auth login chatgpt
+      first of /models  ChatGPT subscription
+   commandcode        openai     $COMMANDCODE_API_KEY
+      first of /models  Command Code
+   deepseek           openai     $DEEPSEEK_API_KEY
+      first of /models  DeepSeek
+   fireworks          openai     $FIREWORKS_API_KEY
+      first of /models  Fireworks AI
+   gemini             openai     $GEMINI_API_KEY|$GOOGLE_API
+_KEY  first of /models  Google Gemini
+   groq               openai     $GROQ_API_KEY
+      first of /models  Groq
+   llamacpp           openai     local server
+      first of /models  llama.cpp server
+   lmstudio           openai     local server
+      first of /models  LM Studio
+   mistral            openai     $MISTRAL_API_KEY
+      first of /models  Mistral
+   moonshot           openai     $MOONSHOT_API_KEY
+      first of /models  Moonshot AI
+   ollama             openai     local server
+      first of /models  Ollama
+   openai             openai     $OPENAI_API_KEY
+      first of /models  OpenAI
+   openai-compatible  openai     needs baseUrl
+      first of /models  Any OpenAI-compatible endpoint (set
+baseUrl)
+   opencode           openai     $OPENCODE_API_KEY
+      first of /models  OpenCode Zen
+   openrouter         openai     $OPENROUTER_API_KEY
+      first of /models  OpenRouter
+   together           openai     $TOGETHER_API_KEY
+      first of /models  Together AI
+   vllm               openai     local server
+      first of /models  vLLM
+   xai                openai     $XAI_API_KEY
+      first of /models  xAI
+
+READY: yes = usable now; otherwise what is missing. Add or o
+verride providers under "providers" in settings.json
+(`fdx config help` has examples). /model lists each discover
+ing provider's <baseUrl>/models.
+$

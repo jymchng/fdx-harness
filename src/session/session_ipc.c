@@ -215,7 +215,8 @@ static void about(FdxSession *s, JVal *o) {
     size_t n = strcspn(host, "/?#");
     for (size_t i = n; i-- > 0; ) if (host[i] == '@') { host += i + 1; n -= i + 1; break; }
     char *at = xstrndup(host, n);
-    char *key = auth_key_source(c->provider, c->api_key_env, pm ? pm->key_env : NULL, c->api_key_helper);
+    char key[160];
+    provider_has_key(c, c->provider, key, sizeof key);
     j_obj_set(o, "version", j_str(FDX_VERSION));
     j_obj_set(o, "provider", j_str(c->provider));
     j_obj_set(o, "model", j_str(c->default_model));
@@ -224,7 +225,6 @@ static void about(FdxSession *s, JVal *o) {
     pthread_mutex_lock(&s->mx);
     j_obj_set(o, "background", j_bool(s->background));
     pthread_mutex_unlock(&s->mx);
-    free(key);
     free(at);
 }
 
@@ -949,7 +949,10 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
                     respond_error(cl, rid, "unsupported", "provider keeps no compactable history");
                 } else if (j_as_bool(j_obj_get(resp, "compacted"), 0)) {
                     const char *summary = j_as_str(j_obj_get(resp, "summary"), "");
-                    const char *note = at ? FDX_SUMMARIZED_BEFORE : FDX_COMPACTED_NOTE;
+                    char *typed = xstrndup(focus, strcspn(focus, "\n"));      /* the row of the command, and below it what it did */
+                    char *note = at ? xstrdup(FDX_SUMMARIZED_BEFORE)
+                                    : xstrdupf(FDX_COMMAND_ROW "compact%s%s\n" FDX_COMPACTED_NOTE, *typed ? " " : "", typed);
+                    free(typed);
                     if (at && later) {
                         sagent_summarized(s, at, summary);
                         provider_mark_last(a->prov, a->conv.msgs[a->conv.n - 1]->id);
@@ -961,6 +964,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
                         j_obj_set(evpl, "detail", j_str(summary));
                         sess_publish(s, "agent.compacted", evpl);
                     }
+                    free(note);
                     j_obj_set(resp, "noted", j_bool(1));
                     agent_hooks_post_compact(&s->mgr, NULL, "manual", summary);
                 }

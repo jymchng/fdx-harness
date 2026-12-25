@@ -1,0 +1,24 @@
+
+ ▟██████▙  fdx v4.0.184
+ █  ✻   █  New sessions: Opus 5.6 · medium effort · ~/fdx
+ ▜██████▛  1 completed
+
+  Completed
+❯ ∙ I'm a local mock of t…  fdx                                               1s
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+❯ describe a task for a new session
+────────────────────────────────────────────────────────────────────────────────
+  ctrl+f to find            ctrl+j for newline       alt+p to switch model
+  alt+↑/↓ to jump groups    esc to quit              alt+d to detach
+  ctrl+s to switch views    ? to close               alt+t for trusted folders
+  tab for details           ctrl+r to rename         ctrl+g to edit in $EDITOR
+  space to reply            ctrl+x to stop           /help for all keys

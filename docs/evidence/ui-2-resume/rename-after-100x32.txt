@@ -1,0 +1,32 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Resume session (3 of 8)
+  Rename: Why does the build need the network, and which of the steps could work without it?
+
+    proj
+
+    Colours of the diff
+    17 seconds ago · trunk · 2 messages
+
+    hello
+    19 seconds ago · trunk · 2 messages
+
+  ❯ Why does the build need the network, and which of the steps could work without it?
+    21 seconds ago · trunk · 2 messages
+
+    Notes for the release
+    22 seconds ago · trunk · 2 messages
+
+    Faster start of the tests
+    23 seconds ago · trunk · 2 messages
+
+    history probe
+    24 seconds ago · trunk · 2 messages
+
+    Old attempt
+    25 seconds ago · trunk · 2 messages
+
+    Repair the login form
+    27 seconds ago · trunk · 2 messages
+
+
+  Enter to save · Esc to cancel

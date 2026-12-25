@@ -38,12 +38,25 @@ static void test_command_registry(void) {
     CHECK(ux_command_ghost("") == NULL);
 
     /* aliases resolve to their target but stay out of the menu */
-    CHECK(ux_theme_find("dark") == 0);
-    CHECK(ux_theme_find("LIGHT") == 1);
+    CHECK(ux_theme_get() == 1);
+    CHECK(ux_theme_find("auto") == 0 && ux_theme_find("dark") == 1);
+    CHECK(ux_theme_find("LIGHT") == 2);
     CHECK(ux_theme_find("no-such-theme") == -1);
     ux_theme_set(0);
-    CHECK(ux_theme_apply_name("light") == 1 && ux_theme_get() == 1);
-    CHECK(ux_theme_apply_name("no-such-theme") == -1 && ux_theme_get() == 1);
+    CHECK(ux_theme_apply_name("light") == 2 && ux_theme_get() == 2);
+    CHECK(ux_theme_apply_name("no-such-theme") == -1 && ux_theme_get() == 2);
+    {   /* auto looks like "dark" or "light", as the terminal does */
+        uint32_t light_ground = ux_ground(BG_USER);
+        int light_mention = ux_color(UXC_MENTION), look = ux_look(), seen[9], light[9];
+        CHECK(ux_theme_slots(2, light) == 0);
+        CHECK(!ux_theme_light(1) && !ux_theme_light(0));        /* another theme does not care */
+        ux_theme_set(0);
+        CHECK(ux_color(UXC_MENTION) != light_mention && ux_ground(BG_USER) != light_ground && ux_look() != look);
+        CHECK(ux_theme_light(1) && !ux_theme_light(1));
+        CHECK(ux_color(UXC_MENTION) == light_mention && ux_ground(BG_USER) == light_ground && ux_look() == look);
+        CHECK(ux_theme_slots(0, seen) == 0 && !memcmp(seen, light, sizeof seen));
+        CHECK(ux_theme_light(0));
+    }
     ux_theme_set(0);
 
     ux_theme_clear_custom();
@@ -81,7 +94,7 @@ static void test_command_registry(void) {
     CHECK(ux_theme_in_category((size_t)ocean, UX_THEME_CUSTOM, NULL, 0, NULL, 0));
     CHECK(ux_theme_in_category((size_t)ocean, UX_THEME_RECENT, recent_names, 1, NULL, 0));
     CHECK(ux_theme_in_category(0, UX_THEME_BUILTIN, NULL, 0, NULL, 0));
-    CHECK(ux_theme_in_category(0, UX_THEME_FAVORITES, NULL, 0, favorite_names, 1));
+    CHECK(ux_theme_in_category(1, UX_THEME_FAVORITES, NULL, 0, favorite_names, 1));
     CHECK(!ux_theme_in_category(0, UX_THEME_CUSTOM, NULL, 0, NULL, 0));
     char palette_label[96];
     ux_theme_preview_label((size_t)ocean, palette_label, sizeof palette_label);
@@ -1498,11 +1511,12 @@ static void test_activity_rendering(void) {
     n = conv_build_lines(&c, 80, NULL, 0, &lines);
     int saw_red = 0, saw_green = 0;
     for (size_t i = 0; i < n; i++) {
-        for (size_t s = 0; s < lines[i]->n; s++) {
-            const char *txt = lines[i]->segs[s].text;
-            if (strstr(txt, "-    return a - b") && lines[i]->bg == BG_REMOVED) saw_red = 1;
-            if (strstr(txt, "+    return a + b") && lines[i]->bg == BG_ADDED) saw_green = 1;
-        }
+        Sb line;            /* its syntax colours cut it into segments */
+        sb_init(&line);
+        for (size_t s = 0; s < lines[i]->n; s++) sb_add(&line, lines[i]->segs[s].text);
+        if (strstr(line.s, "-    return a - b") && lines[i]->bg == BG_REMOVED) saw_red = 1;
+        if (strstr(line.s, "+    return a + b") && lines[i]->bg == BG_ADDED) saw_green = 1;
+        sb_free(&line);
     }
     CHECK(saw_red);
     CHECK(saw_green);

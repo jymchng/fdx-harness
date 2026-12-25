@@ -2,6 +2,8 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "syntax.h"
+#include "config_cli.h"
 #include "managed.h"
 #include "agents.h"
 #include "app.h"
@@ -150,6 +152,9 @@ static void usage(void) {
         "  fdx auth                     show the credentials of every provider (masked)\n"
         "  fdx auth login <provider>    store an API key (hidden input); codex: sign in with ChatGPT\n"
         "  fdx auth logout <provider>   remove a stored credential\n"
+        "  fdx config providers         the model providers and what each still needs\n"
+        "  fdx config add-provider <name> --api openai|anthropic --base-url <url> [--use]\n"
+        "  fdx config get|set|unset <key> [value] | check | path   (fdx config help)\n"
         "  fdx login [--no-browser]  ·  fdx logout\n"
         "                               your OnlyBash account, with Google or GitHub (optional)\n"
         "  fdx setup-token              make a token of the account for scripts, valid for a year\n"
@@ -1007,15 +1012,30 @@ static int start_question(App *ap, AppState state, int rows) {
     term_discard_input();
     for (;;) {
         ap->dirty = 1;
+        if (state == ST_THEME_ASK) ux_theme_set((size_t)ap->signin_sel);     /* the screen shows it */
+        app_follow_ground(ap);
         ui_render(ap);
         Key k;
-        if (!term_read_key(&k, -1)) { if (term_eof()) return 0; continue; }
+        if (!term_read_key(&k, state == ST_THEME_ASK ? 200 : -1)) { if (term_eof()) return 0; continue; }
+        if (state == ST_THEME_ASK && k.code == CTRL_KEY('t')) { app_toggle_syntax(ap); continue; }
         if (k.code == K_UP) ap->signin_sel = (ap->signin_sel + rows - 1) % rows;
         else if (k.code == K_DOWN || k.code == K_TAB) ap->signin_sel = (ap->signin_sel + 1) % rows;
         else if (k.code == K_ESC || k.code == CTRL_KEY('c')) return 0;
         else if (k.code == K_ENTER) return 1;
         else if (k.code == K_CHAR && k.cp >= '1' && (int)k.cp < '1' + rows) { ap->signin_sel = (int)k.cp - '1'; return 1; }
     }
+}
+
+/* The very first start: nobody has trusted a folder yet or chosen colours. Esc takes
+ * the first row, the colours that follow the terminal; either way this was asked once. */
+static void theme_question(App *ap) {
+    char trust[PATH_MAX];
+    if (ap->cfg.theme_source || strcmp(ap->cfg.theme, "dark") || getenv("NO_COLOR") ||
+        trust_file_path(trust, sizeof trust) != 0 || fs_exists(trust)) return;
+    term_ask_ground(100);
+    int said = start_question(ap, ST_THEME_ASK, START_THEMES);
+    if (!said) ux_theme_set((size_t)(ap->signin_sel = 0));
+    if (said || !term_eof()) app_save_theme(ap, ux_theme_name((size_t)ap->signin_sel));
 }
 
 /* The key itself, never shown. 1: it is stored. */
@@ -1054,11 +1074,15 @@ static int signin_key(App *ap, const char *provider) {
 
 /* Who answers? 0: the person left without an answer. */
 static int sign_in(App *ap) {
-    static const char *const OTHER[] = { "openai", "google", "xai" };
+    static const char *const OTHER[] = { "openai", "gemini", "xai" };
     while (ap->cfg.login == LOGIN_NONE) {
         ap->signin_step = 0;
+        const char *chosen = NULL;
+        char *several = ap->cfg.with_key[0] ? provider_problem(&ap->cfg, ap->cfg.provider) : NULL;
+        snprintf(ap->signin_several, sizeof ap->signin_several, "%s", several ? several : "");
+        free(several);
         if (!start_question(ap, ST_SIGN_IN, 3)) return 0;
-        if (ap->signin_sel == 0) signin_key(ap, "anthropic");
+        if (ap->signin_sel == 0) { if (signin_key(ap, "anthropic")) chosen = "anthropic"; }
         else if (ap->signin_sel == 1) {
             char *args[] = { "auth", "login", "codex", NULL };
             term_suspend();
@@ -1068,13 +1092,18 @@ static int sign_in(App *ap) {
                 char ch;
                 ssize_t r;
                 while ((r = read(0, &ch, 1)) > 0 ? ch != '\n' : r < 0 && errno == EINTR) { }
-            }
+            } else chosen = "chatgpt";
             term_resume();
         } else {
             ap->signin_step = 1;
-            if (start_question(ap, ST_SIGN_IN, 3)) signin_key(ap, OTHER[ap->signin_sel]);
+            if (start_question(ap, ST_SIGN_IN, 3) && signin_key(ap, OTHER[ap->signin_sel])) chosen = OTHER[ap->signin_sel];
         }
         config_login(&ap->cfg);
+        if (chosen && ap->cfg.login == LOGIN_NONE) {     /* beside others that have a key: this one, also next time */
+            config_user_set("provider", chosen);
+            snprintf(ap->cfg.provider, sizeof ap->cfg.provider, "%s", chosen);
+            ap->cfg.login = LOGIN_STORED;
+        }
     }
     return 1;
 }
@@ -1515,6 +1544,9 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
     if (!strcmp(ap.cfg.theme, "mono") || !strcmp(ap.cfg.theme, "none"))
         term_set_color(0);
     load_theme(&ap.cfg, ap.workspace_id, ap.board_id);
+    syntax_enable(!ap.cfg.no_syntax);
+    if (!strcmp(ux_theme_name(ux_theme_get()), "auto")) term_ask_ground(100);
+    app_follow_ground(&ap);
     ed_init(&ap.new_ed);
     ed_init(&ap.rename_ed);
     ed_init(&ap.hub_spawn_ed);
@@ -1588,6 +1620,7 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
     int trust_ok = 1;
     char wanted_id[FDX_SESSION_ID_LEN + 1];      /* outlives app_run() */
     account_renew_behind();
+    theme_question(&ap);
     if (!login_prompt(&ap)) {
         term_restore();
         printf("fdx did not start because no model provider is connected.\n");
@@ -1867,7 +1900,11 @@ static int run_command(int argc, char **argv) {
     int help = 0;
     int rc = cli_command_args(&argc, &argv, &help);
     if (rc) return rc;
-    if (help) { usage(); return 0; }
+    if (help) {
+        if (!strcmp(argv[0], "config")) config_cli_help(stdout);
+        else usage();
+        return 0;
+    }
     const char *cmd = argv[0];
 
     /* self-update needs no session runtime */
@@ -1902,12 +1939,10 @@ static int run_command(int argc, char **argv) {
     if (!strcmp(cmd, "mcp")) return mcp_cli(argc - 1, argv + 1);
     if (!strcmp(cmd, "login") || !strcmp(cmd, "logout") || !strcmp(cmd, "setup-token")) return account_cli(argc, argv);
     if (!strcmp(cmd, "auth")) {                 /* no session runtime needed */
-        static Config cfg;
-        config_load(&cfg, NULL);
-        config_login(&cfg);
-        if (cfg.login != LOGIN_NONE) auth_cli_provider(cfg.provider);
+        auth_cli_config(config_cli_load);
         return auth_cli(argc, argv);
     }
+    if (!strcmp(cmd, "config")) return config_cli(argc, argv);
     if (!strcmp(cmd, "trust")) return trust_cli(argc, argv);
     if (!strcmp(cmd, "purge")) return purge_cli(argc, argv);
 

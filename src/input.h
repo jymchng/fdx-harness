@@ -32,6 +32,8 @@ typedef struct {
     /* last change for '.' */
     char vim_last_cmd, vim_last_motion, vim_last_replace;
     int vim_last_count;
+    int64_t remap_ms;          /* when the first half of a remap was typed, 0 = none waits */
+    uint32_t remap_cp;
 } Editor;
 
 void ed_init(Editor *e);
@@ -40,6 +42,9 @@ void ed_free(Editor *e);
  * yank, newline). 1 = handled, 0 = not an editor key. Used by every prompt so
  * arrow keys work the same everywhere. */
 int ed_key(Editor *e, int code, uint32_t cp);
+/* vimInsertModeRemaps as "jj,jk": in INSERT mode each means Escape when the second
+ * key comes within a second. */
+void ed_vim_remaps(const char *pairs);
 /* Vim subset; returns 1 when the key was consumed. */
 int ed_vim_key(Editor *e, int code, uint32_t cp);
 void ed_insert(Editor *e, const char *s, size_t n);   /* raw bytes at cursor */

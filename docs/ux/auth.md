@@ -17,11 +17,12 @@ fdx auth logout PROVIDER               Remove a stored credential
 `fdx auth set` and `remove` still work, as other names of `login` and `logout`;
 `fdx auth refresh PROVIDER` renews a sign-in at once. `status` and `list` are
 the same as `fdx auth` alone: the provider in use has a `*`, and the last column
-says where a key comes from.
+says where a key comes from: the store, a variable or the settings.
 
 The exit code is 0 when it worked, 1 when it did not, 2 when a word was missing
-or unknown. A provider that is not in the model catalog is stored with a
-warning; its name takes letters, digits, `.`, `_` and `-`.
+or unknown. `login` takes the providers that `fdx config providers` lists: add
+[your own](custom-providers.md#add-one) first. `set` stores a key for any name of
+letters, digits, `.`, `_` and `-`, with a warning when nothing uses it yet.
 
 ## The file
 
@@ -96,13 +97,15 @@ to port 1455 of this machine. The token is renewed when less than two minutes
 are left; several fdx renew it once, not each for itself.
 
 After that fdx answers over the subscription when no provider is chosen;
-`"provider": "chatgpt"` in your settings chooses it, `codex` is the same name. The
-models are those of your plan; without a chosen one fdx takes the first that
-ChatGPT lists. When the plan's limit is reached fdx shows what ChatGPT says and
-when it ends, and does not ask again. What fdx asks beside the
-conversation (titles, the page questions of WebFetch, the check of auto mode)
-counts to the same plan. The sign-in is sent only to ChatGPT, or to an address
-that you set yourself: when a project's settings choose the address, fdx refuses.
+`"provider": "chatgpt"` in your settings chooses it, `codex` is the same name.
+The models are those of your plan; without a chosen one fdx takes the first that
+ChatGPT lists. `chatgpt/NAME` or `codex/NAME` means a model of it, in `model`,
+`FDX_MODEL`, `--model`, `/model` and the file of an agent. When the plan's limit
+is reached fdx shows what ChatGPT says and when it ends, and does not ask again.
+What fdx asks beside the conversation (titles, the page questions of WebFetch,
+the check of auto mode) counts to the same plan. The sign-in is sent only to
+ChatGPT, or to an address that you set yourself: when a project's settings
+choose the address, fdx refuses.
 
 ## Endpoints of your own
 
@@ -123,24 +126,13 @@ flow of RFC 8628, or with `FDX_AUTH_<PROVIDER>_FLOW=pkce` the one with a
 `127.0.0.1` redirect. For ChatGPT the variables are called `FDX_AUTH_CODEX_...`;
 when they are set they take the place of the sign-in above.
 
-## Runtime precedence
+## Which key is used
 
-`provider_http_new()` resolves the credential through
-`auth_resolve_key_chain(provider, explicit_env, catalog_env)`:
-
-1. the env var named by the explicit `apiKeyEnv` (`FDX_API_KEY_ENV`,
-   settings `"apiKeyEnv"`, or `[agent] api_key_env`) when set and non-empty;
-2. the catalog entry's `key_env` (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, ...);
-3. `<PROVIDER>_API_KEY`, uppercased with non-alphanumerics replaced by `_`
-   (`gw` -> `GW_API_KEY`, `my-gateway` -> `MY_GATEWAY_API_KEY`);
-4. `auth.json` (the key, else the access token);
-5. no key: the request is sent without one (local endpoints often need none).
-   If the endpoint answers 401 or 403, the error says how to add a key. A key
-   stored later is used by the next message; no restart is needed.
-
-Empty environment values are skipped, so `GW_API_KEY=""` falls through to the
-store. The provider id used for the store is the configured one (`gw`), never
-a catalog alias.
+`FDX_API_KEY` (active provider only), `apiKey`, `apiKeyHelper`, the variables of
+`apiKeyEnv` and `<PROVIDER>_API_KEY`, then what is stored here:
+[the order in full](custom-providers.md#which-key-is-used). An empty variable is
+no key. Without a key fdx names the command that stores one. A key that is stored
+later is used by the next message; no restart is needed.
 
 ## Masking
 

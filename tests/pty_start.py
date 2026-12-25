@@ -100,6 +100,100 @@ def test_old_start(w):
         a.close()
 
 
+def test_agents_view_menu(w):
+    """`/` lists the commands of the agents view and the skills, `?` shows the keys below the prompt."""
+    a = w.app("agents")
+    a.see("describe a task for a new session")
+    a.keys("?")
+    a.see("ctrl+f to find")
+    a.see("describe a task for a new session")
+    a.keys("\x1b")
+    a.gone("ctrl+f to find")
+    a.see("? for shortcuts")
+    a.keys("/")
+    a.see("command · ")
+    a.see("skill · ")
+    a.see("/verify")                         # the last one, too
+    a.keys("mod")
+    a.see("❯ /model")
+    assert "enter to create" not in a.text(), a.text()
+    a.keys("\x1b")
+    a.gone("command · ")
+    a.see("❯ /mod")
+    a.keys("e")
+    a.see("command · ")
+    a.keys("\r")
+    a.see("current")                         # the models
+    a.keys("\x1b")
+    a.keys("/zzz")
+    a.see("enter to create")
+    assert not w.pids()
+
+
+def test_theme_question(w):
+    """At the very first start, once, and never in fdx -p."""
+    trust = w.env["FDX_TRUST_FILE"]
+    os.remove(trust)
+    del w.env["FDX_START_VIEW"]
+    said = subprocess.run([day.BIN, "-p", "hello"], env=w.env, cwd=w.proj, stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True, timeout=60)
+    assert "ANSWER to hello" in said.stdout, said
+    a = w.app()
+    a.see("Let's get started.")
+    a.see("❯ ✔ Auto (match terminal)")
+    a.see("Syntax colors on")
+    a.keys("\x1b[B")
+    a.see("❯ ✔ Dark mode")
+    a.keys("\x1b[B")
+    a.see("❯ ✔ Light mode")
+    a.keys("\r")
+    a.see("trust")
+    a.keys("\x1b")
+    a.output_after_exit()
+    with open(os.path.join(w.env["HOME"], ".config/fdx/settings.json")) as f:
+        assert json.load(f) == {"theme": "light"}
+    b = w.app()
+    b.see("trust")
+    assert "Let's get started" not in b.raw.decode("utf-8", "replace"), b.text()
+
+
+USER_GROUND = {"dark": b";48;5;237", "light": b";48;5;254"}      # behind what the person said
+
+
+def test_auto_theme(w):
+    """`auto` asks the terminal for its ground and follows it; what was typed before the answer stays."""
+    settings = os.path.join(w.env["HOME"], ".config/fdx/settings.json")
+    os.makedirs(os.path.dirname(settings), exist_ok=True)
+    with open(settings, "w") as f:
+        json.dump({"theme": "auto"}, f)
+    del w.env["FDX_START_VIEW"]
+    a = w.app()
+    a.until("the question about the ground", lambda: b"\x1b]11;?" in a.raw)
+    os.write(a.master, b"early\x1b]11;rgb:ffff/ffff/dddd\x1b\\ bird")
+    a.see("❯ early bird")
+    a.keys("\r")
+    a.see("ANSWER to early bird")
+    assert USER_GROUND["light"] in a.raw and USER_GROUND["dark"] not in a.raw, a.text()
+    a.keys("\x1b[?997;1n")                    # the terminal has become dark
+    a.until("the dark look", lambda: USER_GROUND["dark"] in a.raw)
+    asked = a.raw.count(b"\x1b]11;?")
+    a.keys("\x1b[I")                          # and is asked again when it gets the focus
+    a.until("the second question", lambda: a.raw.count(b"\x1b]11;?") > asked)
+    at = len(a.raw)
+    os.write(a.master, b"\x1b]11;#fafafa\x07")
+    a.until("the light look", lambda: USER_GROUND["light"] in a.raw[at:])
+    a.keys("/theme\r")
+    a.see("✔ Auto (match terminal)")
+    a.see("Syntax colors on (ctrl+t to disable)")
+    a.keys("\x14")
+    a.see("Syntax colors off (ctrl+t to enable)")
+    a.keys("\x1b")
+    a.gone("Syntax colors")
+    with open(settings) as f:
+        assert json.load(f) == {"theme": "auto", "syntaxHighlightingDisabled": True}
+    assert "]11" not in a.text() and "997" not in a.text(), a.text()
+
+
 def test_key_of_the_environment(w):
     address = w.env["FDX_BASE_URL"].rsplit("/", 1)[0]
     bare(w, ANTHROPIC_API_KEY=KEY, ANTHROPIC_BASE_URL=address)
@@ -193,7 +287,7 @@ def test_no_simulated_answer(w):
     bare(w)
     r = subprocess.run([day.BIN, "-p", "hello"], env=w.env, cwd=w.proj, stdin=subprocess.DEVNULL,
                        capture_output=True, text=True, timeout=30)
-    assert r.returncode == 1 and "Not logged in" in r.stderr and not r.stdout, r
+    assert r.returncode == 1 and "No model provider is set up" in r.stderr and not r.stdout, r
 
 
 if __name__ == "__main__":

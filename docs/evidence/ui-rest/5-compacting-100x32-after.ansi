@@ -1,0 +1,32 @@
+  deliberately slow stream used to capture animation
+[90m  ⎿  Interrupted · What should fdx do instead?[39m
+
+[90m[48;5;237m❯ [39mBASH
+[49m
+● I'll run a harmless command.
+
+[31m● [1m[39mBash[0m(touch /data/tmp/perm-demo)
+[90m  ⎿  [31mDenied[39m
+
+● The tool result came back, so this is the final turn: the task is complete and I will not call the
+  same tool again.
+
+[90m✻ Worked for 3s · done 3:44 PM[39m
+
+[90m[48;5;237m❯ [39mTODO
+[49m
+● I'll update the todo list.
+
+● The tool result came back, so this is the final turn: the task is complete and I will not call the
+  same tool again.
+
+[90m✻ Cogitated for 2s · done 3:45 PM[39m
+
+[90m[48;5;237m❯ [39m/compact
+[49m
+[38;5;173m✶ Compacting conversation…[90m (0s)[39m
+
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m❯ [7m [0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+  [38;5;73m⏸ plan mode on[90m (shift+tab to cycle)[39m

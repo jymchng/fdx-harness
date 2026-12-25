@@ -8,6 +8,7 @@ waits for the next minute."""
 import json
 import os
 import re
+import signal
 import sqlite3
 import sys
 import time
@@ -110,6 +111,21 @@ def test_closed_window(w):
     b.say("/clear")
     b.see("its scheduled prompts")
     b.see("New conversation")
+
+
+def test_no_answer(w):
+    """A session that does not answer /background: fdx says that it does not know."""
+    a = w.app()
+    sid = a.new_session("hello")
+    a.see("ANSWER to")
+    a.gone("esc to interrupt")
+    pid = w.pids()[sid]
+    os.kill(pid, signal.SIGSTOP)
+    try:
+        a.say("/background")
+        a.see("The session does not answer: unknown whether its scheduled prompts go on")
+    finally:
+        os.kill(pid, signal.SIGCONT)
 
 
 def test_loop(w):

@@ -9,6 +9,8 @@
 
 #include <strings.h>
 #include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
 
 typedef enum {
     PROV_DIALECT_MOCK = 0,
@@ -46,14 +48,12 @@ const char *provider_alias_model(const char *provider, const char *alias);
 const char *provider_claude_model(const char *provider, const char *spec);
 /* ANTHROPIC_BASE_URL, for that provider only, or NULL: it stands in for the
  * address of the catalog, an address given to fdx itself goes first. */
-const char *provider_env_base(const char *provider);
+static inline const char *provider_env_base(const char *provider) {
+    const char *url = strcmp(provider, "anthropic") ? NULL : getenv("ANTHROPIC_BASE_URL");
+    return url && *url ? url : NULL;
+}
 static inline const char *provider_dialect_name(ProviderDialect d) {
     return d == PROV_DIALECT_ANTHROPIC ? "anthropic" : d == PROV_DIALECT_CODEX ? "codex" : "openai";
-}
-
-/* fdx's name for a provider that has more than one */
-static inline const char *provider_own_name(const char *name) {
-    return !strcasecmp(name, "chatgpt") || !strcasecmp(name, "chatgpt-oauth") ? "codex" : name;
 }
 
 /* Wire dialect precedence: explicit dialect > catalog entry for the

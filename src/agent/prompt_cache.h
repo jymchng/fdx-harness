@@ -45,6 +45,9 @@ JVal *prompt_cache_clone(const JVal *v);
  * stable message, current message - deduplicated by block identity. The
  * caller's stored history must never be passed here directly. */
 void prompt_cache_anthropic_apply(JVal *request);
+/* The same marks in a chat completions request, for the gateways that take
+ * them there: the system prompt and the two newest messages. */
+void prompt_cache_chat_apply(JVal *request);
 
 /* FNV-1a over the compact JSON of messages[0..count). Used by tests to prove
  * the OpenAI-compatible prefix is byte-stable when a turn is appended. */

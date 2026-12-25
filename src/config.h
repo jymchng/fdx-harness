@@ -29,25 +29,15 @@ typedef struct {
     int slot[FDX_THEME_SLOT_COUNT];
 } CustomThemeDef;
 
-/* Custom provider definitions ("providers" in settings.json) and the
- * free-form provider identity: a provider id is a slug, independent of the
- * wire dialect it speaks. */
+/* A provider is a name (a slug); how requests to it look is its "api"
+ * (providers.h). */
 #define FDX_PROVIDER_ID_MAX      64
-/* LOGIN_NONE: there is no login of any kind, so no model can answer */
-enum { LOGIN_CHOSEN = 0, LOGIN_ENV, LOGIN_STORED, LOGIN_NONE };
 #define FDX_DIALECT_MAX          16
 #define FDX_KEY_ENV_MAX          64
-#define FDX_MAX_CUSTOM_PROVIDERS 16
-#define FDX_MAX_CUSTOM_MODELS    16
+typedef struct ProviderSet ProviderSet;
 
-typedef struct CustomProvider {
-    char id[FDX_PROVIDER_ID_MAX];
-    char base_url[256];
-    char dialect[FDX_DIALECT_MAX];       /* "anthropic" | "openai" | "" */
-    char api_key_env[FDX_KEY_ENV_MAX];
-    int  nmodels;
-    char models[FDX_MAX_CUSTOM_MODELS][64];
-} CustomProvider;
+/* LOGIN_NONE: there is no login of any kind, so no model can answer */
+enum { LOGIN_CHOSEN = 0, LOGIN_ENV, LOGIN_STORED, LOGIN_NONE };
 
 /* where a rule came from (low to high precedence for the settings files) */
 enum {
@@ -116,6 +106,7 @@ typedef struct {                   /* one entry of the effort settings (agent/ef
     long window;                   /* autoCompactWindow, 0 = not given */
 } EffortSetting;
 
+#define FDX_SETTING_ROWS 24          /* room for the rows of /config */
 #define FDX_MAX_VERBS 40
 /* What the person wants under commits and pull requests ("attribution"). */
 enum { ATTRIBUTION_COMMIT = 1, ATTRIBUTION_PR = 2 };
@@ -191,9 +182,10 @@ typedef struct Config {
     char web_search_url[512];          /* [web] search_url / FDX_WEB_SEARCH_URL */
     char web_search_allow[512];        /* comma-separated domain allow list */
     char web_search_deny[4096];        /* the same for deny; "!N": too long, search is off */
-    int  nproviders;                  /* custom "providers" definitions */
-    CustomProvider providers[FDX_MAX_CUSTOM_PROVIDERS];
-    int  discover_models;             /* GET <baseUrl>/models for the /model picker */
+    const ProviderSet *provs;         /* "providers" over the built-in ones; NULL = those alone */
+    char active_provider[FDX_PROVIDER_ID_MAX];  /* the one the settings chose: FDX_API_KEY and the top-level
+                                          apiKeyHelper are for it alone; "" = `provider` */
+    int  discover_models;             /* "discoverModels" for all: 1, 0; -1 = as each provider says */
     int  max_iterations;
     int  max_concurrent_agents;
 
@@ -216,8 +208,10 @@ typedef struct Config {
     char attribution_commit[600], attribution_pr[600];
     char language[64];                /* what the model answers in */
     char api_key_helper[1024];        /* a command that prints the credential */
+    int  helper_of_claude;            /* it is of a file of Claude Code: for `anthropic` alone */
     int  vim;                         /* editorMode: "vim" */
     int  reduced_motion;              /* prefersReducedMotion: no animation, whatever else says */
+    int  no_syntax;                  /* syntaxHighlightingDisabled */
     int  hide_turn_time;              /* showTurnDuration: false */
     int  hide_tips;                   /* spinnerTipsEnabled: false */
     int  notif;                       /* preferredNotifChannel: NOTIF_* */
@@ -225,6 +219,15 @@ typedef struct Config {
     int  verbose;                     /* tool calls with all their input and output */
     int  nverbs, verbs_only;          /* spinnerVerbs; only: without fdx's own */
     char verbs[FDX_MAX_VERBS][24];
+    /* rows of /config that are a text; "" = not given */
+    char question_wait[8];            /* askUserQuestionTimeout */
+    char time_format[64];             /* timeFormat */
+    char view_mode[12];               /* viewMode */
+    char prose_width[8];              /* maxProseWidth, columns */
+    char plans_dir[256];              /* plansDirectory, inside the project */
+    char vim_remaps[64];              /* vimInsertModeRemaps: "jj,jk", each means Escape */
+    int  respect_gitignore;           /* in the "@" picker */
+    int  clear_on_plan;               /* showClearContextOnPlanAccept */
 
     int  animation;
     int  show_activity;
@@ -313,10 +316,14 @@ typedef struct Config {
     char auto_memory_dir[1024];      /* autoMemoryDirectory of fdx's own files */
     char auto_memory_claude[1024];   /* and of those of Claude Code: read, never written */
     int project_level;
+    char with_key[200];            /* nobody chose a provider and these have a key: which one? */
+#define PROJECT_DENIED_WHY "Reason: a repository cannot set them. To use them, put them in .fdx/settings.local.json " \
+                           "(not committed) or ~/.config/fdx/settings.json"
+    char project_denied[900];      /* what its settings say of addresses and keys: never used, only named */
+    int file_is_own;               /* (config.c) the file now read did not come with the project */
     int  project_model;               /* a file of the project chose default_model; 2: in its "env" */
     int  project_sonnet;              /* and ANTHROPIC_DEFAULT_SONNET_MODEL */
     char project_address[64];         /* the key with which it chose where requests go, "" = it did not */
-    char project_sends[900];       /* PROJECT_PRINT: its variables that say where requests go, with the address */
     int claude_covered;            /* the trust covers what .claude/ allows, too (trust_hooks()) */
     int print_mode;                /* the session of an `fdx -p`: nobody to ask. Set before config_load_settings() */
     int bundled_skills_off;        /* disableBundledSkills */
@@ -338,7 +345,7 @@ typedef struct Config {
     int project_held;
 
     /* where each /config row's effective value came from (CONFIG_SCOPE_*) */
-    unsigned char setting_source[16];
+    unsigned char setting_source[FDX_SETTING_ROWS];
 } Config;
 
 /* /config row provenance, low to high precedence like the settings files. */
@@ -484,8 +491,10 @@ int config_setting_find(const char *key);
 int config_setting_adjust(Config *c, int index, int delta);
 /* Validates a textual value; 0 = valid, -1 = invalid with a message. */
 int config_setting_validate(int index, const char *value, char *err, size_t n);
-/* Sets a row from a textual value ("on"/"off" or a mode name). */
+/* Sets a row from a textual value ("on"/"off", a mode name or one of its choices). */
 int config_setting_set(Config *c, int index, const char *value);
+/* Takes over one of the rows that Claude Code documents, too; others stay. */
+void config_screen_copy(Config *to, const Config *from, int index);
 /* Resets one row / every row to its built-in default. */
 int config_setting_reset(Config *c, int index);
 int config_setting_reset_all(Config *c);
@@ -494,12 +503,13 @@ const char *config_setting_scope_label(const Config *c, int index);
 /* Fills rows[] with the settings matching query (key/label/value/scope) and
  * returns the count. An empty query matches every row. */
 int config_setting_filter(const Config *c, const char *query, int *rows, int max);
-/* Formats "Label before→after" for one row against a saved baseline.
+/* Formats "Label before→after" for one row against the value it had.
  * Returns 1 when it changed, 0 when unchanged. */
-/* What config_setting_diff() takes as beforeValue. */
-int config_setting_state(const Config *c, int index);
-int config_setting_diff(const Config *c, int index, int beforeValue, const char *beforeMode,
-                        char *buf, size_t n);
+int config_setting_diff(const Config *c, int index, const char *before, char *buf, size_t n);
+/* A key at the top of a settings file that fdx, or Claude Code, has. */
+int config_key_known(const char *key);
+/* The whole text of a settings file, for its owner alone, in one step. 0 = done. */
+int config_write_json(const char *path, const char *text);
 /* Writes one row / every row to a JSON settings file, atomically and while
  * preserving unknown keys. */
 int config_setting_save(const Config *c, int index, const char *path);
@@ -512,6 +522,7 @@ int config_window_save(const char *path, const char *model, long tokens);
 long config_window_parse(const char *text, int thousands);
 #define COMPACT_WINDOW_MIN 100000
 int config_theme_save(const char *path, const char *theme);
+int config_syntax_save(const char *path, int off);     /* syntaxHighlightingDisabled */
 /* Persists (or clears, when tmpl is empty) the footer status-line template,
  * atomically and preserving unknown keys. */
 int config_automem_save(const char *path, int on);      /* autoMemoryEnabled */
@@ -596,8 +607,6 @@ int config_perm_mode_count(void);
 const char *config_perm_mode_name(int index);
 int config_perm_mode_index(const char *name);
 
-/* Look up a custom provider definition by (normalized) id; NULL when absent. */
-const CustomProvider *config_provider_find(const Config *c, const char *id);
 /* Whether the configured provider can carry image content blocks. The mock
  * provider cannot; anthropic/openai dialects (and auto HTTP providers) can. */
 int config_supports_images(const Config *c);

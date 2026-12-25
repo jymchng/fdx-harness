@@ -6,6 +6,7 @@
 #include "agent/effort.h"
 #include "agent/provider_registry.h"
 #include "auth.h"
+#include "providers.h"
 #include "contextview.h"
 #include "usagelog.h"
 #include "util.h"
@@ -24,26 +25,17 @@
  * catalog. */
 void cmdtext_model_config(Config *c, const char *prov, const char *model) {
     char p[sizeof c->provider], m[sizeof c->default_model];
-    snprintf(p, sizeof p, "%s", provider_own_name(prov));
+    provider_canonical(c, prov, p, sizeof p);
     snprintf(m, sizeof m, "%s", model);
     if (strcmp(c->provider, p) != 0 || !c->provider_base_url[0]) {
-        const CustomProvider *cp = config_provider_find(c, p);
-        const ProviderModel *pm = provider_catalog_match(p, m);
-        if (pm && strcmp(pm->provider, p) != 0) pm = NULL;
-        const char *own = provider_env_base(p);
-        const char *base = cp && cp->base_url[0] ? cp->base_url : own ? own
-                         : pm ? pm->base_url : "";
+        const ProviderDef *d = provider_def(c, p);
+        const char *own = provider_env_base(p), *base = own ? own : d ? d->base_url : "";
         if (base[0])
             snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", base);
         snprintf(c->dialect, sizeof c->dialect, "%s",
-                 cp && cp->dialect[0] ? cp->dialect
-                 : provider_dialect_name(provider_dialect_resolve(p, m, NULL)));
-        if (cp && cp->api_key_env[0])
-            snprintf(c->api_key_env, sizeof c->api_key_env, "%s", cp->api_key_env);
-        else if (pm && pm->key_env)
-            snprintf(c->api_key_env, sizeof c->api_key_env, "%s", pm->key_env);
-        else
-            auth_key_env(p, c->api_key_env, sizeof c->api_key_env);
+                 d && *d->api ? d->api : provider_dialect_name(provider_dialect_resolve(p, m, NULL)));
+        /* its own variables; nothing of the provider before */
+        c->api_key_env[0] = 0;
     }
     snprintf(c->provider, sizeof c->provider, "%s", p);
     snprintf(c->default_model, sizeof c->default_model, "%s", m);
@@ -72,13 +64,9 @@ void cmdtext_model_split(const Config *c, const char *spec, char *prov, size_t p
         /* "vendor/model" is a model id unless the vendor is a provider */
         char vendor[FDX_PROVIDER_ID_MAX];
         snprintf(vendor, sizeof vendor, "%.*s", (int)(slash - spec), spec);
-        const char *name = provider_own_name(vendor);
-        if (name != vendor) snprintf(vendor, sizeof vendor, "%s", name);
-        if (!strcmp(vendor, c->provider) || auth_provider_valid(vendor) ||
-            config_provider_find(c, vendor)) {
-            snprintf(prov, pn, "%s", vendor);
-            *model = slash + 1;
-        }
+        const ProviderDef *d = provider_of_model(c, spec, model);
+        if (d) snprintf(prov, pn, "%s", d->id);
+        else if (!strcmp(vendor, c->provider)) *model = slash + 1;
     }
 }
 

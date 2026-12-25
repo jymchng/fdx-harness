@@ -29,6 +29,10 @@ int  term_h(void);
 int  term_has_color(void);
 void term_set_color(int on);   /* runtime override (config theme) */
 int  term_focus(void);         /* the window has the focus: 1, 0, or -1 when the terminal does not tell */
+/* The ground of the terminal: 1 light, 0 dark, -1 not known. Asking waits so long
+ * for the answer; one that comes later, and a change, are heard as well. */
+int  term_ground(void);
+void term_ask_ground(int wait_ms);
 int  term_eof(void);           /* stdin hit EOF */
 
 void put_cell(int x, int y, uint32_t cp, int fg, int attr);

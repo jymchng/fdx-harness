@@ -49,6 +49,7 @@
 #include "../bundled_skills.h"
 #include "../notebook.h"
 #include "../auth.h"
+#include "../providers.h"
 #include "../shellwords.h"
 #include "prompt_cache.h"
 #include "provider_registry.h"
@@ -60,6 +61,7 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1189,6 +1191,43 @@ static void mode_by_tool(AgentMgr *m, AgentMode mode) {
     engev_post(m->eng, "session.mode_changed", pl);
 }
 
+/* Writes the plan where plansDirectory says, else beside fdx's settings: one file
+ * for each conversation, the newest plan in it. Returns the path or NULL. */
+static char *keep_plan(EngCtx *c, const char *plan) {
+    const char *id = c->mgr->eng ? c->mgr->eng->session_id : "";
+    if (!*id || c->cfg->print_mode || !*plan) return NULL;
+    char *root = realpath(a_root(c), NULL), *dir = NULL;
+    if (root && c->cfg->plans_dir[0]) {
+        dir = path_join(root, c->cfg->plans_dir);
+        /* a link of the repository must not lead out of it */
+        int ok = perm_path_inside(root, dir) &&       /* and no plan becomes a hook, a rule or an agent */
+                 (!perm_path_protected(root, dir) || !strcmp(c->cfg->plans_dir, ".claude/plans"));
+        char *real = ok && fs_mkdir_p(dir) == 0 ? realpath(dir, NULL) : NULL;
+        size_t n = strlen(root);
+        free(dir);
+        dir = real && !strncmp(real, root, n) && (real[n] == '/' || !real[n]) ? real : NULL;
+        if (!dir) free(real);
+    }
+    if (!dir) {
+        char *home = fs_home_dir();
+        dir = home && *home ? path_join(home, ".config/fdx/plans") : NULL;
+        free(home);
+        if (dir && fs_mkdir_p(dir) != 0) { free(dir); dir = NULL; }
+    }
+    free(root);
+    if (!dir) return NULL;
+    char *name = xstrdupf("%s-%s.md", id, c->a->name), *path = path_join(dir, name);
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_NOFOLLOW | O_CLOEXEC, 0600);
+    FILE *f = fd < 0 ? NULL : fdopen(fd, "w");
+    if (fd >= 0 && !f) close(fd);
+    int bad = !f || fprintf(f, "%s\n", plan) < 0;
+    if (f && fclose(f) != 0) bad = 1;
+    free(name);
+    free(dir);
+    if (bad) { free(path); return NULL; }
+    return path;
+}
+
 /* ExitPlanMode: present the plan through the ordinary approval channel with
  * kind "plan". Approval leaves plan mode (accept edits / manual); rejection
  * keeps planning and hands the user's comment back to the model. */
@@ -1215,6 +1254,7 @@ static int eng_plan_tool(EngCtx *c, const char *p, char **out, size_t *outlen,
         return 0;
     }
 
+    char *kept = keep_plan(c, plan);
     Approval *ap = approval_new_plan(plan);
     agent_ask_open(a, ap, &a->cancel);
     if (a->mgr->eng)
@@ -1262,6 +1302,7 @@ static int eng_plan_tool(EngCtx *c, const char *p, char **out, size_t *outlen,
         Sb s; sb_init(&s);
         sb_addf(&s, "Plan approved; proceeding in %s mode.", agent_mode_str(next));
         if (comment && *comment) sb_addf(&s, "\nUser note: %s", comment);
+        if (kept) sb_addf(&s, "\nThe plan is saved in %s", kept);
         *out = s.s;
         *outlen = s.len;
         record_tool_call(c, "ExitPlanMode", plan, TI_OK, *out);
@@ -1286,6 +1327,7 @@ static int eng_plan_tool(EngCtx *c, const char *p, char **out, size_t *outlen,
     }
     ev_post(EV_ACT, a->id);
     free(comment);
+    free(kept);
     free(parsed);
     return a->cancel ? -2 : 0;
 }
@@ -1384,6 +1426,7 @@ static int eng_question_tool(EngCtx *c, const char *p, char **out, size_t *outle
     Sb reply; sb_init(&reply);
     if (allow && answer && answer[0] && a->mgr->eng) autolog_said(a->mgr->eng->autolog, SAID_ANSWER, answer, p);
     if (allow && answer && answer[0]) sb_add(&reply, answer);
+    else if (answer && !strcmp(answer, UX_AWAY_NOTE)) sb_add(&reply, answer);
     else sb_addf(&reply, "The user did not answer the question.%s%s", no ? " " : "", no ? no : "");
     free(no);
     *out = reply.s;
@@ -1996,7 +2039,9 @@ static PermDecision call_decision(EngCtx *c, const char *name, const char *p) {
 }
 
 char *engine_model_for(const Config *cfg, const char *spec, char *why, size_t whyn) {
-    const char *mine = cfg->provider, *slash = strchr(spec, '/');
+    const char *mine = cfg->provider, *slash = strchr(spec, '/'), *behind = NULL;
+    const ProviderDef *named = provider_of_model(cfg, spec, &behind);
+    if (named && !strcmp(named->id, mine)) return xstrdup(behind);          /* "codex/NAME" is chatgpt */
     const ProviderModel *pm = provider_catalog_find(spec);
     if (pm && !strcmp(pm->provider, mine)) return xstrdup(pm->model);
     int alias = provider_model_alias(spec);
@@ -2004,9 +2049,7 @@ char *engine_model_for(const Config *cfg, const char *spec, char *why, size_t wh
     if (meant) return xstrdup(meant);
     if (slash && strlen(mine) == (size_t)(slash - spec) && !strncmp(spec, mine, strlen(mine)))
         return xstrdup(slash + 1);
-    char prov[FDX_PROVIDER_ID_MAX] = "";
-    if (slash) snprintf(prov, sizeof prov, "%.*s", (int)(slash - spec), spec);
-    if (!pm && !alias && !(prov[0] && (auth_provider_valid(prov) || config_provider_find(cfg, prov))))
+    if (!pm && !alias && !named)
         return xstrdup(spec);           /* a model fdx does not know, as with /model */
     snprintf(why, whyn, "model: %.80s is not one of %s, the model stays", spec, mine);
     return NULL;

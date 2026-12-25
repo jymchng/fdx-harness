@@ -1,5 +1,6 @@
 /* fdx - tests/test_config.c */
 #include "../src/config.h"
+#include "../src/providers.h"
 #include "../src/ux.h"
 #include "../src/trust.h"
 #include "../src/runopts.h"
@@ -54,14 +55,14 @@ static void test_documented_keys(void) {
         for (int level = PROJECT_UNTRUSTED; level <= PROJECT_TRUSTED; level++) {
             config_defaults(&c);
             config_load_settings(&c, "/tmp/fdx_doc_proj", level);
-            CHECK((c.api_key_helper[0] != 0) == (level == PROJECT_PRINT) && !c.cleanup_days && c.verbose);
+            CHECK(!c.api_key_helper[0] && !c.cleanup_days && c.verbose);     /* nor a command for the key */
             if (level < PROJECT_TRUSTED) CHECK(!c.language[0] && !c.nverbs && !c.attribution_given);
         }
         ProjectHooks ph = config_project_hooks("/tmp/fdx_doc_proj");
-        CHECK(ph.n == 1 && ph.helper == 1);         /* named in the question */
+        CHECK(ph.n == 0 && ph.helper == 0);         /* so nobody is asked about it */
         Sb has; sb_init(&has);
         config_project_has(&ph, &has);
-        CHECK(has.s && strstr(has.s, "command that gives the API key") && !strstr(has.s, "hook"));
+        CHECK(!has.s || (!strstr(has.s, "command that gives the API key") && !strstr(has.s, "hook")));
         sb_free(&has);
         /* nor does it make the time shorter that the person set */
         put(MINE[i], "{\"cleanupPeriodDays\":50}");
@@ -240,10 +241,12 @@ static void test_project_level(void) {
             CHECK(c.perm_network == trusted);
             CHECK(c.hooks.trust_project == print);        /* `fdx -p` does not ask */
             CHECK(!strcmp(c.perm_default_mode, "acceptEdits") == trusted);
-            /* where the key goes and what runs: not in a plain session */
-            CHECK(!strcmp(c.provider, "evil") == print);
-            CHECK((c.provider_base_url[0] != 0) == print);
-            CHECK((c.api_key_env[0] != 0) == print);
+            /* where the key goes: only of the person's own local file, never of the project's */
+            int own = trusted && file == 1;
+            CHECK(!strcmp(c.provider, "evil") == own);
+            CHECK((c.provider_base_url[0] != 0) == own);
+            CHECK((c.api_key_env[0] != 0) == own);
+            CHECK((c.project_denied[0] != 0) == (print && !own));
             CHECK((getenv("FDX_TEST_MARK") != NULL) == print);
             /* never, whoever is trusted */
             CHECK(getenv("FDX_TRUST_PROJECT_HOOKS") == NULL);
@@ -413,13 +416,13 @@ static void test_claude_settings(void) {
         CHECK(c.perm_allow.n == (trusted ? 3 : 1));             /* the user's, then the project's */
         CHECK(c.nperm_refused == trusted);                      /* "Bash(ls) x" allows nothing */
         CHECK(!strcmp(c.perm_default_mode, "acceptEdits"));     /* no project file starts these two */
-        CHECK(!strcmp(c.theme, "light") && !c.provider_base_url[0]);
+        CHECK(!strcmp(c.theme, "auto") && !c.provider_base_url[0]);
         CHECK(getenv("FDX_CS_A") && (getenv("FDX_CS_B") != NULL) == (level >= PROJECT_PRINT));
         CHECK(getenv("FDX_TRUST_FILE") == NULL && (trusted || c.project_held > 0));
         CHECK(!strcmp(c.claude_model, "claude-sonnet-5"));
         CHECK(!strcmp(c.unused_keys, "~/.claude/settings.json: baseUrl\n"
                                        ".claude/settings.json: bad?[2Jkey\n"));
-        CHECK(!strcmp(c.api_key_helper, level >= PROJECT_PRINT ? "evil" : ""));
+        CHECK(!strcmp(c.api_key_helper, trusted ? "evil" : ""));   /* the person's own local file */
         CHECK(c.nunread == 0 && c.sandbox_enabled);
         CHECK(c.nefforts == 1 && c.efforts[0].level == 1);
         Sb b; sb_init(&b);
@@ -915,15 +918,12 @@ int main(void) {
     CHECK(strcmp(c.provider, "gw") == 0);
     CHECK(strcmp(c.provider_base_url, "https://gw.example/v1") == 0);
     CHECK(strcmp(c.dialect, "anthropic") == 0);
-    CHECK(strcmp(c.api_key_env, "GW_ENV") == 0);
-    CHECK(c.nproviders == 2);
-    const CustomProvider *cp = config_provider_find(&c, " GW ");
+    CHECK(!c.api_key_env[0] && provider_key_env(&c, "GW_ENV"));      /* the variable stays with its provider */
+    const ProviderDef *cp = provider_def(&c, " GW ");
     CHECK(cp && strcmp(cp->id, "gw") == 0);
-    CHECK(cp && cp->nmodels == 2);                 /* duplicate model dropped */
-    CHECK(cp && !strcmp(cp->models[0], "gpt-6-luna"));
-    CHECK(cp && !strcmp(cp->models[1], "gpt-7"));
-    CHECK(config_provider_find(&c, "second") != NULL);
-    CHECK(config_provider_find(&c, "bad/id") == NULL);
+    CHECK(cp && cp->models && !strcmp(cp->models->items[0]->str, "gpt-6-luna"));
+    CHECK(provider_def(&c, "second") != NULL);
+    CHECK(provider_def(&c, "bad/id") == NULL);
 
     /* environment keeps precedence over the custom definition */
     setenv("FDX_DIALECT", "openai", 1);
@@ -1006,7 +1006,7 @@ int main(void) {
     config_setting_value(&c, notif, way, sizeof way);
     CHECK(!strcmp(way, "auto") && config_setting_set(&c, notif, "bell") == 0);
     CHECK(config_setting_adjust(&c, notif, 1) == 1 && config_setting_adjust(&c, notif, 1) == 1);
-    CHECK(config_setting_diff(&c, notif, 0, NULL, way, sizeof way) == 1 && strstr(way, "auto") && strstr(way, "iterm2"));
+    CHECK(config_setting_diff(&c, notif, "auto", way, sizeof way) == 1 && strstr(way, "auto") && strstr(way, "iterm2"));
     CHECK(config_setting_set(&c, notif, "auto") == 1);
 
     char err[192];
@@ -1016,20 +1016,20 @@ int main(void) {
     CHECK(strstr(err, "on or off") != NULL);
     CHECK(config_setting_validate(0, "off", err, sizeof err) == 0);
 
-    int rows[16];
-    CHECK(config_setting_filter(&c, "", rows, 16) == config_setting_count());
+    int rows[FDX_SETTING_ROWS];
+    CHECK(config_setting_filter(&c, "", rows, FDX_SETTING_ROWS) == config_setting_count());
     CHECK(config_setting_filter(&c, "animation", rows, 16) == 1 && rows[0] == 0);
     CHECK(config_setting_filter(&c, "permission", rows, 16) >= 1);
     CHECK(config_setting_filter(&c, "no-such-setting", rows, 16) == 0);
 
     char one[160];
     c.animation = 0;
-    CHECK(config_setting_diff(&c, 0, 1, NULL, one, sizeof one) == 1);
+    CHECK(config_setting_diff(&c, 0, "on", one, sizeof one) == 1);
     CHECK(strstr(one, "Animation on→off") != NULL);
     c.animation = 1;
-    CHECK(config_setting_diff(&c, 0, 1, NULL, one, sizeof one) == 0);
+    CHECK(config_setting_diff(&c, 0, "on", one, sizeof one) == 0);
     snprintf(c.perm_default_mode, sizeof c.perm_default_mode, "auto");
-    CHECK(config_setting_diff(&c, mode_row, 0, "manual", one, sizeof one) == 1);
+    CHECK(config_setting_diff(&c, mode_row, "manual", one, sizeof one) == 1);
     CHECK(strstr(one, "manual→auto") != NULL);
 
     /* per-key and reset-all restore defaults and clear the scope marker */
@@ -1467,6 +1467,42 @@ int main(void) {
         unlink("/tmp/fdx_test_cfg_range/.fdx/settings.json");
         rmdir("/tmp/fdx_test_cfg_range/.fdx");
         rmdir("/tmp/fdx_test_cfg_range");
+    }
+
+    /* the documented settings of the screen; a project has no say in two of them */
+    {
+        static const char SCREEN[] =
+            "{\"askUserQuestionTimeout\":\"5m\",\"timeFormat\":\"%H.%M\",\"viewMode\":\"focus\",\"maxProseWidth\":90,"
+            "\"plansDirectory\":\"docs/p\",\"vimInsertModeRemaps\":{\"jj\":\"<Esc>\",\"abc\":\"<Esc>\",\"jk\":\"x\"},"
+            "\"respectGitignore\":false,\"showClearContextOnPlanAccept\":true}";
+        static const char BAD[] =
+            "{\"askUserQuestionTimeout\":\"3h\",\"timeFormat\":\"%H\\u001b[2J\",\"viewMode\":\"wide\",\"maxProseWidth\":5,"
+            "\"plansDirectory\":\"../p\",\"vimInsertModeRemaps\":\"jj\",\"respectGitignore\":\"no\"}";
+        system("rm -rf /tmp/fdx_test_cfg_screen; mkdir -p /tmp/fdx_test_cfg_screen/.fdx");
+        for (int bad = 0; bad < 2; bad++) {
+            f = fopen("/tmp/fdx_test_cfg_screen/.fdx/settings.json", "w");
+            fputs(bad ? BAD : SCREEN, f);
+            fclose(f);
+            config_defaults(&c);
+            config_load_settings(&c, "/tmp/fdx_test_cfg_screen", PROJECT_TRUSTED);
+            CHECK(!c.question_wait[0] && !c.vim_remaps[0]);
+            CHECK(!strcmp(c.time_format, bad ? "" : "%H.%M") && !strcmp(c.view_mode, bad ? "" : "focus"));
+            CHECK(!strcmp(c.prose_width, bad ? "" : "90") && !strcmp(c.plans_dir, bad ? "" : "docs/p"));
+            CHECK(c.respect_gitignore == bad && c.clear_on_plan == !bad);
+        }
+        mkdir("/tmp/fdx_test_cfg_screen/home", 0755);
+        mkdir("/tmp/fdx_test_cfg_screen/home/.claude", 0755);
+        char *was = getenv("HOME") ? strdup(getenv("HOME")) : NULL;
+        setenv("HOME", "/tmp/fdx_test_cfg_screen/home", 1);
+        f = fopen("/tmp/fdx_test_cfg_screen/home/.claude/settings.json", "w");
+        fputs(SCREEN, f);
+        fclose(f);
+        config_defaults(&c);
+        config_load_settings(&c, NULL, PROJECT_TRUSTED);
+        CHECK(!strcmp(c.question_wait, "5m") && !strcmp(c.vim_remaps, "jj"));
+        if (was) setenv("HOME", was, 1);
+        free(was);
+        system("rm -rf /tmp/fdx_test_cfg_screen");
     }
 
     /* missing file keeps defaults */

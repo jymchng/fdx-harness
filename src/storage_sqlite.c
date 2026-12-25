@@ -259,6 +259,7 @@ static int load_cb_atts(void *ud, int argc, char **argv, char **col) {
             at->lines = (size_t)atoi(argv[4]);
             m->atts = xrealloc(m->atts, (m->natt + 1) * sizeof *m->atts);
             m->atts[m->natt++] = at;
+            m->own_atts = 1;
             m->dirty = 1;
             break;
         }

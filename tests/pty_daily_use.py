@@ -688,6 +688,32 @@ def test_marks_come_back(w):
     assert "Interrupted" not in told and "Compacted (" not in told, told[-1500:]
 
 
+def test_compact_row(w):
+    """/compact has a row, says that it works, and its row is there after a resume."""
+    a = w.app()
+    sid = a.new_session("one")
+    a.see("ANSWER to one")
+    a.gone("esc to interrupt")
+    a.say("/goal")
+    a.see("⎿  No goal set")
+    assert "❯ /goal" in a.text(), a.text()
+    a.say("two")
+    a.see("ANSWER to two")
+    a.gone("esc to interrupt")
+    a.say("/compact keep what is held")
+    a.see("❯ /compact keep what is held")
+    a.see("Compacting conversation… (1s")
+    Model.release.set()
+    a.see("⎿  Compacted (ctrl+o to see full summary)")
+    a.gone("Compacting")
+    assert a.text().count("❯ /compact keep what is held") == 1, a.text()
+    a.say("/stop")
+    a.output_after_exit()
+    b = w.app("--resume", sid)
+    b.see("❯ /compact keep what is held")
+    b.see("⎿  Compacted (ctrl+o to see full summary)")
+
+
 def test_turn_time(w):
     a = w.app()
     a.new_session("run: touch made")
@@ -940,7 +966,7 @@ def test_stop_stays_stopped(w):
     a.gone("esc to interrupt")
     a.keys("\x1b[D")               # the hub
     hub = w.app()
-    hub.see(sid)
+    hub.see("hello")                # its row; the id is there only until the name has come
     assert "stopped" in w.cli("session", "stop", sid)
     for _ in range(4):
         a.pump(1)

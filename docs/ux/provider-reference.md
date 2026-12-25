@@ -1,24 +1,37 @@
 # Provider reference
 
-Source of truth: `src/agent/provider_registry.c` (catalog) and
-`src/agent/provider_http.c` (transport). The catalog lists *suggested*
-model ids; any id the endpoint serves is accepted.
+The providers that fdx knows, with the names, addresses and variables of
+OnlyBash. Your own, and every field: [custom-providers.md](custom-providers.md).
 
-| provider | model entry | dialect | default base URL | API-key env | prompt caching |
-|---|---|---|---|---|---|
-| Anthropic | `claude-opus-5-6`, `claude-sonnet-5-6`, `claude-haiku-5-5`, `claude-fable-5-2`, and the earlier `claude-opus-5-5`, `claude-sonnet-5` | Anthropic Messages (`/v1/messages`) | `https://api.anthropic.com` | `ANTHROPIC_API_KEY` | explicit `cache_control: {type: ephemeral}` breakpoints (max 4) |
-| xAI | `grok-4` | OpenAI-compatible (`/chat/completions`) | `https://api.x.ai/v1` | `XAI_API_KEY` | automatic server-side prefix cache |
-| OpenCode | `default` | OpenAI-compatible | **not set** - configure with `baseUrl`/`FDX_BASE_URL` | `OPENCODE_API_KEY` | automatic server-side prefix cache |
-| OpenAI | `gpt-5` | OpenAI-compatible | `https://api.openai.com/v1` | `OPENAI_API_KEY` | automatic server-side prefix cache |
-| Google | `gemini-2.5-pro` | OpenAI-compatible endpoint | `https://generativelanguage.googleapis.com/v1beta/openai` | `GOOGLE_API_KEY` | automatic server-side prefix cache |
-| ChatGPT (`codex` or `chatgpt`) | the first of your plan | Responses API | `https://chatgpt.com/backend-api/codex` | `fdx auth login codex`, or `CODEX_API_KEY` | automatic server-side prefix cache |
-| Built-in | `default` | mock (no HTTP) | - | none | simulated |
+| Name | Also | Address | Variable |
+|---|---|---|---|
+| `anthropic` | `claude` | `https://api.anthropic.com` | `ANTHROPIC_API_KEY` |
+| `openai` | | `https://api.openai.com/v1` | `OPENAI_API_KEY` |
+| `chatgpt` | `codex`, `chatgpt-oauth` | `https://chatgpt.com/backend-api/codex` | none: `fdx auth login codex` |
+| `opencode` | `opencode-zen`, `zen` | `https://opencode.ai/zen/v1` | `OPENCODE_API_KEY` |
+| `commandcode` | `command-code` | `https://api.commandcode.ai/provider/v1` | `COMMANDCODE_API_KEY` |
+| `gemini` | `google` | `https://generativelanguage.googleapis.com/v1beta/openai` | `GEMINI_API_KEY`, `GOOGLE_API_KEY` |
+| `xai` | `grok` | `https://api.x.ai/v1` | `XAI_API_KEY` |
+| `mistral` | | `https://api.mistral.ai/v1` | `MISTRAL_API_KEY` |
+| `deepseek` | | `https://api.deepseek.com/v1` | `DEEPSEEK_API_KEY` |
+| `groq` | | `https://api.groq.com/openai/v1` | `GROQ_API_KEY` |
+| `openrouter` | | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` |
+| `together` | | `https://api.together.xyz/v1` | `TOGETHER_API_KEY` |
+| `fireworks` | | `https://api.fireworks.ai/inference/v1` | `FIREWORKS_API_KEY` |
+| `cerebras` | | `https://api.cerebras.ai/v1` | `CEREBRAS_API_KEY` |
+| `moonshot` | `kimi` | `https://api.moonshot.ai/v1` | `MOONSHOT_API_KEY` |
+| `azure` | `azure-openai` | none: set `baseUrl`, and `model` to your deployment | `AZURE_OPENAI_API_KEY`, sent as `api-key` |
+| `ollama` | | `http://localhost:11434/v1` | none |
+| `lmstudio` | `lm-studio` | `http://localhost:1234/v1` | none |
+| `vllm` | | `http://localhost:8000/v1` | `VLLM_API_KEY`, if it wants one |
+| `llamacpp` | `llama.cpp`, `llama-cpp` | `http://localhost:8080/v1` | none |
+| `openai-compatible` | `compatible`, `custom` | none: set `baseUrl` | |
 
-A provider outside the catalog (a gateway or local server) works with a
-`baseUrl`. It speaks the OpenAI-compatible dialect, unless the model is one the
-catalog lists for another dialect; set `"dialect": "anthropic"` for an
-Anthropic-format gateway. For a catalog provider, `baseUrl` is optional and any
-model id may be used; without a model, its first entry is.
+`anthropic` speaks the Messages API, `chatgpt` that of the Codex CLI, all others
+chat completions. For a few models fdx knows the context window
+(`src/agent/provider_registry.c`); any other model id that the provider serves
+can be used as well. Without a model, it is the first of that list, or the first
+that the provider lists.
 
 ### Claude models: short names and context window
 
@@ -60,34 +73,12 @@ the environment variables.
 ```
 
 The equivalent TOML keys are `[agent] default_model`, `provider`, `base_url`,
-`dialect` and `api_key_env`. Selecting an entry with `/model` updates the
-attached session over IPC (`session.set_model`) and exports `FDX_PROVIDER` /
-`FDX_MODEL` / `FDX_BASE_URL` / `FDX_DIALECT` / `FDX_API_KEY_ENV` for sessions
-spawned afterwards.
+`dialect` and `api_key_env`. A choice in `/model` changes the attached session
+(`session.set_model`) and exports `FDX_PROVIDER`, `FDX_MODEL`, `FDX_BASE_URL`,
+`FDX_DIALECT` and `FDX_API_KEY_ENV` for the sessions that are started afterwards.
 
-### Provider ids, dialects and custom providers
-
-The provider id is a free-form slug and is independent of the wire dialect.
-`dialect` (`"anthropic"` | `"openai"` | `"codex"`, env `FDX_DIALECT`) wins over the catalog
-match, which wins over the default `openai`. `apiKeyEnv` (env
-`FDX_API_KEY_ENV`) names an explicit key variable; the full key chain is
-`apiKeyEnv > catalog key env > <PROVIDER>_API_KEY > ~/.fdx/auth.json`.
-
-`"providers": {"gw": {"baseUrl": "...", "dialect": "anthropic",
-"apiKeyEnv": "GW_API_KEY", "models": ["gpt-6-luna"]}}` defines a provider once:
-its endpoint/dialect/key env are applied at startup and its models are merged
-into the `/model` picker. Full schema, precedence and gateway examples:
-[custom-providers.md](custom-providers.md).
-
-### Live model discovery
-
-`"discoverModels": true` (alias `"discover_models"`, or
-`FDX_DISCOVER_MODELS=1`) makes `/model` fetch the provider's
-`GET <baseUrl>/models` list in addition to the static catalog, with a bounded
-timeout. The configured `provider/model` is always the first picker row, even
-when it is not in the catalog, and shows its effective base URL. Errors,
-empty or malformed replies fall back to the catalog with a concise message.
-Full details: [model-discovery.md](model-discovery.md).
+`/model` also shows what the provider itself lists:
+[model-discovery.md](model-discovery.md).
 
 ## Agent loop
 

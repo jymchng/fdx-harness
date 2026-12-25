@@ -1,0 +1,32 @@
+
+[38;5;173mWelcome to fdx v4.0.185[39m
+
+ [38;5;173m ▟██████▙[39m
+ [38;5;173m █  ✻   █[39m
+ [38;5;173m ▜██████▛[39m
+
+ Let's get started.
+
+ [1mChoose the text style that looks best with your terminal[0m
+ [90mTo change this later, run /theme[39m
+
+ [38;5;147m❯ ✔ Auto (match terminal)[39m
+     Dark mode
+     Light mode
+     Dark mode (colorblind-friendly)
+     Light mode (colorblind-friendly)
+     Dark mode (ANSI colors only)
+     Light mode (ANSI colors only)
+
+ [90m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌[39m
+  1  [38;5;205mfunction[39m [32mgreet[39m() {
+  [48;5;52m2 -  console.[32mlog[39m([33m"Hello, World!"[39m);                                                               [49m
+  [48;5;22m2 +  console.[32mlog[39m([33m"Hello, fdx!"[39m);                                                                 [49m
+  3  }
+ [90m╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌[39m
+  [90mSyntax colors on (ctrl+t to disable)[39m
+
+ [90mEnter to confirm[39m
+
+
+

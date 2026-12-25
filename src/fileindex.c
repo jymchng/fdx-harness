@@ -28,6 +28,7 @@
 extern char **environ;
 
 struct FileIndex {
+    int ignored;                /* files that .gitignore names, too */
     char *root;
     size_t max_files;
     void (*on_done)(void *);
@@ -345,6 +346,7 @@ static void take_listing(Build *b, int rootfd, const char *prefix, const Sb *out
 static int list_git(Build *b, int rootfd, const char *prefix) {
     static const char *const tracked[] = { "ls-files", "-c", "-z", NULL };
     static const char *const others[] = { "ls-files", "-o", "--exclude-standard", "-z", NULL };
+    static const char *const all[] = { "ls-files", "-o", "-z", NULL };
     static const char *const ignored[] = { "check-ignore", "-q", ".", NULL };
     char *dir = path_join(b->ix->root, prefix);
     size_t max = FILEINDEX_MAX_BYTES * 2, n0 = b->n, r0 = b->nrepos;
@@ -358,7 +360,7 @@ static int list_git(Build *b, int rootfd, const char *prefix) {
         take_listing(b, rootfd, prefix, &out);
         if (b->n < b->ix->max_files && !build_stop(b)) {
             sb_clear(&out);
-            int rc2 = run_git(b, dir, others, &out, max);
+            int rc2 = run_git(b, dir, b->ix->ignored ? all : others, &out, max);
             take_listing(b, rootfd, prefix, &out);
             if (rc2 != 0) {
                 b->truncated = 1;
@@ -470,6 +472,8 @@ FileIndex *fileindex_new(const char *root, size_t max_files, void (*on_done)(voi
     pthread_mutex_init(&ix->mx, NULL);
     return ix;
 }
+
+void fileindex_with_ignored(FileIndex *ix) { ix->ignored = 1; }
 
 void fileindex_free(FileIndex *ix) {
     if (!ix) return;

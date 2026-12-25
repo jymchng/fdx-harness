@@ -1,0 +1,32 @@
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  Resume session (3 of 8)
+  ⌕ type to search
+
+    proj · only the branch trunk
+
+    Colours of the diff
+    9 seconds ago · trunk · 2 messages
+
+    hello
+    11 seconds ago · trunk · 2 messages
+
+  ❯ Why does the build need the network, and which of the steps could work without it?
+    13 seconds ago · trunk · 2 messages
+
+    Notes for the release
+    14 seconds ago · trunk · 2 messages
+
+    Faster start of the tests
+    15 seconds ago · trunk · 2 messages
+
+    history probe
+    16 seconds ago · trunk · 2 messages
+
+    Old attempt
+    17 seconds ago · trunk · 2 messages
+    ↓ 1 more
+
+
+  Ctrl+A to show all projects · Ctrl+W to show all worktrees · Ctrl+B to show all branches · Space
+  to preview · Ctrl+R to rename · Ctrl+E to archive · Ctrl+S to show archived · Tab for the agents
+  view · Enter to resume · Esc to close

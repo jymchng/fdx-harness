@@ -1,0 +1,24 @@
+
+ ▟██████▙  fdx v4.0.184
+ █  ✻   █  Opus 5.6 · API Usage Billing
+ ▜██████▛  ~/fdx
+
+❯ TODO
+
+● I'll update the todo list.
+
+● The tool result came back, so this is the final turn: the task is complete and
+  I will not call the same tool again.
+
+✻ Brewed for 2s · done 3:46 PM
+
+❯ /compact
+  ⎿  Compacted (ctrl+o to see full summary).
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+  ⏸ plan mode on (shift+tab to cycle)

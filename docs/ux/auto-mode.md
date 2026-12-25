@@ -103,10 +103,10 @@ Sonnet 5.5 or later are not taken, as in Claude Code.
 
 No file of the project chooses who judges. When one sets the model of the session,
 fdx does not use that one: with Anthropic's API it takes Claude Sonnet 5, elsewhere
-`CLAUDE_CODE_AUTO_MODE_MODEL` has to name one. When one sets where requests go
-(`provider`, `baseUrl`, a proxy, `ANTHROPIC_BASE_URL`, ...), nothing is checked and
-fdx asks you instead; `fdx -p` refuses. The same settings in your own files or your
-environment work.
+`CLAUDE_CODE_AUTO_MODE_MODEL` has to name one. When one chooses the provider,
+nothing is checked and fdx asks you instead; `fdx -p` refuses. An address, a proxy
+or a key in a project's file is not used at all, so it changes nothing here. The
+same settings in your own files or your environment work.
 
 ## Not done
 
