@@ -917,7 +917,7 @@ static int trust_reply(App *ap, int yes) {
     if (ap->trust_ask == TRUST_ASK_FOLDER) return yes && trust_set(ap->root, 1) == 0;
     /* the question named these and no more */
     const ProjectHooks *ph = &ap->trust_ph;
-    int claude = ph->allow || ph->dirs || ph->mode || ph->env || ph->other || ph->skills;
+    int claude = ph->allow || ph->dirs || ph->mode || ph->env || ph->other || ph->status || ph->skills;
     trust_answer(ap->root, (ph->n ? TRUST_HOOKS : 0) | (claude ? TRUST_CLAUDE : 0), yes);
     return 1;
 }

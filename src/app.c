@@ -4806,15 +4806,23 @@ void app_do_command(App *ap, const char *line) {
         }
     }
     else if (!strcmp(cmd, "/statusline")) {
-        if (!arg[0]) {
-            if (ap->cfg.statusline[0])
-                sys_msg(ap, xstrdupf("Status line: %s", ap->cfg.statusline));
-            else
-                sys_msg(ap, "Status line: (default mode line)");
-            sys_msg(ap, "Placeholders: {model} {mode} {cwd} {session} {project} · /statusline clear");
+        int clear = !strcmp(arg, "clear") || !strcmp(arg, "delete") || !strcmp(arg, "remove") ||
+                    !strcmp(arg, "remove it") || !strcmp(arg, "off");
+        if (!clear && !ux_statusline_is_template(arg)) {
+            if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
+            char *prompt = ux_statusline_prompt(arg);
+            app_send_user_message(ap, ap->cur, prompt, NULL, 0);
+            free(prompt);
             return;
         }
-        if (!strcmp(arg, "clear")) ap->cfg.statusline[0] = 0;
+        if (clear && config_status_clear() != 0) {
+            sys_msg_error(ap, "The status line could not be taken out of settings.json.");
+            return;
+        }
+        if (clear) {
+            ap->cfg.statusline[0] = 0;
+            config_status_load(&ap->cfg.status, ap->root);
+        }
         else snprintf(ap->cfg.statusline, sizeof ap->cfg.statusline, "%s", arg);
         char path[1024];
         char *home = fs_home_dir();
@@ -4822,7 +4830,9 @@ void app_do_command(App *ap, const char *line) {
         free(home);
         if (config_statusline_save(path, ap->cfg.statusline) != 0)
             sys_msg_error(ap, "Status line set, but it could not be saved to settings.json.");
-        else sys_msg(ap, "Status line updated.");
+        else if (clear && ap->cfg.status.command[0])
+            sys_msg(ap, "Your status line is removed; the one shown now comes from the settings of this project.");
+        else sys_msg(ap, clear ? "Status line removed." : "Status line updated.");
         ap->dirty = 1;
     }
     else if (!strcmp(cmd, "/debug")) cmd_debug(ap);
@@ -9559,6 +9569,7 @@ int app_run(App *ap) {
         }
 
         if (term_check_resize()) { term_clear_screen(); ap->dirty = 1; }
+        statusbar_tick(ap);
 
         if (ap->dirty) {
             ui_render(ap);
@@ -9574,6 +9585,7 @@ int app_run(App *ap) {
         }
     }
 
+    statusbar_end(ap);
     sweeper_free(ap->sweeper);     /* cancels a probe in flight */
     ap->sweeper = NULL;
     /* detach: sessions keep running (Rule 2); nothing else to clean up */

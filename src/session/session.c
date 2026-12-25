@@ -227,6 +227,7 @@ int sess_prepare(FdxSession *s, const char *id, const char *project,
     s->first_prompt = task && *task ? xstrdup(task) : NULL;
     s->cfg = *cfg;
     s->state = SS_CREATE;
+    s->began_ms = now_ms();
     s->lock_fd = -1;
     s->controller_cid = -1;
     s->max_clients = cfg->max_clients_per_session > 0 ? cfg->max_clients_per_session : 4;

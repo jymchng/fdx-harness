@@ -931,7 +931,7 @@ int ui_input_rows(App *ap) {
     int H = term_h();
     int header = (ap->state == ST_CONVERSATION && ap->cur && ap->cur->conv.n > 0)
                  ? 0 : ui_header_rows(ap);
-    int budget = H - header - 1 /* footer */ - 2 /* rules */ - 3 /* conversation */;
+    int budget = H - header - 1 /* footer */ - statusbar_rows(ap) - 2 /* rules */ - 3 /* conversation */;
     if (budget > 11) budget = 11;
     if (budget < 1) budget = 1;
     if (rows > budget) rows = budget;
@@ -1112,7 +1112,8 @@ static void draw_footer(App *ap, int y0) {
             case UX_MODE_DONT_ASK:
                 snprintf(line, sizeof line, "  ⏵⏵ don't ask mode on (shift+tab to cycle)"); break;
             default:
-                snprintf(line, sizeof line, "  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts"); break;
+                snprintf(line, sizeof line, "  ⏸ manual mode on (shift+tab to cycle)%s",
+                         ap->cfg.status.command[0] ? "" : " · ? for shortcuts"); break;
         }
     } else {
         char hubhints[256];
@@ -1176,7 +1177,7 @@ static void draw_footer(App *ap, int y0) {
     }
     if (ap->state == ST_CONVERSATION) {
         Editor *ve = ap->cur ? &ap->cur->ed : &ap->new_ed;
-        if (ve->vim) {
+        if (ve->vim && !(ap->cfg.status.command[0] && ap->cfg.status.hide_vim)) {
             char vline[512], reg[32] = "";
             if (ve->vim_register) ux_vim_register_label(ve->vim_register, reg, sizeof reg);
             snprintf(vline, sizeof vline, "  %s%s%s · %.380s", ux_vim_mode_label(ve->vim_mode),
@@ -3085,7 +3086,8 @@ void ui_render(App *ap) {
     int W = term_w();
     (void)W;
 
-    int footer = 1;
+    int status = statusbar_rows(ap);
+    int footer = 1 + status;
     int input_rows = ui_input_rows(ap);
     int working = session_working(ap) && ap->state == ST_CONVERSATION;
     int status_rows = working ? 1 : 0;
@@ -3110,6 +3112,7 @@ void ui_render(App *ap) {
             bb[y * W + x].fg = FG_DEFAULT;
             bb[y * W + x].attr = 0;
             bb[y * W + x].flags = 0;
+            bb[y * W + x].xfg = bb[y * W + x].xbg = 0;
         }
 
     draw_header(ap);
@@ -3159,6 +3162,7 @@ void ui_render(App *ap) {
     /* notices live above the input, never on top of it */
     ap->toast_y = H - footer - input_rows - rules - status_rows;
     draw_toasts(ap, ap->toast_y);
-    draw_footer(ap, H - footer);
+    if (status) statusbar_draw(ap, H - footer, status);
+    draw_footer(ap, H - 1);
     term_flip();
 }
