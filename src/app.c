@@ -58,6 +58,7 @@ static int shell_cwd_valid(const char *path, char *out, size_t n);
 
 static JVal *team_agent_by_name(App *ap, const char *name);
 static void team_mark_acked(App *ap, const char *name);
+static void start_session_resume(App *ap, const char *project, const char *id);
 static void sys_msg(App *ap, const char *text) {
     if (!ap->cur) return;
     conv_add_system(&ap->cur->conv, text);
@@ -887,20 +888,20 @@ static int run_mcp_prompt(App *ap, const char *cmd, const char *arg) {
 
 #define IMAGES_MESSAGE_MAX 7000000
 
-int app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment **atts, size_t natt) {
-    if (!t) return -1;
-    /* expand pasted-text attachments into the prompt (PRD 14.1) */
-    Sb prompt; sb_init(&prompt);
+/* What goes to the model for text and its attachments: prompt gets the pasted
+ * texts (PRD 14.1), the result is the list of the attachments. *images: the
+ * pictures that are only named. */
+static JVal *prompt_expand(App *ap, const char *text, Attachment **atts, size_t natt,
+                           Sb *prompt, int *images) {
     char *emoji = NULL;
     if (text && strchr(text, ':')) {
         size_t cap = strlen(text) * 4 + 1;
         emoji = xmalloc(cap);
         if (ux_emoji_expand(text, emoji, cap) < 0) { free(emoji); emoji = NULL; }
     }
-    sb_add(&prompt, emoji ? emoji : text);
+    sb_add(prompt, emoji ? emoji : text);
     free(emoji);
     JVal *payload = j_arr();
-    int images = 0;
     size_t sent = 0;                    /* one message to the session holds 8 MB */
     int images_ok = config_supports_images(&ap->cfg);
     for (size_t i = 0; i < natt; i++) {
@@ -925,22 +926,30 @@ int app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment *
                 free(b64);
                 continue;
             }
-            sb_addf(&prompt, "\n\n[Image #%s: %s (%zu bytes) - not sent as an image: %s]",
+            sb_addf(prompt, "\n\n[Image #%s: %s (%zu bytes) - not sent as an image: %s]",
                     at->id, at->path, at->bytes, err);
             if (images_ok) {
                 char said[480];
                 snprintf(said, sizeof said, "Image #%s was not sent: %s", at->id, err);
                 sys_msg_error(ap, said);
-            } else images++;
+            } else ++*images;
             continue;
         }
-        sb_addf(&prompt, "\n\n--- Pasted text #%s (+%zu lines) ---\n%s\n--- end pasted text ---",
+        sb_addf(prompt, "\n\n--- Pasted text #%s (+%zu lines) ---\n%s\n--- end pasted text ---",
                 at->id, at->lines, at->content);
         JVal *o = j_obj();
         j_obj_set(o, "name", j_str(at->id));
         j_obj_set(o, "content", j_str(at->content));
         j_arr_add(payload, o);
     }
+    return payload;
+}
+
+int app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment **atts, size_t natt) {
+    if (!t) return -1;
+    Sb prompt; sb_init(&prompt);
+    int images = 0;
+    JVal *payload = prompt_expand(ap, text, atts, natt, &prompt, &images);
     Sb attached; sb_init(&attached);
     if (text && strchr(text, '@')) attach_resources(ap, t, text, payload, &attached);
     int queued = 0;
@@ -1215,12 +1224,36 @@ static void popup_mentions_rebuild(App *ap) {
     p->mentions_live = 1;
 }
 
+/* The folder the session works in now: its worktree, or where it began. */
+static const char *app_place(App *ap) {
+    return ap->cur && ap->cur->tree ? ap->cur->tree : ap->root;
+}
+
+static void app_index_files(App *ap) {
+    if (ap->files) return;
+    snprintf(ap->files_place, sizeof ap->files_place, "%s", app_place(ap));
+    ap->files = fileindex_new(ap->files_place, FILEINDEX_MAX_FILES, files_indexed, NULL);
+}
+
+/* The session went into a worktree or left it: `!` commands and @ go along. */
+static void app_follow_tree(App *ap) {
+    TuiSession *t = ap->cur;
+    if (ap->files && strcmp(ap->files_place, app_place(ap))) {
+        if (ap->popup.kind == POPUP_FILES) app_popup_close(ap);
+        fileindex_free(ap->files);
+        ap->files = NULL;
+    }
+    if (!t || !t->tree_moved) return;
+    t->tree_moved = 0;
+    snprintf(ap->shell_cwd, sizeof ap->shell_cwd, "%s", app_place(ap));
+    snprintf(ap->shell_prev_cwd, sizeof ap->shell_prev_cwd, "%s", ap->shell_cwd);
+}
+
 /* Shows the cached list at once and refreshes it in the background. The
  * caller sets token_start and filters. */
 void app_build_files_popup(App *ap) {
     app_popup_close(ap);          /* wipes popup state */
-    if (!ap->files)
-        ap->files = fileindex_new(ap->root, FILEINDEX_MAX_FILES, files_indexed, NULL);
+    app_index_files(ap);
     ap->popup.kind = POPUP_FILES;
     ap->popup.files = fileindex_acquire(ap->files);
     popup_mentions_rebuild(ap);
@@ -1308,7 +1341,7 @@ void app_build_shell_popup(App *ap, Editor *e) {
             descs[n++] = xstrdup("command");
         }
     } else {
-        if (!ap->files) ap->files = fileindex_new(ap->root, FILEINDEX_MAX_FILES, files_indexed, NULL);
+        app_index_files(ap);
         FileList *files = fileindex_acquire(ap->files);
         if (files) {
             uint32_t hit[ED_COMPLETION_MAX];
@@ -3776,6 +3809,7 @@ static void cmd_export(App *ap, const char *arg) {
 
 /* settings file for a /permissions scope: user | project | local */
 static void perm_scope_path(App *ap, const char *scope, char *buf, size_t n) {
+    char main_dir[PATH_MAX];
     if (!strcmp(scope, "user") || !(ap->root && ap->root[0])) {
         char *home = fs_home_dir();
         snprintf(buf, n, "%s/.config/fdx/settings.json", home);
@@ -3783,7 +3817,7 @@ static void perm_scope_path(App *ap, const char *scope, char *buf, size_t n) {
     } else if (!strcmp(scope, "project")) {
         snprintf(buf, n, "%s/.fdx/settings.json", ap->root);
     } else {
-        snprintf(buf, n, "%s/.fdx/settings.local.json", ap->root);
+        snprintf(buf, n, "%s/.fdx/settings.local.json", config_local_root(ap->root, main_dir, sizeof main_dir));
     }
 }
 
@@ -4090,19 +4124,12 @@ static void cmd_memory(App *ap) {
     TuiSession *t = ap->cur;
     if (!t) { sys_msg(ap, "No session attached."); return; }
     Sb b; sb_init(&b);
-    /* project/user memory files, same walk the model's system prompt uses */
-    char *files = sysprompt_memory_list(ap->root);
-    if (files && *files) {
-        sb_add(&b, "Memory files (loaded in order):\n");
-        char *save = NULL;
-        for (char *ln = strtok_r(files, "\n", &save); ln;
-             ln = strtok_r(NULL, "\n", &save))
-            sb_addf(&b, "  %s\n", ln);
-    } else {
-        sb_add(&b, "No memory files (AGENTS.md / CLAUDE.md in the project, "
-               "or ~/.config/fdx/AGENTS.md).\n");
-    }
-    free(files);
+    int ok = 0;
+    JVal *resp = NULL;
+    if (ipc_client_request(t->cl, "agent.memory", j_obj(), 3000, &ok, &resp) == 0 && ok)
+        sb_add(&b, j_as_str(j_obj_get(resp, "text"), ""));
+    else sb_add(&b, "The session did not say which memory files it has loaded.\n");
+    j_free(resp);
     char path[1024];
     snprintf(path, sizeof path, "%s/.local/state/fdx/notes-%s.md",
              fs_home_dir(), t->id);
@@ -4151,6 +4178,132 @@ static void cmd_side_agent(App *ap, const char *arg, int question) {
     sys_msg(ap, xstrdupf(question ? "Asked %s. Its answer will show here."
                                   : "Started %s. Its report will show here; /agents has its progress.",
                          name));
+}
+
+/* ---- /plan, /branch and /fork ---- */
+
+/* The plan presented last. It is a part of the conversation, so a copy of the
+ * session has one of its own. */
+static const char *plan_of(const TuiSession *t) {
+    for (size_t i = t->conv.n; i > 0; i--) {
+        const Msg *m = t->conv.msgs[i - 1];
+        if (m->type == MSG_ACTIVITY && m->act.detail && *m->act.detail && m->act.summary &&
+            (!strcmp(m->act.summary, "Plan approved") || !strcmp(m->act.summary, "Rejected the plan")))
+            return m->act.detail;
+    }
+    return NULL;
+}
+
+static void cmd_plan(App *ap, const char *arg) {
+    TuiSession *t = ap->cur;
+    if (!t) { sys_msg_error(ap, "No session attached."); return; }
+    int was = ap->mode == UX_MODE_PLAN;
+    if (!was && app_set_mode(ap, UX_MODE_PLAN) != 0) return;
+    if (!strcmp(arg, "open")) {
+        const char *plan = plan_of(t);
+        if (!plan) { sys_msg(ap, "Plan mode is on. There is no plan in this conversation yet."); return; }
+        char *text = xstrdup(plan);
+        if (open_text_in_editor(ap, &text, "plan", 0)) {
+            char *draft = xstrdupf("Go on from the plan as I changed it:\n\n%s", text);
+            ed_set_text(&t->ed, draft);
+            free(draft);
+            sys_msg(ap, "The changed plan is in the prompt; Enter sends it.");
+        }
+        free(text);
+    } else if (arg[0]) {
+        app_send_user_message(ap, t, arg, ap->cmd_atts, ap->cmd_natt);
+    } else {
+        sys_msg(ap, was ? "Plan mode is already on. /plan open shows the plan, Shift+Tab leaves the mode."
+                        : "Plan mode is on: the agent reads and plans, and asks before it changes anything.");
+    }
+}
+
+static void copy_forget(App *ap) {
+    j_free(ap->copy.terms);
+    j_free(ap->copy.attachments);
+    free(ap->copy.prompt);
+    memset(&ap->copy, 0, sizeof ap->copy);
+}
+
+static void session_socket(App *ap, const TuiSession *t, char *sock, size_t n) {
+    pthread_mutex_lock(&ap->smgr_mx);
+    session_socket_path(&ap->smgr.rt, t->id, sock, n);
+    pthread_mutex_unlock(&ap->smgr_mx);
+}
+
+/* The copy is made from what the session has just saved, also in the middle of
+ * a turn: that turn, its commands and its questions stay with the original.
+ * The rest happens in copy_started(), when its process is there. */
+static void cmd_copy(App *ap, const char *arg, int kind) {
+    TuiSession *t = ap->cur;
+    const char *what = kind == COPY_BRANCH ? "branch" : "fork";
+    char sock[700], err[256] = "", id[FDX_SESSION_ID_LEN + 1];
+    if (!t) { sys_msg_error(ap, "No session attached."); return; }
+    if (ap->pending_create || ap->pending_respawn) {
+        sys_msg_error(ap, "Another session is being started; try again in a moment.");
+        return;
+    }
+    session_socket(ap, t, sock, sizeof sock);
+    JVal *terms = tui_copy_terms(t, sock, err, sizeof err);
+    if (!terms) { sys_msg_error(ap, xstrdupf("Could not %s the conversation: %s.", what, err)); return; }
+    if (j_as_long(j_obj_get(terms, "messages"), 0) == 0) {
+        sys_msg_error(ap, xstrdupf("No conversation to %s.", what));
+        j_free(terms);
+        return;
+    }
+    copy_forget(ap);
+    ap->copy.terms = terms;
+    const char *given = kind == COPY_BRANCH && arg[0] ? arg : NULL;
+    smgr_copy_name(t->project, t->id, given, kind == COPY_FORK && arg[0] ? arg : NULL, what,
+                   ap->copy.name, sizeof ap->copy.name);
+    int rc = smgr_fork(t->project, t->id, t->project, NULL, id);
+    if (rc != SMGR_OK) {
+        sys_msg_error(ap, xstrdupf("Could not %s the conversation: %s.", what, smgr_strerror(rc)));
+        copy_forget(ap);
+        return;
+    }
+    epersist_copy_terms(t->project, t->id, id);
+    smgr_rename_persisted(t->project, id, ap->copy.name);
+    ap->copy.kind = kind;
+    ap->copy.was_working = t->status == AG_WORKING || t->status == AG_WAITING;
+    snprintf(ap->copy.from, sizeof ap->copy.from, "%s", t->id);
+    if (kind == COPY_FORK && arg[0]) {
+        Sb prompt; sb_init(&prompt);
+        int named = 0;
+        ap->copy.attachments = prompt_expand(ap, arg, ap->cmd_atts, ap->cmd_natt, &prompt, &named);
+        ap->copy.prompt = prompt.s;
+    }
+    start_session_resume(ap, t->project, id);
+}
+
+/* The process of the copy t runs. A branch is open already (opened), a fork
+ * stays in the background. */
+static void copy_started(App *ap, TuiSession *t, int opened) {
+    char sock[700], err[256] = "";
+    int branch = ap->copy.kind == COPY_BRANCH;
+    char *mode = xstrdup(j_as_str(j_obj_get(ap->copy.terms, "mode"), ""));
+    session_socket(ap, t, sock, sizeof sock);
+    int rc = tui_copy_begin(t, sock, ap->copy.terms, ap->copy.prompt, ap->copy.attachments, err, sizeof err);
+    ap->copy.terms = ap->copy.attachments = NULL;            /* consumed */
+    if (rc == 0) rename_session(ap, t, ap->copy.name);
+    if (rc != 0) {
+        sys_msg_error(ap, xstrdupf("The copy session-%s is there, but without the model, mode and permissions of "
+                                   "the original%s: %s.", t->id,
+                                   ap->copy.prompt ? ", and its prompt may not have been sent" : "", err));
+    } else if (branch && opened) {
+        int m = ux_mode_from_name(mode);
+        if (m >= 0 && !app_mode_off(ap, (UxMode)m, t->project)) ap->mode = (UxMode)m;
+        sys_msg_owned(ap, xstrdupf("Branched: you are in \"%s\" (%s).\nThe original is %s; /resume opens it%s.",
+                             ap->copy.name, t->id, ap->copy.from,
+                             ap->copy.was_working ? ", and it goes on with its turn" : ""));
+    } else if (!branch) {
+        sys_msg_owned(ap, xstrdupf("%s · %s · fdx session attach %s · edits this folder%s",
+                             ap->copy.prompt ? "Session running" : "Session waits for a prompt",
+                             ap->copy.name, t->id,
+                             ap->copy.prompt ? "" : " · /agents, then Space sends it one"));
+    }
+    free(mode);
+    copy_forget(ap);
 }
 
 void app_do_command(App *ap, const char *line) {
@@ -4830,7 +4983,10 @@ void app_do_command(App *ap, const char *line) {
             ap->cur->goal = xstrdup(arg);
             sys_msg(ap, xstrdupf("Goal set: %s\nIt goes to the agent with every message from here on.", arg));
         }
-    } else if (!strcmp(cmd, "/subtask")) cmd_side_agent(ap, arg, 0);
+    } else if (!strcmp(cmd, "/plan")) cmd_plan(ap, arg);
+    else if (!strcmp(cmd, "/branch")) cmd_copy(ap, arg, COPY_BRANCH);
+    else if (!strcmp(cmd, "/fork")) cmd_copy(ap, arg, COPY_FORK);
+    else if (!strcmp(cmd, "/subtask")) cmd_side_agent(ap, arg, 0);
     else if (!strcmp(cmd, "/btw")) cmd_side_agent(ap, arg, 1);
     else if (!strcmp(cmd, "/memory")) cmd_memory(ap);
     else if (!strcmp(cmd, "/loop")) {
@@ -5011,7 +5167,6 @@ void app_do_command(App *ap, const char *line) {
 /* ---- submit ---- */
 /* The process of the open session is gone and the prompt needs it: start it
  * again under the same id. The prompt stays in the editor until then. */
-static void start_session_resume(App *ap, const char *project, const char *id);
 static int submit_restarts(App *ap) {
     TuiSession *t = ap->cur;
     if (t->attached || !t->ed.buf.len) return 0;
@@ -5085,7 +5240,11 @@ static void submit_input(App *ap) {
 
     switch (ed_send_kind(text)) {
     case ED_SEND_COMMAND:
+        ap->cmd_atts = picked;
+        ap->cmd_natt = npick;
         app_do_command(ap, text);
+        ap->cmd_atts = NULL;
+        ap->cmd_natt = 0;
         break;
     case ED_SEND_SHELL:
         /* shell mode: run directly, add its output to the session */
@@ -6277,8 +6436,11 @@ static void finish_session_create(App *ap) {
     if (ap->create_id[0]) {
         app_sync_sessions(ap);
         TuiSession *t = app_session_by_id(ap, ap->create_id);
-        if (t) {
+        if (t && ap->copy.kind == COPY_FORK) {
+            copy_started(ap, t, 0);
+        } else if (t) {
             int opened = open_started(ap, t);
+            if (ap->copy.kind == COPY_BRANCH) copy_started(ap, t, opened);
             if (opened && !was_resume && app_simulated(ap)) sys_msg(ap, SIMULATED_HELP);
             if (opened) app_report_rules(ap, t->project);
             if (opened) send_waiting(ap);
@@ -6298,6 +6460,7 @@ static void finish_session_create(App *ap) {
     } else {
         const char *err = ap->create_err[0] ? ap->create_err : "Session creation failed.";
         ap->send_on_open = 0;
+        copy_forget(ap);                          /* it is saved, and /resume opens it */
         if (ap->cur) sys_msg_error(ap, err);
         if (!was_resume && ap->create_task) {     /* never lose what was typed */
             ed_set_text(&ap->new_ed, ap->create_task);
@@ -9557,6 +9720,7 @@ int app_run(App *ap) {
         /* drain internal events (background creation, shell completion) */
         Ev e;
         shell_jobs_poll(ap);
+        app_follow_tree(ap);
         continue_from_command_line(ap);
         while (ev_poll(&e)) {
             if (e.type == EV_SESS_CREATED) finish_session_create(ap);

@@ -1,0 +1,30 @@
+Resume this session with: fdx --resume 7cc3472d
+Worktree kept at /home/me/shop/.claude/worktrees/feature-aut
+h
+Return to it with: fdx --worktree feature-auth --resume 7cc3
+472d
+
+1 session is still running in the background:
+  7cc3472d
+  fdx session list · fdx session stop <id>
+  An idle one stops by itself after 60 minutes.
+$
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

@@ -1036,7 +1036,7 @@ static const char *const CLAUDE_KEYS[] = {
     "language", "editorMode", "apiKeyHelper", "showTurnDuration", "spinnerVerbs", "prefersReducedMotion",
     "terminalProgressBarEnabled", "verbose",
     "spinnerTipsEnabled",           /* fdx shows no tips */
-    "statusLine",
+    "claudeMdExcludes", "pluginConfigs", "statusLine", "worktree",
 };
 
 /* And those that only fdx's own files have. */
@@ -1122,6 +1122,24 @@ static void settings_apply_effort(Config *c, const JVal *o, int source) {
     if ((v = j_obj_get(o, "showThinkingSummaries"))) c->thinking_summaries = j_as_bool(v, 0);
 }
 
+static void settings_apply_worktree(Config *c, const JVal *o) {
+    const JVal *w = j_obj_get(o, "worktree"), *links = j_obj_get(w, "symlinkDirectories");
+    const char *base = j_as_str(j_obj_get(w, "baseRef"), NULL);
+    if (base && strcmp(base, "head") && strcmp(base, "fresh"))
+        fprintf(stderr, "fdx: ignoring worktree.baseRef '%.40s': it is \"fresh\" or \"head\"\n", base);
+    else if (base) c->wt_from_head = !strcmp(base, "head");
+    for (size_t i = 0; i < j_arr_len(links); i++) {
+        const char *dir = j_as_str(j_arr_get(links, i), "");
+        size_t used = strlen(c->wt_links);
+        if (!*dir || strchr(dir, '\n')) continue;
+        if (used + strlen(dir) + 2 > sizeof c->wt_links) {
+            fprintf(stderr, "fdx: worktree.symlinkDirectories is too long, the rest is left out\n");
+            break;
+        }
+        snprintf(c->wt_links + used, sizeof c->wt_links - used, "%s\n", dir);
+    }
+}
+
 static void settings_apply_claude(Config *c, JVal *o, const SettingsFile *file) {
     int source = file->source, shared = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
     JVal *env = j_obj_get(o, "env");
@@ -1138,6 +1156,7 @@ static void settings_apply_claude(Config *c, JVal *o, const SettingsFile *file) 
     settings_apply_effort(c, o, source);
     settings_apply_skills(c, o);
     settings_apply_documented(c, o, source);
+    settings_apply_worktree(c, o);
     settings_apply_hooks(c, o, source, file->scope);
     settings_apply_key_helper(c, o, source);
 }
@@ -1159,6 +1178,7 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     int from_project = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
     settings_apply_fallback(c, j_obj_get(o, "fallbackModel"));
     settings_apply_effort(c, o, source);
+    settings_apply_worktree(c, o);
     if (!from_project) settings_apply_pricing(c, j_obj_get(o, "modelPricing"));
     const char *model = j_as_str(j_obj_get(o, "model"), "");
     if (model[0]) {
@@ -1476,6 +1496,10 @@ void config_sources_report(const Config *c, const char *project_root, Sb *out) {
     if (!n) sb_add(out, "none");
 }
 
+const char *config_local_root(const char *project_root, char *buf, size_t n) {
+    return project_root && wt_main_of(project_root, buf, n) ? buf : project_root;
+}
+
 int config_settings_files(const char *project_root, SettingsFile out[FDX_SETTINGS_FILES]) {
     static const struct { const char *name; int source; HookSource scope; } SCOPE[] = {
         { "settings.json", PERM_SRC_USER, HOOK_SRC_USER },
@@ -1483,8 +1507,8 @@ int config_settings_files(const char *project_root, SettingsFile out[FDX_SETTING
         { "settings.local.json", PERM_SRC_LOCAL, HOOK_SRC_LOCAL },
     };
     int n = 0;
-    char *home = fs_home_dir();
-    const char *moved = getenv("CLAUDE_CONFIG_DIR");
+    char *home = fs_home_dir(), main_dir[PATH_MAX];
+    const char *moved = getenv("CLAUDE_CONFIG_DIR"), *local = config_local_root(project_root, main_dir, sizeof main_dir);
     for (int i = 0; i < 3; i++) {
         int user = SCOPE[i].scope == HOOK_SRC_USER;
         if (!user && !(project_root && project_root[0])) continue;
@@ -1494,7 +1518,7 @@ int config_settings_files(const char *project_root, SettingsFile out[FDX_SETTING
             if (user && claude && moved && moved[0])
                 snprintf(f->path, sizeof f->path, "%s/%s", moved, SCOPE[i].name);
             else
-                snprintf(f->path, sizeof f->path, "%s/%s/%s", user ? home : project_root,
+                snprintf(f->path, sizeof f->path, "%s/%s/%s", user ? home : i == 2 ? local : project_root,
                          claude ? ".claude" : user ? ".config/fdx" : ".fdx", SCOPE[i].name);
         }
     }
@@ -1524,6 +1548,7 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     c->language[0] = c->api_key_helper[0] = c->attribution_commit[0] = c->attribution_pr[0] = 0;
     c->vim = c->reduced_motion = c->hide_turn_time = c->hide_progress = c->verbose = 0;
     c->nverbs = c->verbs_only = 0;
+    c->wt_from_head = c->wt_links[0] = 0;
     /* the list first: an "env" block in one file must not choose the others */
     SettingsFile files[FDX_SETTINGS_FILES];
     int nfiles = config_settings_files(project_root, files);

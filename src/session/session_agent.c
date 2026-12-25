@@ -103,6 +103,7 @@ JVal *sagent_history_so_far(FdxSession *s) {
     for (size_t i = 0; i < a->conv.n; i++) {
         Msg *m = a->conv.msgs[i];
         if ((m->type == MSG_AGENT || m->type == MSG_THINKING) && m->id > s->delta_msg_id) continue;   /* see pump_deltas() */
+        if (m->unsent && !m->sent) continue;                             /* see pump_activity() */
         JVal *o = msg_to_json(m);
         if (m->type == MSG_AGENT && m->id == s->delta_msg_id && m->text &&
             strlen(m->text) > s->delta_sent) {
@@ -405,8 +406,8 @@ static void pump_status(FdxSession *s);
 /* All agents share one file, so writing it needs all of them to hold still.
  * Another agent's thread may hold its lock for a moment, or wait for the
  * storage: never block on it, try again. */
-void sagent_flush(FdxSession *s) {
-    if (!s->agent) return;
+int sagent_flush(FdxSession *s) {
+    if (!s->agent) return 0;
     for (int attempt = 0; attempt < 20; attempt++) {
         if (attempt) msleep(1);
         if (s->eng && pthread_mutex_trylock(&s->eng->spawn_mx) != 0) continue;   /* the list grows */
@@ -415,8 +416,9 @@ void sagent_flush(FdxSession *s) {
         if (held == n) storage_flush();
         for (size_t i = held; i > 0; i--) pthread_mutex_unlock(&s->mgr.a[i - 1]->mx);
         if (s->eng) pthread_mutex_unlock(&s->eng->spawn_mx);
-        if (held == n) return;
+        if (held == n) return 1;
     }
+    return 0;
 }
 
 static AgentStatus status_sent = (AgentStatus)-1;     /* the last one pump_status saw */
@@ -616,12 +618,14 @@ static void publish_text(FdxSession *s, const char *event, int msg_id, char *del
  * a slow client that triggers outbound backpressure can never lose
  * mid-message text: the next frame re-carries the full unsent tail.
  * Message ids only grow, so everything up to delta_msg_id has been published,
- * and of that one delta_sent bytes. */
-static void pump_deltas(FdxSession *s, int before) {
+ * and of that one delta_sent bytes. Returns 1 when text is left that stands
+ * behind an activity no event has told of: that goes first. */
+static int pump_deltas(FdxSession *s, int before) {
     Agent *a = s->agent;
     for (;;) {
         int prev = s->delta_msg_id, next = -1;
         size_t sent = 0;
+        int wait = 0;
         /* copy the text UNDER the lock: msg_append may realloc it
          * concurrently (heap-use-after-free found by ASAN) */
         char *tail = NULL, *text = NULL;
@@ -637,6 +641,8 @@ static void pump_deltas(FdxSession *s, int before) {
                 if (len > s->delta_sent) tail = xstrndup(m->text + s->delta_sent, len - s->delta_sent);
                 if (len > s->delta_sent) s->delta_sent = len;
             } else {
+                /* a row that nobody was told of stands before it */
+                if (before == INT_MAX && a->conv.unsent_from && a->conv.unsent_from < m->id) { wait = 1; break; }
                 next = m->id;
                 sent = len;
                 thought = m->type == MSG_THINKING;
@@ -645,7 +651,7 @@ static void pump_deltas(FdxSession *s, int before) {
         }
         pthread_mutex_unlock(&a->mx);
         if (tail) publish_text(s, "agent.message.delta", prev, tail);
-        if (next < 0) return;
+        if (next < 0) return wait;
         if (s->delta_open) publish_text(s, "agent.message.completed", prev, NULL);
         s->delta_msg_id = next;
         s->delta_sent = sent;
@@ -666,79 +672,105 @@ void sagent_mark_published(FdxSession *s) {
         s->delta_sent = strlen(m->text);
         break;
     }
+    for (size_t i = 0; i < a->conv.n; i++) a->conv.msgs[i]->unsent = 0;
+    a->conv.unsent_from = 0;
     pthread_mutex_unlock(&a->mx);
 }
 
-/* The latest activity row stands behind the text that came before it. */
-static int last_activity_id(Agent *a) {
-    int id = -1;
+static unsigned long hash_text(unsigned long h, const char *s) {
+    for (; s && *s; s++) h = (h ^ (unsigned char)*s) * 1099511628211UL;
+    return (h ^ 0xffUL) * 1099511628211UL;
+}
+
+/* A string of the event, at most `max` bytes of it. */
+static JVal *cut_text(const char *s, size_t max) {
+    char *cut = xstrncut(s, max);
+    JVal *v = j_str(cut);
+    free(cut);
+    return v;
+}
+
+/* The oldest row that differs from what the clients were told, as an event; or
+ * NULL. Only rows from the oldest changed one on are looked at. */
+static JVal *next_row(Agent *a, int *id) {
+    JVal *pl = NULL;
     pthread_mutex_lock(&a->mx);
-    for (size_t i = a->conv.n; i > 0 && id < 0; i--)
-        if (a->conv.msgs[i - 1]->type == MSG_ACTIVITY) id = a->conv.msgs[i - 1]->id;
+    Conv *c = &a->conv;
+    size_t at = c->unsent_from ? c->n : 0;
+    while (at > 0 && c->msgs[at - 1]->id >= c->unsent_from) at--;
+    for (size_t i = at; c->unsent_from && i < c->n && !pl; i++) {
+        Msg *m = c->msgs[i];
+        if (m->type != MSG_ACTIVITY || !m->unsent) continue;
+        m->unsent = 0;
+        c->unsent_from = m->id + 1;
+        const Activity *v = &m->act;
+        unsigned long h = hash_text(hash_text(hash_text((unsigned long)v->status + 1, v->summary),
+                                              v->detail), v->expanded);
+        h = (h ^ (unsigned long)v->detail_kind) * 1099511628211UL;
+        if (!h) h = 1;
+        if (h == m->sent) continue;
+        m->sent = h;
+        /* what the agent does now belongs to its latest row */
+        int latest = 1;
+        for (size_t k = i + 1; k < c->n && latest; k++) latest = c->msgs[k]->type != MSG_ACTIVITY;
+        pl = j_obj();
+        j_obj_set(pl, "message_id", j_num(m->id));
+        j_obj_set(pl, "operation", cut_text(latest ? a->op : "", 255));
+        j_obj_set(pl, "description", cut_text(v->summary, 511));
+        j_obj_set(pl, "detail", cut_text(v->detail, 4095));
+        j_obj_set(pl, "detail_kind", j_str(v->detail_kind == ACT_DETAIL_DIFF ? "diff" :
+                                           v->detail_kind == ACT_DETAIL_PLAN ? "plan" : "text"));
+        j_obj_set(pl, "expanded", cut_text(v->expanded, 16383));
+        j_obj_set(pl, "status", j_str(v->status == ACT_RUNNING ? "running" : v->status == ACT_DONE ? "done"
+                                    : v->status == ACT_FAIL ? "failed" : "pending"));
+        *id = m->id;
+    }
+    if (!pl) c->unsent_from = 0;
     pthread_mutex_unlock(&a->mx);
-    return id;
+    return pl;
 }
 
-static void pump_activity(FdxSession *s) {
+/* A retry that waits before anything ran has no row to stand in: only the
+ * operation says why nothing happens. */
+static void pump_retry(FdxSession *s) {
     Agent *a = s->agent;
+    char op[sizeof s->retry_told] = "";
     pthread_mutex_lock(&a->mx);
-    char summary[512] = "";
-    char opcopy[256] = "";
-    char detailcopy[4096] = "";
-    char expandedcopy[16384] = "";
-    ActDetailKind dkind = ACT_DETAIL_TEXT;
-    ActStatus st = ACT_PENDING;
-    for (size_t i = a->conv.n; i > 0; i--) {
-        Msg *m = a->conv.msgs[i - 1];
-        if (m->type == MSG_ACTIVITY) {
-            if (m->act.summary) snprintf(summary, sizeof summary, "%s", m->act.summary);
-            if (m->act.detail) snprintf(detailcopy, sizeof detailcopy, "%s", m->act.detail);
-            if (m->act.expanded) snprintf(expandedcopy, sizeof expandedcopy, "%s", m->act.expanded);
-            dkind = m->act.detail_kind;
-            st = m->act.status;
-            break;
-        }
-        if (m->type == MSG_USER) break;
+    if (a->op && !strncmp(a->op, "retrying ", 9)) {
+        snprintf(op, sizeof op, "%s", a->op);
+        for (size_t i = a->conv.n; i > 0 && a->conv.msgs[i - 1]->type != MSG_USER; i--)
+            if (a->conv.msgs[i - 1]->type == MSG_ACTIVITY) { op[0] = 0; break; }
     }
-    /* snapshot op under the same lock: eng_op may free/replace a->op
-     * concurrently (heap-use-after-free found by ASAN) */
-    if (a->op) snprintf(opcopy, sizeof opcopy, "%s", a->op);
     pthread_mutex_unlock(&a->mx);
-
-    /* Hash the detail and status too: a preview can land while the summary
-     * stays the same, and skipping it would leave the mirror stale. */
-    unsigned long hash = (unsigned long)st + 1;
-    for (const char *q = detailcopy; *q; q++)
-        hash = (hash ^ (unsigned char)*q) * 1099511628211UL;
-    for (const char *q = expandedcopy; *q; q++)
-        hash = (hash ^ (unsigned char)*q) * 1099511628211UL;
-    /* A retry that waits before anything ran has no row to stand in: only the
-     * operation changes, and the person must see why nothing happens. */
-    if (!summary[0] && !strncmp(opcopy, "retrying ", 9))
-        for (const char *q = opcopy; *q; q++)
-            hash = (hash ^ (unsigned char)*q) * 1099511628211UL;
-    if (strcmp(summary, s->last_activity) == 0 && hash == s->last_detail_hash) return;
-    int had = s->last_activity[0] != 0;
-    snprintf(s->last_activity, sizeof s->last_activity, "%s", summary);
-    s->last_detail_hash = hash;
-
-    if (had && summary[0]) {
-        /* coarse tool events (PRD 9.5): activity transitions */
-        JVal *pl = j_obj();
-        j_obj_set(pl, "description", j_str(summary));
-        sess_publish(s, "tool.started", pl);
-    }
+    if (!strcmp(op, s->retry_told)) return;
+    snprintf(s->retry_told, sizeof s->retry_told, "%s", op);
     JVal *pl = j_obj();
-    j_obj_set(pl, "operation", j_str(opcopy));
-    j_obj_set(pl, "description", j_str(summary));
-    j_obj_set(pl, "detail", j_str(detailcopy));
-    j_obj_set(pl, "detail_kind", j_str(dkind == ACT_DETAIL_DIFF ? "diff" :
-                                        dkind == ACT_DETAIL_PLAN ? "plan" : "text"));
-    j_obj_set(pl, "expanded", j_str(expandedcopy));
-    j_obj_set(pl, "status", j_str(
-        st == ACT_RUNNING ? "running" : st == ACT_DONE ? "done"
-      : st == ACT_FAIL ? "failed" : "pending"));
+    j_obj_set(pl, "operation", j_str(op));
+    j_obj_set(pl, "description", j_str(""));
     sess_publish(s, "agent.activity", pl);
+}
+
+/* Every activity that changed -> one agent.activity event each, in order, and
+ * each behind the text that stands before it. */
+static void pump_activity(FdxSession *s) {
+    int id = 0;
+    for (JVal *pl; (pl = next_row(s->agent, &id)); ) {
+        pump_deltas(s, id);
+        if (s->row_told) {
+            /* coarse tool events (PRD 9.5): activity transitions */
+            JVal *o = j_obj();
+            j_obj_set(o, "description", j_str(j_as_str(j_obj_get(pl, "description"), "")));
+            sess_publish(s, "tool.started", o);
+        }
+        s->row_told = 1;
+        sess_publish(s, "agent.activity", pl);
+    }
+    pump_retry(s);
+}
+
+/* All that is new in the conversation, in its order. */
+static void pump_conversation(FdxSession *s) {
+    do pump_activity(s); while (pump_deltas(s, INT_MAX));
 }
 
 static void pump_status(FdxSession *s) {
@@ -757,11 +789,10 @@ static void status_changed(FdxSession *s, AgentStatus st) {
     /* the text first: whoever sees the end of the turn has all of it */
     if (st == AG_DONE || st == AG_FAILED || st == AG_STOPPED) {
         if (s->eng) engine_pump(s->eng, sess_engine_bridge, s);
-        pump_deltas(s, INT_MAX);
+        pump_conversation(s);
         if (s->delta_open) publish_text(s, "agent.message.completed", s->delta_msg_id, NULL);
         s->delta_open = 0;
-        s->last_activity[0] = 0;
-        s->last_detail_hash = 0;
+        s->row_told = 0;
     }
     const char *ev = NULL;
     switch (st) {
@@ -995,12 +1026,7 @@ void sagent_pump(FdxSession *s) {
              * floods the client queue (backpressure drops would truncate the
              * mirrored text mid-message). */
             case EV_MSG:      text_dirty = 1; break;
-            case EV_ACT:
-                /* a subagent at work must not send the last row of the main agent again */
-                if (e.agent_id != s->agent->id) break;
-                pump_deltas(s, last_activity_id(s->agent));
-                pump_activity(s);
-                break;
+            case EV_ACT:      if (e.agent_id == s->agent->id) pump_activity(s); break;
             case EV_STATUS:   pump_status(s); pump_worker_status(s); break;
             case EV_APPROVAL: break;          /* looked at below, every time */
             case EV_CHANGES: {
@@ -1016,7 +1042,7 @@ void sagent_pump(FdxSession *s) {
             default: break;
         }
     }
-    if (text_dirty) pump_deltas(s, INT_MAX);   /* one coalesced tail frame per burst */
+    if (text_dirty) pump_conversation(s);      /* one coalesced tail frame per burst */
     answer_for_mode(s);
     pump_approval(s);
 }

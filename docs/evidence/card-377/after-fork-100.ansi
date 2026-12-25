@@ -1,0 +1,40 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.153[0m
+[1m[36m █  ✻   █  [0m[90msession-cafcac5b ✓ · standin-1[39m
+[1m[36m ▜██████▛  [0;2m[90m/data/workspace/wt/tmp-fdx-377/cap/demo[0m
+
+[1m> [0mfix the login
+
+[1m[36m● [0mHello from the stand-in. You said: fix the login
+[2m[90m· Branched: you are in "with a cookie" (cafcac5b).[0m
+[2m[90m  The original is 1bb3d6bc; /resume opens it.[0m
+[1m> [0monly here
+
+[1m[36m● [0mHello from the stand-in. You said: only here
+[2m[90m· Session running · with a cookie (fork) · fdx session attach 98691c22 · edits this folder[0m
+[2m[90m· Session waits for a prompt · with a cookie (fork 2) · fdx session attach 2fdec0d9 · edits this[0m
+[2m[90m  folder · /agents, then Space sends it one[0m
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                                                                      [7m[32m ✓ session-2fdec0d9 finished [0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

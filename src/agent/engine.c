@@ -30,10 +30,11 @@
 #include "config.h"
 #include "../storage.h"
 #include "../util.h"
+#include "../worktree.h"
 #include "../log.h"
 #include "../engine/engine.h"
 #include "agent_hooks.h"
-#include "sysprompt.h"
+#include "memory.h"
 #include "../permissions.h"
 #include "../ipc/json.h"
 #include "../diffutil.h"
@@ -48,6 +49,7 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <limits.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
@@ -522,6 +524,8 @@ static void classify_tool(const char *name, PermClass *cls, const char **verb,
     else if (!strcmp(name, "stop_agent")) { *cls = PC_READ; *verb = "Stopped"; *title = "Stop subagent"; *single_line = 1; }
     else if (!strcmp(name, "todo.write")) { *cls = PC_READ; *verb = "Updated"; *title = "Todo list"; *single_line = 1; }
     else if (!strcmp(name, "AskUserQuestion")) { *cls = PC_READ; *verb = "Asked"; *title = "User question"; *single_line = 1; }
+    else if (!strcmp(name, "EnterWorktree")) { *cls = PC_READ; *verb = "Entered"; *title = "Enter worktree"; *single_line = 1; }
+    else if (!strcmp(name, "ExitWorktree")) { *cls = PC_READ; *verb = "Left"; *title = "Leave worktree"; *single_line = 1; }
     else if (!strcmp(name, "Skill")) { *cls = PC_READ; *verb = "Loaded"; *title = "Skill"; *single_line = 1; }
     else { *cls = PC_READ; *verb = "Did"; *title = "Operation"; }
 }
@@ -794,7 +798,8 @@ static int eng_plan_tool(EngCtx *c, const char *p, char **out, size_t *outlen,
         *outlen = s.len;
         record_tool_call(c, "ExitPlanMode", plan, TI_OK, *out);
         eng_lock(a);
-        Msg *m = conv_add_activity(&a->conv, "Plan approved", NULL, ACT_DONE);
+        Msg *m = conv_add_activity(&a->conv, "Plan approved", plan, ACT_DONE);
+        conv_set_activity_kind(m, ACT_DETAIL_PLAN);
         eng_unlock(a);
         storage_note_activity(a, m);
     } else {
@@ -1719,13 +1724,16 @@ static char *eng_skills(void *ud, long window, int start) {
     return l ? l : xstrdup("");
 }
 
-/* A file was read or changed: skills with paths: for it are offered from now on. */
-static void skills_note_path(EngCtx *c, const char *tool, const char *p) {
+static int is_file_tool(const char *tool) {
     static const char *const FILES[] = { "read", "write", "create", "edit", "edit_once", "edit_all",
         "notebook.edit", "fs.read", "fs.write", "fs.create", "fs.edit", NULL };
-    int is_file = 0;
-    for (int i = 0; FILES[i]; i++) is_file |= !strcmp(tool, FILES[i]);
-    if (!is_file || !p) return;
+    for (int i = 0; FILES[i]; i++) if (!strcmp(tool, FILES[i])) return 1;
+    return 0;
+}
+
+/* A file was read or changed: skills with paths: for it are offered from now on. */
+static void skills_note_path(EngCtx *c, const char *tool, const char *p) {
+    if (!is_file_tool(tool) || !p) return;
     const char *root = a_root(c);
     size_t n = strlen(root);
     if (!strncmp(p, root, n) && p[n] == '/') p += n + 1;
@@ -1797,6 +1805,218 @@ static int rule_asks(EngCtx *c, const char *name, const char *title, const char 
     return ok;
 }
 
+/* ---- worktrees ---- */
+
+/* The worktree this agent is kept in: its session was started there with
+ * --worktree, it went there with EnterWorktree, or its kind has a worktree of
+ * its own. 0: it works in an ordinary checkout. */
+static int kept_in_tree(EngCtx *c, WtPlace *p) {
+    Agent *a = c->a;
+    const char *root = a_root(c);
+    Worktree w;
+    if (wt_place(root, p) != 0 || !p->linked) return 0;
+    return (a->tree && !strcmp(a->tree, root)) || (a->root && a->def && a->def->worktree) || wt_load(&w, p->top) == 0;
+}
+
+/* As documented: in a worktree neither a file of the main checkout is changed
+ * nor a command run there. What to tell the model, or NULL. */
+static char *leaves_tree(EngCtx *c, const char *name, PermClass cls, const char *p, const char *q) {
+    WtPlace at;
+    int line = !strcmp(name, "run") || !strcmp(name, "terminal.start");
+    if (!line && cls != PC_WRITE) return NULL;
+    if (!kept_in_tree(c, &at)) return NULL;
+    const char *root = a_root(c);
+    if (line)
+        return !wt_line_leaves(p, root, at.top, at.main) ? NULL
+             : xstrdupf("This session works in the worktree %s. The command would run in the main checkout %s, or point "
+                        "git at it, and was not started. Run it in the worktree, without cd, git -C, --git-dir or GIT_DIR "
+                        "to the main checkout.", at.top, at.main);
+    int moves = !strcmp(name, "fs.move") || !strcmp(name, "fs.copy");
+    const char *path = wt_path_leaves(p, root, at.top, at.main) ? p
+                     : moves && wt_path_leaves(q, root, at.top, at.main) ? q : NULL;
+    if (!path) return NULL;
+    return xstrdupf("This session works in the worktree %s, and %.300s is in the main checkout. Change the same file in the "
+                    "worktree instead.", at.top, path);
+}
+
+static int tree_result(EngCtx *c, const char *name, const char *args, char *row, char *said, int ok,
+                       char **out, size_t *outlen, int *fail) {
+    *fail = !ok;
+    *out = said;
+    *outlen = strlen(said);
+    record_tool_call(c, name, args, ok ? TI_OK : TI_FAILED, said);
+    if (row) skill_row(c, row, said, ok ? ACT_DONE : ACT_FAIL);
+    free(row);
+    if (!ok) note_fail(c, name, args);
+    return 0;
+}
+
+static void go_to_tree(EngCtx *c, const char *tree) {
+    Engine *e = c->mgr->eng;
+    engine_agent_enter(c->a, tree);
+    free(c->a->cwd);
+    c->a->cwd = NULL;
+    c->ops.root = a_root(c);
+    if (e && e->on_tree) e->on_tree(e->tree_ud, tree);
+}
+
+static int agent_mode_is(Agent *a, AgentMode m) {
+    eng_lock(a);
+    int is = a->mode == m;
+    eng_unlock(a);
+    return is;
+}
+
+static int enter_worktree(EngCtx *c, const JVal *in, const char *args, PermDecision pd,
+                          char **out, size_t *outlen, int *fail) {
+    static const char NAME[] = "EnterWorktree";
+    const char *name = j_as_str(j_obj_get(in, "name"), NULL), *path = j_as_str(j_obj_get(in, "path"), NULL);
+    if (name && !*name) name = NULL;
+    if (path && !*path) path = NULL;
+    WtPlace here, there;
+    char real[PATH_MAX], err[500] = "", made_up[40];
+    const char *root = a_root(c);
+    int inside = kept_in_tree(c, &here);
+    if (name && path) snprintf(err, sizeof err, "Give either name or path, not both.");
+    else if (inside && !path)
+        snprintf(err, sizeof err, "This session is in the worktree %.300s already. Use path to go to another one, or "
+                                  "ExitWorktree first.", here.top);
+    else if (wt_place(root, &here) != 0)
+        snprintf(err, sizeof err, "Can only use a worktree in a git repository.");
+
+    /* a rule is asked about before anything is answered */
+    int ask = pd == PERM_ASK, elsewhere = 0;
+    if (path && !*err) {
+        char *full = path[0] == '/' ? xstrdup(path) : path_join(root, path);
+        if (!realpath(full, real) || wt_place(real, &there) != 0 || strcmp(there.top, real) || !there.linked)
+            snprintf(err, sizeof err, "%.300s is not a git worktree.", path);
+        else if (strcmp(there.main, here.main) && (inside || !path_is_within(here.main, there.main)))
+            snprintf(err, sizeof err, "%.300s is a worktree of another repository.", path);
+        else if (inside && !wt_ours(here.main, real))
+            snprintf(err, sizeof err, "From a worktree only another one under %.250s/.claude/worktrees/ can be entered. "
+                                      "Leave this one first (ExitWorktree).", here.main);
+        free(full);
+        elsewhere = !*err && !wt_ours(here.main, real);
+    }
+    /* A folder elsewhere takes the right to write along. No rule and no "don't
+     * ask again" answers that, only bypass mode. */
+    if (ask || (elsewhere && !agent_mode_is(c->a, AGM_BYPASS))) {
+        char *feedback = NULL, *why = elsewhere
+            ? xstrdupf("The session moves to this worktree outside %s/.claude/worktrees/ and may write there.", here.main)
+            : xstrdup("A permission rule asks before this tool runs.");
+        int ok = request_approval(c, NAME, "Enter worktree", path ? (*err ? path : real) : name ? name : "a new worktree", why,
+                                  NULL, 0, 1, NULL, &feedback);
+        free(why);
+        c->ran_from = now_ms();
+        if (!ok) return user_refused(c, NAME, "Enter worktree", path ? path : name, feedback, out, outlen, fail);
+        free(feedback);
+    }
+    if (*err) return tree_result(c, NAME, args, NULL, xstrdup(err), 0, out, outlen, fail);
+    Worktree w;
+    if (!path) {
+        WtOptions o = { c->cfg->wt_from_head, c->cfg->wt_links };
+        if (!name) { wt_random_name(made_up, sizeof made_up); name = made_up; }
+        if (wt_open(&w, root, name, &o, err, sizeof err) != 0)
+            return tree_result(c, NAME, args, NULL, xstrdupf("No worktree was made: %s.", err), 0, out, outlen, fail);
+        snprintf(real, sizeof real, "%s", w.path);
+    }
+    go_to_tree(c, real);
+    return tree_result(c, NAME, args, xstrdupf("%s worktree %s", !path && w.created ? "Made and entered" : "Entered",
+                                               path_base(real)),
+                       xstrdupf("The session now works in the worktree %s%s%s. Relative paths and commands start there. "
+                                "Files of the main checkout %s are not to be changed from here.",
+                                real, path ? "" : " on the branch ", path ? "" : w.branch, here.main),
+                       1, out, outlen, fail);
+}
+
+static int exit_worktree(EngCtx *c, const JVal *in, const char *args, PermDecision pd,
+                         char **out, size_t *outlen, int *fail) {
+    static const char NAME[] = "ExitWorktree";
+    Engine *e = c->mgr->eng;
+    const char *action = j_as_str(j_obj_get(in, "action"), "");
+    int removes = !strcmp(action, "remove"), force = j_as_bool(j_obj_get(in, "discard_changes"), 0);
+    WtPlace here;
+    Worktree w;
+    WtWork k;
+    char err[500] = "", what[120];
+    if (!removes && strcmp(action, "keep")) snprintf(err, sizeof err, "action is \"keep\" or \"remove\".");
+    else if (!kept_in_tree(c, &here)) snprintf(err, sizeof err, "This session is in no worktree: there is nothing to leave.");
+    else if (removes && (wt_load(&w, here.top) != 0 || !wt_ours(here.main, here.top)))
+        snprintf(err, sizeof err, "%.300s was not made by fdx, so fdx does not remove it. Leave it with action \"keep\".",
+                 here.top);
+    else if (removes && e && e->tree_used && e->tree_used(e->tree_ud, here.top))
+        snprintf(err, sizeof err, "Another session works in %.300s. Leave it with action \"keep\".", here.top);
+    if (removes && !*err && !force) {
+        int busy = e && e->pm && pm_running_count(e->pm) > 0;
+        for (size_t i = 0; i < c->mgr->n && !busy; i++) {
+            Agent *a = c->mgr->a[i];
+            eng_lock(a);
+            busy = a != c->a && (a->status == AG_WORKING || a->status == AG_WAITING);
+            eng_unlock(a);
+        }
+        if (busy) snprintf(err, sizeof err, "A subagent or a background command may still work in %.250s. Wait for it or "
+                                            "stop it, or pass discard_changes.", here.top);
+    }
+    char *tree = xstrdup(*err ? a_root(c) : here.top);
+    int work = removes && !*err && wt_work(&w, &k);
+    if (removes && !*err) wt_work_text(&k, what, sizeof what);
+    /* With work in it somebody says yes: a person, an allow rule, or the auto
+     * and bypass modes. */
+    if (pd == PERM_ASK || (work && pd != PERM_ALLOW && !agent_mode_is(c->a, AGM_AUTO) && !agent_mode_is(c->a, AGM_BYPASS))) {
+        char *feedback = NULL;
+        char *why = work ? xstrdupf("Removing this worktree and its branch %s deletes %s.", w.branch, what)
+                         : xstrdup("A permission rule asks before this tool runs.");
+        int ok = request_approval(c, NAME, removes ? "Remove worktree" : "Leave worktree", tree, why, NULL, 0,
+                                  pd == PERM_ASK, NULL, &feedback);
+        free(why);
+        c->ran_from = now_ms();
+        if (!ok) {
+            free(tree);
+            return user_refused(c, NAME, "Leave worktree", args, feedback, out, outlen, fail);
+        }
+        free(feedback);
+    }
+    if (*err) {
+        free(tree);
+        return tree_result(c, NAME, args, NULL, xstrdup(err), 0, out, outlen, fail);
+    }
+    /* back to where the session was started; when that is this very worktree,
+     * to the main checkout */
+    int entered = c->a->tree && strcmp(c->a->tree, c->mgr->root) && fs_is_dir(c->mgr->root);
+    go_to_tree(c, entered ? NULL : here.main);
+    char *said, *row;
+    int ok = 1;
+    if (!removes) {
+        said = xstrdupf("The session works in %s again. The worktree %s stays as it is.", a_root(c), tree);
+        row = xstrdupf("Left worktree %s", path_base(tree));
+    } else if (wt_remove(&w, err, sizeof err) == 0) {
+        said = xstrdupf("The session works in %s again. The worktree %s and its branch %s are removed (%s).",
+                        a_root(c), tree, w.branch, what);
+        row = xstrdupf("Removed worktree %s", path_base(tree));
+    } else {
+        ok = 0;
+        said = xstrdupf("The session works in %s again, but the worktree was not removed: %s.", a_root(c), err);
+        row = xstrdupf("Left worktree %s, it was not removed", path_base(tree));
+    }
+    free(tree);
+    return tree_result(c, NAME, args, row, said, ok, out, outlen, fail);
+}
+
+static int eng_worktree_tool(EngCtx *c, const char *name, const char *args, PermDecision pd,
+                             char **out, size_t *outlen, int *fail) {
+    const char *no = !is_lead(c) || c->answer
+        ? "Only the main conversation can change its worktree."
+        : c->cfg->perm_block_writes
+        ? "Worktrees cannot be entered or left while permissions.blockWritesOutsideWorkingDirectories is on. "
+          "The user can start fdx --worktree instead." : NULL;
+    if (no) return tree_result(c, name, args, NULL, xstrdup(no), 0, out, outlen, fail);
+    JVal *in = j_parse(args, strlen(args));
+    int rc = !strcmp(name, "EnterWorktree") ? enter_worktree(c, in, args, pd, out, outlen, fail)
+                                            : exit_worktree(c, in, args, pd, out, outlen, fail);
+    j_free(in);
+    return rc;
+}
+
 static const char *bash_cwd(EngCtx *c);
 static ToolResult run_bash(EngCtx *c, const char *cmd, const char *ms);
 
@@ -1843,6 +2063,11 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         if (skill) return eng_skill_tool(c, p, out, outlen, fail);
         if (question) return eng_question_tool(c, p, out, outlen, fail);
         return eng_plan_tool(c, p, out, outlen, fail);
+    }
+    if (!strcmp(name, "EnterWorktree") || !strcmp(name, "ExitWorktree")) {
+        if (pd == PERM_DENY) return rule_refused(c, name, title, p, out, outlen, fail);
+        if (planmode) return plan_refuse(c, name, p, title, out, outlen, fail);
+        return eng_worktree_tool(c, name, p ? p : "{}", pd, out, outlen, fail);
     }
     if (++c->tool_calls > c->cfg->max_iterations && !c->ops.max_turns) {
         *fail = 1;
@@ -1909,6 +2134,8 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     }
     int guarded = perm_writes_protected(name, target, a_root(c));
     if (pd == PERM_DENY) return rule_refused(c, name, title, p, out, outlen, fail);
+    char *leaves = leaves_tree(c, name, cls, p, q);
+    if (leaves) return call_refused(c, name, title, p, " (outside the worktree)", leaves, out, outlen, fail);
     if (c->cfg->perm_block_writes && cls == PC_WRITE &&
         (perm_is_settings_file(a_root(c), p) || perm_is_settings_file(a_root(c), q)))
         return call_refused(c, name, title, p, " (settings file)",
@@ -2850,6 +3077,105 @@ static int permission_hook(EngCtx *c, int destructive, const char *name, const c
     return says;
 }
 
+/* ---- instruction files (memory.h) ---- */
+
+static void memory_publish(EngCtx *c) {
+    Sb b;
+    sb_init(&b);
+    memory_report(c->a->memory, &b);
+    eng_lock(c->a);
+    free(c->a->memory_report);
+    c->a->memory_report = b.s;
+    eng_unlock(c->a);
+}
+
+/* What this agent has loaded; from the start again after a compaction, as its
+ * system prompt is. */
+static Memory *memory_now(EngCtx *c) {
+    Agent *a = c->a;
+    eng_lock(a);
+    int old = a->memory_old;
+    a->memory_old = 0;
+    eng_unlock(a);
+    char root[PATH_MAX];
+    if (!realpath(a_root(c), root)) snprintf(root, sizeof root, "%s", a_root(c));
+    if (a->memory && !old && !strcmp(a->memory->root, root)) return a->memory;
+    memory_free(a->memory);
+    Sb text;                        /* the system prompt has it */
+    sb_init(&text);
+    a->memory = memory_open(c->cfg, root, &text);
+    sb_free(&text);
+    memory_publish(c);
+    return a->memory;
+}
+
+/* The entries from `from` on are new: tell the hooks, and the person of what
+ * came during the work and of what their own settings hold back. */
+static void memory_tell(EngCtx *c, const Memory *m, size_t from, int compacted) {
+    static const char *const TYPES[] = { "User", "Project", "Local" };
+    int held = 0;
+    for (size_t i = from; i < m->n; i++) {
+        const MemoryFile *f = &m->v[i];
+        char *shown = memory_shown(m, f->path), *line = NULL;
+        if (!f->why && f->trigger) line = xstrdupf("Loaded %s", shown);
+        else if (f->why && f->withheld && !compacted && ++held <= 3)
+            line = xstrdupf("Instruction file not loaded (%s): %s", f->why, shown);
+        if (line && (c->bucket.live || c->bucket.n)) bucket_flush(c, (ActStatus)-1);   /* behind the call */
+        if (line) agent_hook_note(c->a, line, NULL, f->why != NULL);
+        free(line);
+        free(shown);
+        AgentHook h;
+        const char *why = compacted ? "compact" : f->reason;
+        if (f->why || !hook_begin(c, &h, HOOK_INSTRUCTIONS_LOADED, why)) continue;
+        agent_hook_str(&h, "file_path", f->path);
+        agent_hook_str(&h, "memory_type", TYPES[f->type]);
+        agent_hook_str(&h, "load_reason", why);
+        if (f->globs) {
+            JVal *globs = j_arr();
+            for (const char *g = f->globs; *g; g += strcspn(g, "\n"), g += *g == '\n') {
+                char *one = xstrndup(g, strcspn(g, "\n"));
+                j_arr_add(globs, j_str(one));
+                free(one);
+            }
+            agent_hook_set(&h, "globs", globs);
+        }
+        if (f->trigger) agent_hook_str(&h, "trigger_file_path", f->trigger);
+        if (f->parent) agent_hook_str(&h, "parent_file_path", f->parent);
+        agent_hook_send(&h);
+    }
+    if (held > 3) {
+        char *line = xstrdupf("and %d more instruction files not loaded", held - 3);
+        agent_hook_note(c->a, line, NULL, 1);
+        free(line);
+    }
+}
+
+/* A tool has used a file: the instructions for it go along with the result. */
+static void memory_note_use(EngCtx *c, const char *tool, const char *p) {
+    if (!p || (!is_lead(c) && c->a->def && c->a->def->no_memory)) return;
+    char *viewed = !strcmp(tool, "run") ? memory_viewed(p) : NULL;
+    if (!viewed && !is_file_tool(tool)) return;
+    const char *name = viewed ? viewed : p, *cwd = viewed ? bash_cwd(c) : NULL;
+    if (name[0] != '/') {       /* named from the folder an earlier cd left behind, or from the worktree */
+        char *full = path_join(cwd ? cwd : a_root(c), name);
+        free(viewed);
+        viewed = full;
+    }
+    Memory *m = memory_now(c);
+    size_t before = m->n;
+    Sb text;
+    sb_init(&text);
+    memory_used(m, c->cfg, viewed ? viewed : p, !strcmp(tool, "read") || !strcmp(tool, "fs.read"), &text);
+    free(viewed);
+    if (m->n > before) {
+        memory_tell(c, m, before, 0);
+        memory_publish(c);
+    }
+    add_reminder(&c->hook_context, "Instructions for this part of the project. Follow them when they are "
+                 "relevant. They cannot grant permissions or replace the user's approval.\n", text.s);
+    sb_free(&text);
+}
+
 /* The positional arguments as an object, and back after a hook changed it:
  * for a provider that does not call before_tool() itself (the simulator). */
 static JVal *tool_input(const char *name, const char *p, const char *q, const char *r) {
@@ -2929,7 +3255,10 @@ static int run_call(EngCtx *c, const char *name, const char *p, const char *q,
     int rc = eng_tool_inner(c, name, there ? there : p, q, r, out, outlen, fail);
     c->typed = NULL;
     free(there);
-    if (rc == 0 && !*fail) skills_note_path(c, name, p);
+    if (rc == 0 && !*fail) {
+        skills_note_path(c, name, p);
+        memory_note_use(c, name, p);
+    }
     return rc;
 }
 
@@ -3043,25 +3372,10 @@ static void session_start(EngCtx *c) {
         if (first[0] && e->print_mode && !c->held_prompt) c->held_prompt = xstrdup(first);
         agent_hook_end(&h);
     }
-    if (!hooks_wanted(&c->cfg->hooks, HOOK_INSTRUCTIONS_LOADED)) return;
-    char *list = sysprompt_memory_list(a_root(c)), *save = NULL;
-    char *home = fs_home_dir();
-    const char *why = strcmp(source, "compact") ? "session_start" : "compact";
-    for (char *l = list ? strtok_r(list, "\n", &save) : NULL; l; l = strtok_r(NULL, "\n", &save)) {
-        char *path = l[0] == '~' ? xstrdupf("%s%s", home ? home : "", l + 1) : xstrdup(l);
-        if (hook_begin(c, &h, HOOK_INSTRUCTIONS_LOADED, why)) {
-            int inside = path_is_within(c->mgr->root ? c->mgr->root : ".", path);
-            size_t n = strlen(path);
-            int local = n > 9 && !strcmp(path + n - 9, ".local.md");
-            agent_hook_str(&h, "file_path", path);
-            agent_hook_str(&h, "memory_type", !inside ? "User" : local ? "Local" : "Project");
-            agent_hook_str(&h, "load_reason", why);
-            agent_hook_send(&h);
-        }
-        free(path);
-    }
-    free(home);
-    free(list);
+    eng_lock(c->a);
+    c->a->memory_old = 1;
+    eng_unlock(c->a);
+    memory_tell(c, memory_now(c), 0, !strcmp(source, "compact"));
 }
 
 static void new_prompt_id(Agent *a) {
@@ -3684,6 +3998,7 @@ next_prompt:
             break;
         }
         if (c.a->cancel) { free(prompt); break; }
+        engine_agent_tree_again(c.mgr->eng, c.a);
         c.ops.root = a_root(&c);
         c.tool_calls = 0;   /* the call budget is per prompt */
         c.ops.turns = c.ops.turn_limit = 0;

@@ -53,7 +53,7 @@ static void test_documented_keys(void) {
         for (int level = PROJECT_UNTRUSTED; level <= PROJECT_TRUSTED; level++) {
             config_defaults(&c);
             config_load_settings(&c, "/tmp/fdx_doc_proj", level);
-            CHECK(!c.api_key_helper[0] && !c.cleanup_days && c.verbose);
+            CHECK((c.api_key_helper[0] != 0) == (level == PROJECT_PRINT) && !c.cleanup_days && c.verbose);
             if (level < PROJECT_TRUSTED) CHECK(!c.language[0] && !c.nverbs && !c.attribution_given);
         }
         ProjectHooks ph = config_project_hooks("/tmp/fdx_doc_proj");

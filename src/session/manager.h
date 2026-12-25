@@ -98,6 +98,12 @@ int  smgr_bring(const char *from_project, const char *ref, const char *project);
 /* copy a saved conversation of from_project to a new id in project (new_id
  * NULL = a random one); the original stays as it is. Its mode and todos:
  * epersist_copy_terms() */
+/* A name for a copy of session `from` that no saved session of the project has.
+ * wanted: the name as given; NULL makes one of the title of the conversation,
+ * or without a title of prompt (NULL: its first prompt), and puts the kind
+ * behind it: "fix the login (branch)", "fix the login (branch 2)". */
+void smgr_copy_name(const char *project, const char *from, const char *wanted,
+                    const char *prompt, const char *kind, char *out, size_t n);
 int  smgr_fork(const char *from_project, const char *from, const char *project,
                const char *new_id, char *id_out);
 /* attach to a live session or start it again under the same id so its

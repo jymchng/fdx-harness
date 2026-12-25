@@ -642,6 +642,7 @@ int main(void) {
     test_device_login();
     test_cli_masking();
     clear_env();
+    remove_store();
     test_helper_that_stays();
 
     remove_store();

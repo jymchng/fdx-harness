@@ -63,6 +63,13 @@ void att_ref(char *buf, size_t n, const Attachment *a) {
         snprintf(buf, n, "[Pasted text #%s]", a->id);
 }
 
+/* caller: an activity was added or changed */
+static void act_changed(Msg *m) {
+    m->dirty = 1;
+    m->unsent = 1;
+    if (!m->conv->unsent_from || m->id < m->conv->unsent_from) m->conv->unsent_from = m->id;
+}
+
 static Msg *conv_alloc_msg(Conv *c, MsgType type) {
     if (c->n == c->cap) { c->cap = c->cap ? c->cap * 2 : 16; c->msgs = xrealloc(c->msgs, c->cap * sizeof *c->msgs); }
     Msg *m = xcalloc(1, sizeof *m);
@@ -72,6 +79,8 @@ static Msg *conv_alloc_msg(Conv *c, MsgType type) {
     m->id = c->next_msg_id++;
     m->ts = time(NULL);
     m->dirty = 1;
+    m->conv = c;
+    if (type == MSG_ACTIVITY) act_changed(m);
     return m;
 }
 
@@ -138,18 +147,18 @@ void conv_set_activity(Msg *m, const char *summary, const char *detail, ActStatu
         (m->act.status == ACT_RUNNING || m->act.status == ACT_PENDING))
         m->act.elapsed = (int)(time(NULL) - m->ts); /* stop-condition stamp */
     m->act.status = st;
-    m->dirty = 1;
+    act_changed(m);
 }
 void conv_set_activity_kind(Msg *m, ActDetailKind kind) {
     if (!m || m->type != MSG_ACTIVITY || m->act.detail_kind == kind) return;
     m->act.detail_kind = kind;
-    m->dirty = 1;
+    act_changed(m);
 }
 void conv_set_activity_expanded(Msg *m, const char *text) {
     if (!m || m->type != MSG_ACTIVITY) return;
     free(m->act.expanded);
     m->act.expanded = text && *text ? xstrdup(text) : NULL;
-    m->dirty = 1;
+    act_changed(m);
 }
 
 void msg_set_detail(Msg *m, const char *detail) {
@@ -172,6 +181,7 @@ void msg_free(Msg *m) {
 void conv_free_msgs(Conv *c) {
     for (size_t i = 0; i < c->n; i++) msg_free(c->msgs[i]);
     c->n = 0;
+    c->unsent_from = 0;
     c->scroll_off = 0;
     seglines_free(&c->synth);
     free(c->flat);
