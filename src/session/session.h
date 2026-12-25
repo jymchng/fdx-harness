@@ -68,8 +68,8 @@ typedef struct FdxSession {
     int delta_msg_id;                  /* currently streamed agent message */
     size_t delta_sent;
     int delta_open;
-    char last_activity[512];
-    unsigned long last_detail_hash;    /* detect detail-only activity updates */
+    int row_told;                      /* a row of this turn has been published */
+    char retry_told[256];              /* what was said of a wait before any row */
 
     /* connected clients */
     SessClient *clients; size_t ncli, ccap;
@@ -151,7 +151,7 @@ int  sagent_revert_change(FdxSession *s, int index);
 void sagent_clear_history(FdxSession *s);
 void sagent_save_all(FdxSession *s);
 /* Write the conversation to disk now, also in the middle of a turn. */
-void sagent_flush(FdxSession *s);
+int  sagent_flush(FdxSession *s);              /* 0: not now, something holds it */
 /* Give the model the conversation the screen shows (restore, rewind). The
  * agent must be idle. */
 void sagent_restore_model(FdxSession *s);

@@ -135,6 +135,23 @@ def test_instructions_loaded(w):
     assert e["load_reason"] == "session_start"
 
 
+def test_instructions_loaded_later(w):
+    for name, text in (("CLAUDE.md", "Be brief. @more.md\n"), ("more.md", "More.\n"), ("sub/x.c", "x\n"),
+                       ("sub/CLAUDE.md", "Sub.\n"), (".claude/rules/c.md", "---\npaths: ['*.c']\n---\nRule.\n")):
+        os.makedirs(os.path.dirname(os.path.join(w.proj, name)), exist_ok=True)
+        with open(os.path.join(w.proj, name), "w") as f:
+            f.write(text)
+    h = Hooks(w).add("InstructionsLoaded")
+    ask(w, "run: cat sub/x.c", *BASH)
+    h.wait("InstructionsLoaded", 4)
+    seen = {os.path.basename(e["file_path"]) + " " + e["load_reason"]: e for e in h.seen("InstructionsLoaded")}
+    assert set(seen) == {"CLAUDE.md session_start", "more.md include", "CLAUDE.md nested_traversal",
+                         "c.md path_glob_match"}, seen
+    assert seen["more.md include"]["parent_file_path"].endswith("/proj/CLAUDE.md"), seen
+    assert seen["c.md path_glob_match"]["globs"] == ["*.c"], seen
+    assert seen["c.md path_glob_match"]["trigger_file_path"].endswith("/sub/x.c"), seen
+
+
 # ---- the prompt ----
 
 def test_user_prompt_submit(w):
@@ -770,7 +787,7 @@ def test_prompt_ends_the_turn_on_screen(w):
         a = w.app()
         a.new_session("run: touch made")
         a.see("Blocked by a hook: Bash")
-        a.see("not in production")
+        a.see("Stopped by a hook: not in production")       # a row right behind the other
 
 
 def test_prompt_that_cannot_judge(w):

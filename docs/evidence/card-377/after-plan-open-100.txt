@@ -1,0 +1,40 @@
+ ▟██████▙  fdx 4.0.153
+ █  ✻   █  session-2ec04100 ✓ · standin-1
+ ▜██████▛  /data/workspace/wt/tmp-fdx-377/cap/demo
+
+> hello
+
+● Hello from the stand-in. You said: hello
+> add a dark theme
+⏺ Plan approved  ✓
+  ╭──────────────────────────╮
+  │ # Dark theme             │
+  │ - a palette in theme.css │
+  │ - a switch in the header │
+  ╰──────────────────────────╯
+
+● The command said: Plan approved; proceeding in default mode.
+· plan updated in the editor.
+· The changed plan is in the prompt; Enter sends it.
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Go on from the plan as I changed it:
+
+  # Dark theme
+  - a palette in theme.css
+  - a switch in the header
+  - tests for both
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ plan mode on (shift+tab to cycle)

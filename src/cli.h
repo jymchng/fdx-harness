@@ -15,6 +15,8 @@ typedef struct {
     int print;                    /* -p: answer and exit */
     int want_continue, resume, fork;
     int verbose;
+    int worktree;                 /* --worktree */
+    const char *worktree_name;    /* its value; NULL = a name is made up */
     const char *resume_ref;       /* session id, UUID or name; NULL = picker */
     const char *session_id;       /* 8 hex characters or a UUID */
     const char *name;

@@ -1163,8 +1163,11 @@ static void draw_footer(App *ap, int y0) {
             hints = "? or esc close";
         else if (ap->state == ST_PLUGINS)
             hints = plugin_panel_hints(ap->plugins);
-        else if (ap->state == ST_MCP_ASK || ap->state == ST_PLUGIN_ASK)
+        else if (ap->state == ST_MCP_ASK || ap->state == ST_IMPORT_ASK ||
+                 ap->state == ST_PLUGIN_ASK)
             hints = "↑↓ select · enter confirm · esc ask me later";
+        else if (ap->state == ST_TREE_ASK)
+            hints = "↑↓ select · enter confirm · esc keep";
         else if (ap->state == ST_TRUST)
             hints = "↑↓ select · enter confirm · esc cancel";
         else if (ap->state == ST_TRUST_MANAGER)
@@ -2949,7 +2952,13 @@ static void draw_trust(App *ap, int y0, int rows) {
         int any = ph->files[0] != 0;
         y = put_wrapped(2, y, any ? line : "It has no hooks now.", any ? FG_DEFAULT : FG_GRAY,
                         any ? AT_BOLD : AT_DIM, maxw);
-        put_text(2, y++, "Trust is remembered for the canonical path above, not for a name.", FG_GRAY, AT_DIM, maxw);
+        char main_dir[PATH_MAX];
+        if (ap->root && wt_main_of(ap->root, main_dir, sizeof main_dir)) {
+            snprintf(line, sizeof line, "It is a git worktree: the answer is for its main checkout %.900s.", main_dir);
+            y = put_wrapped(2, y, line, FG_DEFAULT, 0, maxw);
+        } else {
+            put_text(2, y++, "Trust is remembered for the canonical path above, not for a name.", FG_GRAY, AT_DIM, maxw);
+        }
         if (ap->trust_parent_found) {
             snprintf(line, sizeof line, "A parent directory is trusted (%s), but trust is not inherited.",
                      ap->trust_parent);
@@ -2971,6 +2980,42 @@ static void draw_trust(App *ap, int y0, int rows) {
         put_text(2, y, sel ? "❯ " : "  ", ux_color(UXC_ACCENT), 0, maxw);
         put_text(4, y, options[i], FG_DEFAULT, sel ? AT_BOLD : 0, maxw - 2);
         y++;
+    }
+}
+
+/* Files from outside that the project's instruction files import */
+static void draw_import_ask(App *ap, int y0, int rows) {
+    int maxw = term_w() - 4, y = y0 + 1, end = y0 + rows - 6;
+    if (!ap->import_ask || maxw < 4) return;
+    put_text(2, y++, "Imports from outside this folder", FG_DEFAULT, AT_BOLD, maxw);
+    put_text(2, y++, ap->root ? ap->root : "", FG_GRAY, AT_DIM, maxw);
+    y++;
+    put_text(2, y++, "The project's instruction files import:", FG_DEFAULT, 0, maxw);
+    for (const char *p = ap->import_ask; *p;) {
+        size_t n = strcspn(p, "\n");
+        int left = 1;
+        for (const char *q = p; *q; q++) left += *q == '\n';
+        if (y >= end - 1 && left > 1) {
+            char more[64];
+            snprintf(more, sizeof more, "… and %d more", left);
+            put_text(4, y++, more, ux_color(UXC_WARNING), AT_BOLD, maxw - 2);
+            break;
+        }
+        char *one = xstrndup(p, n), *t = path_tilde(one), *shown = utf8_visible(t);
+        put_text(4, y++, shown, ux_color(UXC_ACCENT), 0, maxw - 2);
+        free(shown);
+        free(t);
+        free(one);
+        p += n + (p[n] == '\n');
+    }
+    y++;
+    put_text(2, y++, "Yes sends their text to the model, now and later.", FG_GRAY, AT_DIM, maxw);
+    y++;
+    static const char *const OPTIONS[2] = { "No, leave such files out", "Yes, load them for this project" };
+    for (int i = 0; i < 2; i++, y++) {
+        int sel = ap->import_sel == i;
+        put_text(2, y, sel ? "❯ " : "  ", ux_color(UXC_ACCENT), 0, maxw);
+        put_text(4, y, OPTIONS[i], FG_DEFAULT, sel ? AT_BOLD : 0, maxw - 2);
     }
 }
 
@@ -3069,6 +3114,28 @@ static void draw_plugin_ask(App *ap, int y0, int rows) {
     }
 }
 
+/* At the end of a session in a worktree */
+static void draw_tree_ask(App *ap, int y0, int rows) {
+    int maxw = term_w() - 4, y = y0 + 1;
+    char line[600];
+    put_text(2, y++, "Exiting worktree session", FG_DEFAULT, AT_BOLD, maxw);
+    y++;
+    snprintf(line, sizeof line, "This worktree has %s:", ap->tree_work);
+    put_text(2, y++, line, FG_DEFAULT, 0, maxw);
+    y = put_wrapped(4, y, ap->tree_ask, ux_color(UXC_ACCENT), 0, maxw - 2);
+    y = put_wrapped(2, y + 1, "Files that git ignores are not counted, and go with it.", FG_GRAY, AT_DIM, maxw);
+    y++;
+    char *off = xstrdupf("Remove the worktree and its branch %s", ap->tree_branch);
+    const char *options[2] = { "Keep the worktree", off };
+    if (y > y0 + rows - 2) y = y0 + rows - 2;
+    for (int i = 0; i < 2; i++, y++) {
+        int sel = ap->tree_sel == i;
+        put_text(2, y, sel ? "❯ " : "  ", ux_color(UXC_ACCENT), 0, maxw);
+        put_text(4, y, options[i], FG_DEFAULT, sel ? AT_BOLD : 0, maxw - 2);
+    }
+    free(off);
+}
+
 /* Trusted-directory settings view (/trust, T in the hub): list, revoke and
  * reset. Trust entries are exact canonical directories, never prefixes. */
 static void draw_trust_manager(App *ap, int y0, int rows) {
@@ -3164,12 +3231,16 @@ void ui_render(App *ap) {
         draw_input(ap, header + conv_rows + 1, input_rows);
     } else if (ap->state == ST_TRUST) {
         draw_trust(ap, header, conv_rows);
+    } else if (ap->state == ST_IMPORT_ASK) {
+        draw_import_ask(ap, header, conv_rows);
     } else if (ap->state == ST_MCP_ASK) {
         draw_mcp_ask(ap, header, conv_rows);
     } else if (ap->state == ST_PLUGIN_ASK) {
         draw_plugin_ask(ap, header, conv_rows);
     } else if (ap->state == ST_PLUGINS) {
         plugin_panel_draw(ap->plugins, header, conv_rows);
+    } else if (ap->state == ST_TREE_ASK) {
+        draw_tree_ask(ap, header, conv_rows);
     } else if (ap->state == ST_TRUST_MANAGER) {
         draw_trust_manager(ap, header, conv_rows);
     } else if (ap->state == ST_AGENTS_HUB) {

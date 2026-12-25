@@ -1,0 +1,40 @@
+ ▟██████▙  fdx 4.0.153
+ █  ✻   █  Agents Hub · 4 sessions · 4 completed
+ ▜██████▛  /data/workspace/wt/tmp-fdx-377/cap/demo
+  Completed
+  Finished sessions wait here for review
+  ❯ ✓ session-1bb3d6bc  standin-1 · 0% ctx                                                      DONE
+      fix the login
+    ✓ session-cafcac5b  standin-1 · 0% ctx                                                      DONE
+      with a cookie
+    ✓ session-98691c22  standin-1 · 0% ctx                                                      DONE
+      with a cookie (fork)
+    ✓ session-2fdec0d9  standin-1 · 0% ctx                                                      DONE
+      with a cookie (fork 2)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  type a task · enter attach · space reply · ? help · tab details · ctrl+f filter · alt+p model

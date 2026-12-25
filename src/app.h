@@ -29,9 +29,11 @@ enum { TRUST_ASK_FOLDER = 0, TRUST_ASK_HOOKS };
 typedef enum {
     ST_CONVERSATION,
     ST_TRUST,              /* workspace trust prompt (first run in a directory) */
+    ST_IMPORT_ASK,         /* may its instruction files import from outside? */
     ST_MCP_ASK,            /* approve a server of the project's .mcp.json */
     ST_PLUGIN_ASK,         /* plugins that Claude Code installed: use them here, too? */
     ST_PLUGINS,            /* the /plugin panel */
+    ST_TREE_ASK,           /* at the end: keep or remove the worktree */
     ST_TRUST_MANAGER,      /* trusted directories: revoke/reset (settings view) */
     ST_AGENTS_HUB,
     ST_TEAM,               /* in-session agents panel (PRD 15.1) */
@@ -207,6 +209,9 @@ typedef struct {
     AppState state;
     AppState help_return;  /* screen to restore when the help overlay closes */
     Popup popup;
+    const char *tree_ask, *tree_work, *tree_branch;    /* of ST_TREE_ASK: folder, what is in it, branch */
+    int tree_sel;                    /* 0 = keep, 1 = remove */
+    char files_place[PATH_MAX];      /* the folder that files is about */
     FileIndex *files;                /* "@" candidates; created on first use */
     Editor new_ed;                   /* New Session screen */
     Attachment **atts; size_t natt, attcap;  /* pasted texts (owned) */
@@ -219,6 +224,8 @@ typedef struct {
     struct PluginPanel *plugins;    /* while it is open */
     char *plugin_ask;                /* what the question lists, a plugin on each line */
     int plugin_ask_sel;              /* 0 = no, 1 = yes */
+    char *import_ask;                /* those files, one path a line */
+    int import_sel;                  /* 0 = no, 1 = yes */
     const McpServerCfg *mcp_ask;     /* the project's server in question */
     char *mcp_ask_others;            /* names of those that .mcp.json has besides, or NULL */
     const char *mcp_ask_where;      /* "this machine", "the private network" or "" */
@@ -434,6 +441,17 @@ typedef struct {
     char *create_task;               /* the whole first prompt, or NULL */
     char create_resume_id[64];       /* non-empty: reopen this id instead */
     char create_project[1024];       /* where create_resume_id lives */
+    struct {                         /* /branch, /fork: the copy that is started */
+        int kind;                    /* COPY_NONE, COPY_BRANCH, COPY_FORK */
+        char from[FDX_SESSION_ID_LEN + 1];
+        char name[256];
+        JVal *terms;                 /* what it goes on with */
+        char *prompt;                /* /fork <prompt>, or NULL */
+        JVal *attachments;           /* of that prompt */
+        int was_working;             /* the original, at that moment */
+    } copy;
+    Attachment **cmd_atts;           /* what the command that runs names: borrowed */
+    size_t cmd_natt;
     char *resend;                    /* prompt that waits for the session to come back */
     int new_draft_kept;              /* new_ed holds a prompt whose session failed */
     volatile int create_done;
@@ -502,6 +520,8 @@ void app_doctor_text(Sb *b, const Config *c, const Config *rules, const char *pr
 void app_doctor_agents(Sb *b, const char *project, int level);
 /* the resume picker with a filter already typed */
 void app_open_resume_picker_for(App *ap, const char *name);
+enum { COPY_NONE, COPY_BRANCH, COPY_FORK };
+
 int app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment **atts, size_t natt);
 void app_do_command(App *ap, const char *line);
 void app_build_command_popup(App *ap);
