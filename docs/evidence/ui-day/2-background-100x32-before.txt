@@ -1,0 +1,32 @@
+❯ call: Edit {"file_path": "calc.py", "old_string": "def mean(values):\n return sum(values) /
+  (len(values) - 1)", "new_string": "def mean(values):\n return sum(values) / len(values)"}
+
+● Update(calc.py)
+  ⎿  Added 1 line, removed 1 line
+         1  import sys
+         2
+         3  def mean(values):
+         4 -    return sum(values) / (len(values) - 1)
+         4 +    return sum(values) / len(values)
+         5
+         6  x = 1
+
+● ANSWER to Done (no output).
+
+✻ Cogitated for 1s · done 1:00 PM
+
+❯ call: bash {"command": "echo tick; sleep 3", "description": "Print a tick", "run_in_background":
+  true}
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Terminal process
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ echo tick; sleep 3
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again this session
+   3. No
+
+ Esc to cancel · Tab to amend

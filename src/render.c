@@ -2796,12 +2796,18 @@ static char *option_with_note(App *ap, int sel, const char *label, const char *l
 }
 
 /* Lines of a diff: what goes in red, what comes in green. */
-static void diff_rows(Dlg *d, const char *at, int numbered, int fg) {
+static void diff_rows(Dlg *d, const char *at, int numbered, int signs, int fg) {
     while (*at) {
         size_t len = strcspn(at, "\n");
         char *line = xstrndup(at, len);
-        char sign = line[numbered ? strspn(line, " 0123456789") : 0];
-        dlg_text(d, 1, line, sign == '+' ? ux_color(UXC_SUCCESS) : sign == '-' ? ux_color(UXC_ERROR) : fg, 0, DLG_KEEP);
+        size_t at_sign = 0;
+        if (numbered) {                     /* "  12 -text": only the sign counts, not what the text begins with */
+            at_sign = strspn(line, " ");
+            size_t no = strspn(line + at_sign, "0123456789");
+            at_sign += no && line[at_sign + no] == ' ' ? no + 1 : 0;
+        }
+        char sign = line[at_sign];
+        dlg_text(d, 1, line, signs && sign == '+' ? ux_color(UXC_SUCCESS) : signs && sign == '-' ? ux_color(UXC_ERROR) : fg, 0, DLG_KEEP);
         free(line);
         at += len + (at[len] == '\n');
     }
@@ -2823,7 +2829,7 @@ static int plan_dialog(App *ap, TuiSession *t) {
     int diff = t->plan_diff && t->appr_plan_diff;
     const char *plan = diff ? t->appr_plan_diff : t->appr_plan ? t->appr_plan : "";
     if (!plan[0]) dlg_row(&d, 1, "(the plan is empty)", FG_GRAY, AT_DIM, DLG_KEEP);
-    if (diff) diff_rows(&d, plan, 0, FG_GRAY);
+    if (diff) diff_rows(&d, plan, 0, 1, FG_GRAY);
     else if (plan[0]) dlg_text(&d, 1, plan, FG_DEFAULT, 0, DLG_KEEP);
     dlg_body_to(&d);
     d.more = "… %d more lines · PgUp/PgDn";
@@ -2923,7 +2929,11 @@ static int draw_approval(App *ap, TuiSession *t) {
     const char *title = t->appr_title[0] ? t->appr_title : "Permission required";
     if (!strcmp(title, "Execute command")) title = "Bash command";
     else if (!strcmp(title, "Execute command unsandboxed")) title = "Bash command (unsandboxed)";
+    if (t->appr_tool && !strcmp(t->appr_tool, "terminal.start") && !strncmp(title, "Bash command", 12))
+        title = strstr(title, "unsandboxed") ? "Bash command (in the background, unsandboxed)" : "Bash command (in the background)";
     int is_exec = ux_perm_is_exec(t->appr_tool, t->appr_title), is_host = !strcmp(t->appr_kind, "network");
+    const char *tool = t->appr_tool ? t->appr_tool : "";
+    int is_edit = !strncmp(tool, "edit", 4) || !strcmp(tool, "fs.edit");
     const char *preview = t->appr_preview && strcmp(t->appr_preview, t->appr_target) ? t->appr_preview : "";
 
     char *target = plain_sight(t->appr_target, 1), *reason = plain_sight(t->appr_reason, 0);
@@ -2944,7 +2954,7 @@ static int draw_approval(App *ap, TuiSession *t) {
         dlg_body_from(&d);
         if (target[0]) dlg_text(&d, 1, target, FG_DEFAULT, 0, DLG_KEEP);
         dlg_fill(&d, 0x254C, FG_GRAY, DLG_KEEP);
-        diff_rows(&d, preview, 1, FG_DEFAULT);
+        diff_rows(&d, preview, 1, is_edit, FG_DEFAULT);
         dlg_body_to(&d);
         dlg_fill(&d, 0x254C, FG_GRAY, DLG_NOTE);
     } else if (target[0]) {
