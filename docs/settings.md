@@ -57,7 +57,7 @@ name the files that were read and the keys in them that do nothing in fdx.
 | Key | |
 | --- | --- |
 | `autoCompactEnabled`, `autoCompactWindow` | `false` leaves compacting to `/compact`; the size at which fdx compacts, in tokens, from 100000 on; under `modelSettings` for one model |
-| `cleanupPeriodDays` | at the start of `fdx`, delete the saved conversations of this folder that nobody used for so many days. Without the key fdx deletes nothing. Not from project files |
+| `cleanupPeriodDays` | at the start of `fdx`, delete the saved conversations of this folder that nobody used for so many days. Without the key fdx deletes no conversation. Old [worktrees](worktrees.md) without work in them go after the same time, 30 days without the key. Not from project files |
 | `attribution`, `includeCoAuthoredBy` | what the model writes under commits (`commit`) and pull requests (`pr`); `""` or `false`: nothing |
 | `language` | what the model answers in |
 | `editorMode` | `"vim"` |

@@ -435,10 +435,12 @@ static void walk_folder(void *ud, const char *dir, int level) {
     char *base = own ? xstrdup(w->root) : xstrndup(dir, strlen(dir) - (claude ? 9 : 6)), main_dir[PATH_MAX];
     places(w->s, base, SKILL_SRC_PROJECT, claude ? P_CLAUDE : P_FDX, claude ? P_END : P_CLAUDE, !own, level);
     /* a linked worktree that has none uses those of the main checkout */
-    char *skills = path_join(base, claude ? ".claude/skills" : ".fdx/skills");
-    if (!fs_is_dir(skills) && wt_main_of(base, main_dir, sizeof main_dir))
-        places(w->s, main_dir, SKILL_SRC_PROJECT, claude ? P_CLAUDE : P_FDX, claude ? P_CLAUDE + 1 : P_FDX + 1, !own, level);
-    free(skills);
+    int linked = wt_main_of(base, main_dir, sizeof main_dir);
+    for (int i = claude ? P_CLAUDE : P_FDX, end = i + 2; linked && i < end; i++) {
+        char *dir = path_join(base, PLACES[i].dir);
+        if (!fs_is_dir(dir)) places(w->s, main_dir, SKILL_SRC_PROJECT, i, i + 1, !own, level);
+        free(dir);
+    }
     free(base);
 }
 

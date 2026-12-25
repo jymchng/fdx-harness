@@ -1,0 +1,30 @@
+ ▟██████▙  fdx 4.0.174
+ █  ✻   █  session-899da82d ✓ · claude-opus-5-5
+ ▜██████▛  /work/.claude/worktrees/pr-12
+
+> which change is this?
+
+∴ Thinking
+
+● I look.
+⏺ Ran `pwd; git log -1 --format=%s`  ✓
+
+● done
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
