@@ -6,6 +6,7 @@
 The real binary, a stand-in model that calls the tool it is told to. One test
 waits for the next minute."""
 import json
+import os
 import re
 import sys
 import time
