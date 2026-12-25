@@ -1,0 +1,24 @@
+ ▟██████▙  fdx 4.0.145
+ █  ✻   █  session-b4991502 ✓ · stand-in-1
+ ▜██████▛  /work
+
+> call: Agent {"description":"review it","prompt":"look at a.c","subagent_type":"code-reviewer"}
+
+● I look first.
+
+  answer to <Error: Agent: argument 'subagent_type' has an unsupported value>
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

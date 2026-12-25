@@ -1,0 +1,24 @@
+$ fdx -p --agents '{"-a":{"prompt":"p"},"b":{"prompt":"p"}}'
+ hi; echo code $?
+Error: Invalid --agents configuration:
+-a.description: required
+b.description: required
+code 1
+$
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

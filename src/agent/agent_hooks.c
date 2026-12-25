@@ -62,6 +62,7 @@ char *agent_hooks_env_file(AgentMgr *m) {
 static Agent *primary(AgentMgr *m) { return m->n ? m->a[0] : NULL; }
 
 const char *agent_hook_type(const Agent *a) {
+    if (a->def) return a->def->name;
     switch (a->role) {
         case ROLE_CODER:      return "general-purpose";
         case ROLE_RESEARCHER: return "Explore";
@@ -100,6 +101,8 @@ int agent_hook_begin(AgentHook *h, AgentMgr *m, Agent *a, HookEvent ev, const ch
         if (a != primary(m)) {
             snprintf(id, sizeof id, "%s", a->name);
             cm.agent_type = agent_hook_type(a);
+        } else if (a->def) {
+            cm.agent_type = a->def->name;       /* --agent */
         }
         pthread_mutex_unlock(&a->mx);
     }
@@ -114,7 +117,8 @@ int agent_hook_begin(AgentHook *h, AgentMgr *m, Agent *a, HookEvent ev, const ch
                           .input = hooks_input(ev, &cm) };
     h->services = (HookServices){ call_mcp, agent_hook_judge, m };
     h->call.services = &h->services;
-    if (a && a != primary(m)) h->call.alias = agent_role_str(a->role);
+    if (a && a != primary(m) && (!a->def || a->def->source == AGENT_SRC_BUILTIN))
+        h->call.alias = agent_role_str(a->role);
     /* these may leave variables for the commands of the session */
     if ((ev == HOOK_SESSION_START || ev == HOOK_FILE_CHANGED) && h->own[2] &&
         fs_mkdir_p(h->own[2]) == 0) {

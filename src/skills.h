@@ -9,6 +9,7 @@
 #define FDX_SKILLS_H
 
 #include <stddef.h>
+#include "frontmatter.h"
 
 /* Injected body cap: keeps one skill from flooding the context. A longer
  * body is truncated at a UTF-8 boundary and the render adds a notice. */
@@ -26,7 +27,7 @@ typedef enum {
     SKILL_SRC_PROJECT = 1   /* <project>/.fdx, <project>/.claude */
 } SkillSource;
 
-typedef struct { char **v; size_t n; } SkillList;
+typedef FmList SkillList;
 
 typedef struct {
     char *name;        /* command name, without the leading '/' */
