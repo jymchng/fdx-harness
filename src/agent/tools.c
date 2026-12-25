@@ -10,6 +10,7 @@
 #include "../diffutil.h"
 #include "../ipc/json.h"
 
+#include <stdatomic.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <stdio.h>
@@ -191,13 +192,24 @@ int tools_validate_path(const char *root, const char *rel, char **abs_out) {
 
 void tools_set_results(const char *dir) { g_results = dir; }
 
+static _Atomic(char *) g_log;
+void tools_open_log(const char *path) {
+    char *none = NULL, *real = path_canonical(path);
+    if (!atomic_compare_exchange_strong(&g_log, &none, real)) free(real);
+}
+
+static int is_own_log(const char *real) {
+    const char *log = atomic_load(&g_log);
+    return log && !strcmp(log, real);
+}
+
 void tools_set_note(const char *file) { g_note = file; }
 
 int tools_validate_read(const char *root, const char *rel, char **abs_out) {
     if (tools_validate_path(root, rel, abs_out) == 0) return 0;
     char dir[PATH_MAX], real[PATH_MAX];
-    if (!g_results || !rel || rel[0] != '/' || !realpath(g_results, dir) || !realpath(rel, real) ||
-        !path_is_within(dir, real)) return -1;
+    if (!rel || rel[0] != '/' || !realpath(rel, real)) return -1;
+    if (!is_own_log(real) && (!g_results || !realpath(g_results, dir) || !path_is_within(dir, real))) return -1;
     *abs_out = xstrdup(real);
     return 0;
 }
