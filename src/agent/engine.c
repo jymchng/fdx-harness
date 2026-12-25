@@ -44,6 +44,7 @@
 #include "../shellwords.h"
 #include "prompt_cache.h"
 #include "provider_registry.h"
+#include "tool_schema.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -115,6 +116,7 @@ typedef struct {
 
 static void eng_lock(Agent *a) { pthread_mutex_lock(&a->mx); }
 static void eng_unlock(Agent *a) { pthread_mutex_unlock(&a->mx); }
+static int is_lead(const EngCtx *c) { return c->mgr->n > 0 && c->mgr->a[0] == c->a; }
 static const char *a_root(EngCtx *c) { return engine_agent_root(c->a->mgr->eng, c->a); }
 
 /* ---- bounded tool-result previews ---- */
@@ -614,6 +616,13 @@ static int request_approval(EngCtx *c, const char *tool, const char *title,
         if (comment_out) *comment_out = xstrdup("This agent works alone: there is nobody to ask.");
         return 0;
     }
+    eng_lock(a);
+    int alone = a->own_mode == AGM_DONT_ASK && (a->mode == AGM_DONT_ASK || a->mode == AGM_PLAN);
+    eng_unlock(a);
+    if (alone) {
+        if (comment_out) *comment_out = xstrdup("This agent does not ask (permissionMode: dontAsk).");
+        return 0;
+    }
     Approval *ap = approval_new(tool, title, target, reason, preview, destructive);
     ap->by_rule = by_rule;
     eng_lock(a);
@@ -768,8 +777,16 @@ static int eng_plan_tool(EngCtx *c, const char *p, char **out, size_t *outlen,
 
     if (allow) {
         AgentMode next = choice == 2 ? AGM_MANUAL : AGM_ACCEPT_EDITS;
-        mgr_set_mode(c->mgr, next);
-        if (c->mgr->eng) engine_terms_save(c->mgr->eng);
+        if (a->own_mode == AGM_PLAN && mgr_mode(c->mgr) != AGM_PLAN) {
+            eng_lock(a);                /* only this agent was planning */
+            a->own_mode = next;
+            a->mode = next = agent_mode_under(mgr_mode(c->mgr), next);
+            eng_unlock(a);
+        } else {
+            if (a->own_mode == AGM_PLAN) a->own_mode = -1;
+            mgr_set_mode(c->mgr, next);
+            if (c->mgr->eng) engine_terms_save(c->mgr->eng);
+        }
         Sb s; sb_init(&s);
         sb_addf(&s, "Plan approved; proceeding in %s mode.", agent_mode_str(next));
         if (comment && *comment) sb_addf(&s, "\nUser note: %s", comment);
@@ -953,7 +970,7 @@ static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
     ev_post(EV_ACT, a->id);
 
     char err[256] = "";
-    char *result = NULL;
+    char *result = NULL, *unused = NULL;
     int ok = 0;
     if (!strcmp(name, "spawn_agent")) {
         char nm[32] = "";
@@ -966,6 +983,17 @@ static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
             Agent *child = mgr_by_name(c->mgr, nm);
             char ws[80] = "shared";
             if (child && child->ws_id[0]) snprintf(ws, sizeof ws, "%s", child->ws_id);
+            if (child && child->def) {
+                const AgentDef *d = child->def;
+                snprintf(summary, sizeof summary, "Spawning subagent %.60s%s%.120s", d->name,
+                         r && *r ? " · " : "", r && *r ? r : "");
+                if (d->problems) unused = xstrdupf("not supported, without effect: %s", d->problems);
+            }
+            if (child && child->passed) {
+                char *all = xstrdupf("%s%s%s", child->passed, unused ? "\n" : "", unused ? unused : "");
+                free(unused);
+                unused = all;
+            }
             result = xstrdupf("spawned %s (workspace %s) - running in the background; "
                               "use wait_agent to collect its result", nm, ws);
             ok = 1;
@@ -984,8 +1012,9 @@ static int eng_subagent_tool(EngCtx *c, const char *name, const char *p,
         result = xstrdupf("error: %s", err[0] ? err : "subagent operation failed");
 
     eng_lock(a);
-    conv_set_activity(live, summary, NULL, ok ? ACT_DONE : ACT_FAIL);
+    conv_set_activity(live, summary, ok ? unused : err[0] ? err : NULL, ok ? ACT_DONE : ACT_FAIL);
     eng_unlock(a);
+    free(unused);
     storage_note_activity(a, live);
     ev_post(EV_ACT, a->id);
 
@@ -1178,10 +1207,8 @@ static PermDecision call_decision(EngCtx *c, const char *name, const char *p) {
     return pd;
 }
 
-/* The model a skill names, as this provider knows it (malloc'd). NULL keeps
- * the session's: another provider's model cannot answer here. */
-static char *skill_model(EngCtx *c, const char *spec, Sb *notes) {
-    const char *mine = c->cfg->provider, *slash = strchr(spec, '/');
+char *engine_model_for(const Config *cfg, const char *spec, char *why, size_t whyn) {
+    const char *mine = cfg->provider, *slash = strchr(spec, '/');
     const ProviderModel *pm = provider_catalog_find(spec);
     if (pm && !strcmp(pm->provider, mine)) return xstrdup(pm->model);
     int alias = provider_model_alias(spec);
@@ -1191,12 +1218,114 @@ static char *skill_model(EngCtx *c, const char *spec, Sb *notes) {
         return xstrdup(slash + 1);
     char prov[FDX_PROVIDER_ID_MAX] = "";
     if (slash) snprintf(prov, sizeof prov, "%.*s", (int)(slash - spec), spec);
-    if (!pm && !alias && !(prov[0] && (auth_provider_valid(prov) || config_provider_find(c->cfg, prov))))
+    if (!pm && !alias && !(prov[0] && (auth_provider_valid(prov) || config_provider_find(cfg, prov))))
         return xstrdup(spec);           /* a model fdx does not know, as with /model */
-    char *why = xstrdupf("model: %.80s is not one of %s, the model stays", spec, mine);
-    note(notes, why);
-    free(why);
+    snprintf(why, whyn, "model: %.80s is not one of %s, the model stays", spec, mine);
     return NULL;
+}
+
+static char *skill_model(EngCtx *c, const char *spec, Sb *notes) {
+    char why[200] = "", *model = engine_model_for(c->cfg, spec, why, sizeof why);
+    if (!model) note(notes, why);
+    return model;
+}
+
+/* ---- the kind of an agent (agents.h) ---- */
+
+/* May this agent use the tool, by the name the model knows? */
+static int eng_offered(void *ud, const char *tool) {
+    EngCtx *c = ud;
+    const AgentDef *d = c->a->def;
+    if (!d) return 1;
+    if (!is_lead(c)) {
+        /* what no subagent gets, also when its kind lists it */
+        if (!strcasecmp(tool, "AskUserQuestion")) return 0;
+        if (!strcasecmp(tool, "ExitPlanMode") && d->mode != AGM_PLAN) return 0;
+        if (!strcasecmp(tool, "Agent") && c->a->delegation_depth >= c->cfg->agents_max_delegation_depth) return 0;
+    } else if (!strcmp(tool, STRUCTURED_OUTPUT)) {
+        return 1;                       /* the person asked for it with --json-schema */
+    }
+    return agentdef_offers(d, tool);
+}
+
+static int kind_denied(EngCtx *c, const char *kind) {
+    JVal *in = j_obj();
+    j_obj_set(in, "subagent_type", j_str(kind));
+    char *input = j_dump(in);
+    j_free(in);
+    int no = decide(c, "spawn_agent", "", input) == PERM_DENY;
+    free(input);
+    return no;
+}
+
+static const struct { const char *name, *desc; } ROLE_KINDS[] = {
+    { "planner", "breaks an objective into an ordered plan" },
+    { "researcher", "gathers the context a task needs, in a copy of the project" },
+    { "architect", "designs the approach before code is written" },
+    { "coder", "writes and edits code in a copy of the project (default)" },
+    { "tester", "runs tests, in a copy of the project" },
+    { "debugger", "finds the cause of a failure and fixes it, in a copy of the project" },
+    { "reviewer", "reviews changes critically" },
+};
+
+static void add_kind(EngCtx *c, JVal *arr, const FmList *only, const char *name, const char *desc) {
+    int in = !only;
+    for (size_t i = 0; only && i < only->n; i++) in |= !strcasecmp(only->v[i], name);
+    if (!in || kind_denied(c, name)) return;
+    size_t len = strlen(desc);
+    if (len > AGENT_DESC_MAX)
+        for (len = AGENT_DESC_MAX; len && ((unsigned char)desc[len] & 0xC0) == 0x80;) len--;
+    char *cut = xstrndup(desc, len);
+    JVal *o = j_obj();
+    j_obj_set(o, "name", j_str(name));
+    j_obj_set(o, "description", j_str(cut));
+    j_arr_add(arr, o);
+    free(cut);
+}
+
+/* The kinds this agent may start; read again for each prompt. */
+static JVal *eng_agent_kinds(void *ud) {
+    EngCtx *c = ud;
+    if (!run_tool_offered("Agent") || !eng_offered(c, "Agent")) return NULL;
+    AgentSet set;
+    FmList only;
+    int limited = c->a->def && is_lead(c) && agentdef_kinds(c->a->def, &only);
+    JVal *arr = j_arr();
+    agents_discover(&set, c->mgr->root, c->cfg->project_level, NULL);
+    for (size_t i = 0; i < set.n; i++) add_kind(c, arr, limited ? &only : NULL, set.v[i].name, set.v[i].desc);
+    for (size_t i = 0; i < sizeof ROLE_KINDS / sizeof *ROLE_KINDS; i++)
+        if (!agents_find(&set, ROLE_KINDS[i].name))
+            add_kind(c, arr, limited ? &only : NULL, ROLE_KINDS[i].name, ROLE_KINDS[i].desc);
+    agents_free(&set);
+    if (limited) fm_list_free(&only);
+    return arr;
+}
+
+/* What the person's @-mentions of agents ask of the model (malloc'd or NULL). */
+static char *mentioned_agents(EngCtx *c, const char *prompt) {
+    FmList names;
+    agents_mentioned(prompt, &names);
+    if (!names.n) return NULL;
+    AgentSet set;
+    agents_discover(&set, c->mgr->root, c->cfg->project_level, NULL);
+    Sb b;
+    sb_init(&b);
+    for (size_t i = 0; i < names.n; i++) {
+        const AgentDef *d = agents_find(&set, names.v[i]);
+        const char *name = d ? d->name : names.v[i];
+        AgentRole r;
+        if (!d && (agent_role_from_str(name, &r) != 0 || !agent_name_builtin(name))) continue;
+        if (b.len) sb_addch(&b, '\n');
+        if (kind_denied(c, name) || !run_tool_offered("Agent") || !eng_offered(c, "Agent"))
+            sb_addf(&b, "The user names the agent \"%s\", which may not be started in this session. Say so.", name);
+        else
+            sb_addf(&b, "The user wants the agent \"%s\" to do this. Start it with the Agent tool "
+                        "(subagent_type \"%s\") and write its prompt from the user's message.", name, name);
+    }
+    agents_free(&set);
+    fm_list_free(&names);
+    if (!b.len) sb_free(&b);
+    return b.s;
 }
 
 typedef struct {
@@ -1363,7 +1492,7 @@ static char *skill_fork(EngCtx *c, const Skill *sk, const JVal *item, int *wait,
     if (!e) { snprintf(err, errn, "a skill with context: fork needs the execution engine"); return NULL; }
     *wait = !sk->background || c->cfg->print_mode;
     char *label = xstrdupf("skill %s", sk->name);
-    int rc = engine_agent_spawn_item(e, c->a, item, perm_agent_role(sk->agent), label,
+    int rc = engine_agent_spawn_item(e, c->a, item, sk->agent, label,
                                      nm, n, err, errn);
     free(label);
     if (rc != 0 || !*wait) return NULL;
@@ -1560,16 +1689,19 @@ static int skill_path_on(const Agent *a, const Skill *sk) {
     return on;
 }
 
-static int skill_offered(void *ud, const Skill *sk) {
-    EngCtx *c = ud;
-    if (sk->paths.n && !skill_path_on(c->a, sk)) return 0;
+static int skill_denied(EngCtx *c, const Skill *sk) {
     JVal *in = j_obj();
     j_obj_set(in, "skill", j_str(sk->name));
     char *args = j_dump(in);
     j_free(in);
     int denied = decide(c, "Skill", args, args) == PERM_DENY;
     free(args);
-    return !denied;
+    return denied;
+}
+
+static int skill_offered(void *ud, const Skill *sk) {
+    EngCtx *c = ud;
+    return !(sk->paths.n && !skill_path_on(c->a, sk)) && !skill_denied(c, sk);
 }
 
 static char *eng_skills(void *ud, long window, int start) {
@@ -1685,6 +1817,11 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
      * bypass mode or when the TUI would auto-accept; ask forces a prompt;
      * allow skips it. With no matching rule the behaviour below applies. */
     PermDecision pd = call_decision(c, name, p);
+    const char *known = c->in_call && c->call_tool ? c->call_tool : hooks_tool_name(name);
+    if (!eng_offered(c, known)) {
+        char *said = xstrdupf("%.80s is not available to the agent '%.60s'.", known, a->def->name);
+        return call_refused(c, name, title, p, " (not a tool of this agent)", said, out, outlen, fail);
+    }
     /* a PreToolUse hook that asks is like an ask rule */
     if (c->hook_says == HOOK_ASK && pd != PERM_DENY) pd = PERM_ASK;
     int outside = c->cfg->perm_block_reads && cls == PC_EXEC && strncmp(name, "git.", 4) &&
@@ -1836,6 +1973,9 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         /* a command that only looks at the project is like the read tools */
         if (!allowed && !strcmp(name, "run") && perm_reads_unasked(c->cfg, a_root(c), p)) allowed = 1;
         if (pd == PERM_ALLOW && !destructive) allowed = 1;
+        /* its kind accepts edits: the client only knows the mode of the session */
+        if (pd == PERM_NONE && !destructive && a->own_mode == AGM_ACCEPT_EDITS && a->mode == AGM_ACCEPT_EDITS &&
+            perm_accept_edits(name, target, a_root(c))) allowed = 1;
         if (pd == PERM_ASK || guarded) allowed = 0;
         int always_ok = mgr_always_allows(c->mgr, remember_key);
         if (pd == PERM_ASK) always_ok = 0;   /* ask always prompts */
@@ -2323,7 +2463,6 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
 
 /* ---- lifecycle hooks around prompts, tool calls and turns ---- */
 
-static int is_lead(const EngCtx *c) { return c->mgr->n > 0 && c->mgr->a[0] == c->a; }
 
 /* begin one event for this agent; 0 = nobody listens */
 static int hook_begin(EngCtx *c, AgentHook *h, HookEvent ev, const char *match) {
@@ -3057,6 +3196,9 @@ static char *open_prompt(EngCtx *c, char *prompt, int *blocked) {
             }
             agent_hook_end(&h);
         }
+        char *wanted = cmd || refused || !is_lead(c) ? NULL : mentioned_agents(c, typed);
+        add_reminder(&extra, "", wanted);
+        free(wanted);
         if (refused) {
             char *detail = quiet ? xstrdup(why) : xstrdupf("%s\n\nOriginal prompt: %s", why, typed);
             agent_hook_note(a, "Prompt blocked by a hook", detail, 1);
@@ -3391,9 +3533,79 @@ static char *limit_text(const AgentOps *ops) {
         case LIMIT_PRICE:  return xstrdup("--max-budget-usd cannot be kept: the price of the model is not known "
                                           "(modelPricing in your settings sets it)");
         case LIMIT_SCHEMA: return xstrdup("the model gave no answer that fits --json-schema");
-        default:           return xstrdupf("reached the limit of %d turn%s (--max-turns)", ops->max_turns,
-                                           ops->max_turns == 1 ? "" : "s");
+        default:           return xstrdupf("reached the limit of %d turn%s (%s)%s", ops->max_turns,
+                                           ops->max_turns == 1 ? "" : "s",
+                                           ops->subagent ? "maxTurns" : "--max-turns",
+                                           ops->subagent ? "; what it says is only a part" : "");
     }
+}
+
+/* initialPrompt of the agent the session runs as goes in front of the first
+ * prompt; when that is a skill, it is a message of its own before it. */
+static char *initial_first(EngCtx *c, char *prompt) {
+    Engine *e = c->mgr->eng;
+    if (!e || !e->initial_prompt || !is_lead(c)) return prompt;
+    char *first = e->initial_prompt;
+    e->initial_prompt = NULL;
+    char *all = NULL;
+    if (prompt[0] == AGENT_ITEM) {
+        eng_lock(c->a);
+        agent_push_queue(c->a, "");
+        free(c->a->queue[c->a->nq - 1]);
+        for (size_t i = c->a->nq - 1; i > 0; i--) c->a->queue[i] = c->a->queue[i - 1];
+        c->a->queue[0] = prompt;
+        eng_unlock(c->a);
+        return first;
+    }
+    all = xstrdupf("%s\n\n%s", first, prompt);
+    free(first);
+    free(prompt);
+    return all;
+}
+
+/* The first prompt of an agent whose kind has skills: their texts go in front. */
+static char *with_skills(EngCtx *c, char *prompt) {
+    const AgentDef *d = c->a->def;
+    c->a->skills_due = 0;
+    Sb all, notes;
+    sb_init(&all);
+    sb_init(&notes);
+    SkillSet set;
+    skills_init(&set);
+    skills_discover(&set, c->mgr->root);
+    for (size_t i = 0; i < d->skills.n && i < AGENT_SKILLS_MAX; i++) {
+        const Skill *sk = skills_find(&set, d->skills.v[i]);
+        char *err = NULL, *text = NULL;
+        int again = 0;
+        for (size_t k = 0; k < i; k++) again |= !strcmp(d->skills.v[k], d->skills.v[i]);
+        if (again) continue;
+        int denied = sk && skill_denied(c, sk);
+        if (sk && !sk->no_model && !denied) {
+            SkillUse use = { .c = c, .sk = sk };
+            SkillVars vars = skill_vars(c);
+            text = skills_render_run(sk, "", &vars, skill_command, &use, &err);
+            for (size_t k = 0; k < use.n; k++) free(use.said[k]);
+            free(use.said);
+        }
+        if (text) {
+            sb_addf(&all, "%s\n\n", text);
+            skill_loaded_row(c, sk, text, &notes);
+        } else {
+            char *s = xstrdupf("The skill %.100s was not loaded", d->skills.v[i]);
+            skill_row(c, s, err ? err : denied ? "a permission rule denies it"
+                            : sk ? "only the user can run it (disable-model-invocation)"
+                                 : "there is no such skill", ACT_FAIL);
+            free(s);
+        }
+        free(text);
+        free(err);
+    }
+    skills_free(&set);
+    sb_free(&notes);
+    if (!all.len) { sb_free(&all); return prompt; }
+    sb_add(&all, prompt);
+    free(prompt);
+    return all.s;
 }
 
 /* ---- thread body ---- */
@@ -3434,6 +3646,12 @@ static void *engine_main(void *arg) {
     c.ops.cancel = &c.a->cancel;
     c.ops.root = a_root(&c);
     c.ops.subagent = c.mgr->n && c.mgr->a[0] != c.a;
+    c.ops.offered = eng_offered;
+    c.ops.agent_kinds = eng_agent_kinds;
+    if (c.a->def) {
+        c.ops.agent_prompt = c.a->def->prompt[0] ? c.a->def->prompt : NULL;
+        c.ops.no_memory = c.a->def->no_memory;
+    }
 
     int run_rc = 0;
     AgentHook born;
@@ -3489,17 +3707,19 @@ next_prompt:
             prompt = c.held_prompt;
             c.held_prompt = NULL;
         }
+        prompt = initial_first(&c, prompt);
         int refused = 0;
         /* typed by the person, a word can ask for more; a script says it with --effort */
         int ultra = is_lead(&c) && prompt[0] != AGENT_ITEM ? ultrathink_in(prompt) : 0;
         prompt = open_prompt(&c, prompt, &refused);
+        if (prompt && c.a->skills_due) prompt = with_skills(&c, prompt);
         if (!prompt) {
             if (c.a->cancel) break;
             run_rc = refused && c.mgr->eng && c.mgr->eng->print_mode ? -1 : 0;
             continue;
         }
-        c.ops.model = c.model;
-        c.ops.effort = c.effort;
+        c.ops.model = c.model ? c.model : c.a->model;
+        c.ops.effort = c.effort ? c.effort : c.a->def ? c.a->def->effort : 0;
         c.ops.ultrathink = ultra > 1 && c.cfg->print_mode ? 1 : ultra;
         int stop_active = 0;
         c.stop_rounds = 0;

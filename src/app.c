@@ -15,6 +15,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "agents.h"
 #include "app.h"
 #include "runopts.h"
 #include "engine/engine.h"
@@ -566,6 +567,7 @@ static Config *app_rules_of(const App *ap, const char *project) {
     c->permissions_only = 1;
     config_load_settings(c, project, project && trust_is_trusted(project) ? PROJECT_TRUSTED
                                                                           : PROJECT_UNTRUSTED);
+    agents_announce(project, c->project_level);
     return c;
 }
 
@@ -1089,6 +1091,20 @@ static void mention_extras_build(App *ap, MentionExtra **v, size_t *n, size_t *c
         snprintf(text, sizeof text, "%s (agent)", agent_role_str(AGENT_ROWS[i].role));
         mention_extra_push(v, n, cap, text, AGENT_ROWS[i].desc, MENT_AGENT);
     }
+    const char *project = ap->cur ? ap->cur->project : ap->root;
+    AgentSet set;
+    agents_discover(&set, project, project && trust_is_trusted(project) ? PROJECT_TRUSTED : PROJECT_UNTRUSTED, NULL);
+    for (size_t i = 0; i < set.n; i++) {
+        char *name = xstrdupf("%s (agent)", set.v[i].name), *shown = utf8_visible(name);
+        char *desc = utf8_visible(set.v[i].desc);
+        AgentRole r;                    /* the name of a role has its row above */
+        if (agent_role_from_str(set.v[i].name, &r) != 0)
+            mention_extra_push(v, n, cap, shown, desc, MENT_AGENT);
+        free(name);
+        free(shown);
+        free(desc);
+    }
+    agents_free(&set);
     for (size_t i = 0; i < ap->skills.n; i++) {
         const Skill *sk = &ap->skills.v[i];
         char *dir = xstrdupf("%s/", sk->dir);
@@ -3242,12 +3258,39 @@ void app_doctor_text(Sb *b, const Config *c, const Config *rules, const char *pr
     sb_free(&unread);
 }
 
+void app_doctor_agents(Sb *b, const char *project, int level) {
+    AgentSet set;
+    Sb bad;
+    sb_init(&bad);
+    agents_discover(&set, project, level, &bad);
+    int own = 0;
+    for (size_t i = 0; i < set.n; i++) {
+        if (set.v[i].source == AGENT_SRC_BUILTIN) continue;
+        char *name = utf8_visible(set.v[i].name);
+        sb_addf(b, "%s%s (%s)", own++ ? ", " : "\n· agents: ", name, agents_source_label(set.v[i].source));
+        free(name);
+    }
+    for (size_t i = 0; i < set.n; i++)
+        if (set.v[i].problems) sb_addf(&bad, "%s: not supported, without effect: %s\n", set.v[i].name, set.v[i].problems);
+    if (bad.len) {
+        sb_add(b, "\n✗ agents:");
+        for (char *save = NULL, *l = strtok_r(bad.s, "\n", &save); l; l = strtok_r(NULL, "\n", &save)) {
+            char *shown = utf8_visible(l);
+            sb_addf(b, "\n  %s", shown);
+            free(shown);
+        }
+    }
+    sb_free(&bad);
+    agents_free(&set);
+}
+
 static void cmd_doctor(App *ap) {
     Sb b; sb_init(&b);
     Config *c = app_rules_of(ap, ap->cur ? ap->cur->project : ap->root);
     pthread_mutex_lock(&ap->smgr_mx);
     app_doctor_text(&b, &ap->cfg, c, ap->cur ? ap->cur->project : ap->root, ap->smgr.rt.base, app_session_count(ap));
     pthread_mutex_unlock(&ap->smgr_mx);
+    app_doctor_agents(&b, ap->cur ? ap->cur->project : ap->root, c->project_level);
     free(c);
     sys_msg(ap, b.s);
     sb_free(&b);

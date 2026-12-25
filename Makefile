@@ -35,7 +35,7 @@ override CFLAGS += $(SAN)
 
 # ---- shared core (conversation, agent engine, tools, persistence) ----
 CORE = src/util.c src/runopts.c src/text.c src/conversation.c src/diffutil.c src/permissions.c src/shellwords.c \
-       src/input.c src/ux.c src/skills.c src/config.c src/shellstate.c src/events.c src/log.c \
+       src/input.c src/ux.c src/skills.c src/frontmatter.c src/agents.c src/config.c src/shellstate.c src/events.c src/log.c \
        src/auth.c src/mention.c src/notebook.c \
        src/agent/manager.c src/agent/engine.c src/agent/agent_hooks.c src/agent/tools.c src/agent/grep.c src/agent/bash.c src/agent/media.c src/agent/weburl.c src/agent/mcp.c src/agent/mcp_http.c src/agent/provider_mock.c \
        src/agent/provider_registry.c \
@@ -97,7 +97,7 @@ TESTS = tests/test_util tests/test_text tests/test_diff tests/test_config \
 	tests/test_prompt_cache tests/test_mcp tests/test_hooks tests/test_provider_retry \
 	tests/test_tools_exec tests/test_media tests/test_fileindex tests/test_sweep tests/test_headless tests/test_agent_loop \
 	tests/test_resume tests/test_rewind tests/test_auth tests/test_model_discovery \
-	tests/test_notebook tests/test_trust tests/test_update tests/test_cli tests/test_effort tests/test_statusline
+	tests/test_notebook tests/test_trust tests/test_update tests/test_cli tests/test_agents tests/test_effort tests/test_statusline
 
 tests: $(TESTS)
 
@@ -128,8 +128,8 @@ tests/test_ux: tests/test_ux.c src/ux.c src/input.c src/conversation.c src/text.
 	$(CC) $(CFLAGS) -o $@ tests/test_ux.c src/ux.c src/input.c src/conversation.c src/text.c src/util.c src/ipc/json.c $(LDLIBS)
 tests/test_input: tests/test_input.c src/input.c src/term.c src/text.c src/util.c
 	$(CC) $(CFLAGS) -o $@ tests/test_input.c src/input.c src/term.c src/text.c src/util.c $(LDLIBS)
-tests/test_skills: tests/test_skills.c src/skills.c src/ux.c src/text.c src/util.c src/runopts.c src/ipc/json.c
-	$(CC) $(CFLAGS) -o $@ tests/test_skills.c src/skills.c src/ux.c src/text.c src/util.c src/runopts.c src/ipc/json.c $(LDLIBS)
+tests/test_skills: tests/test_skills.c src/skills.c src/frontmatter.c src/ux.c src/text.c src/util.c src/runopts.c src/ipc/json.c
+	$(CC) $(CFLAGS) -o $@ tests/test_skills.c src/skills.c src/frontmatter.c src/ux.c src/text.c src/util.c src/runopts.c src/ipc/json.c $(LDLIBS)
 tests/test_mcp: tests/test_mcp.c src/agent/mcp.c src/agent/mcp_http.c src/agent/weburl.c src/config.c src/engine/hooks.c src/trust.c src/ux.c src/text.c src/util.c src/runopts.c src/ipc/json.c src/log.c
 	$(CC) $(CFLAGS) -o $@ tests/test_mcp.c src/agent/mcp.c src/agent/mcp_http.c src/agent/weburl.c src/config.c src/engine/hooks.c src/trust.c src/ux.c src/text.c src/util.c src/runopts.c src/ipc/json.c src/log.c $(LDLIBS)
 tests/test_statusline: tests/test_statusline.c src/statusline.c src/engine/hooks.c src/text.c src/util.c src/ipc/json.c
@@ -206,7 +206,7 @@ ENGINE_CORE = src/engine/task_board.c src/engine/workspace.c src/engine/toolreg.
 	src/agent/manager.c src/agent/engine.c src/agent/agent_hooks.c src/agent/tools.c src/agent/grep.c src/agent/bash.c src/agent/media.c src/agent/weburl.c src/agent/mcp.c src/agent/mcp_http.c src/agent/provider_mock.c src/agent/provider_http.c src/agent/provider_registry.c \
 	src/agent/prompt_cache.c src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/effort.c src/agent/sysprompt.c src/agent/tool_schema.c \
 	src/util.c src/runopts.c src/text.c src/conversation.c src/diffutil.c src/permissions.c src/shellwords.c src/ux.c \
-	src/input.c src/config.c src/events.c src/log.c src/auth.c src/notebook.c src/ipc/json.c src/skills.c $(STORAGE_SRC)
+	src/input.c src/config.c src/events.c src/log.c src/auth.c src/notebook.c src/ipc/json.c src/skills.c src/frontmatter.c src/agents.c $(STORAGE_SRC)
 
 tests/test_taskboard: tests/test_taskboard.c src/engine/task_board.c src/util.c src/log.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_taskboard.c src/engine/task_board.c src/util.c src/log.c src/ipc/json.c $(LDLIBS)
@@ -236,11 +236,15 @@ tests/test_prompt_cache: tests/test_prompt_cache.c src/agent/prompt_cache.c src/
 	$(CC) $(CFLAGS) -o $@ tests/test_prompt_cache.c src/agent/prompt_cache.c src/agent/usage.c src/agent/json_schema.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
 tests/test_notebook: tests/test_notebook.c src/notebook.c src/ipc/json.c src/util.c src/log.c
 	$(CC) $(CFLAGS) -o $@ tests/test_notebook.c src/notebook.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
+AGENTS_SRC = src/agents.c src/frontmatter.c src/permissions.c src/shellwords.c src/config.c src/engine/hooks.c \
+	src/trust.c src/ux.c src/text.c src/util.c src/runopts.c src/ipc/json.c
+tests/test_agents: tests/test_agents.c $(AGENTS_SRC)
+	$(CC) $(CFLAGS) -o $@ tests/test_agents.c $(AGENTS_SRC) $(LDLIBS)
+tests/test_cli: tests/test_cli.c src/cli.c $(AGENTS_SRC) src/agent/json_schema.c src/conversation.c
+	$(CC) $(CFLAGS) -o $@ tests/test_cli.c src/cli.c $(AGENTS_SRC) src/agent/json_schema.c src/conversation.c $(LDLIBS)
 tests/test_effort: tests/test_effort.c src/agent/effort.c src/util.c src/runopts.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_effort.c src/agent/effort.c src/util.c src/runopts.c src/ipc/json.c $(LDLIBS)
 
-tests/test_cli: tests/test_cli.c src/cli.c src/agent/json_schema.c src/ux.c src/conversation.c src/text.c src/util.c src/runopts.c src/ipc/json.c
-	$(CC) $(CFLAGS) -o $@ tests/test_cli.c src/cli.c src/agent/json_schema.c src/ux.c src/conversation.c src/text.c src/util.c src/runopts.c src/ipc/json.c $(LDLIBS)
 tests/test_trust: tests/test_trust.c src/trust.c src/ipc/json.c src/util.c src/log.c
 	$(CC) $(CFLAGS) -o $@ tests/test_trust.c src/trust.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
 IPC_NOJSON = src/ipc/framing.c src/ipc/socket.c src/ipc/server.c \
@@ -272,6 +276,7 @@ smoke: $(BIN) $(BIN_SESSION)
 	python3 tests/pty_thinking.py
 	python3 tests/test_print_run.py
 	python3 tests/test_run_options.py
+	python3 tests/test_own_agents.py
 
 # mock Anthropic Messages API: SSE sequence, tool blocks, validation; and the
 # permission modes of `fdx -p` and what a resume keeps of a compaction, with a

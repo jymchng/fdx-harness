@@ -29,7 +29,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | Command | Status | Difference, and proof |
 | --- | --- | --- |
 | `/add-dir` | partly | adds a folder to the session, also `remove <path>`; no panel, no trust question, does not write the settings; `test_added_folder`, `docs/evidence/card-370` |
-| `/agents` | partly | opens the Agents Hub; own subagents do not exist yet; card 368 |
+| `/agents` | partly | opens the Agents Hub; own subagents are files, `/doctor` lists them |
 | `/autocompact` | partly | on, off or a percentage; no token count (`src/app.c:4229`, golden 44) |
 | `/background` | partly | goes to the hub, the session keeps running; takes no prompt (`src/app.c:4200`) |
 | `/branch` | partly | a copy of the conversation, you are in it; work in the background stays with the original, as its turn does (`pty_branch_fork`, `docs/evidence/card-377`) |
@@ -169,7 +169,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `--include-hook-events`, `--replay-user-messages`, `--forward-subagent-text`, `--prompt-suggestions` | missing | |
 | `--permission-prompt-tool`, `--permission-prompts` | missing | |
 | `--effort` | partly | `ultracode` works as `xhigh`, with a warning (`test_thinking.py` order_of_levels) |
-| `--agent`, `--agents` | missing | card 368 |
+| `--agent`, `--agents` | same | `test_own_agents.py`, `test_agents` |
 | `--fork-session` | same | `tests/pty_command_line.py`, `pty_branch_fork` |
 | `--worktree`, `--tmux` | missing | card 380 |
 | `--bg`, `--background`, `--exec` | missing | `fdx session spawn` starts a session in the background |
@@ -209,7 +209,7 @@ before anything starts; those that restrict a run say so (`src/cli.c`, `test_cli
 | `Grep` | same | with ripgrep when it is installed, else a search of its own (`src/agent/grep.c`); `test_tools_exec` |
 | `WebFetch` | partly | gives the text of the page as it is, `prompt` is not used |
 | `WebSearch` | partly | needs a search address of your own ([guide](../searxng-user-guide.md)) |
-| `Agent` | partly | seven fixed roles; no `model`, `isolation` or own agents (`test_subagents`); card 368 |
+| `Agent` | partly | own agents, Explore, Plan, general-purpose and seven roles; no `model` or `isolation` for a single call; without a type it is `coder` (`test_own_agents.py`, `test_subagents`) |
 | `TaskStop` | partly | subagents; a background command has `KillShell` |
 | `SendMessage`, `ListAgents` | partly | `LocalFDXSession` and `RemoteFDXSession` talk to other sessions; nothing for a running subagent |
 | `AskUserQuestion` | same | `test_agent_loop`, [captures](../evidence/card-389/README.md) |
@@ -241,7 +241,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | Matchers, exit codes, JSON answers, `if`, `async`, `onFailure` | same | `tests/hooks_events.py`, `test_hooks` |
 | Type `command` | same | `test_hooks` |
 | Types `http`, `mcp_tool`, `prompt`, `agent` | partly | without a `model` the last two use the model of the session; `tests/hooks_events.py` |
-| Hooks in skills and subagents | missing | `/skills` names the field of a skill as without effect; card 368 |
+| Hooks in skills and subagents | missing | `/skills` and `/doctor` name the field as without effect |
 | Hooks of a project only after trust | same | trust from before it covered hooks asks once more; `test_trust`, `tests/hooks_events.py` |
 
 ## Permission modes and rules
@@ -291,9 +291,9 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 
 | Feature | Status | Difference, and proof |
 | --- | --- | --- |
-| Files in `.claude/agents/`, `~/.claude/agents/`, `--agents` | missing | card 368 |
-| Fields `name`, `description`, `tools`, `disallowedTools`, `model`, `permissionMode`, `maxTurns`, `autoCompactWindow`, `skills`, `mcpServers`, `hooks`, `memory`, `background`, `omitClaudeMd`, `effort`, `isolation`, `color`, `initialPrompt`, `experimental` | missing | card 368 |
-| Built-in agents Explore, Plan, general-purpose | partly | other names: planner, researcher, architect, coder, tester, debugger, reviewer |
+| Files in `.claude/agents/`, `~/.claude/agents/`, `--agents` | same | also `.fdx/agents`; [Subagents](subagents.md), `test_agents`, `test_own_agents.py` |
+| Fields `name`, `description`, `tools`, `disallowedTools`, `model`, `permissionMode`, `maxTurns`, `autoCompactWindow`, `skills`, `mcpServers`, `hooks`, `memory`, `background`, `omitClaudeMd`, `effort`, `isolation`, `color`, `initialPrompt`, `experimental` | partly | without effect, and said so: `autoCompactWindow`, `hooks`, `memory`, `experimental`, servers defined in `mcpServers`; every subagent runs in the background; [captures](../evidence/card-368/README.md) |
+| Built-in agents Explore, Plan, general-purpose | same | and planner, researcher, architect, coder, tester, debugger, reviewer |
 | Running in the background, result later | same | `test_subagents` |
 | Nested subagents | same | golden 46 |
 | Watching, messaging, stopping | same | goldens 47 to 55 |
@@ -307,7 +307,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | The model knows names and descriptions | partly | 1% of the context window, as documented; beyond it the last descriptions go first, not the least used (`test_agent_loop`) |
 | `name`, `description`, `argument-hint`, `arguments`, `user-invocable` | same | `test_skills` |
 | `disable-model-invocation`, `allowed-tools`, `disallowed-tools` | partly | `allowed-tools` of a project's skill needs a trusted directory in `fdx -p` too; a `/name` in the middle of a message does not let the model run a skill that is only for the user |
-| `when_to_use`, `model`, `context`, `agent`, `background`, `paths` | same | `test_skills`, `test_agent_loop`; own agents for `agent`: card 368 |
+| `when_to_use`, `model`, `context`, `agent`, `background`, `paths` | same | `test_skills`, `test_agent_loop`, `test_own_agents.py` |
 | `effort` | same | `test_thinking.py` commands_hooks_and_skills |
 | `hooks`, `shell: powershell` | missing | named as without effect where the skill is used and in `/skills` |
 | `metadata`, `license`, `compatibility` | same | information only |
@@ -389,7 +389,8 @@ managed settings, and `/doctor` names the keys without effect.
 | `modelPricing` | partly | read from the settings of the person, fdx has no managed ones (`test_config`, `test_prompt_cache`) |
 | `outputStyle` | missing | card 383 |
 | `autoMemoryEnabled`, `autoMemoryDirectory`, `claudeMd`, `claudeMdExcludes` | missing | card 369 |
-| `agent`, `subagentPromptCacheTtl` | missing | card 368 |
+| `agent` | same | in a project only when it is trusted; `test_own_agents.py` |
+| `subagentPromptCacheTtl` | missing | |
 | `worktree`: `worktree.baseRef`, `worktree.symlinkDirectories`, `worktree.sparsePaths`, `worktree.bgIsolation`, `worktree.location` | missing | card 380 |
 | `autoCompactEnabled`, `autoCompactWindow` | partly | `autocompact` in `config.toml`; card 379 |
 | `autoScrollEnabled` | partly | `autoScroll` |

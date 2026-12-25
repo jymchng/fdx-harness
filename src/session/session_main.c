@@ -9,6 +9,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "../agents.h"
 #include "session.h"
 #include "../runopts.h"
 #include "../log.h"
@@ -161,6 +162,7 @@ int main(int argc, char **argv) {
     if (cfg.project_held)
         log_msg(LOG_WARN, "%d project setting(s) not used: the directory is not trusted",
                 cfg.project_held);
+    agents_announce(rpath, cfg.project_level);
     Sb unread; sb_init(&unread);
     if (perm_rules_report(&cfg, &unread))
         log_msg(LOG_WARN, "permission rules that are not understood:\n%s", unread.s);

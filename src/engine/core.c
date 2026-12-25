@@ -9,6 +9,9 @@
 #include "engine.h"
 #include "../util.h"
 #include "../log.h"
+#include "../agent/tool_schema.h"
+#include "../agent/agent_hooks.h"
+#include <ctype.h>
 
 #include <stdlib.h>
 #include <string.h>
@@ -69,6 +72,9 @@ void engine_free(Engine *e) {
     mail_free(&e->mail);
     pthread_mutex_lock(&e->todos_mx);
     free(e->todos_json);
+    free(e->initial_prompt);
+    free(e->agent);
+    e->initial_prompt = e->agent = NULL;
     e->todos_json = NULL;
     pthread_mutex_unlock(&e->todos_mx);
     pthread_mutex_destroy(&e->todos_mx);
@@ -160,6 +166,9 @@ static JVal *agent_json(Agent *a) {
     j_obj_set(o, "agent_id", j_str(idbuf));
     j_obj_set(o, "name", j_str(a->name));
     j_obj_set(o, "role", j_str(agent_role_str(a->role)));
+    if (a->def) j_obj_set(o, "type", j_str(a->def->name));
+    if (a->def && a->def->color) j_obj_set(o, "color", j_str(a->def->color));
+    if (a->model) j_obj_set(o, "model", j_str(a->model));
     j_obj_set(o, "status", j_str(agent_status_str(a->status)));
     j_obj_set(o, "symbol", j_str(agent_status_sym(a->status)));
     j_obj_set(o, "task", j_str(a->task ? a->task : ""));
@@ -394,14 +403,20 @@ static WsKind ws_kind_for_role(const Config *cfg, AgentRole role) {
     return WS_WORKTREE;                     /* hybrid: falls back to copy */
 }
 
-int engine_agent_create(Engine *e, const char *role, const char *task,
-                        unsigned caps, char *name_out, size_t n,
-                        char *err, size_t errn) {
-    AgentRole r = ROLE_CODER;
-    if (role && *role && agent_role_from_str(role, &r) != 0) {
-        snprintf(err, errn, "unknown role '%s'", role);
-        return -1;
-    }
+/* The name of an agent of its own kind: "code-reviewer-3". */
+static void name_after_kind(Agent *a, const char *kind) {
+    char base[21];
+    size_t n = 0;
+    for (const char *p = kind; *p && n < sizeof base - 1; p++)
+        if (isalnum((unsigned char)*p) || *p == '-' || *p == '_') base[n++] = *p;
+    base[n] = 0;
+    pthread_mutex_lock(&a->mx);
+    snprintf(a->name, sizeof a->name, "%s-%d", n ? base : "agent", a->id);
+    pthread_mutex_unlock(&a->mx);
+}
+
+static int agent_create(Engine *e, AgentRole r, const AgentDef *def, const char *task,
+                        unsigned caps, char *name_out, size_t n, char *err, size_t errn) {
     pthread_mutex_lock(&e->mx);
     int spawned = e->agents_spawned;
     pthread_mutex_unlock(&e->mx);
@@ -428,7 +443,11 @@ int engine_agent_create(Engine *e, const char *role, const char *task,
     mgr_set_role(a, r, caps ? caps : CAP_DEFAULT);
 
     /* workspace provisioning (PRD 4) */
-    WsKind kind = ws_kind_for_role(e->cfg, r);
+    if (def) {
+        a->def = agentdef_copy(def);
+        name_after_kind(a, def->name);
+    }
+    WsKind kind = !def ? ws_kind_for_role(e->cfg, r) : def->worktree ? WS_WORKTREE : WS_NONE;
     char ws_id[64] = "";
     if (kind != WS_NONE) {
         if (wsm_create(&e->wsm, kind, a->name, ws_id, sizeof ws_id, err, errn) == 0) {
@@ -440,6 +459,13 @@ int engine_agent_create(Engine *e, const char *role, const char *task,
             }
         } else {
             log_msg(LOG_WARN, "workspace provisioning failed for %s: %s", a->name, err);
+            if (def) {               /* it asked for one: not in the project instead */
+                pthread_mutex_lock(&a->mx);
+                a->status = AG_FAILED;
+                a->last_error = xstrdup(err);
+                pthread_mutex_unlock(&a->mx);
+                return -1;
+            }
         }
     }
 
@@ -459,6 +485,17 @@ int engine_agent_create(Engine *e, const char *role, const char *task,
         engine_start(e->mgr, a);
     }
     return 0;
+}
+
+int engine_agent_create(Engine *e, const char *role, const char *task,
+                        unsigned caps, char *name_out, size_t n,
+                        char *err, size_t errn) {
+    AgentRole r = ROLE_CODER;
+    if (role && *role && agent_role_from_str(role, &r) != 0) {
+        snprintf(err, errn, "unknown role '%s'", role);
+        return -1;
+    }
+    return agent_create(e, r, NULL, task, caps, name_out, n, err, errn);
 }
 
 /* ---- subagent delegation (PRD 3.2D) ------------------------------------
@@ -560,6 +597,90 @@ int engine_agent_wait(Engine *e, Agent *caller, const char *name,
     return 0;
 }
 
+static void kind_note(AgentDef *d, const char *what) {
+    char *all = d->problems ? xstrdupf("%s, %s", d->problems, what) : xstrdup(what);
+    free(d->problems);
+    d->problems = all;
+}
+
+/* "a, b" into err as far as it goes */
+static void add_name(char *list, size_t n, const char *name) {
+    size_t at = strlen(list);
+    if (at < n) snprintf(list + at, n - at, "%s%s", at ? ", " : "", name);
+}
+
+/* The kind of agent a name stands for: *def (of set) with the role that is
+ * nearest, or the role alone. */
+static int kind_from_name(const AgentSet *set, const char *name, const AgentDef **def, AgentRole *r,
+                          char *err, size_t errn) {
+    *r = ROLE_CODER;
+    *def = agents_find(set, name);
+    if (*def) {
+        if ((*def)->source == AGENT_SRC_BUILTIN) agent_role_from_str(perm_agent_role((*def)->name), r);
+        return 0;
+    }
+    if (!name || !*name || agent_role_from_str(perm_agent_role(name), r) == 0) return 0;
+    char known[160] = "";
+    for (size_t i = 0; i < set->n; i++) add_name(known, sizeof known, set->v[i].name);
+    snprintf(err, errn, "Agent type '%.60s' not found. Available agents: %s", name, known);
+    return -1;
+}
+
+/* As documented, a kind of which no tool is left does not start at all; one
+ * whose list is empty does. */
+static int has_tools(Engine *e, const AgentDef *d, int depth, char *err, size_t errn) {
+    char unknown[80] = "", kept[80] = "", none[80] = "";
+    if (!d->has_tools || !d->tools.n) return 1;
+    JVal *mcp = e->mcp_tools ? e->mcp_tools(e->mcp_ud) : NULL;
+    int usable = 0;
+    for (size_t i = 0; i < d->tools.n && !usable; i++) {
+        const char *entry = d->tools.v[i];
+        char tool[80];
+        snprintf(tool, sizeof tool, "%.*s", (int)strcspn(entry, "("), entry);
+        if (!strcmp(tool, "*")) { usable = 1; break; }
+        if (!strncmp(tool, "mcp__", 5)) {
+            for (size_t k = 0; k < j_arr_len(mcp) && !usable; k++)
+                usable = agent_entry_names(entry, j_as_str(j_obj_get(j_arr_get(mcp, k), "name"), ""));
+            if (!usable) add_name(none, sizeof none, entry);
+        } else if (agent_entry_names(entry, "Agent")) {
+            usable = depth < e->cfg->agents_max_delegation_depth;
+            if (!usable) add_name(none, sizeof none, entry);
+        } else if (!tool_schema_known(tool)) {
+            add_name(unknown, sizeof unknown, entry);
+        } else if (!strcasecmp(tool, "AskUserQuestion") ||
+                   (!strcasecmp(tool, "ExitPlanMode") && d->mode != AGM_PLAN)) {
+            add_name(kept, sizeof kept, entry);
+        } else {
+            usable = 1;
+        }
+    }
+    j_free(mcp);
+    if (usable) return 1;
+    snprintf(err, errn, "Agent '%.40s' would be spawned with zero tools - refusing. Its tools list resolved to "
+             "nothing:%s%s%s%s%s%s%s%s%s", d->name,
+             *unknown ? " unrecognized [" : "", unknown, *unknown ? "]" : "",
+             *kept ? " not available to subagents [" : "", kept, *kept ? "]" : "",
+             *none ? " matched no tools in this session [" : "", none, *none ? "]" : "");
+    return 0;
+}
+
+/* --agent with tools: Agent(worker, ...): only those. For the main agent alone,
+ * as documented. */
+static int may_start(Engine *e, const Agent *parent, const char *kind, char *err, size_t errn) {
+    FmList only;
+    if (!parent || !parent->def || !e->mgr->n || parent != e->mgr->a[0] || !agentdef_kinds(parent->def, &only))
+        return 1;
+    int ok = 0;
+    char list[160] = "";
+    for (size_t i = 0; i < only.n; i++) {
+        ok |= !strcasecmp(only.v[i], *kind ? kind : "coder");
+        add_name(list, sizeof list, only.v[i]);
+    }
+    fm_list_free(&only);
+    if (!ok) snprintf(err, errn, "This session's agent '%.40s' may only start: %s", parent->def->name, list);
+    return ok;
+}
+
 static int agent_spawn(Engine *e, Agent *parent, const char *prompt, const JVal *item,
                        const char *role, const char *label,
                        char *name_out, size_t n, char *err, size_t errn) {
@@ -571,6 +692,8 @@ static int agent_spawn(Engine *e, Agent *parent, const char *prompt, const JVal 
     int depth = 0, parent_id = 0;
     unsigned caps = 0;
     AgentMode pmode = AGM_MANUAL;
+    int pown = -1;
+    char *pmodel = NULL;
     if (parent) {
         pthread_mutex_lock(&parent->mx);
         depth = parent->delegation_depth;
@@ -583,19 +706,46 @@ static int agent_spawn(Engine *e, Agent *parent, const char *prompt, const JVal 
                      e->cfg->agents_max_delegation_depth);
             return -1;
         }
+        pown = parent->own_mode;
+        pmodel = parent->model ? xstrdup(parent->model) : NULL;
     }
+    if (!may_start(e, parent, role ? role : "", err, errn)) { free(pmodel); return -1; }
+    AgentSet set;
+    const AgentDef *def = NULL;
+    AgentRole r;
+    agents_discover(&set, e->mgr->root, e->cfg->project_level, NULL);
+    if (kind_from_name(&set, role, &def, &r, err, errn) != 0 ||
+        (def && !has_tools(e, def, depth + 1, err, errn))) {
+        agents_free(&set);
+        free(pmodel);
+        return -1;
+    }
+    char why[200] = "";
+    char *model = def && def->model ? engine_model_for(e->cfg, def->model, why, sizeof why) : NULL;
     char name[32] = "";
     /* serialized: several workers may delegate at the same time */
     pthread_mutex_lock(&e->spawn_mx);
-    int rc = engine_agent_create(e, role && *role ? role : "coder", NULL,
-                                 caps ? caps : (parent ? CAP_READ : 0),
-                                 name, sizeof name, err, errn);
+    int rc = agent_create(e, r, def, NULL, caps ? caps : (parent ? CAP_READ : 0),
+                          name, sizeof name, err, errn);
     Agent *child = rc == 0 ? mgr_by_name(e->mgr, name) : NULL;
     if (child) {
         pthread_mutex_lock(&child->mx);
         child->parent_id = parent_id;
         child->delegation_depth = depth + 1;
-        child->mode = pmode;   /* subagents inherit the permission mode */
+        /* it inherits the permission mode; its kind can choose one where the
+         * mode above leaves that open, and plan mode goes down the tree */
+        child->own_mode = def && def->mode >= 0 && pown != AGM_PLAN && pown != AGM_DONT_ASK ? def->mode : pown;
+        child->mode = agent_mode_under(pmode, child->own_mode);
+        child->passed = agents_passed_over(&set, def ? def->name : role);
+        child->model = model ? model : pmodel;
+        if (child->model == model) model = NULL; else pmodel = NULL;
+        if (def) {
+            child->max_turns = def->max_turns;
+            child->skills_due = def->skills.n > 0;
+            if (def->mode == AGM_AUTO || def->mode == AGM_BYPASS)
+                kind_note(child->def, "permissionMode (a subagent only gets that mode from the session)");
+            if (why[0]) kind_note(child->def, why);
+        }
         free(child->task);
         child->task = xstrdup(label && *label ? label : prompt);
         if (item) agent_push_item(child, item);
@@ -607,10 +757,16 @@ static int agent_spawn(Engine *e, Agent *parent, const char *prompt, const JVal 
         j_obj_set(pl, "parent", j_str(parent ? parent->name : ""));
         j_obj_set(pl, "depth", j_num(child->delegation_depth));
         j_obj_set(pl, "workspace", j_str(child->ws_id));
+        /* the row of the Agent tool says it, too; a skill has none */
+        if (child->passed) j_obj_set(pl, "passed_over", j_str(child->passed));
+        if (child->passed && item && parent) agent_hook_note(parent, "Starting an agent", child->passed, 0);
         engev_post(e, "agent.spawned", pl);
         if (name_out && n) snprintf(name_out, n, "%s", child->name);
     }
     pthread_mutex_unlock(&e->spawn_mx);
+    free(model);
+    free(pmodel);
+    agents_free(&set);
     return child ? 0 : -1;
 }
 
