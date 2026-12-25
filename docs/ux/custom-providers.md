@@ -38,12 +38,12 @@ equivalent are shown side by side:
 {
   "provider": "gw",
   "model": "gpt-6-luna",
-  "baseUrl": "https://openai-agt.wasmer.app",
+  "baseUrl": "https://gateway.example.com",
   "dialect": "anthropic",
   "apiKeyEnv": "GW_API_KEY",
   "providers": {
     "gw": {
-      "baseUrl": "https://openai-agt.wasmer.app",
+      "baseUrl": "https://gateway.example.com",
       "dialect": "anthropic",
       "apiKeyEnv": "GW_API_KEY",
       "models": ["gpt-6-luna", "gpt-6-mini"]
@@ -56,7 +56,7 @@ equivalent are shown side by side:
 [agent]
 provider = "gw"
 default_model = "gpt-6-luna"
-base_url = "https://openai-agt.wasmer.app"
+base_url = "https://gateway.example.com"
 dialect = "anthropic"
 api_key_env = "GW_API_KEY"
 ```
@@ -72,9 +72,7 @@ api_key_env = "GW_API_KEY"
 - Environment aliases: `FDX_DIALECT`, `FDX_API_KEY_ENV` (plus the existing
   `FDX_PROVIDER`, `FDX_MODEL`, `FDX_BASE_URL`).
 
-Settings files load low to high: `~/.config/fdx/settings.json`,
-`<project>/.fdx/settings.json`, `<project>/.fdx/settings.local.json`,
-`$FDX_SETTINGS`; environment variables keep per-key precedence.
+Which file wins over which: [settings.md](../settings.md).
 
 ## Dialect precedence
 
@@ -85,7 +83,7 @@ Settings files load low to high: `~/.config/fdx/settings.json`,
 3. Default: `openai`.
 
 So `provider: "anthropic"` with an unknown model still speaks Anthropic, and
-`provider: "gw", model: "claude-opus-5-5"` inherits the Anthropic dialect from
+`provider: "gw", model: "claude-opus-5-6"` inherits the Anthropic dialect from
 the catalog unless `dialect` says otherwise.
 
 ## Key resolution precedence
@@ -113,7 +111,7 @@ The gateway exposes `POST <base>/v1/messages` and takes the key in
 {
   "provider": "gw",
   "model": "gpt-6-luna",
-  "baseUrl": "https://openai-agt.wasmer.app",
+  "baseUrl": "https://gateway.example.com",
   "dialect": "anthropic",
   "apiKeyEnv": "GW_API_KEY"
 }
@@ -132,7 +130,7 @@ The gateway exposes `POST <base>/chat/completions` and takes a bearer token:
 {
   "provider": "gw",
   "model": "gpt-6-luna",
-  "baseUrl": "https://openai-agt.wasmer.app/v1",
+  "baseUrl": "https://gateway.example.com/v1",
   "dialect": "openai",
   "providers": {
     "gw": { "models": ["gpt-6-luna"] }

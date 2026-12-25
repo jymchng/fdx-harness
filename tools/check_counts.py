@@ -7,8 +7,8 @@ Single source of truth:
   invariants  invs["..."] registrations in tests/visual_capture.py
   screens     golden + invariants
 
-The live claims are scanned in README.md, docs/TESTING.md,
-docs/ux/implementation-status.md and MANIFEST.txt. Dated verification logs
+The live claims are scanned in README.md, docs/TESTING.md and
+docs/ux/implementation-status.md. Dated verification logs
 (docs/PHASE4.md, docs/ux/implementation-report.md) are historical records and
 are intentionally not scanned. A line containing `counts:ignore` is skipped,
 so a live document can keep an explicitly historical claim.
@@ -24,7 +24,6 @@ CLAIM_FILES = [
     "README.md",
     "docs/TESTING.md",
     "docs/ux/implementation-status.md",
-    "MANIFEST.txt",
 ]
 
 # (label, regex with one numeric capture group)

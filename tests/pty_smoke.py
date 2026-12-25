@@ -95,10 +95,6 @@ class Screen:
         return needle in self.text()
 
 def run_session(steps, final_wait=1.5):
-    # kill sessions leaked by a previous crashed run (same tmp prefix)
-    subprocess.run(["pkill", "-9", "-f", "--", "--runtime-dir /tmp/fdx_smoke_rt_"],
-                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    time.sleep(0.3)
     proj = tempfile.mkdtemp(prefix="fdx_smoke_")
     rtdir = tempfile.mkdtemp(prefix="fdx_smoke_rt_")
     with open(os.path.join(proj, "README.md"), "w") as f:
@@ -329,11 +325,10 @@ def main():
     for f in failures:
         print("FAIL:", f)
     if rc != 0 or failures:
-        os.makedirs("/tmp/dbg", exist_ok=True)
-        with open("/tmp/dbg/smoke_snaps.txt", "w") as f:
+        with tempfile.NamedTemporaryFile("w", prefix="fdx_smoke_screens_", suffix=".txt", delete=False) as f:
             for tag, _ in snaps:
                 f.write("---- screen at %s ----\n%s\n" % (tag, text_of(tag)))
-        print("(snapshots dumped)")
+        print("screens:", f.name)
         # where nobody can look at that file: the first screen that is wrong
         for tag, _ in snaps:
             if any("step %r " % tag in f for f in failures):

@@ -44,13 +44,16 @@ the docs match the `Makefile` and `tests/visual_capture.py`.
 | test_provider_retry | provider HTTP retry policy: 429/5xx retry-then-success, exhaustion, fail-fast 401, cancel during backoff (against the mock Messages API) |
 | test_auth | credential store: roundtrip, 0600/0700 permissions, atomic rewrites, provider validation, masking, remove, env > file precedence, malformed/expired JSON, OAuth exchange stub + token paste, and no secret in any captured CLI output |
 | test_memory | which instruction files are loaded, in which order, at the start or with a file that is used, their imports, rules with `paths:`, and what is held back and why |
+| test_automem | auto memory: where the notes are, what is written and refused, the limits, what of Claude Code is read |
+| test_goal | the state of `/goal`: counts, retries, check-ins |
+| test_form | a question of an MCP server as a form |
 | test_agent_loop | the agent loop for external models in both dialects against the strict mock: tool schemas, system prompt, paired tool history (parallel, failed, denied, cancelled calls), stable cache prefix, step limit |
 | test_model_discovery | live `/models` discovery (opt-in): `discoverModels`/`discover_models` settings key + `FDX_DISCOVER_MODELS`, the three response shapes, dedupe/sort, malformed/empty/HTTP-error/timeout fallback, dialect auth header, no-key short circuit, process cache, and the `/model` rows (configured model always first and current, no catalog duplicate) |
 
 ## Platforms
 
 CI runs everything on Linux x64. On Linux arm64 it runs all suites,
-`make install-check`, `make mock-check` and `make smoke`; `make visual-check` is
+`make install-check`, `make mock-check` and the smoke scripts; `make visual-check` is
 left out there, because the golden frames are the same on every platform.
 
 fdx supports macOS, but nothing is built or tested on a Mac, and releases have no
@@ -64,7 +67,8 @@ refuses, and the memory figure of `pty_file_picker.py --bench`, read from `/proc
 ## End-to-end
 
 ```sh
-make smoke      # PTY-driven UI flow with on-screen assertions, then @ picker, ! shell-mode, exit and theme hot-reload tests
+make -j3 -k -Otarget smoke      # as CI runs it: three scripts at a time, goes on after a failure
+make smoke      # one after the other: PTY-driven UI flow with on-screen assertions, then @ picker, ! shell-mode, exit and theme hot-reload tests
 python3 tests/pty_hub_typing.py [name…]  # typed text is never lost or a shortcut; cut and simulated answers say so (part of smoke)
 python3 tests/pty_command_line.py [name…]  # fdx "do this", -c/-r with a prompt, names, forks, models; no option is ignored (part of smoke)
 python3 tests/test_documented_settings.py [name…]  # keys and variables under Claude Code's names: address, token, headers, apiKeyHelper, proxy, screen, cleanup (part of mock-check)
@@ -156,7 +160,7 @@ machine load. Screens are documented in
 
 All PTY tests tolerate slow CI machines (waits are generous); unit suites
 are deterministic. If `make smoke` fails once under heavy parallel load,
-re-run it serially before investigating. `test_spawn` waits up to 10 s for
+run it again without `-j` before investigating. `test_spawn` waits up to 10 s for
 a spawned session to answer IPC; a startup timeout has been observed once
 under load and passed standalone and on rerun. Session processes outlive
 the TUI by design (PRD Rule 2) — the test harness stops them explicitly.
