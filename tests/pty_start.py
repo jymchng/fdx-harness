@@ -96,6 +96,59 @@ def test_old_start(w):
         a.close()
 
 
+def test_agents_view_menu(w):
+    """`/` lists the commands of the agents view and the skills, `?` shows the keys below the prompt."""
+    a = w.app("agents")
+    a.see("describe a task for a new session")
+    a.keys("?")
+    a.see("ctrl+f to find")
+    a.see("describe a task for a new session")
+    a.keys("\x1b")
+    a.gone("ctrl+f to find")
+    a.see("? for shortcuts")
+    a.keys("/")
+    a.see("command · ")
+    a.see("skill · ")
+    a.keys("mod")
+    a.see("❯ /model")
+    assert "enter to create" not in a.text(), a.text()
+    a.keys("\x1b")
+    a.gone("command · ")
+    a.see("❯ /mod")
+    a.keys("e")
+    a.see("command · ")
+    a.keys("\r")
+    a.see("current")                         # the models
+    a.keys("\x1b")
+    a.keys("/zzz")
+    a.see("enter to create")
+    assert not w.pids()
+
+
+def test_theme_question(w):
+    """At the very first start, once, and never in fdx -p."""
+    trust = w.env["FDX_TRUST_FILE"]
+    os.remove(trust)
+    del w.env["FDX_START_VIEW"]
+    said = subprocess.run([day.BIN, "-p", "hello"], env=w.env, cwd=w.proj, stdin=subprocess.DEVNULL,
+                          capture_output=True, text=True, timeout=60)
+    assert "ANSWER to hello" in said.stdout, said
+    a = w.app()
+    a.see("Let's get started.")
+    a.see("❯ ✔ Dark mode")
+    a.keys("\x1b[B")
+    a.see("❯ ✔ Light mode")
+    a.keys("\r")
+    a.see("trust")
+    a.keys("\x1b")
+    a.output_after_exit()
+    with open(os.path.join(w.env["HOME"], ".config/fdx/settings.json")) as f:
+        assert json.load(f) == {"theme": "light"}
+    b = w.app()
+    b.see("trust")
+    assert "Let's get started" not in b.raw.decode("utf-8", "replace"), b.text()
+
+
 def test_key_of_the_environment(w):
     address = w.env["FDX_BASE_URL"].rsplit("/", 1)[0]
     bare(w, ANTHROPIC_API_KEY=KEY, ANTHROPIC_BASE_URL=address)

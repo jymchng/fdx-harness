@@ -228,6 +228,15 @@ static void notices_put_back(TuiSession *t) {
     notices_drop(t);
 }
 
+/* Does text of the last answer still arrive? A tail behind the end of the turn
+ * is whole. */
+static void text_open(TuiSession *t, int open) {
+    t->text_open = open;
+    open = open && (t->status == AG_WORKING || t->status == AG_WAITING);
+    for (size_t i = t->conv.n; i > 0; i--)
+        if (t->conv.msgs[i - 1]->type == MSG_AGENT) { msg_set_open(t->conv.msgs[i - 1], open); break; }
+}
+
 /* Rebuild the conversation mirror from a history. UI thread only. */
 static void mirror_set_history(TuiSession *t, JVal *hist) {
     notices_take(t);
@@ -346,7 +355,7 @@ int tui_attach(TuiSession *t, const char *socket_path, char *err, size_t errn) {
         else mirror_load_history(t);         /* a session of an older fdx */
         t->last_seq = j_as_long(j_obj_get(hist, "last_seq"), 0);
         t->mirror_msg_id = (int)j_as_long(j_obj_get(hist, "delta_msg_id"), -1);
-        t->text_open = j_as_bool(j_obj_get(hist, "delta_open"), 0);
+        text_open(t, j_as_bool(j_obj_get(hist, "delta_open"), 0));
         /* adopt a turn that started before we attached (agent.started was
          * published before the subscription): keep the working footer and
          * the elapsed timer for the rest of it */
@@ -442,14 +451,12 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             t->retry_note[0] = 0;
             if (t->mirror_msg_id != (int)mid) {
                 t->mirror_msg_id = (int)mid;
+                text_open(t, 0);
                 conv_add_agent(&t->conv);
-                t->text_open = 1;
-            } else if (!t->text_open) {
-                /* late tail delta for the same message after a completed
-                 * event (turn-end ordering race or replay): keep appending
-                 * to the same message instead of splitting it */
-                t->text_open = 1;
             }
+            /* also a late tail of the same message after its completed event
+             * (turn-end ordering race or replay): it goes on in that message */
+            text_open(t, 1);
             /* append to the streamed agent message: activity rows, notices and
              * a message the person queued may stand behind it */
             Msg *dst = NULL;
@@ -460,14 +467,14 @@ int tui_pump(TuiSession *t, int timeout_ms) {
         } else if (!strcmp(ev, "agent.thinking")) {
             conv_add_thinking(&t->conv, j_as_str(j_obj_get(pl, "delta"), ""));
             t->retry_note[0] = 0;
-            t->text_open = 0;
+            text_open(t, 0);
             changed = 1;
         } else if (!strcmp(ev, "agent.message.restarted")) {
             for (size_t i = t->conv.n; i > 0 && t->mirror_msg_id == (int)j_as_long(j_obj_get(pl, "message_id"), -1); i--)
                 if (t->conv.msgs[i - 1]->type == MSG_AGENT) { msg_restart(t->conv.msgs[i - 1]); break; }
             changed = 1;
         } else if (!strcmp(ev, "agent.message.completed")) {
-            t->text_open = 0;
+            text_open(t, 0);
             changed = 1;
         } else if (!strcmp(ev, "agent.user_message")) {
             char *text = conv_sender_text(j_as_str(j_obj_get(pl, "from"), ""),
@@ -530,6 +537,7 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             }
             if (t->status == AG_DONE && t->turn_started) t->turn_took = now_ms() - t->turn_started;
             if (t->status != AG_WORKING && t->status != AG_WAITING) {
+                text_open(t, 0);
                 if (t->turn_started) t->had_turn = 1;
                 t->turn_started = 0;                 /* spinner must stop with the work */
             }
@@ -578,6 +586,7 @@ int tui_pump(TuiSession *t, int timeout_ms) {
         } else if (!strcmp(ev, "todo.updated")) {
             j_free(t->todos);
             t->todos = j_obj_take(pl, "todos");
+            if (t->conv.n) t->conv.msgs[t->conv.n - 1]->ends = 1;
             changed = 1;
         } else if (!strcmp(ev, "session.mode_changed")) {
             const char *mode = j_as_str(j_obj_get(pl, "mode"), "default");
@@ -633,6 +642,7 @@ int tui_pump(TuiSession *t, int timeout_ms) {
     }
     if (!t->cl || !ipc_client_is_connected(t->cl)) { t->responds = 0; t->attached = 0; }
     if (!t->attached) {
+        text_open(t, 0);
         /* The process is gone: nothing works any more, and nobody can take an
          * answer to its question. */
         t->lost = 1;

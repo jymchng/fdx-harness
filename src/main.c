@@ -990,6 +990,7 @@ static int start_question(App *ap, AppState state, int rows) {
     term_discard_input();
     for (;;) {
         ap->dirty = 1;
+        if (state == ST_THEME_ASK) ux_theme_set((size_t)ap->signin_sel);     /* the screen shows it */
         ui_render(ap);
         Key k;
         if (!term_read_key(&k, -1)) { if (term_eof()) return 0; continue; }
@@ -999,6 +1000,17 @@ static int start_question(App *ap, AppState state, int rows) {
         else if (k.code == K_ENTER) return 1;
         else if (k.code == K_CHAR && k.cp >= '1' && (int)k.cp < '1' + rows) { ap->signin_sel = (int)k.cp - '1'; return 1; }
     }
+}
+
+/* The very first start: nobody has trusted a folder yet or chosen colours. Esc
+ * keeps the usual ones; either way this was asked once. */
+static void theme_question(App *ap) {
+    char trust[PATH_MAX];
+    if (ap->cfg.theme_source || strcmp(ap->cfg.theme, "dark") || getenv("NO_COLOR") ||
+        trust_file_path(trust, sizeof trust) != 0 || fs_exists(trust)) return;
+    int said = start_question(ap, ST_THEME_ASK, START_THEMES);
+    if (!said) ux_theme_set((size_t)(ap->signin_sel = 0));
+    if (said || !term_eof()) app_save_theme(ap, ux_theme_name((size_t)ap->signin_sel));
 }
 
 /* The key itself, never shown. 1: it is stored. */
@@ -1558,6 +1570,7 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
      * No/Esc. Nothing in the project is opened before the answer. */
     int trust_ok = 1;
     char wanted_id[FDX_SESSION_ID_LEN + 1];      /* outlives app_run() */
+    theme_question(&ap);
     if (!login_prompt(&ap)) {
         term_restore();
         printf("fdx did not start because no model provider is connected.\n");

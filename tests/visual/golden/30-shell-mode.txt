@@ -21,4 +21,4 @@
 ─── ! shell · /tmp/fdx_vis_TMP · profile: custom ───
 ❯ !echo shell mode
 ────────────────────────────────────────────────────────────────────────────────
-  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
+  ⏸ manual mode on · ? for shortcuts

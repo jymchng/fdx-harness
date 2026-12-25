@@ -56,6 +56,8 @@ typedef struct Msg {
     int unsent;                   /* session: an activity that changed since its last event */
     unsigned long sent;           /* and a hash of what that said, 0 = none yet */
     int restarts;                 /* times its text began anew */
+    int ends;                     /* terminal: a tool without a row was called after it, the next text is a new answer */
+    int open;                     /* terminal: its text is still arriving, see msg_set_open */
     int from_id;                  /* terminal: its id in the session, 0 = not known */
 } Msg;
 
@@ -112,11 +114,18 @@ Msg *conv_add_activity(Conv *c, const char *summary, const char *detail, ActStat
 Msg *conv_add_error(Conv *c, const char *text);
 Msg *conv_add_thinking(Conv *c, const char *text);
 /* Behind a message that waits for the running step. */
+/* A command that was typed: a system message that begins with this. What the
+ * command said follows below its line, or is the next message. */
+#define FDX_COMMAND_ROW "❯ /"
+
 #define FDX_QUEUED_NOTE "Queued · ctrl+x ctrl+s to send now"
 void conv_drop_system(Conv *c, const char *text);      /* take these notices away again */
 void conv_before_queued(Conv *c);      /* the last message goes above those that wait */
 Msg *conv_add_system(Conv *c, const char *text);
 void msg_append(Msg *m, const char *text, size_t n);
+/* While the text of an answer arrives, half markup (an open backtick, the first
+ * row of a table) is not shown as text. */
+void msg_set_open(Msg *m, int open);
 /* Its text is void and begins anew. */
 void msg_restart(Msg *m);
 void conv_set_activity(Msg *m, const char *summary, const char *detail, ActStatus st);

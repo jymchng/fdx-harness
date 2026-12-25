@@ -21,4 +21,4 @@
 ────────────────────────────────────────────────────────────────────────────────
 ❯ Try "how does src/main.c work?"
 ────────────────────────────────────────────────────────────────────────────────
-  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts · ← for agents
+  ⏸ manual mode on · ? for shortcuts · ← for agents

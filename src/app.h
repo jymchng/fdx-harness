@@ -26,9 +26,12 @@
  * before this covered them, one server of its .mcp.json */
 enum { TRUST_ASK_FOLDER = 0, TRUST_ASK_HOOKS };
 
+#define START_THEMES 6       /* the built-in ones, which ST_THEME_ASK offers */
+
 typedef enum {
     ST_CONVERSATION,
     ST_TRUST,              /* workspace trust prompt (first run in a directory) */
+    ST_THEME_ASK,          /* the very first start: which colours */
     ST_KEY_ASK,            /* use the API key of the environment? */
     ST_SIGN_IN,            /* no login of any kind */
     ST_IMPORT_ASK,         /* may its instruction files import from outside? */
@@ -52,7 +55,8 @@ typedef enum {
     ST_EXIT
 } AppState;
 
-enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS, POPUP_PROFILES, POPUP_SHELL, POPUP_JOB_OUTPUT, POPUP_EMOJI, POPUP_AUTOCOMPACT, POPUP_EFFORT, POPUP_STYLE, POPUP_SANDBOX, POPUP_MEMORY };
+enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS, POPUP_PROFILES, POPUP_SHELL, POPUP_JOB_OUTPUT, POPUP_EMOJI, POPUP_AUTOCOMPACT, POPUP_EFFORT, POPUP_STYLE, POPUP_SANDBOX, POPUP_MEMORY,
+       POPUP_HUB /* "/" typed in the agents view */ };
 
 /* one rewind checkpoint (a user message); the label is a one-line excerpt */
 typedef struct {
@@ -213,7 +217,9 @@ typedef struct {
     AppState state;
     AppState help_return;  /* screen to restore when the help overlay closes */
     Popup popup;
-    int signin_sel, signin_step;     /* ST_KEY_ASK, ST_SIGN_IN: the marked answer; 0 which login, 1 which provider, 2 its key */
+    char *typed_command;             /* "/theme …": gets its row when it says something, NULL = has it */
+    int64_t compacting;              /* when /compact began, 0 = it does not run */
+    int signin_sel, signin_step;     /* ST_THEME_ASK, ST_KEY_ASK, ST_SIGN_IN: the marked answer; 0 which login, 1 which provider, 2 its key */
     const char *signin_provider, *signin_note;
     Editor signin_ed;
     const char *tree_ask, *tree_work, *tree_branch;    /* of ST_TREE_ASK: folder, what is in it, branch */
@@ -583,6 +589,7 @@ void app_open_rewind(App *ap);          /* checkpoints of the attached session *
 TuiSession *app_session_by_id(App *ap, const char *id);
 TuiSession *app_pending_approval_session(App *ap);
 int  app_session_count(App *ap);          /* discovered sessions (PRD 13.3) */
+void app_save_theme(App *ap, const char *name);      /* for the person, in the user settings */
 void app_sync_sessions(App *ap);          /* adopt discovered sessions; never
                                            * waits for a session */
 

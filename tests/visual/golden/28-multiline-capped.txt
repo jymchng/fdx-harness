@@ -21,4 +21,4 @@
   line 13
   line 14
 ────────────────────────────────────────────────────────────────────────────────
-  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
+  ⏸ manual mode on · ? for shortcuts

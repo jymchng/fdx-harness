@@ -21,4 +21,4 @@
 
   assistant: ack
 ────────────────────────────────────────────────────────────────────────────────
-  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
+  ⏸ manual mode on · ? for shortcuts
