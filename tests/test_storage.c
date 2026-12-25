@@ -196,7 +196,9 @@ int main(void) {
         char *path = path_join(dir, files[i]);
         CHECK(fs_write_file(path, bad, sizeof bad - 1) == 0);
         free(path);
+#ifndef FDX_HAVE_SQLITE                 /* there such a file is left from another build */
         flat = 1;
+#endif
     }
     fs_free_list(files, nf);
     AgentMgr m3;
