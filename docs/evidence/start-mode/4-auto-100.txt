@@ -1,0 +1,24 @@
+ ▟██████▙  fdx 4.0.154
+ █  ✻   █  session-315a1666 ✓ · stand-in
+ ▜██████▛  /home/user/proj
+
+> run: sh -c 'date > made'
+· Auto-approved by auto mode.
+⏺ Ran `sh -c 'date > made'`  ✓
+
+● The command said: Done (no output).
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ auto mode on (shift+tab to cycle)
