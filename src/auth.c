@@ -375,7 +375,15 @@ char *auth_resolve_key_chain(const char *provider, const char *explicit_env,
 /* What the command prints, without the white space around it, or NULL. */
 static char *run_helper(const char *command, char *problem, size_t n) {
     int fd[2];
-    if (pipe(fd) != 0) { snprintf(problem, n, "apiKeyHelper: %s", strerror(errno)); return NULL; }
+    /* close-on-exec: a program that another thread starts now must not keep the
+     * pipe open */
+#ifdef __linux__
+    int failed = pipe2(fd, O_CLOEXEC);
+#else
+    int failed = pipe(fd);
+    if (!failed) { fcntl(fd[0], F_SETFD, FD_CLOEXEC); fcntl(fd[1], F_SETFD, FD_CLOEXEC); }
+#endif
+    if (failed) { snprintf(problem, n, "apiKeyHelper: %s", strerror(errno)); return NULL; }
     pid_t pid = fork();
     if (pid == 0) {
         setpgid(0, 0);
@@ -396,7 +404,8 @@ static char *run_helper(const char *command, char *problem, size_t n) {
     setpgid(pid, pid);
     char buf[AUTH_SECRET_MAX * 2];
     size_t len = 0;
-    int64_t end = now_ms() + HELPER_SECONDS * 1000;
+    long limit = env_number("FDX_KEY_HELPER_TIMEOUT_MS", HELPER_SECONDS * 1000);     /* shorter in tests */
+    int64_t end = now_ms() + limit;
     int late = 0;
     for (;;) {
         int64_t left = end - now_ms();
@@ -410,13 +419,24 @@ static char *run_helper(const char *command, char *problem, size_t n) {
         len += (size_t)r;
     }
     close(fd[0]);
-    int st = 0;
-    if (late || len == sizeof buf - 1) kill(-pid, SIGKILL);
-    while (waitpid(pid, &st, 0) < 0 && errno == EINTR) { }
+    /* It may close its output and go on: the same limit holds for its end. The
+     * group is killed while the helper is not yet reaped: its number is its own. */
+    int st = 0, over = 0;
+    if (len == sizeof buf - 1) kill(-pid, SIGKILL);
+    while (!late && !over) {
+        pid_t got = waitpid(pid, &st, WNOHANG);
+        if (got == pid || (got < 0 && errno != EINTR)) over = 1;
+        else if (now_ms() >= end) late = 1;
+        else poll(NULL, 0, 10);
+    }
+    if (!over) {
+        kill(-pid, SIGKILL);
+        while (waitpid(pid, &st, 0) < 0 && errno == EINTR) { }
+    }
     buf[len] = 0;
     while (len && isspace((unsigned char)buf[len - 1])) buf[--len] = 0;
     char *key = buf + strspn(buf, " \t\r\n");
-    if (late) snprintf(problem, n, "apiKeyHelper took longer than %d seconds", HELPER_SECONDS);
+    if (late) snprintf(problem, n, "apiKeyHelper took longer than %ld seconds", (limit + 999) / 1000);
     else if (!WIFEXITED(st) || WEXITSTATUS(st))
         snprintf(problem, n, "apiKeyHelper failed (exit code %d)", WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st));
     else if (!*key) snprintf(problem, n, "apiKeyHelper printed nothing");
