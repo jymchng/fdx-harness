@@ -412,6 +412,7 @@ static void sess_spawn_initial_task(FdxSession *s) {
 int sess_attended(FdxSession *s) {
     pthread_mutex_lock(&s->mx);
     int yes = s->background || s->controller_cid >= 0;
+    if (s->leaving) { pthread_mutex_unlock(&s->mx); return 0; }      /* /clear: the person is in another one */
     for (size_t i = 0; i < s->ncli && !yes; i++) yes = s->clients[i].subscribed;
     pthread_mutex_unlock(&s->mx);
     return yes;
@@ -422,13 +423,8 @@ int sess_attended(FdxSession *s) {
  * resuming starts it again with its conversation. Work, a question to the
  * person, a background command or a mission always keeps it, a scheduled prompt
  * only in a session that was sent to the background: elsewhere it waits. */
-static int sess_idle_too_long(FdxSession *s, int64_t now) {
+static int sess_has_work(FdxSession *s) {
     int busy = s->state != SS_READY && s->state != SS_FAILED;
-    pthread_mutex_lock(&s->mx);
-    if (s->controller_cid >= 0) busy = 1;
-    for (size_t i = 0; i < s->ncli; i++)
-        if (s->clients[i].subscribed) busy = 1;
-    pthread_mutex_unlock(&s->mx);
     if (s->agent) {
         pthread_mutex_lock(&s->agent->mx);
         if (s->agent->req || s->agent->nq) busy = 1;
@@ -437,6 +433,16 @@ static int sess_idle_too_long(FdxSession *s, int64_t now) {
     if (mgr_working_count(&s->mgr) > 0) busy = 1;       /* subagents, too */
     if (s->eng && s->eng->pm && pm_running_count(s->eng->pm) > 0) busy = 1;
     if (s->eng && s->eng->sched && sched_enabled() && s->background && sched_count(s->eng->sched)) busy = 1;
+    return busy;
+}
+
+static int sess_idle_too_long(FdxSession *s, int64_t now) {
+    int busy = sess_has_work(s);
+    pthread_mutex_lock(&s->mx);
+    if (s->controller_cid >= 0) busy = 1;
+    for (size_t i = 0; i < s->ncli; i++)
+        if (s->clients[i].subscribed) busy = 1;
+    pthread_mutex_unlock(&s->mx);
     if (busy || !s->last_attached) s->last_attached = now;
     return s->cfg.idle_stop_seconds > 0 &&
            now - s->last_attached >= (int64_t)s->cfg.idle_stop_seconds * 1000;
@@ -652,6 +658,10 @@ int sess_run(FdxSession *s) {
             log_msg(LOG_INFO, "the fdx -p of this session has gone: stopping");
             s->shutdown = 1;
         }
+        if (s->leaving && !sess_has_work(s)) {
+            log_msg(LOG_INFO, "left with /clear and nothing to do: stopping (the conversation is saved)");
+            s->shutdown = 1;
+        }
         if (now - last_meta > 4000) {
             last_meta = now;
             pthread_mutex_lock(&s->agent->mx);
@@ -690,7 +700,7 @@ int sess_run(FdxSession *s) {
         if (busy) mgr_cancel(s->agent);
     }
     mgr_reap_finished(&s->mgr);
-    if (s->eng) agent_hooks_stop(&s->mgr, "other");     /* before what they use goes */
+    if (s->eng) agent_hooks_stop(&s->mgr, s->leaving ? "clear" : "other");     /* before what they use goes */
     sagent_save_all(s);
     if (s->mcp) { mcp_set_free(s->mcp); s->mcp = NULL; }
     if (s->eng) {

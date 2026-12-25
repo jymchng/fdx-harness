@@ -99,6 +99,13 @@ def test_closed_window(w):
     ask(b, "CronList")
     b.see("0 scheduled prompts")
     assert len(sent("COFFEE")) == 1 and len(sent("TEA")) == 1
+    b.gone("esc to interrupt")
+    ask(b, "CronCreate", cron=cron, prompt="the CAKE", recurring=True)
+    b.see("next run")
+    b.gone("esc to interrupt")
+    b.say("/clear")
+    b.see("wait there")
+    b.see("New conversation")
 
 
 def test_loop(w):
