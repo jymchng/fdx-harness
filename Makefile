@@ -35,7 +35,7 @@ override CFLAGS += $(SAN)
 
 # ---- shared core (conversation, agent engine, tools, persistence) ----
 CORE = src/util.c src/runopts.c src/text.c src/conversation.c src/diffutil.c src/permissions.c src/shellwords.c \
-       src/input.c src/ux.c src/skills.c src/frontmatter.c src/agents.c src/config.c src/shellstate.c src/events.c src/log.c \
+       src/input.c src/ux.c src/skills.c src/frontmatter.c src/agents.c src/plugins.c src/config.c src/shellstate.c src/events.c src/log.c \
        src/auth.c src/mention.c src/notebook.c \
        src/agent/manager.c src/agent/engine.c src/agent/agent_hooks.c src/agent/tools.c src/agent/grep.c src/agent/bash.c src/agent/media.c src/agent/weburl.c src/agent/mcp.c src/agent/mcp_http.c src/agent/provider_mock.c \
        src/agent/provider_registry.c \
@@ -97,7 +97,7 @@ TESTS = tests/test_util tests/test_text tests/test_diff tests/test_config \
 	tests/test_prompt_cache tests/test_mcp tests/test_hooks tests/test_provider_retry \
 	tests/test_tools_exec tests/test_media tests/test_fileindex tests/test_sweep tests/test_headless tests/test_agent_loop \
 	tests/test_resume tests/test_rewind tests/test_auth tests/test_model_discovery \
-	tests/test_notebook tests/test_trust tests/test_update tests/test_cli tests/test_agents tests/test_effort tests/test_statusline
+	tests/test_notebook tests/test_trust tests/test_update tests/test_cli tests/test_agents tests/test_plugins tests/test_effort tests/test_statusline
 
 tests: $(TESTS)
 
@@ -238,6 +238,9 @@ tests/test_notebook: tests/test_notebook.c src/notebook.c src/ipc/json.c src/uti
 	$(CC) $(CFLAGS) -o $@ tests/test_notebook.c src/notebook.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
 AGENTS_SRC = src/agents.c src/frontmatter.c src/permissions.c src/shellwords.c src/config.c src/engine/hooks.c \
 	src/trust.c src/ux.c src/text.c src/util.c src/runopts.c src/ipc/json.c
+PLUGINS_SRC = src/plugins.c src/ipc/json.c src/util.c src/log.c
+tests/test_plugins: tests/test_plugins.c $(PLUGINS_SRC)
+	$(CC) $(CFLAGS) -o $@ tests/test_plugins.c $(PLUGINS_SRC) $(LDLIBS)
 tests/test_agents: tests/test_agents.c $(AGENTS_SRC)
 	$(CC) $(CFLAGS) -o $@ tests/test_agents.c $(AGENTS_SRC) $(LDLIBS)
 tests/test_cli: tests/test_cli.c src/cli.c $(AGENTS_SRC) src/agent/json_schema.c src/conversation.c
