@@ -709,6 +709,9 @@ static void test_take_over(void) {
     CHECK(key_is("codex", "old-access") && key_is("chatgpt", "old-access"));
     CHECK(mcp_is("srv|1", "old-mcp") && mcp_is("srv|2", "old-mcp-2"));
     CHECK(same_file(h.old, OLD) && stat(h.new, &st) == 0 && (st.st_mode & 0777) == 0600);
+    char folder[800];
+    snprintf(folder, sizeof folder, "%s/.fdx", h.dir);
+    CHECK(stat(folder, &st) == 0 && (st.st_mode & 0777) == 0700);
     char *text = NULL;
     size_t len = 0;
     CHECK(fs_read_file(h.new, &text, &len) == 0);

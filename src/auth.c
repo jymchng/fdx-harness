@@ -292,8 +292,16 @@ static int ensure_parent_dir(const char *path) {
         memcpy(dir, path, l);
         dir[l] = 0;
     }
-    if (fs_is_dir(dir)) return 0;       /* a folder that is there is not ours to change */
-    return fs_mkdir_p(dir) != 0 || chmod(dir, 0700) != 0 ? -1 : 0;
+    int was_there = fs_is_dir(dir), own = 0;
+    if (!was_there && fs_mkdir_p(dir) != 0) return -1;
+    if (was_there) {                    /* only ~/.fdx is ours to close, not where FDX_AUTH_FILE points */
+        char *home = fs_home_dir(), *want = home ? path_join(home, ".fdx") : NULL;
+        struct stat st;
+        own = want && !strcmp(dir, want) && stat(dir, &st) == 0 && (st.st_mode & 077);
+        free(want);
+        free(home);
+    }
+    return (!was_there || own) && chmod(dir, 0700) != 0 ? -1 : 0;
 }
 
 /* Two spaces a level, as OnlyBash writes it: j_dump() with room. */
