@@ -383,7 +383,7 @@ A `#` at the start of a message is fdx's own: a note for the session.
 | Ctrl+X Ctrl+E | same | `src/keymap.c`, `test_keymap` |
 | Ctrl+X Ctrl+K, Ctrl+X Ctrl+S, Ctrl+Enter, Ctrl+X Enter | same | `tests/pty_keys.py` kill_agents, send_now; Ctrl+Enter needs a terminal that reports it, fdx asks for that (`src/term.c`) |
 | ← on an empty prompt | partly | opens the agents view, with a second press after a deletion or a walk through the history; → does the same; no count of waiting sessions in the footer |
-| Esc, Esc Esc | same | `test_rewind` |
+| Esc, Esc Esc | same | `test_rewind`; what was shown of an interrupted answer stays in the conversation: `pty_daily_use.py` interrupted_answer |
 | Shift+Tab | same | manual, accept edits, plan, auto (`MODE_CYCLE` in `src/ux.c`) |
 | Alt+P | same | model picker |
 | Alt+T, Shift+Up, Shift+Down, Ctrl+X `=` and `-` (thinking, effort) | same | `tests/pty_thinking.py` keys |

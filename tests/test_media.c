@@ -56,6 +56,25 @@ static void test_types(void) {
     CHECK(!image_type_of("\x89PN", 3));
 }
 
+/* A long result that fdx has kept, and the log for /debug: outside the project. */
+static void test_kept_files(void) {
+    char *kept = path_join(dir, "kept"), *file = path_join(kept, "r.txt"), *log = path_join(dir, "s.log"), *other = path_join(dir, "o.log");
+    fs_mkdir_p(kept);
+    put(kept, "r.txt", "long\n", 5);
+    put(dir, "s.log", "INFO\n", 5);
+    put(dir, "o.log", "no\n", 3);
+    CHECK(strstr(rd(file, NULL), "invalid path") && strstr(rd(log, NULL), "invalid path"));
+    tools_set_results(kept);
+    tools_open_log(log);
+    CHECK(!strcmp(rd(file, NULL), "long\n") && !strcmp(rd(log, NULL), "INFO\n") && strstr(rd(other, NULL), "invalid path"));
+    tools_open_log(log);
+    tools_open_log(other);      /* the one of --debug */
+    CHECK(!strcmp(rd(log, NULL), "INFO\n") && !strcmp(rd(other, NULL), "no\n"));
+    CHECK(!tool_write_file(root, log, "x").ok);
+    tools_set_results(NULL);
+    free(kept); free(file); free(log); free(other);
+}
+
 static void test_images(void) {
     PUT("a.txt", "\x89PNG\r\n\x1a\nxyz");
     PUT("text.png", "only words\n");
@@ -238,6 +257,7 @@ int main(void) {
     }
     setenv("PATH", bin, 1);
     slot.images = 1;
+    test_kept_files();
     test_types();
     test_images();
     test_tool_pictures();
