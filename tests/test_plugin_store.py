@@ -182,6 +182,11 @@ def refused(w):
     write(root + "installed_plugins.json", {"version": 2, "plugins": {"a@b": [{"scope": "user", "installPath": root + "cache/b/a"}]}})
     w.run("plugin", "uninstall", "a")
     check(os.path.exists(w.d + "/precious/file"), "nor what a link in it leads to")
+    write(w.d + "/precious/a/file", "x")
+    os.symlink(w.d + "/precious", root + "cache/c")
+    write(root + "installed_plugins.json", {"version": 2, "plugins": {"a@c": [{"scope": "user", "installPath": root + "cache/c/a"}]}})
+    w.run("plugin", "uninstall", "a")
+    check(os.path.exists(w.d + "/precious/a/file"), "nor through one on the way")
 
 
 def of_claude_code(w):

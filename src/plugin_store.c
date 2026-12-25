@@ -95,11 +95,16 @@ static int lock_store(void) {
     return fd;
 }
 
-/* Only below the plugins folder of fdx, and never through a link. */
+/* Only below the plugins folder of fdx, and never through a link, neither at
+ * the end of the path nor on the way. */
 static void remove_tree(const char *path) {
-    char *root = plugins_root(), *at = path_normalize(path);
+    char *root = plugins_root(), *at = path_normalize(path), real_root[PATH_MAX], real_dir[PATH_MAX];
+    char *dir = xstrndup(at, strrchr(at, '/') ? (size_t)(strrchr(at, '/') - at) : 0);
     struct stat st;
-    if (path_is_within(root, at) && strcmp(root, at) && lstat(at, &st) == 0) {
+    int ours = path_is_within(root, at) && strcmp(root, at) && realpath(root, real_root) && realpath(dir, real_dir) &&
+               path_is_within(real_root, real_dir) && !strcmp(real_dir + strlen(real_root), dir + strlen(root));
+    free(dir);
+    if (ours && lstat(at, &st) == 0) {
         if (!S_ISDIR(st.st_mode)) {
             unlink(at);
         } else {
@@ -175,7 +180,7 @@ static char *now_iso(void) {
 static int git(const char *cwd, char **text, const char *const *args) {
     /* nothing asks at the terminal, no hook runs, no address starts a program */
     const char *argv[40] = { "/usr/bin/env", "GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never",
-                             getenv("GIT_SSH_COMMAND") ? "FDX_X=" : "GIT_SSH_COMMAND=ssh -o BatchMode=yes",
+                             getenv("GIT_SSH_COMMAND") ? "GIT_OPTIONAL_LOCKS=0" : "GIT_SSH_COMMAND=ssh -o BatchMode=yes",
                              "git", "-c", "core.hooksPath=/dev/null", "-c", "protocol.ext.allow=never" };
     size_t n = 9;
     while (*args && n < 39) argv[n++] = *args++;
