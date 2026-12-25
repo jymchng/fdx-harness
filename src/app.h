@@ -152,11 +152,6 @@ typedef struct {
     char profile_import_json[4096];
     char profile_import_preview[512];
     int profile_import_ready;
-    /* /loop: repeat a prompt while the session is idle */
-    int loop_active;
-    long loop_interval_ms;
-    int64_t loop_next_ms;
-    char loop_prompt[512];
     /* Optional host-provided scope ids for workspace/board theme overrides. */
     char workspace_id[64];
     char board_id[64];

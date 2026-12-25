@@ -3951,6 +3951,47 @@ static void cmd_init(App *ap) {
     sys_msg(ap, "Created AGENTS.md - edit it to describe the project.");
 }
 
+/* The session keeps the loops, so that they go on without this window. */
+static void cmd_loop(App *ap, const char *arg) {
+    char err[256] = "", when[40], *prompt = NULL;
+    time_t now = time(NULL);
+    if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
+    int stop = !strcmp(arg, "stop") || !strcmp(arg, "off");
+    long seconds = stop ? -1 : sched_loop_args(arg, &prompt);
+    if (!stop && *arg && (seconds <= 0 || !*prompt)) {
+        sys_msg_error(ap, "Usage: /loop <interval, e.g. 5m> <prompt>");
+        free(prompt);
+        return;
+    }
+    JVal *r = tui_loop(ap->cur, seconds, prompt, err, sizeof err);
+    if (!r) sys_msg_error(ap, xstrdupf("/loop: %s", err));
+    else if (stop) {
+        long n = j_as_long(j_obj_get(r, "stopped"), 0);
+        sys_msg(ap, n ? xstrdupf("%ld loop%s stopped.", n, n == 1 ? "" : "s") : "No loop runs.");
+    } else if (seconds > 0) {
+        long got = j_as_long(j_obj_get(r, "seconds"), seconds), unit = got % 86400 == 0 ? 86400 : got % 3600 == 0 ? 3600 : 60;
+        sys_msg(ap, xstrdupf("Every %ld %s%s%s: %s\nTask %s (%s), for 30 days. /loop stop ends it, /tasks lists it.",
+                             got / unit, unit == 60 ? "minute" : unit == 3600 ? "hour" : "day", got == unit ? "" : "s",
+                             got == seconds ? "" : " (the nearest that a schedule can say)", prompt,
+                             j_as_str(j_obj_get(r, "id"), "?"), j_as_str(j_obj_get(r, "schedule"), "")));
+    } else {
+        JVal *l = j_obj_get(r, "tasks");
+        Sb b;
+        sb_init(&b);
+        for (size_t i = 0; i < j_arr_len(l); i++) {
+            const JVal *t = j_arr_get(l, i);
+            sched_when((time_t)j_as_long(j_obj_get(t, "next"), 0), now, when, sizeof when);
+            sb_addf(&b, "%s  %s  next run %s  %.200s\n", j_as_str(j_obj_get(t, "id"), ""),
+                    j_as_str(j_obj_get(t, "schedule"), ""), when, j_as_str(j_obj_get(t, "prompt"), ""));
+        }
+        sb_add(&b, "Usage: /loop <interval, e.g. 5m> <prompt> · /loop stop");
+        sys_msg(ap, b.s);
+        sb_free(&b);
+    }
+    j_free(r);
+    free(prompt);
+}
+
 static void cmd_memory(App *ap) {
     TuiSession *t = ap->cur;
     if (!t) { sys_msg(ap, "No session attached."); return; }
@@ -4697,34 +4738,7 @@ void app_do_command(App *ap, const char *line) {
     else if (!strcmp(cmd, "/btw")) cmd_side_agent(ap, arg, 1);
     else if (!strcmp(cmd, "/memory")) cmd_memory(ap);
     else if (!strcmp(cmd, "/loop")) {
-        if (!arg[0]) {
-            if (ap->loop_active)
-                sys_msg(ap, xstrdupf("Looping every %lds: %s (/loop stop)",
-                                     ap->loop_interval_ms / 1000, ap->loop_prompt));
-            else
-                sys_msg(ap, "Usage: /loop <interval, e.g. 5m> <prompt> · /loop stop");
-            return;
-        }
-        if (!strcmp(arg, "stop") || !strcmp(arg, "off")) {
-            ap->loop_active = 0;
-            sys_msg(ap, "Loop stopped.");
-            return;
-        }
-        char spec[32]; size_t sl = 0;
-        while (arg[sl] && arg[sl] != ' ' && sl + 1 < sizeof spec) { spec[sl] = arg[sl]; sl++; }
-        spec[sl] = 0;
-        const char *prompt = arg + sl;
-        while (*prompt == ' ') prompt++;
-        long ms = 0;
-        if (ux_interval_ms(spec, &ms) != 0 || !*prompt) {
-            sys_msg_error(ap, "Usage: /loop <interval, e.g. 5m> <prompt>");
-            return;
-        }
-        ap->loop_active = 1;
-        ap->loop_interval_ms = ms;
-        ap->loop_next_ms = now_ms() + ms;
-        snprintf(ap->loop_prompt, sizeof ap->loop_prompt, "%s", prompt);
-        sys_msg(ap, xstrdupf("Looping every %lds: %s (/loop stop)", ms / 1000, prompt));
+        cmd_loop(ap, arg);
     }
     else if (!strcmp(cmd, "/findings")) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
@@ -9463,25 +9477,6 @@ int app_run(App *ap) {
             ap->last_discover = now;
             sweep_tick(ap);
             ap->dirty = 1;
-        }
-        /* /loop: resend the prompt once the session is idle again */
-        if (ap->loop_active && now >= ap->loop_next_ms) {
-            int busy = ap->shell_busy ||
-                       (ap->cur && (ap->cur->status == AG_WORKING ||
-                                    ap->cur->status == AG_WAITING));
-            /* the previous prompt must have been answered: status is
-             * asynchronous, so a short interval could otherwise queue a
-             * second prompt before the session is marked working */
-            Conv *cv = ap->cur ? &ap->cur->conv : NULL;
-            int prompt_pending = cv && cv->n > 0 && cv->msgs[cv->n - 1]->type == MSG_USER;
-            if (ap->cur && !busy && !prompt_pending && !app_pending_approval_session(ap) &&
-                ap->state == ST_CONVERSATION) {
-                app_send_user_message(ap, ap->cur, ap->loop_prompt, NULL, 0);
-                ap->loop_next_ms = now + ap->loop_interval_ms;
-                ap->dirty = 1;
-            } else {
-                ap->loop_next_ms = now + 500;   /* wait for the session to be ready */
-            }
         }
         sweep_apply(ap);
 

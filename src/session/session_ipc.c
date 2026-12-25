@@ -50,6 +50,7 @@ static int role_allows(ClientRole role, const char *method) {
         "approval.list", "approval.get",
         "review.list", "review.get",
         "todo.list",
+        "schedule.list",
         "integration.get",
         "execution.status",
         "context.search", "context.list",
@@ -57,6 +58,7 @@ static int role_allows(ClientRole role, const char *method) {
         NULL
     };
     static const char *controller_ok[] = {
+        "schedule.loop", "schedule.stop_loops",
         "agent.send_message", "agent.interrupt", "agent.approve", "agent.reject",
         "agent.revert_change", "agent.rewind", "agent.clear_history", "agent.compact", "session.cancel",
         "session.rename",
@@ -91,6 +93,35 @@ static int role_allows(ClientRole role, const char *method) {
     if (role == ROLE_ADMIN &&
         (!strcmp(method, "system.shutdown") || !strcmp(method, "session.add_rule"))) return 1;
     return 0;
+}
+
+/* The scheduled prompts as rows of the list of background tasks. */
+static void scheduled_rows(FdxSession *s, JVal *arr) {
+    JVal *l = sched_list(s->eng->sched);
+    time_t now = time(NULL);
+    for (size_t i = 0; i < j_arr_len(l); i++) {
+        const JVal *t = j_arr_get(l, i);
+        char when[40];
+        sched_when((time_t)j_as_long(j_obj_get(t, "next"), 0), now, when, sizeof when);
+        JVal *o = j_obj();
+        char *id = xstrdupf("cron-%s", j_as_str(j_obj_get(t, "id"), ""));
+        char *cmd = xstrdupf("%s · next run %s · %.300s", j_as_str(j_obj_get(t, "schedule"), ""), when,
+                             j_as_str(j_obj_get(t, "prompt"), ""));
+        time_t made = (time_t)j_as_long(j_obj_get(t, "created"), 0);
+        j_obj_set(o, "proc_id", j_str(id));
+        j_obj_set(o, "command", j_str(cmd));
+        j_obj_set(o, "agent", j_str(s->agent->name));
+        j_obj_set(o, "running", j_bool(1));
+        j_obj_set(o, "waiting", j_bool(1));
+        j_obj_set(o, "exit_code", j_num(-1));
+        j_obj_set(o, "started_at", j_num((double)made));
+        j_obj_set(o, "runtime_seconds", j_num((double)(now - made)));
+        j_obj_set(o, "output", j_str(""));
+        free(id);
+        free(cmd);
+        j_arr_add(arr, o);
+    }
+    j_free(l);
 }
 
 /* agent.send_message with a `from` is another session's or program's message.
@@ -1226,6 +1257,32 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         j_obj_set(o, "todos", arr);
         resp = o;
 
+    } else if (!strcmp(method, "schedule.list")) {
+        j_obj_set(resp, "tasks", sched_list(s->eng->sched));
+
+    } else if (!strcmp(method, "schedule.loop")) {
+        char cron[64], id[9], err[256] = "";
+        time_t now = time(NULL);
+        long s_ = sched_interval_cron(j_as_long(j_obj_get(pl, "seconds"), 0), now, cron, sizeof cron);
+        if (!sched_enabled()) snprintf(err, sizeof err, "CLAUDE_CODE_DISABLE_CRON is set");
+        if (err[0] || sched_add(s->eng->sched, cron, j_as_str(j_obj_get(pl, "prompt"), ""), 1, 1, now, id,
+                                err, sizeof err) != 0) {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid, "rejected", err);
+        } else {
+            engine_terms_save(s->eng);
+            j_obj_set(resp, "id", j_str(id));
+            j_obj_set(resp, "schedule", j_str(cron));
+            j_obj_set(resp, "seconds", j_num((double)s_));
+        }
+
+    } else if (!strcmp(method, "schedule.stop_loops")) {
+        int n = sched_stop_loops(s->eng->sched);
+        if (n) engine_terms_save(s->eng);
+        j_obj_set(resp, "stopped", j_num(n));
+
     } else if (!strcmp(method, "review.list")) {
         j_free(resp);
         JVal *arr = rl_list_json(&s->eng->findings);
@@ -1360,6 +1417,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
     } else if (!strcmp(method, "terminal.list")) {
         j_free(resp);
         JVal *arr = pm_list_json(s->eng->pm);
+        scheduled_rows(s, arr);
         JVal *o = j_obj();
         j_obj_set(o, "processes", arr);
         resp = o;
@@ -1367,7 +1425,10 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
     } else if (!strcmp(method, "terminal.stop")) {
         const char *proc = j_as_str(j_obj_get(pl, "proc_id"), "");
         int procID = atoi(!strncmp(proc, "proc-", 5) ? proc + 5 : proc);
-        if (!s->eng->pm || procID <= 0 || pm_stop(s->eng->pm, procID) != 0) {
+        if (!strncmp(proc, "cron-", 5) && sched_delete(s->eng->sched, proc + 5) == 0) {
+            engine_terms_save(s->eng);
+            j_obj_set(resp, "stopped", j_bool(1));
+        } else if (!s->eng->pm || procID <= 0 || pm_stop(s->eng->pm, procID) != 0) {
             ok = 0;
             j_free(resp);
             resp = NULL;

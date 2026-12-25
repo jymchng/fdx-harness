@@ -516,6 +516,7 @@ static void classify_tool(const char *name, PermClass *cls, const char **verb,
     else if (!strcmp(name, "wait_agent")) { *cls = PC_READ; *verb = "Waited"; *title = "Wait for subagent"; *single_line = 1; }
     else if (!strcmp(name, "stop_agent")) { *cls = PC_READ; *verb = "Stopped"; *title = "Stop subagent"; *single_line = 1; }
     else if (!strcmp(name, "todo.write")) { *cls = PC_READ; *verb = "Updated"; *title = "Todo list"; *single_line = 1; }
+    else if (!strncmp(name, "Cron", 4)) { *cls = PC_READ; *verb = "Scheduled"; *title = "Scheduled prompt"; *single_line = 1; }
     else if (!strcmp(name, "AskUserQuestion")) { *cls = PC_READ; *verb = "Asked"; *title = "User question"; *single_line = 1; }
     else if (!strcmp(name, "Skill")) { *cls = PC_READ; *verb = "Loaded"; *title = "Skill"; *single_line = 1; }
     else { *cls = PC_READ; *verb = "Did"; *title = "Operation"; }
@@ -650,6 +651,7 @@ static int request_approval(EngCtx *c, const char *tool, const char *title,
 /* ---- plan mode (read-only until the plan is approved) ---- */
 
 static void note_fail(EngCtx *c, const char *tool, const char *target);
+static void skill_row(EngCtx *c, const char *summary, const char *detail, ActStatus st);
 
 static int agent_plan_mode(Agent *a) {
     eng_lock(a);
@@ -1047,6 +1049,68 @@ static int eng_todo_tool(EngCtx *c, const char *args, char **out, size_t *outlen
     *out = xstrdupf("Todo list updated (%d item%s).", count, count == 1 ? "" : "s");
     *outlen = strlen(*out);
     record_tool_call(c, "todo.write", args ? args : "", TI_OK, *out);
+    return 0;
+}
+
+/* CronCreate, CronList, CronDelete. They only write down what the session sends
+ * itself later; what comes of it goes through the permissions of then. */
+static int eng_cron_tool(EngCtx *c, const char *name, const char *args, char **out, size_t *outlen, int *fail) {
+    Engine *e = c->a->mgr->eng;
+    JVal *in = args && *args ? j_parse(args, strlen(args)) : NULL;
+    char err[256] = "", id[9] = "", when[40];
+    time_t now = time(NULL);
+    Sb b;
+    sb_init(&b);
+    char *row = NULL;
+    if (!e || !sched_enabled() || e->print_mode) snprintf(err, sizeof err, "scheduled prompts are not available in this session");
+    else if (c->mgr->a[0] != c->a) snprintf(err, sizeof err, "only the main conversation can schedule prompts");
+    else if (!strcmp(name, "CronCreate")) {
+        const char *cron = j_as_str(j_obj_get(in, "cron"), ""), *prompt = j_as_str(j_obj_get(in, "prompt"), "");
+        int again = j_as_bool(j_obj_get(in, "recurring"), 1);
+        if (sched_add(e->sched, cron, prompt, again, 0, now, id, err, sizeof err) == 0) {
+            JVal *l = sched_list(e->sched);
+            for (size_t i = 0; i < j_arr_len(l); i++) {
+                const JVal *t = j_arr_get(l, i);
+                if (strcmp(j_as_str(j_obj_get(t, "id"), ""), id)) continue;
+                sched_when((time_t)j_as_long(j_obj_get(t, "next"), 0), now, when, sizeof when);
+                sb_addf(&b, "Scheduled %s: %s, %s, next run %s.", id, cron, again ? "repeated for 30 days" : "once", when);
+            }
+            j_free(l);
+            row = xstrdupf("Scheduled %s · %s · next run %s", id, cron, when);
+        }
+    } else if (!strcmp(name, "CronDelete")) {
+        const char *want = j_as_str(j_obj_get(in, "id"), "");
+        if (sched_delete(e->sched, want) != 0) snprintf(err, sizeof err, "no scheduled task '%.40s'", want);
+        else {
+            sb_addf(&b, "Cancelled %s.", want);
+            row = xstrdupf("Cancelled the scheduled prompt %s", want);
+        }
+    } else {
+        JVal *l = sched_list(e->sched);
+        size_t n = j_arr_len(l);
+        for (size_t i = 0; i < n; i++) {
+            const JVal *t = j_arr_get(l, i);
+            sched_when((time_t)j_as_long(j_obj_get(t, "next"), 0), now, when, sizeof when);
+            sb_addf(&b, "%s%s · %s · %s · next run %s · %.500s", i ? "\n" : "", j_as_str(j_obj_get(t, "id"), ""),
+                    j_as_str(j_obj_get(t, "schedule"), ""), j_as_bool(j_obj_get(t, "recurring"), 0) ? "repeated" : "once",
+                    when, j_as_str(j_obj_get(t, "prompt"), ""));
+        }
+        if (!n) sb_add(&b, "No scheduled prompts.");
+        j_free(l);
+        row = xstrdupf("%zu scheduled prompt%s", n, n == 1 ? "" : "s");
+    }
+    j_free(in);
+    *fail = err[0] != 0;
+    *out = *fail ? xstrdupf("%s: %s", name, err) : xstrdup(b.s ? b.s : "");
+    *outlen = strlen(*out);
+    record_tool_call(c, name, args ? args : "", *fail ? TI_FAILED : TI_OK, *out);
+    if (*fail) note_fail(c, name, args);
+    else {
+        if (strcmp(name, "CronList")) engine_terms_save(e);
+        skill_row(c, row, !strcmp(name, "CronList") ? *out : NULL, ACT_DONE);
+    }
+    free(row);
+    sb_free(&b);
     return 0;
 }
 
@@ -1693,14 +1757,16 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     int todo = !strcmp(name, "todo.write"), skill = !strcmp(name, "Skill");
     int question = !strcmp(name, "AskUserQuestion");
     int plan = !strcmp(name, "ExitPlanMode");   /* outside plan mode it says so */
-    if (todo || skill || question || plan) {
+    int cron = !strncmp(name, "Cron", 4);
+    if (todo || skill || question || plan || cron) {
         if (pd == PERM_DENY) return rule_refused(c, name, title, p, out, outlen, fail);
         char *feedback = NULL;
-        if (pd == PERM_ASK && (todo || skill) && !rule_asks(c, name, title, p, &feedback))
+        if (pd == PERM_ASK && (todo || skill || cron) && !rule_asks(c, name, title, p, &feedback))
             return user_refused(c, name, title, p, feedback, out, outlen, fail);
         free(feedback);
         if (todo) return eng_todo_tool(c, p, out, outlen, fail);
         if (skill) return eng_skill_tool(c, p, out, outlen, fail);
+        if (cron) return eng_cron_tool(c, name, p, out, outlen, fail);
         if (question) return eng_question_tool(c, p, out, outlen, fail);
         return eng_plan_tool(c, p, out, outlen, fail);
     }
@@ -3086,6 +3152,27 @@ static JVal *background_tasks(EngCtx *c) {
     return arr;
 }
 
+/* What the session sends itself later: a hook tells "done" from "waiting" by it. */
+static JVal *session_crons(Engine *e) {
+    JVal *arr = j_arr(), *l = e && e->sched ? sched_list(e->sched) : NULL;
+    for (size_t i = 0; i < j_arr_len(l); i++) {
+        const JVal *t = j_arr_get(l, i);
+        const char *prompt = j_as_str(j_obj_get(t, "prompt"), "");
+        size_t n = strlen(prompt), keep = n > 1000 ? 1000 : n;
+        while (keep < n && ((unsigned char)prompt[keep] & 0xC0) == 0x80) keep--;     /* whole characters */
+        char *cut = keep < n ? xstrdupf("%.*s… [+%zu chars]", (int)keep, prompt, n - keep) : xstrdup(prompt);
+        JVal *o = j_obj();
+        j_obj_set(o, "id", j_str(j_as_str(j_obj_get(t, "id"), "")));
+        j_obj_set(o, "schedule", j_str(j_as_str(j_obj_get(t, "schedule"), "")));
+        j_obj_set(o, "recurring", j_bool(j_as_bool(j_obj_get(t, "recurring"), 0)));
+        j_obj_set(o, "prompt", j_str(cut));
+        free(cut);
+        j_arr_add(arr, o);
+    }
+    j_free(l);
+    return arr;
+}
+
 static int stop_cap(void) {
     const char *e = getenv("CLAUDE_CODE_STOP_HOOK_BLOCK_CAP");
     int n = e ? atoi(e) : 0;
@@ -3101,7 +3188,7 @@ static char *stop_hooks(EngCtx *c, int active) {
     agent_hook_set(&h, "stop_hook_active", j_bool(active));
     agent_hook_str(&h, "last_assistant_message", said);
     agent_hook_set(&h, "background_tasks", background_tasks(c));
-    agent_hook_set(&h, "session_crons", j_arr());
+    agent_hook_set(&h, "session_crons", session_crons(c->mgr->eng));
     free(said);
     int blocked = agent_hook_fire(&h);
     if (h.o.stop) {

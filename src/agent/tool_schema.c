@@ -6,6 +6,7 @@
 #define _GNU_SOURCE
 #endif
 #include "tool_schema.h"
+#include "../engine/engine.h"
 #include "../runopts.h"
 #include "prompt_cache.h"
 #include "../log.h"
@@ -155,6 +156,25 @@ static const ToolDecl TOOLS[] = {
       "\"activeForm\":{\"type\":\"string\",\"description\":\"Present continuous form shown while in progress\"}},"
       "\"required\":[\"content\",\"status\"]}}},"
       "\"required\":[\"todos\"]}" },
+    { "CronCreate",
+      "Schedule a prompt for later in this session: a reminder for once, or "
+      "work that repeats. It is sent to you between turns, as if the user had "
+      "typed it, while the session runs. Times are local. A repeated task ends "
+      "after 30 days. For a single time name the minute, hour, day and month. "
+      "When the exact minute does not matter, take one other than 0 and 30.",
+      "{\"type\":\"object\",\"properties\":{"
+      "\"cron\":{\"type\":\"string\",\"description\":\"minute hour day-of-month month day-of-week: numbers, *, lists, ranges, steps\"},"
+      "\"prompt\":{\"type\":\"string\",\"description\":\"The prompt to send then\"},"
+      "\"recurring\":{\"type\":\"boolean\",\"description\":\"true (default): every time it matches; false: once\"}},"
+      "\"required\":[\"cron\",\"prompt\"]}" },
+    { "CronList",
+      "List the scheduled prompts of this session with their ids and next runs.",
+      "{\"type\":\"object\",\"properties\":{}}" },
+    { "CronDelete",
+      "Cancel a scheduled prompt.",
+      "{\"type\":\"object\",\"properties\":{"
+      "\"id\":{\"type\":\"string\",\"description\":\"The id from CronCreate or CronList\"}},"
+      "\"required\":[\"id\"]}" },
     { "Skill",
       "Load a skill's instructions into the conversation. The skills there are "
       "stand in a <system-reminder> of the conversation, with what each is for; "
@@ -253,6 +273,8 @@ JVal *tool_schema_build_only(int anthropic, int print_mode, const char *const *n
         if (names && !names[k]) continue;
         if (print_mode && (!strcmp(d->name, "AskUserQuestion") || !strcmp(d->name, "ExitPlanMode")))
             continue;
+        /* a run of `fdx -p` ends with its turn: nothing would come later */
+        if (!strncmp(d->name, "Cron", 4) && (print_mode || !sched_enabled())) continue;
         if (!run_tool_offered(d->name)) continue;
         add_decl(arr, d->name, d->description,
                  j_parse(d->schema, strlen(d->schema)), anthropic);

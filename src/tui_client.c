@@ -878,6 +878,22 @@ JVal *tui_todos(TuiSession *t) {
     return resp;
 }
 
+JVal *tui_loop(TuiSession *t, long seconds, const char *prompt, char *err, size_t errn) {
+    if (!t || !t->cl || !t->attached) { snprintf(err, errn, "no session attached"); return NULL; }
+    JVal *pl = j_obj(), *resp = NULL;
+    int ok = 0;
+    if (seconds > 0) {
+        j_obj_set(pl, "seconds", j_num((double)seconds));
+        j_obj_set(pl, "prompt", j_str(prompt));
+    }
+    int rc = ipc_client_request(t->cl, seconds > 0 ? "schedule.loop" : seconds < 0 ? "schedule.stop_loops" : "schedule.list",
+                                pl, 3000, &ok, &resp);
+    if (rc == 0 && ok) return resp;
+    snprintf(err, errn, "%s", rc ? "the session does not answer" : j_as_str(j_obj_get(resp, "message"), "refused"));
+    j_free(resp);
+    return NULL;
+}
+
 JVal *tui_context_stats(TuiSession *t) {
     if (!t || !t->cl || !t->attached) return NULL;
     int ok = 0;

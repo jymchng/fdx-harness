@@ -1790,7 +1790,9 @@ static void test_tools_of_the_talk(int anthropic) {
         "[\"TodoWrite\",{\"todos\":[{\"content\":\"one\",\"status\":\"pending\",\"activeForm\":\"One\"}]}],"
         "[\"AskUserQuestion\",{\"questions\":[{\"question\":\"Which?\",\"options\":[{\"label\":\"A\"}]}]}],"
         "[\"ExitPlanMode\",{\"plan\":\"THE PLAN\"}],"
-        "[\"TodoWrite\",{\"todos\":\"none\"}]]]";
+        "[\"TodoWrite\",{\"todos\":\"none\"}],"
+        "[\"CronCreate\",{\"cron\":\"3 9 * * 1-5\",\"prompt\":\"look\"}],[\"CronList\",{}],"
+        "[\"CronCreate\",{\"cron\":\"soon\",\"prompt\":\"look\"}],[\"CronDelete\",{\"id\":\"0\"}]]]";
     Run r;
     run_init(&r, anthropic);
     run_open(&r);
@@ -1803,6 +1805,10 @@ static void test_tools_of_the_talk(int anthropic) {
     CHECK(strstr(res, "|0|The user did not answer the question.") != NULL);
     CHECK(strstr(res, "|1|ExitPlanMode is only available in plan mode") != NULL);
     CHECK(strstr(res, "|1|TodoWrite: argument 'todos' must be an array") != NULL);
+    CHECK(strstr(res, "3 9 * * 1-5, repeated for 30 days, next run ") != NULL);
+    CHECK(strstr(res, "3 9 * * 1-5 · repeated · next run ") != NULL);
+    CHECK(strstr(res, "|1|CronCreate: 'soon' is not a cron expression") != NULL);
+    CHECK(strstr(res, "|1|CronDelete: no scheduled task '0'") != NULL);
     free(res);
     j_free(req);
 
@@ -1813,15 +1819,15 @@ static void test_tools_of_the_talk(int anthropic) {
 
     /* a deny rule holds for each of them */
     run_init(&r, anthropic);
-    static const char *const DENY[] = { "Skill(greet)", "TodoWrite", "AskUserQuestion", "ExitPlanMode" };
-    for (int i = 0; i < 4; i++) CHECK(config_perm_add(&r.cfg.perm_deny, DENY[i], PERM_SRC_RUNTIME) == 0);
+    static const char *const DENY[] = { "Skill(greet)", "TodoWrite", "CronCreate", "AskUserQuestion", "ExitPlanMode" };
+    for (int i = 0; i < 5; i++) CHECK(config_perm_add(&r.cfg.perm_deny, DENY[i], PERM_SRC_RUNTIME) == 0);
     run_open(&r);
     mgr_set_mode(&r.mgr, AGM_PLAN);
     drain_requests();
     CHECK(run_prompt(&r, calls, 1, NULL) == 0);
     req = check_requests(&r, 2);
     res = results_of(&r, req);
-    CHECK(count(res, "|1|Operation denied by a permission rule.") == 4);
+    CHECK(count(res, "|1|Operation denied by a permission rule.") == 6);
     CHECK(mgr_mode(&r.mgr) == AGM_PLAN);
     free(res);
     j_free(req);
@@ -1901,6 +1907,7 @@ static const char *engine_name(const char *name) {
     static const char *const T[][2] = {
         { "TodoWrite", "todo.write" }, { "Skill", "Skill" },
         { "AskUserQuestion", "AskUserQuestion" }, { "ExitPlanMode", "ExitPlanMode" },
+        { "CronCreate", "CronCreate" },
     };
     for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) if (!strcmp(T[i][0], name)) return T[i][1];
     return NULL;

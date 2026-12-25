@@ -107,11 +107,12 @@ fdx's `/new` creates a session.
 | `:emoji:` shortcodes | curated set expanded in agent input (`ux_emoji_expand`); typing `:smi` opens a filtered glyph popup (Tab/Enter complete, Esc cancels), searchable by name/glyph/category with recent-first grouping; unknown codes stay literal | Equivalent |
 | `/usage` `/cost` `/login` `/logout` `/upgrade` `/teleport` `/remote-control` `/mobile` `/fast` | Anthropic-account / provider-specific — no fdx equivalent (provider-independent runtime) | N/A |
 | `/effort [level\|auto\|status]` | how much the model thinks: a choice of its levels, saved for the model or (`s`, and always `max`) for the session ([details](cli-reference.md#thinking-and-effort)) | Equivalent, no `ultracode` |
+| `/loop <interval> <prompt>` | sends the prompt again and again, between turns, for 30 days; the session does it, also without a window. The interval can stand first (`5m`) or last (`every 2 hours`) and becomes the nearest one that cron can say. `/loop` lists, `/loop stop` ends, `/tasks` then `b` shows them | Partial: no self-paced loop, no `loop.md` |
 | `/hooks` | read-only listing of the hooks configured in settings.json (see `docs/ux/hooks-reference.md`) | Exact |
 | `/install-github-app` `/ide` `/mcp` `/plugin` `/chrome` | integrations fdx does not have | N/A |
 | `/code-review` `/security-review` `/review` | fdx executes an adversarial review in its engine (`/diff` + review surface); not a bundled-skill clone | Adapted |
 | `/focus` `/recap` `/insights` `/export`-class reporting | `/export` implemented; reporting extras P3 | Partial |
-| `/todos` `/statusline` `/output-style` `/keybindings` `/loop` `/fork` `/branch` `/notifications` `/bug` `/init` `/import` `/reload-*` | not implemented; tracked in roadmap with notes (`/list-agents`, `/peers` and other CC aliases resolve to their fdx target) | Unsupported |
+| `/todos` `/statusline` `/output-style` `/keybindings` `/fork` `/branch` `/notifications` `/bug` `/init` `/import` `/reload-*` | not implemented; tracked in roadmap with notes (`/list-agents`, `/peers` and other CC aliases resolve to their fdx target) | Unsupported |
 
 `[FDX]` fdx additionally registers session-runtime commands the reference
 gains from its background-session CLI: `/new`, `/files`, `/undo` —

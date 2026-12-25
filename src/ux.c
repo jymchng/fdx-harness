@@ -587,21 +587,6 @@ const char *ux_plan_label(UxPlanOption o) {
     }
 }
 
-int ux_interval_ms(const char *spec, long *out) {
-    if (!spec || !*spec || !out) return -1;
-    char *end = NULL;
-    long v = strtol(spec, &end, 10);
-    if (end == spec || v <= 0) return -1;
-    long mult = 1000;                     /* plain seconds */
-    if (*end == 's' || *end == 'S') { mult = 1000; end++; }
-    else if (*end == 'm' || *end == 'M') { mult = 60000; end++; }
-    else if (*end == 'h' || *end == 'H') { mult = 3600000; end++; }
-    if (*end) return -1;
-    if (v > 24L * 3600 * 1000 / mult) return -1;   /* cap at a day */
-    *out = v * mult;
-    return 0;
-}
-
 char *ux_review_list_text(JVal *resp) {
     Sb b; sb_init(&b);
     JVal *arr = resp ? j_obj_get(resp, "findings") : NULL;

@@ -43,7 +43,7 @@ CORE = src/util.c src/runopts.c src/text.c src/conversation.c src/diffutil.c src
        src/agent/model_discovery.c \
        src/agent/prompt_cache.c src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/effort.c src/agent/sysprompt.c src/agent/tool_schema.c \
        src/engine/task_board.c src/engine/workspace.c src/engine/toolreg.c \
-       src/engine/procmgr.c src/engine/codeintel.c src/engine/approvals.c \
+       src/engine/procmgr.c src/engine/schedule.c src/engine/codeintel.c src/engine/approvals.c \
        src/engine/hooks.c src/trust.c \
        src/engine/comm.c src/engine/review.c src/engine/integration.c \
        src/engine/persist.c src/engine/core.c src/engine/orchestrator.c \
@@ -97,7 +97,7 @@ TESTS = tests/test_util tests/test_text tests/test_diff tests/test_config \
 	tests/test_prompt_cache tests/test_mcp tests/test_hooks tests/test_provider_retry \
 	tests/test_tools_exec tests/test_fileindex tests/test_sweep tests/test_headless tests/test_agent_loop \
 	tests/test_resume tests/test_rewind tests/test_auth tests/test_model_discovery \
-	tests/test_notebook tests/test_trust tests/test_update tests/test_cli tests/test_effort
+	tests/test_notebook tests/test_trust tests/test_update tests/test_cli tests/test_effort tests/test_schedule
 
 tests: $(TESTS)
 
@@ -197,7 +197,7 @@ tests/test_sweep: tests/test_sweep.c src/session/sweep.h $(SWEEP_TEST_SRC)
 
 # ---- Phase 3: execution engine tests ----
 ENGINE_CORE = src/engine/task_board.c src/engine/workspace.c src/engine/toolreg.c \
-	src/engine/procmgr.c src/engine/codeintel.c src/engine/approvals.c \
+	src/engine/procmgr.c src/engine/schedule.c src/engine/codeintel.c src/engine/approvals.c \
 	src/engine/hooks.c src/trust.c \
 	src/engine/comm.c src/engine/review.c src/engine/integration.c \
 	src/engine/persist.c src/engine/core.c src/engine/orchestrator.c \
@@ -210,8 +210,8 @@ tests/test_taskboard: tests/test_taskboard.c src/engine/task_board.c src/util.c 
 	$(CC) $(CFLAGS) -o $@ tests/test_taskboard.c src/engine/task_board.c src/util.c src/log.c src/ipc/json.c $(LDLIBS)
 tests/test_workspace: tests/test_workspace.c src/engine/workspace.c src/agent/tools.c src/agent/grep.c src/agent/weburl.c src/util.c src/text.c src/diffutil.c src/ipc/json.c src/log.c
 	$(CC) $(CFLAGS) -o $@ tests/test_workspace.c src/engine/workspace.c src/agent/tools.c src/agent/grep.c src/agent/weburl.c src/util.c src/text.c src/diffutil.c src/ipc/json.c src/log.c $(LDLIBS)
-tests/test_toolreg: tests/test_toolreg.c src/engine/toolreg.c src/engine/procmgr.c src/engine/codeintel.c src/agent/tools.c src/agent/grep.c src/agent/weburl.c src/util.c src/text.c src/diffutil.c src/ipc/json.c src/log.c
-	$(CC) $(CFLAGS) -o $@ tests/test_toolreg.c src/engine/toolreg.c src/engine/procmgr.c src/engine/codeintel.c src/agent/tools.c src/agent/grep.c src/agent/weburl.c src/util.c src/text.c src/diffutil.c src/ipc/json.c src/log.c $(LDLIBS)
+tests/test_toolreg: tests/test_toolreg.c src/engine/toolreg.c src/engine/procmgr.c src/engine/schedule.c src/engine/codeintel.c src/agent/tools.c src/agent/grep.c src/agent/weburl.c src/util.c src/text.c src/diffutil.c src/ipc/json.c src/log.c
+	$(CC) $(CFLAGS) -o $@ tests/test_toolreg.c src/engine/toolreg.c src/engine/procmgr.c src/engine/schedule.c src/engine/codeintel.c src/agent/tools.c src/agent/grep.c src/agent/weburl.c src/util.c src/text.c src/diffutil.c src/ipc/json.c src/log.c $(LDLIBS)
 tests/test_tools_exec: tests/test_tools_exec.c src/agent/tools.c src/agent/grep.c src/agent/bash.c src/shellwords.c src/agent/weburl.c src/util.c src/text.c src/diffutil.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_tools_exec.c src/agent/tools.c src/agent/grep.c src/agent/bash.c src/shellwords.c src/agent/weburl.c src/util.c src/text.c src/diffutil.c src/ipc/json.c $(LDLIBS)
 tests/test_approvals: tests/test_approvals.c $(ENGINE_CORE)
@@ -232,6 +232,8 @@ tests/test_prompt_cache: tests/test_prompt_cache.c src/agent/prompt_cache.c src/
 	$(CC) $(CFLAGS) -o $@ tests/test_prompt_cache.c src/agent/prompt_cache.c src/agent/usage.c src/agent/json_schema.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
 tests/test_notebook: tests/test_notebook.c src/notebook.c src/ipc/json.c src/util.c src/log.c
 	$(CC) $(CFLAGS) -o $@ tests/test_notebook.c src/notebook.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
+tests/test_schedule: tests/test_schedule.c src/engine/schedule.c src/util.c src/runtime/runtime_dir.c src/log.c src/ipc/json.c
+	$(CC) $(CFLAGS) -o $@ tests/test_schedule.c src/engine/schedule.c src/util.c src/runtime/runtime_dir.c src/log.c src/ipc/json.c $(LDLIBS)
 tests/test_effort: tests/test_effort.c src/agent/effort.c src/util.c src/runopts.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_effort.c src/agent/effort.c src/util.c src/runopts.c src/ipc/json.c $(LDLIBS)
 
@@ -265,6 +267,7 @@ smoke: $(BIN) $(BIN_SESSION)
 	python3 tests/pty_resume_anywhere.py
 	python3 tests/pty_mcp_json.py
 	python3 tests/pty_thinking.py
+	python3 tests/pty_schedule.py
 	python3 tests/test_print_run.py
 	python3 tests/test_run_options.py
 

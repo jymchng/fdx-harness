@@ -256,7 +256,7 @@ static void sess_spawn_initial_task(FdxSession *s) {
 /* A session whose work is finished does not keep its process for ever: after
  * [sessions] idle_stop_minutes without anybody attached it stops, and attaching or
  * resuming starts it again with its conversation. Work, a question to the
- * person, a background command or a mission always keeps it. */
+ * person, a background command, a scheduled prompt or a mission always keeps it. */
 static int sess_idle_too_long(FdxSession *s, int64_t now) {
     int busy = s->state != SS_READY && s->state != SS_FAILED;
     pthread_mutex_lock(&s->mx);
@@ -271,6 +271,7 @@ static int sess_idle_too_long(FdxSession *s, int64_t now) {
     }
     if (mgr_working_count(&s->mgr) > 0) busy = 1;       /* subagents, too */
     if (s->eng && s->eng->pm && pm_running_count(s->eng->pm) > 0) busy = 1;
+    if (s->eng && s->eng->sched && sched_enabled() && sched_count(s->eng->sched)) busy = 1;
     if (busy || !s->last_attached) s->last_attached = now;
     return s->cfg.idle_stop_seconds > 0 &&
            now - s->last_attached >= (int64_t)s->cfg.idle_stop_seconds * 1000;
@@ -466,6 +467,7 @@ int sess_run(FdxSession *s) {
             pm_pump(s->eng->pm);
         }
         agent_hooks_tick(&s->mgr);
+        sagent_scheduled(s);
         sess_sync_state(s);
         /* Crash durability for the flat backend: snapshot at turn
          * boundaries, and every few seconds while an agent works (below). */

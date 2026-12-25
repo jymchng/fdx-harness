@@ -849,9 +849,11 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
         rc = ops->tool(ops->ud, "todo.write", args, NULL, NULL, out, &outlen, fail);
         free(args);
     } else if (!strcasecmp(name, "Skill") || !strcasecmp(name, "AskUserQuestion") ||
-               !strcasecmp(name, "ExitPlanMode")) {
-        static const char *const OWN[] = { "Skill", "AskUserQuestion", "ExitPlanMode" };
-        int i = !strcasecmp(name, OWN[0]) ? 0 : !strcasecmp(name, OWN[1]) ? 1 : 2;
+               !strcasecmp(name, "ExitPlanMode") || !strncasecmp(name, "Cron", 4)) {
+        static const char *const OWN[] = { "Skill", "AskUserQuestion", "ExitPlanMode",
+                                           "CronCreate", "CronList", "CronDelete" };
+        size_t i = 0;
+        while (i < sizeof OWN / sizeof *OWN - 1 && strcasecmp(name, OWN[i])) i++;
         char *args = j_dump(in);
         rc = ops->tool(ops->ud, OWN[i], args, NULL, NULL, out, &outlen, fail);
         free(args);

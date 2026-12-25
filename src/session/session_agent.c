@@ -531,6 +531,31 @@ int sagent_send_message(FdxSession *s, const char *text, const char *goal, JVal 
     return 0;
 }
 
+void sagent_scheduled(FdxSession *s) {
+    time_t now = time(NULL);
+    Agent *a = s->agent;
+    if (now == s->sched_checked || !a || !s->eng || !s->eng->sched || s->print_mode || !sched_enabled()) return;
+    s->sched_checked = now;
+    pthread_mutex_lock(&a->mx);
+    int busy = a->status == AG_WORKING || a->status == AG_WAITING || a->nq || a->paused;
+    pthread_mutex_unlock(&a->mx);
+    if (busy) return;                                  /* it waits for the end of the turn */
+    char id[9];
+    char *prompt = sched_take_due(s->eng->sched, now, id);
+    if (!prompt) return;
+    engine_terms_save(s->eng);
+    log_msg(LOG_INFO, "scheduled prompt %s", id);
+    char *note = xstrdupf("The next prompt comes from the scheduled task %s, set up earlier in this session; the user "
+                          "did not type it now and may not be there.%s", id, prompt[0] == '/'
+                          ? " It begins with a slash: if that is a skill you can use, use it. Other commands do not run "
+                            "from a schedule." : "");
+    agent_hook_context(a, "", note);
+    free(note);
+    int queued = 0;
+    sagent_send_message(s, prompt, NULL, NULL, NULL, NULL, &queued);
+    free(prompt);
+}
+
 int sagent_rename(FdxSession *s, const char *name) {
     size_t n = strlen(name);
     if (!n || n >= sizeof s->task) return -1;
