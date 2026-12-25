@@ -525,7 +525,6 @@ Each line is one pull request.
 | What | Rows |
 | --- | --- |
 | Commands, skills and prompts of MCP servers in `fdx -p` | Output of -p |
-| Pictures from MCP servers and `@` files | MCP, Everything else |
 | Rest of the options and messages of `-p`: hook events, replayed messages, the permission tool | Command line, Output of -p |
 | `Agent` with `isolation` for one call | Tools, Subagents |
 | `auto`: a classifier decides instead of fixed rules; until it has been tried with a real model it is not the default mode, which it is in Claude Code | Permission modes and rules |

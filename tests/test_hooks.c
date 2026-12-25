@@ -152,7 +152,7 @@ static void test_settings(void) {
         CHECK(hook_event_from_name(hook_event_name((HookEvent)e)) == e);
         never += hook_event_never((HookEvent)e) != NULL;
     }
-    CHECK(never == 10);
+    CHECK(never == 8);
 
     hooks_clear(&hs);
     CHECK(hs.n == 0 && hs.nwarnings == 0);
