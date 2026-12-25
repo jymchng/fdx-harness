@@ -479,7 +479,7 @@ def render_main():
 
         # 09 tool failure (read of a missing file)
         prompt(app, "read @missing.txt")
-        assert wait_for(app, "cannot read file", 30.0), "read failure"
+        assert wait_for(app, "1 failed", 30.0), "read failure"
         assert wait_idle(app), "idle after failed read"
         settle(app)
         goldens["09-tool-failure"] = frame(app)
@@ -634,7 +634,7 @@ def render_main():
                     struct.pack("HHHH", 24, 80, 0, 0))
         os.killpg(os.getpgid(app["p"].pid), signal.SIGWINCH)
         invs["21-terminal-resize-live"] = invariant_mixed(
-            app, "21-terminal-resize-live", ["esc to interrupt"], ["⏺"],
+            app, "21-terminal-resize-live", ["esc to interrupt"], ["●"],
             samples=3, gap=0.15)
         assert wait_for(app, "Anything else becomes a plan", 30.0), "post-resize run"
         assert wait_idle(app), "idle after post-resize run"

@@ -1,0 +1,32 @@
+
+● Let me look around.
+⏺ Read README.md  ✓
+⏺ Searched {"pattern":"TODO"}  ✓ 1s
+⏺ Read src/main.c  ✓
+⏺ Searched **/*.c  ✓
+
+● That is done.
+· Worked for 3s · done 09:48
+> MISS
+⏺ Read missing.txt · 1 failed  ✗
+  ⎿ Error: cannot read file: missing.txt
+    … +1 lines (ctrl+o to expand)
+
+● That is done.
+· Worked for 3s · done 09:48
+> BASH
+
+● I'll run it.
+⏺ Ran `seq 1 8`  ✓
+
+● That is done.
+· Worked for 3s · done 09:48
+> QUIET
+> FAIL
+· Message queued — the agent reads it after its current step.
+✻ Brewing… (0s)
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  ⏸ manual mode on (shift+tab to cycle) · esc to interrupt · 1 background task

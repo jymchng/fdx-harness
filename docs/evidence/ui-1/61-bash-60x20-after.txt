@@ -1,0 +1,20 @@
+
+❯ QUIET
+
+● Bash(true)
+  ⎿  (No output)
+
+● That is done.
+
+✻ Crunched for 3s · done 9:45 AM
+
+❯ FAIL
+
+✻ Composing… (0s)
+  ⎿  Tip: Press esc twice on an empty prompt to go back to
+     an earlier message
+
+────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · esc to interrupt

@@ -401,10 +401,9 @@ static void mirror_activity(TuiSession *t, int id, const char *summary, const ch
                  : !strcmp(status, "failed") ? ACT_FAIL : ACT_PENDING;
     if (!summary || !*summary) summary = "Working";
     /* Prefer the activity detail (a result preview); the operation is the
-     * fallback while the model is still working. Request status must not
-     * survive under a completed tool row. */
+     * fallback while the call runs, never below one that is over. */
     const char *shown = detail && *detail ? detail
-        : op && *op && !(as != ACT_RUNNING && ux_transient_activity(op)) ? op : NULL;
+        : op && *op && as == ACT_RUNNING ? op : NULL;
     Msg *m = id ? mirror_row(t, id) : mirror_running_activity(t);
     if (m) {
         conv_set_activity(m, summary, shown, as);

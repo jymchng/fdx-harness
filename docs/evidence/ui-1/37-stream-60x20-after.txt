@@ -1,0 +1,20 @@
+  - a slow stream (say SLOW)
+
+  Everything you see in the terminal comes from the real
+  Claude Code UI.
+
+✻ Brewed for 3s · done 9:44 AM
+
+❯ SLOW
+
+● This is a deliberately slow stream used to capture
+  animation frames and to test interruption.
+
+✻ Baking… (2s · ↓ 24 tokens)
+  ⎿  Tip: Start a line with ! to run a shell command
+     yourself
+
+────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · esc to interrupt

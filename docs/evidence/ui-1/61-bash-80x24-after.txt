@@ -1,0 +1,24 @@
+
+❯ QUIET
+
+● Bash(true)
+  ⎿  (No output)
+
+● That is done.
+
+✻ Brewed for 2s · done 9:44 AM
+
+❯ FAIL
+
+● Bash(echo no such target >&2; exit 2)
+  ⎿  Error: exit 2
+     no such target
+
+● That is done.
+
+✻ Cogitated for 3s · done 9:44 AM
+
+────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

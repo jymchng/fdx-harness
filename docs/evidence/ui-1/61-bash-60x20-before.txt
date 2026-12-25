@@ -1,0 +1,20 @@
+· Worked for 3s · done 09:50
+> MISS
+> BASH
+· Message queued — the agent reads it after its current
+  step.
+> QUIET
+· Message queued — the agent reads it after its current
+  step.
+> FAIL
+· Message queued — the agent reads it after its current
+  step.
+⏺ Read missing.txt · 1 failed  ✗
+  ⎿ Error: cannot read file: missing.txt
+    … +1 lines (ctrl+o to expand)
+✽ Thinking… (1s)
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+
+  ⏸ manual mode on (shift+tab to cycle) · esc to interrup...

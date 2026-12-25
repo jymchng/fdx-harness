@@ -199,7 +199,7 @@ Reference sample: `MARKDOWN` prompt, capture 50. fdx: `docs/evidence/ui-1/50-mar
 |---|---|---|---|
 | Running | `  Reading 1 file…` (2-space indent, no bullet) **[O]** (33; tool reference) | The same **[F]** (`fold_lines`) | Match |
 | Done | `  Read 1 file` (past tense, no arguments) **[O]** (33) | The same **[F]** | Match |
-| Failure | Not observed **[U]** | `  Read 1 file · 1 failed`; a command: red dot and `  ⎿  Error: exit 2` with its output **[F]** | UNKNOWN |
+| Failure | Not observed **[U]** | `  Read 1 file · 1 failed`; a command: red dot and `  ⎿  Error: Exit code 2` with its output **[F]** | UNKNOWN |
 | Detail | No output body in the default view; Ctrl+O transcript not exercised **[U]** (tool reference) | None for what looks around. Commands: 3 lines and `… +N lines (ctrl+o to expand)`; changes: the numbered diff; all of it in Ctrl+O **[F]** | Match |
 | Grouping | Documented as `Called X 3 times`; not observed **[U]** | Reading, searching and listing in one row; calls of one MCP server that follow each other are `Called X 3 times` **[F]** | Match |
 | Approval gate | Tool call opens the modal permission prompt; approving resumes the same turn **[O]** (42–49) | Approval switches to `ST_APPROVAL`; approving resumes the tool call **[F]** (`test_approvals`) | Close |

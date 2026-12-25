@@ -1,0 +1,32 @@
+ ▟██████▙  fdx 4.0.176
+ █  ✻   █  session-f583ed16 ● · standin-1
+ ▜██████▛  /data/workspace/wt/tmp-fdx-ui1/run/100x32-3296651/fdx
+
+❯ hello
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+✶ Brewing… (0s)
+  ⎿  Tip: Press ctrl+o to see every tool call with all of its output
+                                                                                  ◐ auto · /effort
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · esc to interrupt · ← for agents
