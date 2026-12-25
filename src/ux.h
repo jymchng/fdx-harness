@@ -76,6 +76,11 @@ char *ux_review_list_text(JVal *resp);
 char *ux_review_finding_text(JVal *finding);
 /* Expands a status-line template: {model} {mode} {cwd} {session} {project}.
  * Unknown placeholders stay literal. Caller frees; NULL for a NULL template. */
+/* The five placeholders of a template: does the text have one of them? */
+int ux_statusline_is_template(const char *text);
+/* What /statusline asks the model: a script that shows `wish`, or what the
+ * person's shell prompt shows when that is empty. */
+char *ux_statusline_prompt(const char *wish);
 char *ux_statusline_format(const char *tmpl, const char *model, const char *mode,
                            const char *cwd, const char *session, const char *project);
 /* A pre-filled bug report: what happened plus the environment a maintainer
