@@ -424,6 +424,7 @@ def test_doctor_names_mistakes(w):
     a.see("ANSWER to hi")
     a.say("/doctor")
     a.see("has the same name and goes first")
+    a.see('names "Wirte"')
 
 
 def test_instruction_files(w):

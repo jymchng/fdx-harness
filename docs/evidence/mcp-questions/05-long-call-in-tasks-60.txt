@@ -1,0 +1,34 @@
+✻ fdx / Background tasks                           1 running
+filter: all · agent: all · sort: default · group: off
+› proc-1  running 6s    lead-1  MCP notes__tool_0
+    (no output yet)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ↑↓ select · x stop · X stop visible · s status · a agen...

@@ -41,7 +41,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/tasks",       "",          "Show the agent task board", 0 },
     { "/files",       "",          "List project files", 0 },
     { "/diff",        "",          "Review working-tree changes", 0 },
-    { "/memory",      "",          "Show memory files and session notes", 0 },
+    { "/memory",      "",          "Memory files and notes, auto memory on or off", 0 },
     { "/loop",        "[<interval>] [<prompt>]", "Repeat a prompt, on an interval or self-paced (/loop stop)", 0 },
     { "/findings",      "[id|waive <id>]", "List, show or waive code-review findings", 0 },
     { "/output-style", "[style]", "List the output styles, or switch to one", 0 },
@@ -63,7 +63,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/plugin",      "[install|marketplace|list ...]", "Install and manage plugins", 0 },
     { "/reload-plugins", "[--force]", "Use the plugins as they are now in this session", 0 },
     { "/reload-skills", "",        "Re-scan SKILL.md files and rebuild the menu", 0 },
-    { "/init",        "",          "Create a starter AGENTS.md memory file", 0 },
+    { "/init",        "[focus]",   "Let the model write a CLAUDE.md for this project", 0 },
     { "/skills",      "",          "List available skills and their sources", 0 },
     { "/rename",      "<name>",    "Rename this session", 0 },
     { "/resume",      "[id|name]", "Open an earlier conversation, or the picker", 0 },
@@ -72,7 +72,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/autocompact", "[auto|500k]", "When to compact the context by itself", 0 },
     { "/effort",      "[level|auto|status]", "Set how much the model thinks", 0 },
     { "/copy",        "[N]",       "Copy the Nth latest reply to the clipboard", 0 },
-    { "/goal",        "[text|clear]", "Set a goal the agent checks before stopping", 0 },
+    { "/goal",        "[condition|clear]", "Work on, turn after turn, until a condition is met", 0 },
     { "/plan",        "[open|task]", "Turn plan mode on, or open the plan in the editor", 0 },
     { "/branch",      "[name]",    "Go on in a copy of this conversation", 0 },
     { "/fork",        "[prompt]",  "Start a copy of this conversation in the background", 0 },
@@ -754,6 +754,43 @@ char *ux_review_prompt(int security, const char *focus) {
     if (focus && focus[0]) sb_addf(&b, " Focus on: %s.", focus);
     return b.s;
 }
+
+char *ux_init_prompt(const char *project, const char *more) {
+    static const char *const MEMORY[] = { "CLAUDE.md", ".claude/CLAUDE.md", "AGENTS.md" };
+    static const char *const OTHERS[] = { ".cursor/rules", ".cursorrules", ".github/copilot-instructions.md" };
+    const char *have = NULL;
+    Sb b;
+    sb_init(&b);
+    for (int i = 0; i < 3 && !have; i++) {
+        char *p = path_join(project, MEMORY[i]);
+        if (fs_exists(p)) have = MEMORY[i];
+        free(p);
+    }
+    if (have)
+        sb_addf(&b, "Look at this project and improve its %s, which you read in every session here. Propose what is "
+                    "missing, wrong or out of date, and make the changes as small edits: keep what the person wrote, "
+                    "and do not write the file anew. If nothing needs to change, say so.\n\n", have);
+    else
+        sb_add(&b, "Look at this project and write a CLAUDE.md in its top folder: the notes that you read at the "
+                   "start of every session here.\n\n");
+    sb_add(&b, "First read what tells you how it works: the README, the build files, the CI configuration, and enough "
+               "of the source to see how the parts fit together. Then the file has:\n"
+               "- the commands that people use here to build, lint and test, and to run a single test\n"
+               "- the architecture that one only sees after reading several files\n"
+               "- conventions of this project that differ from what is usual\n\n"
+               "Keep it short. Leave out what any developer knows, lists of files that a look at the folder gives, "
+               "and whatever you did not find in the project: nothing invented, and no secrets.");
+    int named = 0;
+    for (int i = 0; i < 3; i++) {
+        char *p = path_join(project, OTHERS[i]);
+        if (fs_exists(p)) sb_addf(&b, "%s%s", named++ ? ", " : "\n\nTake over what matters from the rules for other tools: ", OTHERS[i]);
+        free(p);
+    }
+    if (named) sb_addch(&b, '.');
+    if (more && more[0]) sb_addf(&b, "\n\nThe person adds: %s", more);
+    return b.s;
+}
+
 /* ---- user keybindings ---------- */
 
 static const struct { const char *name; int code; unsigned cp; } KEY_NAMES[] = {
@@ -2380,6 +2417,70 @@ int ux_progress_supported(void) {
     return ghostty ? a > 1 || (a == 1 && b >= 2) : a > 3 || (a == 3 && (b > 6 || (b == 6 && c >= 6)));
 }
 
+static const char *const NOTIF_NAMES[NOTIF_N] = {
+    "auto", "terminal_bell", "iterm2", "iterm2_with_bell", "kitty", "ghostty", "notifications_disabled",
+};
+
+const char *ux_notif_name(int channel) { return channel >= 0 && channel < NOTIF_N ? NOTIF_NAMES[channel] : ""; }
+
+int ux_notif_find(const char *name) {
+    for (int i = 0; name && i < NOTIF_N; i++)
+        if (!strcmp(name, NOTIF_NAMES[i])) return i;
+    return -1;
+}
+
+static int env_is(const char *name, const char *value) {
+    const char *v = getenv(name);
+    return v && *v && (!value || !strcmp(v, value));
+}
+
+/* TERM and LC_TERMINAL also come along over SSH. In tmux what is left of the
+ * terminal around it counts. */
+static int notif_detect(void) {
+    if (env_is("TERM_PROGRAM", "ghostty") || env_is("TERM", "xterm-ghostty")) return NOTIF_GHOSTTY;
+    if (env_is("TERM_PROGRAM", "iTerm.app")) return NOTIF_ITERM2;
+    if (env_is("TERM", "xterm-kitty")) return NOTIF_KITTY;
+    if (env_is("TERM_PROGRAM", NULL) && !env_is("TERM_PROGRAM", "tmux")) return NOTIF_OFF;
+    if (env_is("LC_TERMINAL", "iTerm2")) return NOTIF_ITERM2;
+    if (env_is("KITTY_WINDOW_ID", NULL)) return NOTIF_KITTY;
+    return env_is("GHOSTTY_RESOURCES_DIR", NULL) ? NOTIF_GHOSTTY : NOTIF_OFF;
+}
+
+/* tmux hands it on to the terminal around it, with allow-passthrough. */
+static void notif_add(Sb *out, const char *seq) {
+    if (!env_is("TMUX", NULL)) { sb_add(out, seq); return; }
+    sb_add(out, "\033Ptmux;");
+    for (; *seq; seq++) {
+        if (*seq == '\033') sb_addch(out, '\033');
+        sb_addch(out, *seq);
+    }
+    sb_add(out, "\033\\");
+}
+
+char *ux_notif_sequence(int channel, const char *text) {
+    if (channel == NOTIF_AUTO) channel = notif_detect();
+    if (channel <= NOTIF_AUTO || channel >= NOTIF_OFF) return NULL;
+    Sb say, out;
+    sb_init(&say);
+    sb_init(&out);
+    /* no control characters, those of UTF-8 (C2 80 to C2 9F) neither, and no
+     * separator of these sequences */
+    for (const unsigned char *p = (const unsigned char *)text; *p && (say.len < 200 || (*p & 0xc0) == 0x80); p++) {
+        if (p[0] == 0xc2 && p[1] >= 0x80 && p[1] < 0xa0) { sb_addch(&say, ' '); p++; }
+        else sb_addch(&say, *p < 32 || *p == 127 || *p == ';' ? ' ' : (char)*p);
+    }
+    char seq[600];
+    const char *msg = say.s ? say.s : "";
+    if (channel == NOTIF_ITERM2 || channel == NOTIF_ITERM2_BELL) snprintf(seq, sizeof seq, "\033]9;fdx: %s\007", msg);
+    else if (channel == NOTIF_KITTY)
+        snprintf(seq, sizeof seq, "\033]99;i=fdx:d=0;fdx\033\\\033]99;i=fdx:p=body;%s\033\\", msg);
+    else snprintf(seq, sizeof seq, "\033]777;notify;fdx;%s\007", msg);
+    if (channel != NOTIF_BELL) notif_add(&out, seq);
+    if (channel == NOTIF_BELL || channel == NOTIF_ITERM2_BELL) sb_addch(&out, '\a');
+    sb_free(&say);
+    return out.s;
+}
+
 int ux_hyperlinks_supported(void) {
     const char *e = getenv("FDX_HYPERLINKS");
     if (e && *e) {
@@ -2882,11 +2983,32 @@ char *ux_questions_text(const char *json) {
     return b.s;
 }
 
-char *ux_goal_prompt(const char *goal, const char *text) {
-    if (!goal || !goal[0]) return xstrdup(text ? text : "");
-    Sb b; sb_init(&b);
-    sb_addf(&b, "Goal: %s\nKeep working until the goal is met, and check it "
-                "before you stop.\n\n%s", goal, text ? text : "");
+int ux_goal_clears(const char *arg) {
+    static const char *const W[] = { "clear", "stop", "off", "reset", "none", "cancel", NULL };
+    for (int i = 0; W[i]; i++) if (!strcasecmp(arg, W[i])) return 1;
+    return 0;
+}
+
+char *ux_goal_text(const JVal *st) {
+    static const struct { const char *how, *text; } ENDED[] = {
+        { "met", "Goal achieved" }, { "limit", "Goal ended by its own stop rule" }, { "impossible", "Goal failed: it could not be met" },
+        { "error", "Goal cleared after an error" }, { "cleared", "Goal cleared" } };
+    const char *condition = j_as_str(j_obj_get(st, "condition"), ""), *ended = j_as_str(j_obj_get(st, "ended"), "");
+    const char *reason = j_as_str(j_obj_get(st, "reason"), "");
+    long turns = j_as_long(j_obj_get(st, "turns"), 0);
+    char took[32], tokens[32];
+    if (!*condition || !strcmp(ended, "cleared")) return xstrdup("No goal set. /goal <condition> sets one: fdx works until it is met.");
+    const char *head = "◎ Goal active";
+    for (size_t i = 0; i < sizeof ENDED / sizeof *ENDED; i++) if (!strcmp(ended, ENDED[i].how)) head = ENDED[i].text;
+    ux_duration(j_as_long(j_obj_get(st, "seconds"), 0), took, sizeof took);
+    ux_tokens_short(j_as_long(j_obj_get(st, "tokens"), 0), tokens, sizeof tokens);
+    Sb b;
+    sb_init(&b);
+    sb_addf(&b, "%s: %s\n%s", head, condition, took);
+    if (turns) sb_addf(&b, " · %ld turn%s checked", turns, turns == 1 ? "" : "s");
+    sb_addf(&b, " · %s output tokens", tokens);
+    if (*reason) sb_addf(&b, "\nLast answer: %s", reason);
+    if (!*ended) sb_add(&b, "\n/goal clear removes it");
     return b.s;
 }
 
