@@ -135,7 +135,7 @@ over, or at once on Esc.
 | `PostModelSwitch` | after it | the new model | shown to you |
 | `FileChanged` | a watched file changed, was made or removed | the names of the files, separated by `\|` | shown to you |
 | `DirectoryAdded` | `/add-dir` | `slash_command` | ignored |
-| `SessionEnd` | the session process ends (`other`), `/clear` (`clear`) | the reason | shown to you |
+| `SessionEnd` | the session process ends (`other`), also of a conversation left with `/clear` (`clear`) | the reason | shown to you |
 
 These are accepted and listed, and never happen in fdx:
 

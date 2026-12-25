@@ -94,6 +94,23 @@ detach/stop distinctions explicit; the Agents Hub is the natural place.
   `Resume this session with: fdx --resume <id>`; an ended session stays
   resumable from its saved history.
 
+## A new conversation
+
+`/clear` (also `/reset`, `/new`) starts a new session with an empty context and
+opens it. Model, effort, permission mode, added folders and the "don't ask
+again" answers go along; so does a name you gave with `/rename` or `--name`.
+`/clear review` gives the name to the conversation you leave instead.
+
+The earlier conversation is saved. `/resume <id or name>` goes back to it, `/resume`
+lists it. Its session finishes the turn and the background commands that are
+running, then its process stops; a `/loop` ends with `/clear`. The `SessionEnd`
+hooks get the reason `clear` when it stops, the `SessionStart` hooks of the new
+conversation the source `clear`.
+
+`/resume` takes what `fdx --resume` takes: an id from any folder, or an exact name
+from this one. A name that several conversations have is an error. A conversation
+of a folder you have not trusted is not opened from here.
+
 ## Copies of a conversation
 
 | | `/branch [name]` | `/fork [prompt]` | `--fork-session` with `-c` or `-r` |

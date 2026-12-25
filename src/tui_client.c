@@ -855,17 +855,6 @@ int tui_rewind(TuiSession *t, int to_msg_id, int code, int *nrev) {
     return 0;
 }
 
-void tui_clear_history(TuiSession *t) {
-    if (!t->cl || !t->attached) return;
-    int ok = 0;
-    JVal *resp = NULL;
-    if (ipc_client_request(t->cl, "agent.clear_history", j_obj(), 2000, &ok, &resp) == 0)
-        j_free(resp);
-    conv_free_msgs(&t->conv);
-    t->mirror_msg_id = -1;
-    t->text_open = 0;
-}
-
 /* Context accounting from the attached session (/context). NULL when the
  * session has no HTTP provider (mock) or is not attached. Owned JVal. */
 JVal *tui_review_request(TuiSession *t, const char *method, JVal *params,
@@ -1293,6 +1282,15 @@ JVal *tui_copy_terms(TuiSession *t, const char *socket_path, char *err, size_t e
     JVal *terms = controller_ask(c, "session.copy_terms", j_obj(), err, errn);
     if (own) ipc_client_free(c);
     return terms;
+}
+
+void tui_leave(TuiSession *t, const char *socket_path) {
+    int own = 0;
+    char err[200];
+    FdxIpcClient *c = hub_controller_client(t, socket_path, &own, err, sizeof err);
+    if (!c) return;                  /* it stops by itself after a while */
+    j_free(controller_ask(c, "session.leave", j_obj(), err, sizeof err));
+    if (own) ipc_client_free(c);
 }
 
 int tui_copy_begin(TuiSession *t, const char *socket_path, JVal *terms, const char *prompt,
