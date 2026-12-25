@@ -1,0 +1,36 @@
+
+[38;5;173m ▟██████▙[39m  [1mfdx [0m[90mv4.0.185[39m
+[38;5;173m █  ✻   █[39m  [90mstand-in · API Usage Billing[39m
+[38;5;173m ▜██████▛[39m  [90m/tmp/demo[39m
+
+[90m[48;5;237m❯ [39mremember the shed
+[49m
+● ANSWER to remember the shed
+
+[90m[48;5;237m❯ [39mcall: AskUserQuestion {"questions": [{"question": "Which
+[90m  [39mcolour?", "options": [{"label": "Red", "description":
+[90m  [39m"like the door"}, {"label": "Blue", "description": "like
+[90m  [39mthe sky"}]}]}
+[49m
+
+
+
+
+
+
+
+
+
+[38;5;147m────────────────────────────────────────────────────────────
+[39m [1m[38;5;147mQuestion[0m
+
+ Which colour?
+   1. Red - like the door
+   2. Blue - like the sky
+
+
+ [38;5;147m❯ █Type something[39m
+
+ [33mNo answer: goes on in 15 s · any key starts the time again[39m
+
+ [90mEnter to send · Esc to cancel[39m

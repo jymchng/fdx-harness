@@ -1,0 +1,36 @@
+ █  ✻   █  stand-in · API Usage Billing
+ ▜██████▛  /tmp/demo
+
+❯ remember the shed
+
+● ANSWER to remember the shed
+
+❯ call: AskUserQuestion {"questions": [{"question": "Which colour?", "options": [{"label": "Red",
+  "description": "like the door"}, {"label": "Blue", "description": "like the sky"}]}]}
+  ⎿  No answer: the agent goes on without one.
+
+● Question dismissed
+  ⎿  Which colour?
+
+● ANSWER to r own judgment; you can ask again
+  later.
+
+✻ Crunched for 1m 0s · done 5:05 PM
+
+❯ call: ExitPlanMode {"plan": "Paint the shed green."}
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ Ready to code?
+
+ Here is the plan, revision 2 of 2 (←/→ to switch, d for the changes):
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ Paint the shed green.
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Would you like to proceed?
+ ❯ 1. Yes, clear context and accept edits (3% used)
+   2. Yes, manually approve edits
+   3. Yes, and accept edits
+   4. No, keep planning
+
+ Esc to cancel · Tab to amend · e to edit the plan

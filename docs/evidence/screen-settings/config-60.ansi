@@ -1,0 +1,36 @@
+
+[38;5;173m ▟██████▙[39m  [1mfdx [0m[90mv4.0.185[39m
+[38;5;173m █  ✻   █[39m  [90mstand-in · API Usage Billing[39m
+[38;5;173m ▜██████▛[39m  [90m/tmp/demo[39m
+
+[90m[48;5;237m❯ [39mremember the shed
+[49m
+● ANSWER to remember the shed
+
+
+
+
+
+
+[38;5;147m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+[39m  [1m[38;5;147mConfig[0m
+
+    Auto-approve reads        on · default
+    Auto-approve writes       off · default
+    Auto-approve commands     off · default
+    Network access            off · default
+    Default permission mode   plan · default
+    Persist shell state       off · default
+    Local notifications       auto · default
+    Question auto-continue t… 60s · user
+    Respect .gitignore in fi… on · default
+    Time format               12-hour · user
+    View at the start         unset · default
+    Width of prose            50 · user
+    Offer to clear context w… on · user
+    Plans directory           home · default
+  [38;5;147m❯ Vim: keys that mean Esca… none · default[39m
+    Output style              default
+  [90m  ↓ 4 more[39m
+
+  [90mEnter to select · Esc to cancel[39m
