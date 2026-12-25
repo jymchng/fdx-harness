@@ -1,0 +1,34 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.153[0m
+[1m[36m █  ✻   █  [0m[90msession-82f8bb4e ✓ · stand-in[39m
+[1m[36m ▜██████▛  [0;2m[90m/home/user/proj[0m
+
+[2m[90m· Conversation cleared.[0m
+[1m> [0mrun: echo begun; sleep 60
+[1m[31m⏺ Ran echo begun; sleep 60 · command timed out after 2 s  ✗[0m
+[31m  ⎿ Error: command timed out after 2 s[39m
+[31m    begun[39m
+[2m[90m    … +1 lines (ctrl+o to expand)[0m
+
+[1m[36m● [0mThe command said: Error: begun
+  (command timed out after 2 s)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

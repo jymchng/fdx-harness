@@ -1,0 +1,34 @@
+ ▟██████▙  fdx 4.0.153
+ █  ✻   █  session-d9d5a1b9 ✓ · stand-in
+ ▜██████▛  /home/user/proj
+
+· Conversation cleared.
+> run: seq 1 20000
+⏺ Ran `seq 1 20000`  ✓
+
+● The command said: The output is too long (108894 bytes).
+  All of it is in
+  /home/user/home/.local/share/fdx/too
+  l-results/d9d5a1b9/bash-382235-3.txt
+  Search it with Grep or read parts of it. It begins
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

@@ -23,6 +23,7 @@
 #define _GNU_SOURCE
 #endif
 #include "provider_http.h"
+#include "bash.h"
 #include "provider_registry.h"
 #include "prompt_cache.h"
 #include "usage.h"
@@ -1018,9 +1019,9 @@ static int call_tool(AgentOps *ops, const char *name, const char *id, JVal **in,
 
 /* Tool output as it goes into the history: bounded, valid UTF-8. */
 static char *result_text(const char *out) {
-    size_t len = strlen(out);
-    if (len <= HTTP_RESULT_MAX) return utf8_sanitize(out, len);
-    size_t cut = HTTP_RESULT_MAX;
+    size_t len = strlen(out), cut = HTTP_RESULT_MAX;
+    if (bash_output_max() > cut) cut = bash_output_max();      /* the person wants more */
+    if (len <= cut) return utf8_sanitize(out, len);
     while (cut > 0 && ((unsigned char)out[cut] & 0xC0) == 0x80) cut--;
     char *head = utf8_sanitize(out, cut);
     Sb b;
@@ -2263,7 +2264,7 @@ static int drop_refused(HttpCtx *h, AgentOps *ops, const Stream *s, const CurlRe
     const char *error = s->errmsg.s ? s->errmsg.s : "";
     MediaAnswer why = cr->status == 413 ? MEDIA_REFUSED : media_refusal(cr->status, error);
     if (why == MEDIA_FINE) return 0;
-    char *said = xstrndup(error, 200);
+    char *said = xstrncut(error, 200);
     char *note = why != MEDIA_REFUSED ? xstrdup(NO_PICTURES)
         : cr->status == 413 ? xstrdup("[An older picture or PDF file was here; it was left out because the "
                                       "conversation had become too large.]")
