@@ -272,7 +272,7 @@ def test_screen():
         a.keys("\x1b[F")
         a.see("Sandbox: on, commands in it run without a question")
         a.keys("\x1b")
-        a.gone("Sandbox: on")
+        a.gone("Esc to close")
         a.say("/sandbox off")
         a.see("Sandbox disabled")
         a.close()
