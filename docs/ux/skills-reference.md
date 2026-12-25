@@ -242,7 +242,7 @@ Claude Code specifics `[DOCS]`:
 | :- | :- |
 | `name`, `description`, `when_to_use`, `argument-hint`, `arguments`, `user-invocable` | As documented. |
 | `disable-model-invocation` | As documented. The `Skill` tool refuses it, also when the message mentions `/name` in the middle: only a message that starts with it runs the skill. |
-| `allowed-tools` | Permission rules that hold until the prompt ends. A deny or an ask rule wins. For a project's skill it takes a trusted directory, also in `fdx -p` (Claude Code applies it there without trust). When the model picks a project's skill with this field, fdx asks first, unless a `Skill(name)` rule allows it. |
+| `allowed-tools` | Permission rules that hold until the prompt ends. A deny or an ask rule wins. For a project's skill it takes a trusted directory; `fdx -p` applies it, as documented for Claude Code, unless you said no to the folder. When the model picks a project's skill with this field, fdx asks first, unless a `Skill(name)` rule allows it. |
 | `disallowed-tools` | Deny rules until the prompt ends, also for agents started meanwhile. |
 | `model` | For the prompt a person starts with `/name`, and for the agent of `context: fork`. A model of another provider is named and the session's stays. |
 | `context: fork`, `agent`, `background` | The skill's text is the task of a new agent. `Explore` is the role researcher, `Plan` planner, `general-purpose` (the default) coder; fdx's own role names work too. In the background a skill the person ran sends its report to the session as a message; one the model ran is collected with `wait_agent`. `background: false`, and always in `fdx -p`: the prompt waits. |
@@ -259,7 +259,8 @@ All commands of a skill are checked before the first one runs. One that a deny
 or ask rule matches, that may be destructive, or that would need a question
 stops the skill, and the reason is shown; `allowed-tools`, an allow rule, or a
 command that only looks at the project lets it pass. The commands of a
-project's skill run only in a trusted directory. They are found in the file as
+project's skill run only in a trusted directory, and in `fdx -p` unless you said
+no to it or the run is `--bare`. They are found in the file as
 it is written, so neither an argument nor the output of a command can bring in
 another. A failing command stops the skill too, except exit 1 of `grep`, `rg`,
 `find`, `diff`, `cmp` and `test`. `"disableSkillShellExecution": true` in any

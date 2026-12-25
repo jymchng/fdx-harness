@@ -75,7 +75,9 @@ static void usage(void) {
         "      --agents <json>          agents for this run: {\"name\": {\"description\": ...,\n"
         "                               \"prompt\": ...}}; with -p also a file\n"
         "      --bare                   no hooks, skills, MCP servers or memory files;\n"
-        "                               only Bash, Read and Edit\n"
+        "                               only Bash, Read and Edit. Use it for -p in a\n"
+        "                               folder you do not know: -p asks nothing and runs\n"
+        "                               its hooks, servers and skill commands\n"
         "  -v, --version                print the version\n"
         "  -h, --help                   print this text\n"
         "  only with -p:\n"
@@ -112,7 +114,8 @@ static void usage(void) {
         "  fdx auth list|status         show stored credentials (masked)\n"
         "  fdx auth remove <provider>   delete a stored credential\n"
         "  fdx trust list|grant|revoke|status [dir]\n"
-        "                               show or change per-directory workspace trust\n"
+        "                               show or change per-directory workspace trust;\n"
+        "                               after revoke, fdx -p uses nothing of the folder\n"
         "  fdx update [--check] [--yes] [--version TAG] [--force]\n"
         "                               update fdx/fdx-session from the latest release\n"
         "\n"
@@ -783,10 +786,10 @@ static int cmd_runtime_info(SessionManager *m) {
 
 /* --model: provider and model as this project's sessions would resolve them,
  * exported so that the ones started from here use them. */
-static const Config *use_model(const char *project, int untrusted_level, const char *spec) {
+static const Config *use_model(const char *project, int print, const char *spec) {
     static Config cfg;
     config_load(&cfg, NULL);
-    config_load_settings(&cfg, project, trust_is_trusted(project) ? PROJECT_TRUSTED : untrusted_level);
+    config_load_settings(&cfg, project, project_trust_level(project, print));
     app_choose_model(&cfg, spec);
     return &cfg;
 }
@@ -858,7 +861,7 @@ static int cli_main(int argc, char **argv) {
                 have_project = 0;
             }
             if (have_project && mode) setenv("FDX_PERMISSION_MODE", mode, 1);
-            if (have_project && model) use_model(pbuf, PROJECT_UNTRUSTED, model);
+            if (have_project && model) use_model(pbuf, 0, model);
             if (have_project) rc = cmd_session_create(&mgr, pbuf, task, json);
         } else if (!strcmp(action, "stop")) {
             if (argc < 3) { fprintf(stderr, "usage: fdx session stop <id>\n"); rc = 2; }
@@ -914,7 +917,7 @@ static int cli_main(int argc, char **argv) {
  * is trusted, but by an fdx that did not say that this covers hooks and did
  * not read .claude/: the question is about these, and either answer is kept. */
 static int trust_reply(App *ap, int yes) {
-    if (ap->trust_ask == TRUST_ASK_FOLDER) return yes && trust_set(ap->root, 1) == 0;
+    if (ap->trust_ask == TRUST_ASK_FOLDER) return trust_set(ap->root, yes) == 0 && yes;     /* a no counts in `fdx -p` */
     /* the question named these and no more */
     const ProjectHooks *ph = &ap->trust_ph;
     int claude = ph->allow || ph->dirs || ph->mode || ph->env || ph->other || ph->status || ph->skills;
@@ -1442,7 +1445,7 @@ static int print_main(const CliArgs *a) {
     o.continue_latest = a->want_continue || (a->resume && !a->resume_ref);
     o.fork = a->fork;
     o.name = a->name;
-    o.model = a->model ? use_model(proj, PROJECT_PRINT, a->model) : NULL;
+    o.model = a->model ? use_model(proj, 1, a->model) : NULL;
     return headless_main(proj, a->prompt, &o);
 }
 
@@ -1495,8 +1498,7 @@ static int agent_option(const CliArgs *a) {
     const char *dir = a->dir ? a->dir : getcwd(cwd, sizeof cwd) ? cwd : ".";
     if (!realpath(dir, root)) snprintf(root, sizeof root, "%s", dir);
     AgentSet set;
-    agents_discover(&set, root, trust_is_trusted(root) ? PROJECT_TRUSTED : a->print ? PROJECT_PRINT
-                                                                                    : PROJECT_UNTRUSTED, NULL);
+    agents_discover(&set, root, project_trust_level(root, a->print), a->print, NULL);
     const AgentDef *d = agents_find(&set, a->agent);
     if (!d) {
         fprintf(stderr, "Error: --agent '%s' not found. Available agents:", a->agent);

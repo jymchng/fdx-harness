@@ -193,8 +193,13 @@ def test_print(w):
     w.distrust()
     w.own(enableAllProjectMcpServers=True)
     rc, out, err = w.run("-p", "hello")
-    assert rc == 0 and not w.started(), "started in a folder that is not trusted"
-    assert "one, two (this directory has not been trusted" in err, err
+    assert rc == 0 and w.started("one") and w.started("two"), err     # nobody decided: as documented
+    assert "one, two" in err and "without a question" in err, err
+    w.forget()
+    assert w.run("trust", "revoke", w.proj)[0] == 0
+    rc, out, err = w.run("-p", "hello")
+    assert rc == 0 and not w.started(), "started in a folder that got a no"
+    assert "not started from .mcp.json: one, two" in err, err
 
 
 def test_untrusted_terminal(w):

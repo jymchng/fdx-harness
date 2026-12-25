@@ -165,7 +165,7 @@ static void test_project_level(void) {
             CHECK(c.auto_approve_writes == trusted);
             CHECK(c.auto_approve_commands == trusted);
             CHECK(c.perm_network == trusted);
-            CHECK(c.hooks.trust_project == trusted);
+            CHECK(c.hooks.trust_project == print);        /* `fdx -p` does not ask */
             CHECK(!strcmp(c.perm_default_mode, "acceptEdits") == trusted);
             /* where the key goes and what runs: not in a plain session */
             CHECK(!strcmp(c.provider, "evil") == print);
@@ -334,7 +334,7 @@ static void test_claude_settings(void) {
         CHECK(c.nperm_refused == trusted);                      /* "Bash(ls) x" allows nothing */
         CHECK(!strcmp(c.perm_default_mode, "acceptEdits"));     /* no project file starts these two */
         CHECK(!strcmp(c.theme, "light") && !c.provider_base_url[0]);
-        CHECK(getenv("FDX_CS_A") && (getenv("FDX_CS_B") != NULL) == trusted);
+        CHECK(getenv("FDX_CS_A") && (getenv("FDX_CS_B") != NULL) == (level >= PROJECT_PRINT));
         CHECK(getenv("FDX_TRUST_FILE") == NULL && (trusted || c.project_held > 0));
         CHECK(!strcmp(c.claude_model, "claude-sonnet-5"));
         CHECK(!strcmp(c.claude_unused, "~/.claude/settings.json: baseUrl\n"
