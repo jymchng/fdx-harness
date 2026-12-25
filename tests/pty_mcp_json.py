@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """fdx - tests of the project's .mcp.json with the real programs: a server of
 it starts only after the person approved it, a changed one asks again, and
-nothing of it starts in a folder that is not trusted.
+nothing of it starts in a folder that got a no, nor in the TUI before trust.
 
 The person, the terminal and the stand-in model come from pty_daily_use.py.
 """
@@ -193,8 +193,13 @@ def test_print(w):
     w.distrust()
     w.own(enableAllProjectMcpServers=True)
     rc, out, err = w.run("-p", "hello")
-    assert rc == 0 and not w.started(), "started in a folder that is not trusted"
-    assert "one, two (this directory has not been trusted" in err, err
+    assert rc == 0 and w.started("one"), err       # nobody decided about the folder: as documented
+    assert not w.started("two"), "a no to a server holds"
+    w.forget()
+    assert w.run("trust", "revoke", w.proj)[0] == 0
+    rc, out, err = w.run("-p", "hello")
+    assert rc == 0 and not w.started(), "started in a folder that got a no"
+    assert "not started from .mcp.json: one, two" in err, err
 
 
 def test_untrusted_terminal(w):

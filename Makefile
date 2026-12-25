@@ -276,6 +276,7 @@ smoke: $(BIN) $(BIN_SESSION)
 	python3 tests/test_print_run.py
 	python3 tests/test_run_options.py
 	python3 tests/test_own_agents.py
+	python3 tests/test_unknown_project.py
 
 # mock Anthropic Messages API: SSE sequence, tool blocks, validation; and the
 # permission modes of `fdx -p` and what a resume keeps of a compaction, with a
