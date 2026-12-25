@@ -42,6 +42,9 @@ like the reference's non-cycled modes; reach them with
 | manual / default prompts | manual | yes - both ask per policy |
 | accept edits | accept edits | yes - same label and behaviour |
 | plan | plan | yes - same label |
+| bypassPermissions (a real Claude mode, not in the observed cycle) | bypass permissions | partly - in fdx destructive commands still ask |
+| auto (risk classifier) | auto | partial - fdx has the mode but no classifier; destructive calls still prompt |
+| dontAsk | don't ask | yes - both decline whatever would prompt (allow rules still run) |
 
 The mode is not TUI-only: the session owns it (`session.set_mode`, echoed in
 `system.hello`/`session.status`), the TUI only mirrors the reply, and the
@@ -56,9 +59,6 @@ of the prompt, or behind the last tool results when the mode changes while it
 works. It is told once, and once when plan mode is over (the approval of a plan
 says that itself). A subagent is told to report to the agent that started it.
 Nothing that was sent before changes, so the prompt cache stays valid.
-| bypassPermissions (a real Claude mode, not in the observed cycle) | bypass permissions | yes - both skip prompts |
-| auto (risk classifier) | auto | partial - fdx has the mode but no classifier; destructive calls still prompt |
-| dontAsk | don't ask | yes - both decline whatever would prompt (allow rules still run) |
 
 ## Why `bypass permissions` and `auto` stay distinct
 

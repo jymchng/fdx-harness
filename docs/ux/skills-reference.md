@@ -1,17 +1,28 @@
-# fdx UX — Claude Code Skills Reference
+# Skills and commands
 
-Study of the Claude Code Skills mechanism, followed by the minimal Skills
-implementation in fdx. Sources fetched live this session:
+A skill is a folder with a file `SKILL.md`; a command is a single file
+`commands/<name>.md`. You start both with `/name`, and the model may use a skill by
+itself.
 
-- <https://code.claude.com/docs/en/skills> (the Claude Code skills page)
-- <https://agentskills.io> (the open Agent Skills standard overview)
-- Local installed skills under `/data/home/.agents/skills/*/SKILL.md`
+```markdown
+---
+name: release-notes
+description: Writes the release notes from the commits. Use it before a release.
+argument-hint: "[version]"
+---
+Write the notes for version $ARGUMENTS from `git log`.
+```
 
-Legend: `[DOCS]` claim from the fetched documentation · `[OBSERVED]` seen
-in files or binaries on this machine · `[UNKNOWN]` not determinable from the
-available evidence · `[FDX]` this repository's implementation.
+Put it into `.claude/skills/release-notes/SKILL.md` of the project or into
+`~/.claude/skills/release-notes/SKILL.md`, and type `/release-notes 1.2`. `/skills`
+lists what fdx found, `/reload-skills` reads the folders again.
 
-## What a skill is `[DOCS]` `[OBSERVED]`
+What works in fdx is under [fdx implementation](#fdx-implementation-fdx). The
+sections before it describe Claude Code, from its
+[documentation](https://code.claude.com/docs/en/skills) and the
+[Agent Skills](https://agentskills.io) standard (`[DOCS]`).
+
+## What a skill is `[DOCS]`
 
 A skill is a directory containing a required `SKILL.md`: YAML frontmatter
 between `---` markers followed by markdown instructions. The directory may
@@ -34,7 +45,7 @@ under 500 lines and moving detail into supporting files `[DOCS]`.
 
 ## SKILL.md format
 
-### Structure `[DOCS]` `[OBSERVED]`
+### Structure `[DOCS]`
 
 - The opening `---` must be the file's **first line**; otherwise the whole
   file is treated as skill content, markers included.
@@ -79,26 +90,6 @@ When writing API endpoints:
 | `paths` | Glob patterns limiting where the skill activates. |
 | `shell` | Shell for `` !`command` `` injection (`bash` or `powershell`). |
 | `metadata`, `license`, `compatibility` | Free-form / standard fields; Claude Code accepts but does not act on `license` and `compatibility`. |
-
-### Local evidence `[OBSERVED]`
-
-Five skills are installed in `/data/home/.agents/skills/`:
-`design-taste-frontend`, `impeccable`, `instabox`, `instabox-snapshots`,
-`taste-copywriting`. In every one:
-
-- the directory name equals the frontmatter `name`;
-- `description` is present, written plainly, folded (`description: >-`)
-  or quoted;
-- some files carry extra keys beyond the standard two, e.g. `hooks:` (a
-  nested map with a `Stop` command) in `design-taste-frontend`, and
-  `metadata:` in `impeccable`, `instabox` and `instabox-snapshots`;
-- several bodies are long-form markdown with `#`/`##` headings and
-  references to sibling `references/`, `scripts/` or asset files.
-
-So a real-world loader must tolerate unknown and nested keys, folded
-scalars, and bodies far larger than a menu line. These skills live under
-`~/.agents/skills`, not `~/.claude/skills`, showing the directory is a
-harness-defined discovery root rather than a fixed Claude-only path.
 
 ## Discovery
 
@@ -368,12 +359,3 @@ Behavior:
   used are appended as `ARGUMENTS: ...`). Quoting follows shell rules for
   positional and named placeholders (`"alpha beta"` is one argument), while
   `$ARGUMENTS` is the typed string including its quotes.
-
-## Unknowns
-
-- The exact algorithm and per-skill accounting of Claude Code's listing
-  budget are documented only at a high level `[UNKNOWN]`.
-- How a model internally decides to call the Skill tool is not observable
-  `[UNKNOWN]`.
-- Token counts for the local installed skills depend on the model's
-  tokenizer and were not measured `[UNKNOWN]`.

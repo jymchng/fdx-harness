@@ -24,7 +24,7 @@ Source: `src/engine/hooks.c` (parsing, running, reading the answer),
 | `<project>/.fdx/settings.local.json` | `local` | in a trusted project |
 | `$FDX_SETTINGS` | `explicit` | always |
 
-The other keys that fdx takes from Claude Code's files are in the README. The hooks of all
+The other keys that fdx takes from Claude Code's files are in [settings.md](../settings.md). The hooks of all
 files are added up. The same handler in two files runs once. A session reads the
 files when it starts.
 
@@ -165,7 +165,7 @@ These are accepted and listed, and never happen in fdx:
 | `PermissionDenied` | there is no classifier that refuses calls in auto mode |
 | `TeammateIdle` | there are no agent teams |
 | `ConfigChange` | a session reads its settings files only when it starts |
-| `CwdChanged` | every command starts in the project directory |
+| `CwdChanged` | not done: a `cd` of the agent is not told to hooks |
 | `WorktreeCreate`, `WorktreeRemove` | not done: fdx makes worktrees with git only |
 
 ## Input
@@ -287,7 +287,7 @@ with `"trustProjectHooks": false` in your own settings.
 
 Trust that was given before fdx said that it covers hooks does not cover them. In
 such a project the TUI asks once, about the hooks and about what `.claude/` loosens
-or redirects (see the README). Your answer is kept: "yes" uses them, "no" leaves them
+or redirects ([trust](../settings.md#projects-and-trust)). Your answer is kept: "yes" uses them, "no" leaves them
 off and fdx goes on. `g` in `/trust` and
 `fdx trust grant` turn them on later, for new sessions. `fdx -p` cannot ask: as
 documented for Claude Code it uses them, unless you said no, and names their number and
