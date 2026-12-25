@@ -12,6 +12,8 @@
 #include "../agent/provider_http.h"
 #include "../storage.h"
 #include "../agent/tools.h"
+#include "../agent/sysprompt.h"
+#include "../styles.h"
 #include "../agent/tool_schema.h"
 #include "../agent/prompt_cache.h"
 #include "../agent/usage.h"
@@ -51,6 +53,7 @@ static int role_allows(ClientRole role, const char *method) {
         "approval.list", "approval.get",
         "review.list", "review.get",
         "todo.list",
+        "schedule.list",
         "integration.get",
         "execution.status",
         "context.search", "context.list",
@@ -58,15 +61,16 @@ static int role_allows(ClientRole role, const char *method) {
         NULL
     };
     static const char *controller_ok[] = {
+        "schedule.loop", "schedule.stop_loops", "session.background",
         "agent.send_message", "agent.interrupt", "agent.approve", "agent.reject",
-        "agent.revert_change", "agent.rewind", "agent.clear_history", "agent.compact", "session.cancel",
+        "agent.revert_change", "agent.rewind", "agent.rewind_points", "agent.clear_history", "agent.compact", "session.cancel",
         "session.rename", "session.copy_terms", "session.adopt_terms", "session.leave",
         "session.set_model",
         "agent.run_skill", "agent.background", "agent.send_now",
         "session.set_mode",
         "session.add_rule",
         "session.add_dir", "session.remove_dir",
-        "session.set_autocompact", "session.set_effort",
+        "session.set_autocompact", "session.set_effort", "session.set_style",
         "session.set_theme",
         "terminal.stop",
         "session.detach", "context.add_file", "context.add_attachment",
@@ -92,6 +96,35 @@ static int role_allows(ClientRole role, const char *method) {
     if (role == ROLE_ADMIN &&
         (!strcmp(method, "system.shutdown") || !strcmp(method, "session.add_rule"))) return 1;
     return 0;
+}
+
+/* The scheduled prompts as rows of the list of background tasks. */
+static void scheduled_rows(FdxSession *s, JVal *arr) {
+    JVal *l = sched_list(s->eng->sched);
+    time_t now = time(NULL);
+    for (size_t i = 0; i < j_arr_len(l); i++) {
+        const JVal *t = j_arr_get(l, i);
+        char when[40];
+        sched_when((time_t)j_as_long(j_obj_get(t, "next"), 0), now, when, sizeof when);
+        JVal *o = j_obj();
+        char *id = xstrdupf("cron-%s", j_as_str(j_obj_get(t, "id"), ""));
+        char *cmd = xstrdupf("%s · next run %s · %.300s", j_as_str(j_obj_get(t, "schedule"), ""), when,
+                             j_as_str(j_obj_get(t, "prompt"), ""));
+        time_t made = (time_t)j_as_long(j_obj_get(t, "created"), 0);
+        j_obj_set(o, "proc_id", j_str(id));
+        j_obj_set(o, "command", j_str(cmd));
+        j_obj_set(o, "agent", j_str(s->agent->name));
+        j_obj_set(o, "running", j_bool(1));
+        j_obj_set(o, "waiting", j_bool(1));
+        j_obj_set(o, "exit_code", j_num(-1));
+        j_obj_set(o, "started_at", j_num((double)made));
+        j_obj_set(o, "runtime_seconds", j_num((double)(now - made)));
+        j_obj_set(o, "output", j_str(""));
+        free(id);
+        free(cmd);
+        j_arr_add(arr, o);
+    }
+    j_free(l);
 }
 
 /* agent.send_message with a `from` is another session's or program's message.
@@ -356,6 +389,26 @@ static void context_clear(void) {
 
 /* ---- dispatch ---- */
 
+/* The instruction files that are loaded at the start, for /context. */
+static JVal *memory_sizes(FdxSession *s) {
+    JVal *arr = j_arr();
+    Sb text;
+    sb_init(&text);
+    Memory *m = memory_open(&s->cfg, s->agent && s->agent->root ? s->agent->root : s->mgr.root, &text);
+    for (size_t i = 0; i < m->n; i++) {
+        if (m->v[i].why) continue;
+        char *shown = memory_shown(m, m->v[i].path);
+        JVal *o = j_obj();
+        j_obj_set(o, "name", j_str(shown));
+        j_obj_set(o, "tokens", j_num((double)(m->v[i].chars / 4)));
+        j_arr_add(arr, o);
+        free(shown);
+    }
+    memory_free(m);
+    sb_free(&text);
+    return arr;
+}
+
 void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
                         size_t len, void *ud) {
     (void)srv;
@@ -619,20 +672,23 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         ok = rrc == 0;
         j_obj_set(resp, "reverted", j_bool(rrc == 0));
 
+    } else if (!strcmp(method, "agent.rewind_points")) {
+        j_free(resp);
+        resp = sagent_rewind_points(s, (int)j_as_long(j_obj_get(pl, "to_msg_id"), -1));
+
     } else if (!strcmp(method, "agent.rewind")) {
         int to = (int)j_as_long(j_obj_get(pl, "to_msg_id"), -1);
-        int code = j_as_bool(j_obj_get(pl, "code"), 0);
-        int nrev = 0;
-        int rrc = sagent_rewind(s, to, code, &nrev);
-        if (rrc == -2) {
+        int what = (j_as_bool(j_obj_get(pl, "code"), 0) ? REWIND_CODE : 0) |
+                   (j_as_bool(j_obj_get(pl, "conversation"), 1) ? REWIND_CONVERSATION : 0);
+        int rrc = sagent_rewind(s, to, what, resp);
+        if (rrc != 0) {
             ok = 0; j_free(resp); resp = NULL;
-            respond_error(cl, rid, "busy", "agent is working; interrupt before rewinding");
-        } else if (rrc != 0) {
-            ok = 0; j_free(resp); resp = NULL;
-            respond_error(cl, rid, "not_found", "no checkpoint with that message id");
+            respond_error(cl, rid, rrc == -2 ? "busy" : "not_found",
+                          rrc == -2 ? "agent is working; interrupt before rewinding"
+                          : rrc == -3 ? "there is no checkpoint of the files for that message"
+                                      : "no checkpoint with that message id");
         } else {
             j_obj_set(resp, "rewound", j_bool(1));
-            j_obj_set(resp, "code_reverted", j_num(nrev));
         }
 
     } else if (!strcmp(method, "agent.clear_history")) {
@@ -670,6 +726,10 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
                 j_obj_set(resp, "total_usage", usage_total_json());
             }
             sagent_status_facts(s, resp);
+            if (j_as_bool(j_obj_get(pl, "detail"), 0)) {
+                provider_context_detail(a->prov, resp);
+                j_obj_set(resp, "files", memory_sizes(s));
+            }
             j_obj_set(resp, "available", j_bool(1));
         } else {
             j_obj_set(resp, "available", j_bool(0));
@@ -692,17 +752,27 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
                 free(text);
             } else {
                 char *all = more ? xstrdupf("%s%s%s", focus, focus[0] ? "\n" : "", more) : NULL;
-                if (provider_compact(a->prov, all ? all : focus, resp) != 0) {
+                int at = (int)j_as_long(j_obj_get(pl, "at"), 0), later = j_as_bool(j_obj_get(pl, "later"), 0);
+                if (at && at < a->summary_from) {
+                    j_obj_set(resp, "compacted", j_bool(0));
+                    j_obj_set(resp, "error", j_str("that message is part of an earlier summary already"));
+                } else if (provider_summarize(a->prov, all ? all : focus, at, later, resp) != 0) {
                     ok = 0; j_free(resp); resp = NULL;
                     respond_error(cl, rid, "unsupported", "provider keeps no compactable history");
                 } else if (j_as_bool(j_obj_get(resp, "compacted"), 0)) {
                     const char *summary = j_as_str(j_obj_get(resp, "summary"), "");
-                    agent_set_summary(a, summary, (int)j_as_long(j_obj_get(resp, "from_message"), 0));
-                    sagent_notice(s, FDX_COMPACTED_NOTE, summary);
-                    JVal *evpl = j_obj();
-                    j_obj_set(evpl, "text", j_str(FDX_COMPACTED_NOTE));
-                    j_obj_set(evpl, "detail", j_str(summary));
-                    sess_publish(s, "agent.compacted", evpl);
+                    const char *note = at ? FDX_SUMMARIZED_BEFORE : FDX_COMPACTED_NOTE;
+                    if (at && later) {
+                        sagent_summarized(s, at, summary);
+                        provider_mark_last(a->prov, a->conv.msgs[a->conv.n - 1]->id);
+                    } else {
+                        agent_set_summary(a, summary, (int)j_as_long(j_obj_get(resp, "from_message"), 0));
+                        sagent_notice(s, note, summary);
+                        JVal *evpl = j_obj();
+                        j_obj_set(evpl, "text", j_str(note));
+                        j_obj_set(evpl, "detail", j_str(summary));
+                        sess_publish(s, "agent.compacted", evpl);
+                    }
                     j_obj_set(resp, "noted", j_bool(1));
                     agent_hooks_post_compact(&s->mgr, NULL, "manual", summary);
                 }
@@ -824,9 +894,34 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             j_obj_set(resp, "levels", j_num(t.levels));
             j_obj_set(resp, "model", j_str(t.model));
         }
+    } else if (!strcmp(method, "session.set_style")) {
+        /* {style}: a name, it holds from the next message on. Without it: only
+         * what counts now. */
+        const char *name = j_as_str(j_obj_get(pl, "style"), "");
+        char *why = NULL;
+        StyleSet set;
+        styles_discover(&set, s->project, s->cfg.project_level, s->print_mode, NULL);
+        if (!styles_find(&set, name)) why = styles_missing(&set, name);
+        styles_free(&set);
+        if (why) {
+            ok = 0; j_free(resp); resp = NULL;
+            respond_error(cl, rid, "bad_request", why);
+        } else {
+            if (*name) styles_use(name, s->project, s->cfg.project_level, s->print_mode, NULL);
+            char *now = sysprompt_style_name();
+            snprintf(s->cfg.output_style, sizeof s->cfg.output_style, "%s", now);
+            j_obj_set(resp, "style", j_str(now));
+            free(now);
+        }
+        free(why);
     } else if (!strcmp(method, "session.set_autocompact")) {
         int pct = (int)j_as_long(j_obj_get(pl, "pct"), -1);
-        if (pct < 0 || pct > 100) {
+        const char *of = j_as_str(j_obj_get(pl, "model"), NULL);
+        if (of) {                           /* the window for that model */
+            s->cfg.autocompact_live = j_as_long(j_obj_get(pl, "window"), 0);
+            snprintf(s->cfg.autocompact_model, sizeof s->cfg.autocompact_model, "%s", of);
+            if (a && a->prov) provider_set_compact_window(a->prov, s->cfg.autocompact_model, s->cfg.autocompact_live);
+        } else if (pct < 0 || pct > 100) {
             ok = 0; j_free(resp); resp = NULL;
             respond_error(cl, rid, "bad_request", "pct must be 0-100");
         } else {
@@ -894,7 +989,10 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
     } else if (!strcmp(method, "session.leave")) {
         /* the person went on in a new conversation: running work is finished,
          * then the process stops. A message or somebody who attaches keeps it. */
+        pthread_mutex_lock(&s->mx);
         s->leaving = 1;
+        s->background = 0;              /* its scheduled prompts wait for a resume */
+        pthread_mutex_unlock(&s->mx);
     } else if (!strcmp(method, "session.rename")) {
         const char *name = j_as_str(j_obj_get(pl, "name"), "");
         if (sagent_rename(s, name) != 0) {
@@ -1371,6 +1469,41 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         j_obj_set(o, "todos", arr);
         resp = o;
 
+    } else if (!strcmp(method, "schedule.list")) {
+        j_obj_set(resp, "tasks", sched_list(s->eng->sched));
+        pthread_mutex_lock(&s->mx);
+        j_obj_set(resp, "background", j_bool(s->background));
+        pthread_mutex_unlock(&s->mx);
+
+    } else if (!strcmp(method, "session.background")) {
+        pthread_mutex_lock(&s->mx);
+        s->background = 1;
+        pthread_mutex_unlock(&s->mx);
+        j_obj_set(resp, "scheduled", j_num(sched_enabled() ? sched_count(s->eng->sched) : 0));
+
+    } else if (!strcmp(method, "schedule.loop")) {
+        char cron[64], id[9], err[256] = "";
+        time_t now = time(NULL);
+        long every = sched_interval_cron(j_as_long(j_obj_get(pl, "seconds"), 0), now, cron, sizeof cron);
+        if (!sched_enabled()) snprintf(err, sizeof err, "CLAUDE_CODE_DISABLE_CRON is set");
+        if (err[0] || sched_add(s->eng->sched, cron, j_as_str(j_obj_get(pl, "prompt"), ""), 1, 1, now, id,
+                                err, sizeof err) != 0) {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid, "rejected", err);
+        } else {
+            engine_terms_save(s->eng);
+            j_obj_set(resp, "id", j_str(id));
+            j_obj_set(resp, "schedule", j_str(cron));
+            j_obj_set(resp, "seconds", j_num((double)every));
+        }
+
+    } else if (!strcmp(method, "schedule.stop_loops")) {
+        int n = sched_stop_loops(s->eng->sched);
+        if (n) engine_terms_save(s->eng);
+        j_obj_set(resp, "stopped", j_num(n));
+
     } else if (!strcmp(method, "review.list")) {
         j_free(resp);
         JVal *arr = rl_list_json(&s->eng->findings);
@@ -1505,6 +1638,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
     } else if (!strcmp(method, "terminal.list")) {
         j_free(resp);
         JVal *arr = pm_list_json(s->eng->pm);
+        scheduled_rows(s, arr);
         JVal *o = j_obj();
         j_obj_set(o, "processes", arr);
         resp = o;
@@ -1512,7 +1646,10 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
     } else if (!strcmp(method, "terminal.stop")) {
         const char *proc = j_as_str(j_obj_get(pl, "proc_id"), "");
         int procID = atoi(!strncmp(proc, "proc-", 5) ? proc + 5 : proc);
-        if (!s->eng->pm || procID <= 0 || pm_stop(s->eng->pm, procID) != 0) {
+        if (!strncmp(proc, "cron-", 5) && sched_delete(s->eng->sched, proc + 5) == 0) {
+            engine_terms_save(s->eng);
+            j_obj_set(resp, "stopped", j_bool(1));
+        } else if (!s->eng->pm || procID <= 0 || pm_stop(s->eng->pm, procID) != 0) {
             ok = 0;
             j_free(resp);
             resp = NULL;

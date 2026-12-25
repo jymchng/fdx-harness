@@ -16,6 +16,7 @@
 #include "trust.h"
 #include "version.h"
 
+#include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
@@ -526,6 +527,7 @@ static const char *popup_group(int kind) {
         case POPUP_EMOJI:    return "emoji";
         case POPUP_AUTOCOMPACT: return "window";
         case POPUP_EFFORT:   return "effort";
+        case POPUP_STYLE:    return "output style";
         default:             return NULL;
     }
 }
@@ -577,7 +579,8 @@ static int draw_popup(App *ap, int y_bottom) {
     int W = term_w();
     ap->popup_hit_n = 0;
     int note_y = y_bottom - 1;
-    if (ap->popup.kind == POPUP_EFFORT) y_bottom--;     /* all its rows and the line below */
+    if (ap->popup.kind == POPUP_EFFORT || ap->popup.kind == POPUP_STYLE ||
+        (ap->popup.kind == POPUP_SETTINGS && ap->popup.notice[0])) y_bottom--;     /* all its rows and the line below */
     int avail = y_bottom - 1;              /* never overwrite the top row */
     if (avail < 2) return 0;
     /* the reference's slash menu is a fixed 5-row window; other pickers get
@@ -1144,7 +1147,8 @@ static void draw_footer(App *ap, int y0) {
         } else if (ap->state == ST_RESUME)
             hints = "type to filter · ↑↓ select · enter resume · ctrl+r rename · ctrl+d archive · tab agents hub · esc cancel";
         else if (ap->state == ST_REWIND)
-            hints = "↑↓ checkpoint · tab code on/off · enter rewind · esc cancel";
+            hints = ap->rewind_open ? "↑↓ or number select · enter confirm · esc back"
+                                    : "↑↓ select · enter choose · esc cancel";
         else if (ap->state == ST_TEAM)
             hints = "↑↓ agent · enter expand · V view · S stop · M message · R resume · A ack · esc back";
         else if (ap->state == ST_SUBAGENT)
@@ -1700,7 +1704,8 @@ static void draw_tasks(App *ap, int y0, int rows) {
         }
         char rt[24], status[40];
         task_runtime(runtime, rt, sizeof rt);
-        if (running) snprintf(status, sizeof status, "running %s", rt);
+        if (j_as_bool(j_obj_get(p, "waiting"), 0)) snprintf(status, sizeof status, "scheduled");
+        else if (running) snprintf(status, sizeof status, "running %s", rt);
         else snprintf(status, sizeof status, "done");
         if (ap->tasks_hit_n < 64) {
             ap->tasks_hit_y[ap->tasks_hit_n] = y;
@@ -1709,7 +1714,7 @@ static void draw_tasks(App *ap, int y0, int rows) {
         }
         put_text(0, y, sel ? "› " : "  ", ux_color(UXC_ACCENT), sel ? AT_BOLD : 0, W);
         char rowbuf[700];
-        snprintf(rowbuf, sizeof rowbuf, "proc-%s  %-12s  %s  %s", pid, status,
+        snprintf(rowbuf, sizeof rowbuf, "%s%s  %-12s  %s  %s", isdigit((unsigned char)*pid) ? "proc-" : "", pid, status,
                  agent[0] ? agent : "-", cmd);
         if (sel) sb_add(&ap->pane_copy, rowbuf);
         put_text(2, y, rowbuf, running ? FG_DEFAULT : FG_GRAY, sel ? AT_REV : 0, W - 2);
@@ -2282,49 +2287,103 @@ static void draw_resume(App *ap, int y0, int rows) {
     }
 }
 
+/* The chosen prompt, what going back does to files, and the actions. */
+static void draw_rewind_actions(App *ap, int y0, int rows) {
+    int W = term_w(), y = y0, end = y0 + rows;
+    RewindItem *it = &ap->rewind_v[ap->rewind_sel];
+    char *cut = ellipsize(it->label, W - 6 > 0 ? W - 6 : 1);
+    put_text(2, y, ">", FG_GRAY, 0, W);
+    put_text(4, y++, cut, FG_DEFAULT, AT_BOLD, W - 4);
+    free(cut);
+    /* first what is left alone, then the files that would change */
+    size_t n = j_arr_len(ap->rewind_files), room = 0, shown = 0;
+    if (rows > ap->rewind_nact + 5) room = (size_t)(rows - ap->rewind_nact - 5);
+    if (!it->turn) put_text(4, y++, "No code restore: there is no checkpoint of the files here", FG_GRAY, AT_DIM, W - 4);
+    else if (!n) put_text(4, y++, "No file changed since", FG_GRAY, AT_DIM, W - 4);
+    for (int pass = 0; pass < 2; pass++) {
+        size_t of = 0;
+        for (size_t i = 0; i < n; i++) {
+            const JVal *f = j_arr_get(ap->rewind_files, i);
+            int restore = !strcmp(j_as_str(j_obj_get(f, "state"), ""), "restore");
+            if (restore != pass) continue;
+            if (shown >= room) continue;
+            if (!of++) put_text(4, y++, pass ? "Restoring code changes:" : "Left alone:", FG_GRAY, AT_DIM, W - 4);
+            char *line = app_rewind_file(ap, f);
+            cut = ellipsize(line, W - 8 > 0 ? W - 8 : 1);
+            put_text(6, y++, cut, pass ? FG_DEFAULT : ux_color(UXC_WARNING), 0, W - 6);
+            free(cut);
+            free(line);
+            shown++;
+        }
+    }
+    if (shown < n) {
+        char more[48];
+        snprintf(more, sizeof more, "and %zu more file%s", n - shown, n - shown == 1 ? "" : "s");
+        put_text(6, y++, more, FG_GRAY, AT_DIM, W - 6);
+    }
+    if (rows > ap->rewind_nact + 4) y++;
+    for (int i = 0; i < ap->rewind_nact && y < end; i++, y++) {
+        int act = ap->rewind_act[i], sel = i == ap->rewind_at;
+        char line[80];
+        snprintf(line, sizeof line, "%d. %s", i + 1, app_rewind_action(act));
+        put_text(2, y, sel ? "❯" : " ", ux_color(UXC_ACCENT), 0, W);
+        put_text(4, y, line, FG_DEFAULT, sel ? AT_BOLD : 0, W - 4);
+        if (act != RW_SUM_LATER && act != RW_SUM_EARLIER) continue;
+        int x = 4 + str_disp_width(line) + 2;
+        const char *typed = ap->rewind_ed.buf.s;
+        if (!sel || !typed[0]) {
+            put_text(x, y, "add context (optional)", FG_GRAY, AT_DIM, W - x);
+        } else {
+            size_t from = 0;                /* the end of a long text is what is typed */
+            while (typed[from] && str_disp_width(typed + from) > W - x - 2)
+                do from++; while (((unsigned char)typed[from] & 0xC0) == 0x80);
+            put_text(x, y, typed + from, FG_DEFAULT, 0, W - x);
+        }
+        if (sel) {
+            char *head = xstrndup(typed, ap->rewind_ed.cur);
+            int cx = x + str_disp_width(head);
+            if (cx >= W - 1) cx = W - 1;
+            put_cell(cx, y, typed[0] ? ' ' : 'a', FG_DEFAULT, AT_REV);
+            free(head);
+        }
+    }
+    if (ap->rewind_note[0] && y < end) {
+        cut = ellipsize(ap->rewind_note, W);
+        put_text(0, end - 1, cut, ux_color(UXC_ERROR), 0, W);
+        free(cut);
+    }
+}
+
+/* The prompts, each with what its turn did to files below it. */
 static void draw_rewind(App *ap, int y0, int rows) {
     int W = term_w();
-    if (rows < 1) return;
-    if (ap->rewind_n == 0) {
-        put_text(2, y0, "No checkpoints in this conversation.", FG_GRAY, AT_DIM, W - 2);
+    if (rows < 1 || ap->rewind_n == 0) return;
+    if (ap->rewind_open) {
+        draw_rewind_actions(ap, y0, rows);
         return;
     }
-    int listrows = rows > 3 ? rows - 2 : rows;
-    int cap = listrows;
+    int each = rows >= 8 ? 2 : 1, cap = (rows - (rows > 3 ? 1 : 0)) / each;
     if (cap < 1) cap = 1;
-    int first = ap->rewind_sel >= cap ? ap->rewind_sel - cap + 1 : 0;
-    int y = y0;
-    for (int r = 0; r < cap && y < y0 + listrows; r++) {
-        int idx = first + r;
-        if (idx >= (int)ap->rewind_n) break;
+    int first = ap->rewind_sel >= cap ? ap->rewind_sel - cap + 1 : 0, y = y0;
+    for (int idx = first; idx < (int)ap->rewind_n && idx < first + cap; idx++, y += each) {
         RewindItem *it = &ap->rewind_v[idx];
         int sel = idx == ap->rewind_sel;
-        put_text(0, y, sel ? "  ❯ " : "    ",
-                 sel ? ux_color(UXC_ACCENT) : FG_GRAY, 0, W);
+        put_text(0, y, sel ? "  ❯ " : "    ", sel ? ux_color(UXC_ACCENT) : FG_GRAY, 0, W);
         char *cut = ellipsize(it->label, W - 6 > 0 ? W - 6 : 1);
         put_text(4, y, cut, FG_DEFAULT, sel ? AT_BOLD : 0, W - 4);
         free(cut);
-        y++;
+        if (each == 1) continue;
+        char sub[64];
+        if (!it->msg_id) snprintf(sub, sizeof sub, "the conversation before /clear");
+        else if (!it->turn) snprintf(sub, sizeof sub, "No code restore");
+        else if (!it->files) snprintf(sub, sizeof sub, "No code changes");
+        else snprintf(sub, sizeof sub, "%d file%s changed", it->files, it->files == 1 ? "" : "s");
+        put_text(4, y + 1, sub, FG_GRAY, AT_DIM, W - 4);
     }
-    if (first + cap < (int)ap->rewind_n && y0 + listrows > y0) {
+    if (first + cap < (int)ap->rewind_n && rows > 3) {
         char badge[48];
         snprintf(badge, sizeof badge, "↓ %d more", (int)ap->rewind_n - first - cap);
-        put_right(y0 + listrows - 1, badge, FG_GRAY, AT_DIM);
-    }
-    if (rows <= 3) return;
-    int fy = y0 + rows - 2;
-    char line[256];
-    snprintf(line, sizeof line,
-             "Restore: %s  ·  tab toggles  ·  enter rewind  ·  esc cancel",
-             ap->rewind_code ? "conversation + code" : "conversation only");
-    put_text(0, fy, line, FG_GRAY, AT_DIM, W);
-    if (ap->rewind_note[0]) {
-        char *cut = ellipsize(ap->rewind_note, W);
-        put_text(0, fy + 1, cut, ux_color(UXC_ERROR), 0, W);
-        free(cut);
-    } else {
-        put_text(0, fy + 1, "The selected prompt is put back in the input.",
-                 FG_GRAY, AT_DIM, W);
+        put_right(y0 + rows - 1, badge, FG_GRAY, AT_DIM);
     }
 }
 

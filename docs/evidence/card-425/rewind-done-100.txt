@@ -1,0 +1,36 @@
+ ▟██████▙  fdx 4.0.167
+ █  ✻   █  session-5d9134ed ✓ · standin-1
+ ▜██████▛  /tmp/demo
+
+> remember the login
+
+● ANSWER to remember the login
+· Restored the code and the conversation (1 file), but left 1 file alone: login.c (changed outside
+  of fdx)
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> put: login.c int login(void) { return 0; }
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ accept edits on (shift+tab to cycle)

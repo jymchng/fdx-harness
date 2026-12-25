@@ -11,7 +11,8 @@ typedef enum { MSG_USER, MSG_AGENT, MSG_ACTIVITY, MSG_PASTED, MSG_ERROR, MSG_SYS
 typedef enum { ACT_PENDING, ACT_RUNNING, ACT_DONE, ACT_FAIL } ActStatus;
 /* How to present an activity's detail lines. Diff lines are colored by their
  * +/-/@@ prefix; everything else is plain text. */
-typedef enum { ACT_DETAIL_TEXT, ACT_DETAIL_DIFF, ACT_DETAIL_PLAN } ActDetailKind;
+typedef enum { ACT_DETAIL_TEXT, ACT_DETAIL_DIFF, ACT_DETAIL_PLAN,
+               ACT_DETAIL_GRID /* a notice: the glyphs of /context have colours */ } ActDetailKind;
 
 typedef struct {
     char *summary;
