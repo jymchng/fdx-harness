@@ -597,6 +597,11 @@ static void wait_for_answer(EngCtx *c, Approval *ap) {
     eng_unlock(a);
 }
 
+/* The approval center's record of a question that has its answer. */
+static void settle_record(Agent *a, int allow) {
+    if (a->mgr->eng) ac_settle(&a->mgr->eng->ac, a->id, allow ? AR_APPROVED : AR_REJECTED);
+}
+
 static int request_approval(EngCtx *c, const char *tool, const char *title,
                             const char *target, const char *reason,
                             const char *preview, int destructive, int by_rule,
@@ -630,6 +635,7 @@ static int request_approval(EngCtx *c, const char *tool, const char *title,
         *comment_out = ap->comment && ap->comment[0] ? xstrdup(ap->comment) : NULL;
     eng_unlock(a);
 
+    settle_record(a, allow);
     if (allow && always) mgr_always_add(c->mgr, remember_key ? remember_key : target);
 
     eng_lock(a);
@@ -755,6 +761,7 @@ static int eng_plan_tool(EngCtx *c, const char *p, char **out, size_t *outlen,
     eng_unlock(a);
     ev_post(EV_STATUS, a->id);
     approval_free(ap);
+    settle_record(a, allow);
 
     if (allow) {
         AgentMode next = choice == 2 ? AGM_MANUAL : AGM_ACCEPT_EDITS;
@@ -835,6 +842,7 @@ static int eng_question_tool(EngCtx *c, const char *p, char **out, size_t *outle
     eng_unlock(a);
     ev_post(EV_STATUS, a->id);
     approval_free(ap);
+    settle_record(a, allow);
 
     Sb reply; sb_init(&reply);
     if (allow && answer && answer[0]) sb_add(&reply, answer);
@@ -2631,6 +2639,23 @@ static void apply_permission_updates(EngCtx *c, const JVal *list) {
             log_msg(LOG_WARN, "a hook asked for the permission update \"%.40s\": not supported", type);
         }
     }
+}
+
+int agent_mode_answers(int mode, PermDecision pd, const char *root, const char *tool,
+                       const char *target, const char *kind, int destructive, int by_rule) {
+    if (!strcmp(kind, "plan")) return UX_DECIDE_ASK;
+    int declines = mode == UX_MODE_DONT_ASK;
+    if (pd == PERM_DENY) return UX_DECIDE_DECLINE;
+    if (pd == PERM_ASK || by_rule)                      /* ask always prompts */
+        return declines ? UX_DECIDE_DECLINE : UX_DECIDE_ASK;
+    /* a question to the user has no answer but the user's */
+    if (!strcmp(kind, "question") && !declines) return UX_DECIDE_ASK;
+    /* what runs later or holds settings (.git/hooks, shell start files):
+     * neither a rule nor auto mode answers for the user */
+    if (mode != UX_MODE_BYPASS && !declines && perm_writes_protected(tool, target, root))
+        return UX_DECIDE_ASK;
+    if (pd == PERM_ALLOW && !destructive) return UX_DECIDE_APPROVE;
+    return ux_mode_decide((UxMode)mode, perm_accept_edits(tool, target, root), destructive);
 }
 
 /* PermissionRequest: 1 = allowed, 0 = denied, -1 = ask the user. Only where a
