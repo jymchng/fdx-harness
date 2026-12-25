@@ -1,20 +1,49 @@
 # fdx documentation
 
-Index of the `docs/` tree. The product overview is the repository
-`README.md`; this page is the map for the reference set, research notes and
-phase records.
+All documents, by what you want to do. The start is the [README](../README.md) of
+the repository.
 
-## Getting started
+## Using fdx
 
-| Document | What it covers |
+| Document | |
 | --- | --- |
-| [TESTING.md](TESTING.md) | Build/test entry points: 39 unit/integration suites, PTY smoke, visual harness, shell regression. |
-| [VERIFICATION_LOG.txt](VERIFICATION_LOG.txt) | Dated verification runs (Phase 2, Phase 3, Phase 4). |
-| [searxng-user-guide.md](searxng-user-guide.md) | Setting up and using SearXNG with fdx. |
+| [settings.md](settings.md) | files, keys, variables, what a project may do, instruction files, `/config`, status line, `config.toml` |
+| [ux/cli-reference.md](ux/cli-reference.md) | options and commands of `fdx` |
+| [ux/slash-commands.md](ux/slash-commands.md) | commands inside fdx |
+| [ux/keyboard-shortcuts.md](ux/keyboard-shortcuts.md) | keys, and how to change them |
+| [ux/mentions-and-autocomplete.md](ux/mentions-and-autocomplete.md) | `@` for files, pictures and agents |
+| [permissions.md](permissions.md), [ux/permission-dialogs.md](ux/permission-dialogs.md) | rules; the question, the modes, added folders |
+| [sandbox.md](sandbox.md) | commands without access to the rest of the machine |
+| [ux/provider-reference.md](ux/provider-reference.md), [ux/custom-providers.md](ux/custom-providers.md), [ux/model-discovery.md](ux/model-discovery.md) | models, your own endpoint, the list of its models |
+| [ux/auth.md](ux/auth.md) | API keys and sign-ins |
+| [ux/headless-sdk-reference.md](ux/headless-sdk-reference.md) | `fdx -p` in scripts |
+| [worktrees.md](worktrees.md) | sessions in git worktrees |
+| [remote-sessions.md](remote-sessions.md) | sessions on another machine, over SSH |
+| [themes.md](themes.md) | colours |
+| [searxng-user-guide.md](searxng-user-guide.md) | web search with a server of your own |
 
-Phase records are listed under [Phases](#phases) below.
+## Extending fdx
 
-## UX reference (`ux/`)
+| Document | |
+| --- | --- |
+| [mcp.md](mcp.md) | MCP servers |
+| [ux/skills-reference.md](ux/skills-reference.md) | skills and commands |
+| [ux/hooks-reference.md](ux/hooks-reference.md) | hooks |
+| [ux/subagents.md](ux/subagents.md) | subagents, and agents of your own |
+| [ux/plugins.md](ux/plugins.md) | plugins and marketplaces |
+| [ux/output-styles.md](ux/output-styles.md) | output styles |
+
+## Working on fdx
+
+| Document | |
+| --- | --- |
+| [architecture.md](architecture.md) | how it is built, source tree, limits |
+| [TESTING.md](TESTING.md) | tests, and how to run them |
+| [ux/parity.md](ux/parity.md) | Claude Code and fdx, feature by feature. The one table to keep up to date |
+| [ux/mode-mapping.md](ux/mode-mapping.md) | permission modes of both |
+| [VERIFICATION_LOG.txt](VERIFICATION_LOG.txt) | dated runs of phases 2 to 4 |
+
+## How the screen looks and behaves (`ux/`)
 
 Start with [reference-overview.md](ux/reference-overview.md) - it explains the
 reference model and the `[OBSERVED]`/`[DOCS]`/`[FDX]` evidence tags used
@@ -24,23 +53,14 @@ throughout the set.
 
 | Document | What it covers |
 | --- | --- |
-| [parity.md](ux/parity.md) | Claude Code and fdx, feature by feature: same, partly, missing, with the proof and the open cards. The one table to keep up to date. |
 | [tool-suite-parity.md](ux/tool-suite-parity.md) | How the tools of fdx behave: arguments, limits, errors. |
 | [implementation-status.md](ux/implementation-status.md) | Acceptance checklist: visual, interaction, animation and functional claims with current counts. |
-| [visual-regression-tests.md](ux/visual-regression-tests.md) | The 27-entry visual harness (22 golden + 5 invariant) and what each screen asserts. |
-| [mode-mapping.md](ux/mode-mapping.md) | Why the permission-mode pills differ: Claude's cycle vs fdx's. |
-| [provider-reference.md](ux/provider-reference.md) | `/model` provider catalog, HTTP runtime, and JSON settings precedence. |
-| [custom-providers.md](ux/custom-providers.md) | Free-form provider ids, wire-dialect precedence, `apiKeyEnv`, and custom `providers` definitions. |
-| [model-discovery.md](ux/model-discovery.md) | Opt-in live `GET <baseUrl>/models` discovery for the `/model` picker: settings keys, parsing, fallback and caching. |
-| [auth.md](ux/auth.md) | `fdx auth`: credential store, masking, OAuth/token-paste login, runtime precedence. |
+| [visual-regression-tests.md](ux/visual-regression-tests.md) | The golden screens and what each asserts. |
 
 ### Interaction and layout
 
 | Document | What it covers |
 | --- | --- |
-| [keyboard-shortcuts.md](ux/keyboard-shortcuts.md) | Full key table, including hub and transcript keys. |
-| [slash-commands.md](ux/slash-commands.md) | Command registry, filtering, aliases and semantics. |
-| [mentions-and-autocomplete.md](ux/mentions-and-autocomplete.md) | `@` mentions, file/command menus, ghost completion. |
 | [input-interaction-specification.md](ux/input-interaction-specification.md) | Editing, multiline, paste chips, kill ring, word rules, undo. |
 | [layout-specification.md](ux/layout-specification.md) | Screen zones and geometry. |
 | [typography-and-symbols.md](ux/typography-and-symbols.md) | Glyphs, styles, wrapping and indentation. |
@@ -54,7 +74,6 @@ throughout the set.
 | --- | --- |
 | [assistant-response-presentation.md](ux/assistant-response-presentation.md) | Message markers, streaming text and response blocks. |
 | [tool-execution-presentation.md](ux/tool-execution-presentation.md) | `⏺`/`⎿`/`✓`/`✗` tool blocks, collapse and grouping. |
-| [permission-dialogs.md](ux/permission-dialogs.md) | Approval cards, numbered options, comment field and modes. |
 | [animation-specification.md](ux/animation-specification.md) | Spinner, shimmer, cadence and stop rules. |
 | [agents-hub-reference.md](ux/agents-hub-reference.md) | Agents Hub layout, sections and responsive rules. |
 | [agents-hub-interaction-reference.md](ux/agents-hub-interaction-reference.md) | Claude's agents-view behaviour compared with the fdx hub implementation. |
@@ -106,4 +125,4 @@ The research notes behind the consolidated `ux/` reference set:
 
 - [PHASE2.md](PHASE2.md) - multi-session runtime and IPC.
 - [PHASE3.md](PHASE3.md) - coding-agent execution engine: orchestrator, workspaces, review, integration, persistence.
-- [PHASE4.md](PHASE4.md) - Claude Code interaction-model parity: scope, verification log, 4.0.2 update. Current release line.
+- [PHASE4.md](PHASE4.md) - Claude Code interaction-model parity: scope, verification log.

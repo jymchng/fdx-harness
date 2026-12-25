@@ -427,7 +427,7 @@ the folder forbids counts. Other ways to use less: `--setting-sources user`,
 `--settings '{"disableAllHooks": true}'`, `disabledMcpjsonServers`.
 
 After a no to the folder ("No, exit" or Esc at the question, `fdx trust revoke`)
-`fdx -p` uses nothing of it, says so, and names `fdx trust grant`. The README has the
+`fdx -p` uses nothing of it, says so, and names `fdx trust grant`. [settings.md](../settings.md#projects-and-trust) has the
 whole table; `tests/test_unknown_project.py` tries each item.
 
 ## 10. Parity table
