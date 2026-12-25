@@ -3084,9 +3084,9 @@ static int eng_tool_run(EngCtx *c, const char *name, const char *p, const char *
                 sb_addf(&reason, "The agent wants to fetch %s over the network.",
                         p && *p ? p : "a URL");
             } else if (is_mcp_tool(name)) {
-                sb_addf(&reason, "The agent wants to call this MCP tool with the "
-                                 "arguments below. Approve once, remember it, or deny "
-                                 "with a note.");
+                sb_addf(&reason, "The agent wants to call this MCP tool with the arguments below. %s with a note.",
+                        person ? "Its server wants a person to decide each time: approve once or deny"
+                               : "Approve once, remember it, or deny");
             } else if (cls == PC_EXEC) {
                 if (destructive) {
                     const char *why = perm_destructive_reason(p);
