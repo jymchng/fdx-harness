@@ -1638,7 +1638,7 @@ static void app_build_model_popup_ex(App *ap, int with_default) {
      * goes wrong is reported and the static catalog is shown instead. */
     char **live = NULL;
     size_t nlive = 0;
-    if (ap->cfg.discover_models) {
+    if (ap->cfg.discover_models || provider_dialect_resolve(ap->cfg.provider, ap->cfg.default_model, ap->cfg.dialect) == PROV_DIALECT_CODEX) {
         char err[160];
         if (model_discovery_fetch(&ap->cfg, &live, &nlive, err, sizeof err) != 0) {
             if (ap->cur)

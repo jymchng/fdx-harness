@@ -30,6 +30,10 @@ Every merge is a release of its own; the number in brackets is the pull request.
   `~/.fdx/auth/credentials.json` once; that file stays as it is. `set`, `remove`
   and `refresh` still work. `fdx auth login PROVIDER` stores an API key;
   `fdx auth login codex` signs in to ChatGPT in the browser or with a code.
+- **fdx answers over a ChatGPT subscription**
+  after `fdx auth login codex`, with the models of your plan: tools, pictures,
+  `/compact` and the prompt cache work as with an API key. When the limit of the
+  plan is reached fdx says when it ends.
 - **`fdx` opens a new conversation with its prompt**, no longer the agents view.
   `fdx agents`, `←` on an empty prompt and `/agents` show all sessions.
   `"startView": "agents"` or `FDX_START_VIEW=agents` keeps the old start. A

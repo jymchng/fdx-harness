@@ -61,7 +61,8 @@ dialect = "anthropic"
 api_key_env = "GW_API_KEY"
 ```
 
-- `dialect` is `"anthropic"` or `"openai"` (empty/absent means auto).
+- `dialect` is `"anthropic"`, `"openai"` or `"codex"` (the Responses API as a
+  ChatGPT subscription speaks it); empty/absent means auto.
 - `apiKeyEnv` names the environment variable that holds the key.
 - `providers.<id>` defines a provider once: `baseUrl`, `dialect`,
   `apiKeyEnv` and a `models` list. When `<id>` is the selected provider, its
