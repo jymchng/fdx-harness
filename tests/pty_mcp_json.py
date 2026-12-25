@@ -266,7 +266,7 @@ def test_shown_as_it_is(w):
 
 def asks(w, args, **env):
     w.env.update(env)
-    w.own(mcpServers={"one": w.entry("one")}, permissions={"allow": ["mcp__one"]})
+    w.own(mcpServers={"one": dict(w.entry("one"), alwaysLoad=True)}, permissions={"allow": ["mcp__one"]})
     return w.app("call: mcp__one__tool_0 " + json.dumps(args))
 
 
