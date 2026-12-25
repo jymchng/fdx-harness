@@ -339,6 +339,30 @@ def test_other_providers(w):
     assert "stand-in-token" not in json.dumps(Server.others), "the token went elsewhere"
 
 
+def test_subagent(w):
+    """One with a model of its own, one with a name only Claude has, one without."""
+    w.settings(model="")
+    folder = os.path.join(w.env["HOME"], ".claude/agents")
+    os.makedirs(folder, exist_ok=True)
+    with open(os.path.join(folder, "other.md"), "w") as f:
+        f.write("---\nname: other\ndescription: looks\nmodel: gpt-later\n---\nLook.\n")
+    for kind, asks, gets in (("other", None, "gpt-later"), ("general-purpose", "haiku", "gpt-first"), ("general-purpose", None, "gpt-first")):
+        args = {"description": "look", "prompt": "SUBTASK plum", "subagent_type": kind}
+        if asks:
+            args["model"] = asks
+        call = lambda i, name, a: [ev("response.output_item.done", item={"type": "function_call", "call_id": i, "name": name, "arguments": json.dumps(a)}), done()]
+        own = lambda body: "SUBTASK" in json.dumps([i for i in body["input"] if i["type"] == "message"])
+        had = lambda body, i: any(x.get("call_id") == i for x in body["input"])
+        Server.got, Server.script = [], None
+        Server.by = lambda body: (text("SUBANSWER") + [done()] if own(body) else call("s1", "Agent", args) if not had(body, "s1")
+                                  else call("s2", "TaskOutput", {}) if not had(body, "s2") else text("ok") + [done()])
+        out = w.fdx("-p", "x", "--allowedTools", "Agent")[0]
+        subs = {g[2]["model"] for g in asked() if own(g[2])}
+        assert subs == {gets}, (kind, asks, subs, out, asked()[1][2]["input"][-1])
+        last = asked()[-1][2]
+        assert "SUBANSWER" in json.dumps(last["input"]) and last["model"] == "gpt-first", (asks, out)
+
+
 def test_project_address(w):
     """What came with a project does not choose where the sign-in goes."""
     path = os.path.join(w.proj, ".fdx/settings.json")

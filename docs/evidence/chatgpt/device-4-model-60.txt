@@ -1,0 +1,36 @@
+
+ ▟██████▙  fdx v4.0.185
+ █  ✻   █  gpt-first · ChatGPT subscription
+ ▜██████▛  /tmp/demo/shop
+
+❯ which word is in note.txt?
+
+● The word in note.txt is plum.
+
+
+
+
+
+
+
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Select model
+  Your pick is the model of new sessions too. For other
+  models, use --model.
+
+  ❯ 1. codex/default ✔        current ·
+                              https://chatgpt.com/backend-api/codex
+    2. codex/gpt-first        live · from the provider's
+                              /models endpoint
+    3. codex/gpt-later        live · from the provider's
+                              /models endpoint
+    4. mock/default           Built-in · simulated backend
+                              · no key needed
+    5. anthropic/claude-opus… Anthropic · 1m ctx ·
+                              flagship coding model · no
+    ↓ 20 more
+
+  ◐ Medium effort (default) ←/→ to adjust
+
+  s to use this session only · Enter to save · Esc to
+  cancel

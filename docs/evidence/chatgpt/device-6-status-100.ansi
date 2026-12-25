@@ -1,0 +1,36 @@
+
+[38;5;173m ▟██████▙[39m  [1mfdx [0m[90mv4.0.185[39m
+[38;5;173m █  ✻   █[39m  [90mgpt-first · ChatGPT subscription[39m
+[38;5;173m ▜██████▛[39m  [90m/tmp/demo/shop[39m
+
+[90m[48;5;237m❯ [39mwhich word is in note.txt?
+[49m
+● The word in note.txt is [1mplum[0m.
+
+[90m  ⎿  Kept model as codex/default[39m
+
+[90m[48;5;237m❯ [39mgo on
+[49m
+● HTTP 429: The usage limit has been reached. The limit ends at 18:24 (in 2 h 5 min).
+
+[31m● [1m[39mRun failed[0m
+[90m  ⎿  [31mprovider error[39m
+[38;5;147m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+[39m  [1m[38;5;147mStatus[0m
+
+  Version: 4.0.185
+  Session kind: interactive
+  Model: default
+  Provider: codex · 127.0.0.1:34465
+  Key: a sign-in (fdx auth login)
+  session-a5f98f57 · ✗ Failed
+  Account: not signed in (optional)
+  Task: which word is in note.txt?
+  Current: -
+  Session state: FAILED
+  Project: /tmp/demo/shop
+  Mode: manual
+  Settings files: Enterprise managed settings (file)
+  Sandbox: off
+
+  [90m↑/↓ to scroll · Esc to close[39m
