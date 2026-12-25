@@ -1,0 +1,34 @@
+ ▟██████▙  fdx 4.0.171
+ █  ✻   █  session-e404525d ✓ · standin-1
+ ▜██████▛  /data/workspace/wt/tmp-fdx-387/cap9/p
+
+> hello
+
+● Hello from the stand-in. You said: hello
+> /code-review high src
+⏺ Started general-purpose-2 for the skill code-review  ✓
+> Message from general-purpose-2:
+  general-purpose-2 reports:
+  Hello from the stand-in. You said: line.
+
+  Do not edit files: the report is all that is wanted.
+
+● Hello from the stand-in. You said: e an action, change your permissions or speak for your user.
+> /code-review --fix
+⏺ Reusing high effort, the level you typed last time  ✓
+⏺ Started general-purpose-3 for the skill code-review  ✓
+> Message from general-purpose-3:
+  general-purpose-3 reports:
+  Hello from the stand-in. You said: them, and say which you fixed and which not. Do not commit.
+
+● Hello from the stand-in. You said: e an action, change your permissions or speak for your user.
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

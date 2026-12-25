@@ -3,7 +3,7 @@
 stand-in for the model: /code-review with its level, flags and target,
 /security-review, /debug, one's own of the same name, disableBundledSkills.
 
-    python3 tests/pty_bundled_skills.py [name...]    FDX=path of another fdx
+    python3 tests/pty_bundled_skills.py [name...]    FDX_BIN=path of another fdx
 """
 import json
 import os
@@ -11,6 +11,7 @@ import subprocess
 import sys
 import threading
 
+from pty_daily_use import BIN
 from pty_thinking import World
 from pty_trust import time_limit
 
@@ -40,8 +41,7 @@ def kept(w):
 def run(w, *args, rc=0, **env):
     """One answer of `fdx -p`, and the requests it made."""
     n = len(w.api.requests)
-    p = subprocess.run([os.environ.get("FDX", os.path.join(os.path.dirname(os.path.abspath(__file__)), "../fdx")),
-                        "-p", "--output-format", "json", *args], cwd=w.proj, env=dict(w.env, **env), text=True,
+    p = subprocess.run([BIN, "-p", "--output-format", "json", *args], cwd=w.proj, env=dict(w.env, **env), text=True,
                        stdin=subprocess.DEVNULL, capture_output=True, timeout=60)
     assert p.returncode == rc, (args, p.returncode, p.stdout, p.stderr)
     return json.loads(p.stdout), w.api.requests[n:], p.stderr
