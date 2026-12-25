@@ -299,7 +299,7 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | Enabling and disabling a server | partly | `/mcp disable` and `enable`; kept in the project's `.fdx/settings.local.json`, not in `~/.claude.json` |
 | Prompts as commands | partly | `/server:prompt (MCP)` in the menu and `/mcp__server__prompt`, `mcp_in_the_prompt`; the last argument takes the rest of the line; with `-p` a prompt is plain text |
 | Resources, `@server:resource` | same | `mcp_in_the_prompt`, `test_read_resource`; plain text with `-p` |
-| Reconnecting by itself; `/mcp reconnect all` | same | five tries in the background, then now and then for a day (`-p`: half an hour); the next call also connects anew; `test_comes_back`, `test_http_session_lost` |
+| Reconnecting by itself; `/mcp reconnect all` | same | five tries in the background, then now and then for a day (`-p`: half an hour); the next call also connects anew; `test_comes_back`, `test_http_session_lost`, `pty_mcp_json.py` reconnect_all |
 | Folders for a server that asks (`roots/list`) | same | the project and the added folders; none for a server that `-p` starts without a yes; later changes are not announced; `test_roots` |
 | Handshake with revision 2025-11-25 | partly | older answers are accepted; a stream that ends early is fetched on (`test_goes_on`); no tasks, no icons |
 | Changed lists of tools, prompts and resources (`list_changed`) | same | fetched before the next request to the model, with `-p` only the tools; `test_changed_lists` |
