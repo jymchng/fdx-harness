@@ -68,7 +68,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/memory` | partly | lists what is loaded, what waits, what is not loaded and why, and the notes; no editing, no auto memory |
 | `/model` | partly | picker, also for this session only; no effort slider (goldens 13 and 37) |
 | `/notifications` | same | `src/app.c:4053` |
-| `/output-style` | missing | run: unknown command; card 383 |
+| `/output-style` | partly | lists and switches; saved in `.fdx/settings.local.json`; not in `-p`, where the setting counts ([Output styles](output-styles.md), `pty_output_style`) |
 | `/permissions` | partly | shows and adds rules by scope; no dialog (`src/app.c:3355`); also card 373 |
 | `/plan` | partly | a task, or `open`; the plan is a part of the conversation, not a file, so a change made in the editor is sent as a message (`pty_branch_fork`) |
 | `/plugin`, `/reload-plugins`, `/plugin-authoring` | missing | no plugins in fdx |
@@ -394,7 +394,7 @@ managed settings, and `/doctor` names the keys without effect.
 | `showThinkingSummaries` | same | `tests/pty_thinking.py` folded |
 | `fallbackModel` | same | `test_print_mode.py` fallback |
 | `modelPricing` | partly | read from the settings of the person, fdx has no managed ones (`test_config`, `test_prompt_cache`) |
-| `outputStyle` | missing | card 383 |
+| `outputStyle` | same | `test_output_styles.py` |
 | `autoMemoryEnabled`, `autoMemoryDirectory`, `claudeMd` | missing | |
 | `claudeMdExcludes` | same | `take_settings()` in `src/agent/memory.c` |
 | `agent` | same | in a project only when it is trusted; `test_own_agents.py` |
@@ -470,8 +470,8 @@ is likely to set.
 | Compaction by itself, and by hand | same | golden 44; a resume keeps it: `test_resume_compacted.py` |
 | Extended thinking, effort | partly | asked for, sent back unchanged, dropped when refused (`test_thinking.py`), folded on the screen (`pty_thinking.py`); a thought is shown when it is complete, not while it streams |
 | Prompt cache | same | `test_prompt_cache` |
-| Output styles | missing | card 383 |
-| Status line from a command | partly | not in the JSON: `prompt_cache`, `rate_limits`, `pr`, `worktree`, `agent`, `output_style`, `thinking`, `fast_mode`, `transcript_path`; cost and duration start again when a session is resumed |
+| Output styles | partly | the five built-in ones in fdx's own words, own files with their three fields; none from plugins or managed settings; an untrusted project's file waits, also with `-p` ([Output styles](output-styles.md), `test_output_styles.py`, `docs/evidence/card-383`) |
+| Status line from a command | partly | not in the JSON: `prompt_cache`, `rate_limits`, `pr`, `worktree`, `agent`, `thinking`, `fast_mode`, `transcript_path`; cost and duration start again when a session is resumed |
 | Scheduled prompts | partly | cron tools and `/loop` with an interval, seen and stopped in `/tasks`, sent only while a window is attached or after `/background`; self-paced loops: card 381 |
 | Worktrees for sessions | partly | only for fdx's own workers (`src/engine/workspace.c:207`); card 380 |
 | Many sessions at once | same | the Agents Hub, goldens 25, 26 and 35 to 40 |
@@ -505,7 +505,7 @@ Each line is one pull request.
 | 380 | Worktrees |
 | 381 | Scheduled prompts and `Monitor` |
 | 382 | Task tools and `EnterPlanMode` |
-| 383 | Output styles |
+| 383 | Output styles (done) |
 | 384 | Tool search |
 | 385 | Sandbox for commands |
 | 386 | MCP login |

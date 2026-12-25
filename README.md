@@ -390,7 +390,7 @@ Tool names accept fdx's own names and the Claude Code aliases: `Bash` (`run`, `t
 { "statusLine": { "type": "command", "command": "~/.config/fdx/statusline.sh", "padding": 0, "refreshInterval": 5 } }
 ```
 
-It gets a JSON object on stdin, with Claude Code's names: `model`, `cwd`, `workspace` (with `repo` and `git_worktree`), `session_id`, `session_name`, `cost`, `context_window`, `effort`, `vim`, `version`. What fdx does not know is left out or `null`. `COLUMNS` and `LINES` are the size of the terminal. It runs after each answer, when the mode, the model or the size changes, and every `refreshInterval` seconds if you set that; a new run ends one that is not finished, and an exit code other than 0 leaves the line empty. The command of a project runs once you trust its directory. `/statusline show the branch and the context` lets the model write the script, `/statusline` alone copies your shell prompt, `/statusline clear` removes it.
+It gets a JSON object on stdin, with Claude Code's names: `model`, `cwd`, `workspace` (with `repo` and `git_worktree`), `session_id`, `session_name`, `cost`, `context_window`, `effort`, `output_style`, `vim`, `version`. What fdx does not know is left out or `null`. `COLUMNS` and `LINES` are the size of the terminal. It runs after each answer, when the mode, the model or the size changes, and every `refreshInterval` seconds if you set that; a new run ends one that is not finished, and an exit code other than 0 leaves the line empty. The command of a project runs once you trust its directory. `/statusline show the branch and the context` lets the model write the script, `/statusline` alone copies your shell prompt, `/statusline clear` removes it.
 
 ### The built-in mock provider
 

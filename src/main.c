@@ -1100,6 +1100,7 @@ static int cmd_doctor(void) {
     sb_init(&b);
     app_doctor_text(&b, &cfg, &cfg, root, ok ? mgr.rt.base : "", live);
     app_doctor_agents(&b, root, cfg.project_level);
+    app_doctor_styles(&b, root, cfg.project_level);
     printf("%s\n", b.s);
     sb_free(&b);
     if (ok) smgr_free(&mgr);

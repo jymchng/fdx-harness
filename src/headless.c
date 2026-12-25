@@ -27,6 +27,7 @@
 #include "permissions.h"
 #include "trust.h"
 #include "skills.h"
+#include "styles.h"
 #include "ux.h"
 #include "util.h"
 #include "agent/effort.h"
@@ -62,6 +63,7 @@ typedef struct {
     const char *project;
     const char *from;            /* where the conversation to resume is */
     UxMode mode;            /* the permission mode in force, which the session has too */
+    char style[FDX_STYLE_NAME_MAX];     /* the output style */
     TuiSession *t;
     int stream_out;
     int turns;
@@ -259,6 +261,7 @@ static void emit_init(Run *r) {
     j_obj_set(o, "permissionMode", j_str(ux_mode_ipc_name(r->mode)));
     init_tools(r, o);
     j_obj_set(o, "apiKeySource", j_str("none"));
+    j_obj_set(o, "output_style", j_str(r->style));
     char u[48];
     uuid_for(r, u, sizeof u);
     j_obj_set(o, "uuid", j_str(u));
@@ -1174,10 +1177,11 @@ int headless_main(const char *project, const char *prompt_arg,
         int level = project_trust_level(proj, 1), refused = trust_refused(proj);
         config_load_settings(&eff, proj, level);
         ProjectHooks ph = project_brings(proj);
+        ph.styles = 0;                  /* these wait here too, see below */
         Sb has; sb_init(&has);
         if (level == PROJECT_PRINT) {   /* nobody has said yes to these */
             ProjectHooks runs = ph;
-            runs.n = runs.allow = runs.dirs = runs.mode = runs.other = runs.status = runs.agents = 0;
+            runs.n = runs.allow = runs.dirs = runs.mode = runs.other = runs.status = runs.agents = runs.styles = 0;
             runs.skills = skills_project_acting(proj);
             if (!hooks_trusted(&eff.hooks, HOOK_SRC_PROJECT)) runs.helper = 0;
             else runs.n = eff.hooks.disabled ? ph.helper : ph.n;
@@ -1193,6 +1197,7 @@ int headless_main(const char *project, const char *prompt_arg,
                                 "your key go: %s\n", eff.project_sends);
         }
         config_project_has(&ph, &has);
+        if (!has.len) ph.waiting = 0;
         if (refused)
             fprintf(stderr, "fdx: you said no to this folder, so nothing that its files bring along is used, only what "
                             "they forbid; `fdx trust grant` opens it\n");
@@ -1243,6 +1248,16 @@ int headless_main(const char *project, const char *prompt_arg,
             return 1;
         }
         if (!opts->resume_id && !opts->continue_latest) warn_setting_agent(proj, eff.agent);
+        {
+            StyleSet styles;
+            styles_discover(&styles, proj, eff.project_level, 1, NULL);
+            const Style *style = styles_find(&styles, eff.output_style);
+            char *why = styles_missing(&styles, eff.output_style);
+            if (why) fprintf(stderr, "fdx: warning: %s\n", why);
+            free(why);
+            snprintf(r.style, sizeof r.style, "%s", style ? style->name : "default");
+            styles_free(&styles);
+        }
         warn_flag_rules("deny", "--disallowed-tools", r.deny, r.ndeny);
         warn_flag_rules("allow", "--allowed-tools", r.allow, r.nallow);
         if (!eff.provider[0] || !strcmp(eff.provider, "mock"))
@@ -1376,7 +1391,8 @@ ProjectHooks project_brings(const char *project_root) {
     if (trusted && asked) return ph;
     ph.skills = skills_claude_acting(project_root);
     ph.agents = agents_claude_acting(project_root);
-    if (!ph.skills && !ph.agents) return ph;
+    ph.styles = styles_in_claude(project_root);
+    if (!ph.skills && !ph.agents && !ph.styles) return ph;
     ph.waiting |= trusted;
     size_t at = strlen(ph.files);
     snprintf(ph.files + at, sizeof ph.files - at, "%s.claude/", at ? ", " : "");

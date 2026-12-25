@@ -12,6 +12,8 @@
 #include "../agent/provider_http.h"
 #include "../storage.h"
 #include "../agent/tools.h"
+#include "../agent/sysprompt.h"
+#include "../styles.h"
 #include "../agent/tool_schema.h"
 #include "../agent/prompt_cache.h"
 #include "../agent/usage.h"
@@ -68,7 +70,7 @@ static int role_allows(ClientRole role, const char *method) {
         "session.set_mode",
         "session.add_rule",
         "session.add_dir", "session.remove_dir",
-        "session.set_autocompact", "session.set_effort",
+        "session.set_autocompact", "session.set_effort", "session.set_style",
         "session.set_theme",
         "terminal.stop",
         "session.detach", "context.add_file", "context.add_attachment",
@@ -847,6 +849,26 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             j_obj_set(resp, "levels", j_num(t.levels));
             j_obj_set(resp, "model", j_str(t.model));
         }
+    } else if (!strcmp(method, "session.set_style")) {
+        /* {style}: a name, it holds from the next message on. Without it: only
+         * what counts now. */
+        const char *name = j_as_str(j_obj_get(pl, "style"), "");
+        char *why = NULL;
+        StyleSet set;
+        styles_discover(&set, s->project, s->cfg.project_level, s->print_mode, NULL);
+        if (!styles_find(&set, name)) why = styles_missing(&set, name);
+        styles_free(&set);
+        if (why) {
+            ok = 0; j_free(resp); resp = NULL;
+            respond_error(cl, rid, "bad_request", why);
+        } else {
+            if (*name) styles_use(name, s->project, s->cfg.project_level, s->print_mode, NULL);
+            char *now = sysprompt_style_name();
+            snprintf(s->cfg.output_style, sizeof s->cfg.output_style, "%s", now);
+            j_obj_set(resp, "style", j_str(now));
+            free(now);
+        }
+        free(why);
     } else if (!strcmp(method, "session.set_autocompact")) {
         int pct = (int)j_as_long(j_obj_get(pl, "pct"), -1);
         if (pct < 0 || pct > 100) {

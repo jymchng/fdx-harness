@@ -1,0 +1,36 @@
+ ▟██████▙  fdx 4.0.162
+ █  ✻   █  session-bc1374ae ✓ · standin-1
+ ▜██████▛  /tmp/demo
+
+> fix the login
+
+● Hello from the stand-in. You said: fix the login
+✗ Unknown command '/output-style' — try /help.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+            ✗ Unknown command '/output-style' — try /help.
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

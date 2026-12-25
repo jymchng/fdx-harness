@@ -993,6 +993,16 @@ static int effort_request(TuiSession *t, const char *level, int turn_thinking, T
     return rc == 0 && ok ? 0 : -1;
 }
 
+int tui_style(TuiSession *t, const char *style, char *now, size_t n) {
+    if (!t || !t->cl || !t->attached) return -1;
+    JVal *pl = j_obj(), *resp = NULL;
+    if (style) j_obj_set(pl, "style", j_str(style));
+    int ok = 0, rc = ipc_client_request(t->cl, "session.set_style", pl, 1500, &ok, &resp);
+    if (rc == 0 && ok) snprintf(now, n, "%s", j_as_str(j_obj_get(resp, "style"), ""));
+    j_free(resp);
+    return rc == 0 && ok ? 0 : -1;
+}
+
 /* Set the effort of the attached session (level NULL: only ask). */
 int tui_effort(TuiSession *t, const char *level, TuiEffort *out) { return effort_request(t, level, 0, out); }
 

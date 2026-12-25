@@ -8,6 +8,7 @@
 #include "session.h"
 #include "../runopts.h"
 #include "../agents.h"
+#include "../styles.h"
 #include "../agent/agent_hooks.h"
 #include "../skills.h"
 #include "../agent/provider_http.h"
@@ -515,6 +516,9 @@ int sess_run(FdxSession *s) {
     mgr_set_mode(&s->mgr, start_mode(&s->cfg));     /* a saved conversation has its own, see below */
 
     /* ---- execution engine (Phase 3) ---- */
+    char *why = NULL;
+    styles_use(s->cfg.output_style, s->project, s->cfg.project_level, s->print_mode, &why);
+    if (why) log_msg(LOG_WARN, "%s", why);
     s->eng = xcalloc(1, sizeof *s->eng);
     {
         char eerr[256];
@@ -536,6 +540,9 @@ int sess_run(FdxSession *s) {
                               "unfinished tasks are re-assignable");
         if (sess_choose_agent(s, restored) != 0) return 5;
         if (!restored) engine_terms_save(s->eng);    /* the mode, for the next start */
+        if (why && !restored && !s->print_mode) agent_hook_note(s->agent, "Choosing the output style", why, 0);
+        free(why);
+        why = NULL;
         /* replay support across restarts (PRD 7.5): seed the in-memory
          * event log from the persistent event stream */
         if (s->eng->ep) {
