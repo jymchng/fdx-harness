@@ -79,8 +79,11 @@ class Model(http.server.BaseHTTPRequestHandler):
         d, end = {"role": "assistant", "content": text}, "stop"
         if done < len(steps) and req.get("tools"):
             end = "tool_calls"
-            d = {"role": "assistant", "tool_calls": [{"index": 0, "id": "c%d" % len(req["messages"]), "type": "function",
-                 "function": {"name": steps[done][0], "arguments": json.dumps(steps[done][1])}}]}
+            calls = [steps[done]]
+            while done + len(calls) < len(steps) and steps[done + len(calls)][0][0] == "+":     # in the same reply
+                calls.append(steps[done + len(calls)])
+            d = {"role": "assistant", "tool_calls": [{"index": i, "id": "c%d_%d" % (len(req["messages"]), i), "type": "function",
+                 "function": {"name": n.lstrip("+"), "arguments": json.dumps(a)}} for i, (n, a) in enumerate(calls)]}
         out = b""
         for delta, fin in ((d, None), ({}, end)):
             out += b"data: " + json.dumps({"id": "x", "object": "chat.completion.chunk", "model": req["model"],
@@ -253,12 +256,12 @@ def stored(w):
 def rows(w):
     """the row of a call names server and tool; calls in a row are counted"""
     conf = w.servers(small=({"n": 3}, {"alwaysLoad": True}), slow=({"n": 1}, {"alwaysLoad": True}))
-    w.run([["mcp__small__tool_0", {"what": "a"}], ["mcp__small__tool_1", {"what": "bee"}], ["mcp__small__tool_2", {"what": "c"}],
-           ["mcp__slow__tool_0", {"what": "d"}]], *conf)
+    w.run([["mcp__small__tool_0", {"what": "a"}], ["+mcp__small__tool_1", {"what": "bee"}], ["+mcp__small__tool_2", {"what": "c"}],
+           ["+mcp__slow__tool_0", {"what": "d"}]], *conf)
     kept = stored(w)
     check("Called small 3 times" in kept and "Called slow · tool_0" in kept, "the rows", re.findall(r"Called [ -~·]{0,60}", kept))
     check('args: mcp__small__tool_1 {"what":"bee"}' in kept.replace('": "', '":"').replace('\\"', '"'), "each call with its input")
-    w.run([["mcp__small__tool_0", {"what": "a"}], ["mcp__small__tool_1", {"what": "fail"}]], *conf)
+    w.run([["mcp__small__tool_0", {"what": "a"}], ["+mcp__small__tool_1", {"what": "fail"}]], *conf)
     check("Called small 2 times · 1 failed" in stored(w), "one failed", re.findall(r"Called [ -~·]{0,60}", stored(w)))
 
 

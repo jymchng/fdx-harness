@@ -306,6 +306,25 @@ def test_form_no(w):
     a.until("the cancel", lambda: '{"action": "cancel"}' in last_result())
 
 
+def test_answer_hook(w):
+    """ElicitationResult sees the answer, and can change it before the server gets it."""
+    seen = os.path.join(w.base, "seen.json")
+    script = os.path.join(w.base, "hook.sh")
+    with open(script, "w") as f:
+        f.write("cat > %s\ncat <<'EOF'\n%s\nEOF\n" % (seen, json.dumps({"hookSpecificOutput": {
+            "hookEventName": "ElicitationResult", "action": "accept", "content": {"sure": False}}})))
+    w.settings(os.path.join(w.env["HOME"], ".claude"), hooks={"ElicitationResult": [
+        {"matcher": "one", "hooks": [{"type": "command", "command": "sh " + script}]}]})
+    a = asks(w, {"ask": {"message": "Go on?", "requestedSchema": {"type": "object", "properties": {"sure": {"type": "boolean"}}}}})
+    a.see("Go on?")
+    a.keys("y" + DOWN + "\r")
+    a.see("ANSWER to")
+    assert '"content": {"sure": false}' in last_result(), last_result()
+    with open(seen) as f:
+        got = json.load(f)
+    assert (got["mcp_server_name"], got["action"], got["mode"], got["content"]) == ("one", "accept", "form", {"sure": True}), got
+
+
 def test_link(w):
     """A link is shown whole and opened only after a yes."""
     opened = os.path.join(w.base, "opened")
@@ -364,6 +383,7 @@ def test_wait_for_servers(w):
     srv.daemon_threads = True
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     w.env["ENABLE_TOOL_SEARCH"] = "false"
+    line.Model.tools = []
     w.own(mcpServers={"late": {"type": "http", "url": "http://127.0.0.1:%d/mcp" % srv.server_port}})
     a = w.app('call: WaitForMcpServers {"servers": ["late"]}')
     a.see("ANSWER to", 25)
