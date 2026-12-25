@@ -93,7 +93,7 @@ another terminal, is used and not stopped.
 
 `multiplier` (up to 10) scales every cost, and a row can have `longPrompt` with
 `abovePromptTokens` and the same four prices. In Claude Code this key is for
-managed settings only; fdx has none and reads it from your own settings
+managed settings only; fdx reads it from there and, without that, from your own settings
 (`~/.config/fdx/settings.json`, `$FDX_SETTINGS`), never from a project. The
 cost is an estimate, not a bill.
 

@@ -117,6 +117,8 @@ int self_exe_path(char *buf, size_t n);
 /* ---- misc ---- */
 int64_t now_ms(void);
 /* A variable that holds a number above 0, else dflt. */
+/* The setting "bashOutputMaxChars" of this process, 0: none. set >= 0 changes it. */
+long bash_output_setting(long set);
 long env_number(const char *name, long dflt);
 void msleep(int ms);
 void now_str(char *buf, size_t n);         /* "%Y-%m-%d %H:%M" */

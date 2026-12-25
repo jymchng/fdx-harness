@@ -836,13 +836,13 @@ static int run_tool(AgentOps *ops, const char *name, const JVal *in,
     } else if (!strcasecmp(name, "Bash")) {
         const char *cmd = j_as_str(j_obj_get(in, "command"), "");
         const char *outside = j_as_bool(j_obj_get(in, "dangerouslyDisableSandbox"), 0) ? "unsandboxed" : NULL;
+        char tbuf[32];
+        long tmo = j_as_long(j_obj_get(in, "timeout"), 0);
+        snprintf(tbuf, sizeof tbuf, "%ld", tmo);
         if (j_as_bool(j_obj_get(in, "run_in_background"), 0)) {
-            rc = ops->tool(ops->ud, "terminal.start", cmd, NULL, outside,
+            rc = ops->tool(ops->ud, "terminal.start", cmd, tmo > 0 ? tbuf : NULL, outside,
                            out, &outlen, fail);
         } else {
-            char tbuf[32];
-            long tmo = j_as_long(j_obj_get(in, "timeout"), 0);
-            snprintf(tbuf, sizeof tbuf, "%ld", tmo);
             rc = ops->tool(ops->ud, "run", cmd, tmo > 0 ? tbuf : NULL, outside,
                            out, &outlen, fail);
         }

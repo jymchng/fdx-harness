@@ -5,6 +5,7 @@
 #define _GNU_SOURCE
 #endif
 #include "skills.h"
+#include "managed.h"
 #include "agent/effort.h"
 #include "config.h"
 #include "runopts.h"
@@ -562,7 +563,7 @@ size_t skills_discover(SkillSet *s, const char *project_root) {
     plugins_discover(&plugins, project_root);
     for (size_t i = 0; i < plugins.n; i++) if (plugins.v[i].on) skills_of_plugin(s, &plugins.v[i]);
     plugins_free(&plugins);
-    if (run->bare) return s->n;
+    if (run->bare || managed_locks(managed_settings(0), "skills")) return s->n;
     char *home = fs_home_dir();
     if (home && *home && (run->sources & SETTINGS_USER)) places(s, home, SKILL_SRC_USER, P_USER, P_FDX, 0, 0);
     free(home);

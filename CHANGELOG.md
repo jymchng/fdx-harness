@@ -55,6 +55,21 @@ Every merge is a release of its own; the number in brackets is the pull request.
 - `SendMessage`: the model goes on with a subagent that has finished, with all it
   knew, or tells one at work something; also after `--resume`. One that you stopped
   takes messages from you only. `ListAgents` names them.
+- Managed settings: rules for everybody on a machine from
+  `/etc/claude-code/` (macOS: `/Library/Application Support/ClaudeCode/`), as
+  Claude Code documents them: `managed-settings.json`, `managed-settings.d/`,
+  `managed-mcp.json` and `CLAUDE.md`. They win over every file and option, and the
+  keys that count only there work, such as `allowManagedHooksOnly` and
+  `strictKnownMarketplaces`. Only files that nobody but root can change count, and
+  one that cannot be read ends the start with its name. `/status` shows that they
+  are in force.
+- A command that reaches its time limit goes on in the background instead of being
+  stopped; the model gets the file with its output and hears of its end. A
+  subagent's command moves after 3 minutes. `fdx -p` waits for commands in the
+  background, 10 minutes each unless the model asks for more, and prints what the
+  model says about their end; `json` output has the earlier answers in
+  `earlier_results`.
+- `bashOutputMaxChars`: how much of a good command's output the model gets.
 
 ### Changed
 - `Agent` without a type starts `general-purpose`, which works in the project itself,

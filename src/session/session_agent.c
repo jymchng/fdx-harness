@@ -596,12 +596,12 @@ int sagent_send_message(FdxSession *s, const char *text, JVal *attachments,
 
 void sagent_monitors(FdxSession *s) {
     Agent *a = s->agent;
-    if (!a || !s->eng || !s->eng->pm || s->print_mode) return;
+    if (!a || !s->eng || !s->eng->pm || (s->print_mode && !s->print_waits)) return;
     pthread_mutex_lock(&a->mx);
     int busy = a->status == AG_WORKING || a->status == AG_WAITING || a->nq || a->paused;
     pthread_mutex_unlock(&a->mx);
     if (busy) return;                                  /* the turn takes them, or its end */
-    if (!sess_attended(s)) return;                     /* they wait for a window, as scheduled prompts do */
+    if (!s->print_mode && !sess_attended(s)) return;   /* they wait for a window, as scheduled prompts do */
     char *shown = NULL, *context = NULL, *text = pm_watch_take(s->eng->pm, a->name, 1, &shown);
     if (!text) return;
     engine_monitor_note(a, text, shown, &context);
@@ -613,6 +613,7 @@ void sagent_monitors(FdxSession *s) {
     pthread_mutex_unlock(&a->mx);
     free(context);
     start_turn(s);
+    status_changed(s, AG_WORKING);         /* also when it is over before the next pump: fdx -p waits for this */
 }
 
 /* A mark that comes while clients watch. */

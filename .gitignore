@@ -10,6 +10,7 @@
 !/tests/test_*.c
 !/tests/test_*.py
 /tests/visual/golden/*.tmp
+/tests/managed/
 
 # ---- python harness caches ----
 __pycache__/

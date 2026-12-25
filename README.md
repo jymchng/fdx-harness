@@ -357,7 +357,7 @@ Off by default. With `"sandbox": {"enabled": true}` in a settings file, or `/san
 |---|---|
 | `allowedDomains` | hosts that need no question: `example.com` (only this one), `*.example.com` (what is below it), an address, each also with `:port`. `allow` rules `WebFetch(domain:...)` count too, in `fdx -p` also those of `--allowed-tools` |
 | `deniedDomains` | hosts that are always refused, also when another entry allows them; `deny` rules `WebFetch(domain:...)` count too |
-| `strictAllowlist` | in your own file or `--settings`: no question, all other hosts are refused, and what a project allows does not count. fdx has no managed settings; `allowManagedDomainsOnly` in your own file does the same |
+| `strictAllowlist` | in your own file or `--settings`: no question, all other hosts are refused, and what a project allows does not count. `allowManagedDomainsOnly` counts only in [managed settings](#managed-settings) |
 | `httpProxyPort`, `socksProxyPort` | a proxy of your own on this computer. It decides then: fdx does not check that traffic. The port of a project does not count when you use `strictAllowlist`, `allowUnsandboxedCommands: false` or `deniedDomains` |
 | `allowUnixSockets`, `allowLocalBinding` | macOS only, as with Claude Code. On Linux each command has a loopback of its own, on which it can listen |
 
@@ -387,6 +387,39 @@ A project you trust can set all of this, also switch the sandbox off, as with Cl
 So a command inside cannot write the files of the project that these name, such as `scripts/lint.sh` in a hook or `server.js` of a server; the agent's file tools still can, with your leave. That covers what is there when the command starts and is named itself, not what such a script reads or starts in turn, and not a link in the top folder of the project. Other things you run later, `make` or `npm run` for example, can be changed inside too. List such files under `filesystem.denyWrite`. When a program that a hook names has to be replaced, as by `npm install`, run that command outside.
 
 `/sandbox` writes `.fdx/settings.local.json`, and the running sessions of the project follow at once.
+
+### Managed settings
+
+Whoever administers a machine can set rules that nobody on it can change. fdx reads them where Claude Code does, before anything else and with the last word: `/etc/claude-code/` on Linux, `/Library/Application Support/ClaudeCode/` on macOS.
+
+| File | |
+|---|---|
+| `managed-settings.json` | settings as in `~/.claude/settings.json`. They win over every other file, `--settings` and `--setting-sources` |
+| `managed-settings.d/*.json` | more of them, in the order of their names: a later single value wins, lists add up |
+| `CLAUDE.md`, or the key `claudeMd` | words for the model in every session, before your own; `claudeMdExcludes` does not leave them out |
+| `managed-mcp.json` | when it is there, only its MCP servers run. `{"mcpServers": {}}` means none |
+
+Only here do these keys count:
+
+| Key | |
+|---|---|
+| `allowManagedPermissionRulesOnly` | allow rules of others, `--allowed-tools`, "don't ask again" and fdx's own `autoApprove...` allow nothing. `ask` and `deny` rules in other files do not count either, so put those you need here; `--disallowed-tools` still does |
+| `allowManagedHooksOnly` | no hook and no status line but those written here, and the hooks of plugins that the managed `enabledPlugins` turns on |
+| `allowManagedMcpServersOnly` | `allowedMcpServers` of others does not count |
+| `managedMcpServers` | remote servers (`https`) for everybody, beside their own |
+| `disableSideloadFlags` | `--agents`, `--mcp-config`, `--plugin-dir` and `CLAUDE_CODE_PLUGIN_DIRS` are refused |
+| `strictPluginOnlyCustomization` | `true`, or a list of `"skills"`, `"agents"`, `"hooks"`, `"mcp"`: those of persons and projects do not load, those of installed plugins do; a folder of skills is then no plugin |
+| `enabledPlugins` | `true` or `false` for a `plugin@marketplace` holds for everybody |
+| `strictKnownMarketplaces`, `blockedMarketplaces` | where plugins may come from, in the forms of Claude Code. Checked before anything is fetched and again when plugins load |
+| `disableCommandPluginSources` | plugins of Claude Code that a command makes do not load |
+| `sandbox.network.allowManagedDomainsOnly`, `sandbox.filesystem.allowManagedReadPathsOnly`, `sandbox.bwrapPath` | only hosts and `allowRead` folders from here; where bubblewrap is |
+
+- **Who may write.** The files, their folders and every link on the way must belong to root and be writable for nobody else. A file where that is not so is left out, and fdx says so at the start.
+- **A file that is broken.** fdx does not start and names the file; `fdx doctor` still works. When it breaks while fdx runs, the settings from before stay. A file that you may not read is left out with a warning.
+- **A value that is broken.** A lock then counts as locked, and `allow` rules wait until the `deny` rules beside them can be read. `/status` and `/doctor` name every such value.
+- With `disableAllHooks` you switch off your own hooks, not those of the managed settings; neither does `--bare`.
+- With `sandbox.enabled` and either `allowUnsandboxedCommands: false` or `allowManagedDomainsOnly`, what a project opens in the sandbox does not count.
+- Not followed: settings from a server, MDM profiles, `policyHelper`, and lists of models or providers (`availableModels`, `deniedModels`, `allowedProviders`): fdx names those at the start.
 
 ### MCP servers
 
@@ -619,6 +652,7 @@ src/
 │                       with per-message render caches
 ├── input.c/h           line editor: history, multiline, kill ring, undo
 ├── config.c/h          TOML-subset parser + Claude-style JSON settings
+├── managed.c/h         the organization's files: who may write them, merging, broken values
 ├── permissions.c/h     approval requests + destructive-command detection
 ├── events.c/h          thread-safe event queue (agent threads → UI thread)
 ├── diffutil.c/h        Myers O(ND) diff → unified diffs + add/del stats

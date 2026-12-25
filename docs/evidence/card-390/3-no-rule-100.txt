@@ -1,0 +1,40 @@
+ ▟██████▙  fdx 4.0.171
+ █  ✻   █  session-f5286137 ✓ · stand-in
+ ▜██████▛  /home/user/proj
+
+> hello
+
+● ANSWER to hello
+✗ These settings restrict something and have no effect in fdx:
+  deniedModels (managed settings): every model can be chosen
+✗ About the managed settings of this machine:
+  allowManagedHooksOnly: was present but invalid: it counts as true
+> run: touch made
+⏺ Denied Execute command · touch made  ✗
+
+● ANSWER to Error: Operation denied by the user.
+✗ Not added: on this machine only the allow rules of the managed settings count
+  (allowManagedPermissionRulesOnly).
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ✗ Not added: on this machine only the allow rules of the managed settings count (allowManagedP...
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

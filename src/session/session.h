@@ -80,6 +80,7 @@ typedef struct FdxSession {
     unsigned goal_told;        /* the goal_version() the terminals know */
     int leaving;                       /* /clear left it: it stops when its work is done */
     int print_mode;            /* started for one `fdx -p`: ends when that is gone */
+    int print_waits;           /* its work is done but for commands in the background */
     int64_t print_gone;        /* since when it is */
 } FdxSession;
 

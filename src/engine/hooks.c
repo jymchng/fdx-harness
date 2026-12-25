@@ -118,6 +118,7 @@ const char *hook_source_str(HookSource s) {
         case HOOK_SRC_PROJECT:  return "project";
         case HOOK_SRC_LOCAL:    return "local";
         case HOOK_SRC_EXPLICIT: return "explicit";
+        case HOOK_SRC_MANAGED:  return "managed";
         case HOOK_SRC_PLUGIN:   return "plugin";
     }
     return "?";
@@ -225,6 +226,18 @@ static int regex_match(const char *pattern, const char *value) {
     if (broken) hit = px || !strstr(pattern, "(?") ? !strcmp(pattern, value) : -1;
     else {
         hit = px ? regexec(&re, value, 0, NULL, 0) == 0 : -1;
+        regfree(&re);
+    }
+    free(px);
+    return hit;
+}
+
+int hooks_js_regex(const char *pattern, const char *value) {
+    char *px = js_to_posix(pattern);
+    regex_t re;
+    int hit = -1;
+    if (px && regcomp(&re, px, REG_EXTENDED | REG_NOSUB) == 0) {
+        hit = regexec(&re, value, 0, NULL, 0) == 0;
         regfree(&re);
     }
     free(px);
@@ -604,29 +617,40 @@ void hooks_parse_http_limits(HookSet *hs, const JVal *urls, const JVal *env) {
 }
 
 int hooks_trusted(const HookSet *hs, HookSource src) {
-    if (src == HOOK_SRC_USER || src == HOOK_SRC_EXPLICIT || src == HOOK_SRC_PLUGIN) return 1;
+    if (src == HOOK_SRC_USER || src == HOOK_SRC_EXPLICIT || src == HOOK_SRC_PLUGIN || src == HOOK_SRC_MANAGED) return 1;
     if (hs && hs->trust_project) return 1;
     const char *env = getenv("FDX_TRUST_PROJECT_HOOKS");
     return env && (!strcmp(env, "1") || !strcasecmp(env, "true") ||
                    !strcasecmp(env, "yes"));
 }
 
+int hooks_off(const HookSet *hs, HookSource src) {
+    return hs->managed_off || (src != HOOK_SRC_MANAGED && (hs->disabled || (hs->managed_only && src != HOOK_SRC_PLUGIN)));
+}
+
+void hooks_keep_managed(HookSet *hs) {
+    size_t n = 0;
+    for (size_t i = 0; i < hs->n; i++) if (hs->h[i]->source == HOOK_SRC_MANAGED) hs->h[n++] = hs->h[i];
+    hs->n = n;
+}
+
 int hooks_can_run(const HookHandler *h) { return !h->not_run && !EVENTS[h->event].never; }
 
 int hooks_wanted(const HookSet *hs, HookEvent ev) {
-    if (!hs || hs->disabled) return 0;
+    if (!hs) return 0;
     for (size_t i = 0; i < hs->n; i++)
-        if (hs->h[i]->event == ev && !hs->h[i]->not_run) return 1;
+        if (hs->h[i]->event == ev && !hs->h[i]->not_run && !hooks_off(hs, hs->h[i]->source)) return 1;
     return 0;
 }
 
 int hooks_wanted_with(const HookSet *hs, HookScope *const scopes[2], HookEvent ev) {
-    if (!hs || hs->disabled) return 0;
+    if (!hs) return 0;
     int yes = hooks_wanted(hs, ev);
     for (int l = 0; l < 2; l++)
         for (const HookScope *sc = scopes[l]; sc && !yes; sc = sc->next)
             for (size_t i = 0; !sc->gone && i < sc->hs.n && !yes; i++)
-                yes = sc->hs.h[i]->event == ev && !sc->hs.h[i]->not_run && !sc->spent[i];
+                yes = sc->hs.h[i]->event == ev && !sc->hs.h[i]->not_run && !sc->spent[i] &&
+                      !hooks_off(hs, sc->hs.h[i]->source);
     return yes;
 }
 
@@ -1105,7 +1129,7 @@ static char *header_value(const HookSet *hs, const HookHandler *h, const char *s
         }
         char *var = xstrndup(name, n);
         if (listed((const char *const *)h->allowed_env, nallowed, var, 0) &&
-            (!hs->http_env_limited || listed(hs->http_env, (size_t)hs->n_http_env, var, 0))) {
+            (hs->http_env_limited < (h->source == HOOK_SRC_MANAGED ? 2 : 1) || listed(hs->http_env, (size_t)hs->n_http_env, var, 0))) {
             const char *v = getenv(var);
             for (; v && *v; v++) if (*v != '\r' && *v != '\n') sb_addch(&b, *v);
         }
@@ -1130,7 +1154,7 @@ static void curl_line(Sb *b, const char *key, const char *value) {
  * stdin: the arguments of a process are for everybody to read. */
 static void run_http(const HookSet *hs, const HookHandler *h, const HookCall *call,
                      const char *payload, int64_t timeout_ms, Ran *r) {
-    if (hs->http_urls_limited && !listed(hs->http_urls, (size_t)hs->n_http_urls, h->url, 1)) {
+    if (hs->http_urls_limited >= (h->source == HOOK_SRC_MANAGED ? 2 : 1) && !listed(hs->http_urls, (size_t)hs->n_http_urls, h->url, 1)) {
         r->start_error = xstrdup("\"allowedHttpHookUrls\" does not allow this address");
         return;
     }
@@ -1799,7 +1823,7 @@ static size_t choose(const HookSet *hs, const HookCall *call, Chosen **v, int *u
             const HookSet *own = sc ? &sc->hs : hs;
             for (size_t i = 0; !(sc && sc->gone) && i < own->n; i++) {
                 const HookHandler *h = own->h[i];
-                if ((sc && sc->spent[i]) || !covers(h, call)) continue;
+                if ((sc && sc->spent[i]) || hooks_off(hs, h->source) || !covers(h, call)) continue;
                 if (!hooks_trusted(hs, h->source)) { (*untrusted)++; continue; }
                 size_t k = 0;
                 while (k < n && strcmp((*v)[k].h->key, h->key)) k++;
@@ -1911,7 +1935,7 @@ void hooks_describe_scopes(const HookSet *hs, HookScope *list, Sb *out) {
         for (size_t i = 0; i < sc->hs.n; i++) {
             const HookHandler *h = sc->hs.h[i];
             sb_addf(out, "  %s, matcher \"%s\"%s\n", EVENTS[h->event].name, h->matcher[0] ? h->matcher : "*",
-                    hooks_trusted(hs, h->source) ? "" : " - not run");
+                    hooks_trusted(hs, h->source) && !hooks_off(hs, h->source) ? "" : " - not run");
             describe_one(h, out);
             if (h->once && sc->kind == HOOKS_OF_SKILL) sb_add(out, sc->spent[i] ? " (once, done)" : " (once)");
             sb_add(out, "\n");
@@ -1927,7 +1951,9 @@ void hooks_describe(const HookSet *hs, Sb *out) {
                     "Claude Code's settings files (see docs/ux/hooks-reference.md).\n");
         return;
     }
-    if (hs->disabled) sb_add(out, "Hooks are switched off (\"disableAllHooks\": true).\n");
+    if (hs->managed_off) sb_add(out, "Hooks are switched off (\"disableAllHooks\" in the managed settings).\n");
+    else if (hs->managed_only) sb_add(out, "Only the hooks of the managed settings, and of plugins as far as these allow it, run on this machine.\n");
+    else if (hs->disabled) sb_add(out, "Hooks are switched off (\"disableAllHooks\": true).\n");
     else sb_add(out, "Hooks (settings.json):\n");
     int any_untrusted = 0;
     for (int ev = 0; ev < HOOK_EVENT_COUNT; ev++) {
@@ -1936,12 +1962,13 @@ void hooks_describe(const HookSet *hs, Sb *out) {
             const HookHandler *h = hs->h[i];
             if ((int)h->event != ev) continue;
             if (!last) sb_addf(out, "  %s%s\n", EVENTS[ev].name, EVENTS[ev].never ? " (never in fdx)" : "");
-            int trusted = hooks_trusted(hs, h->source);
+            int trusted = hooks_off(hs, h->source) || hooks_trusted(hs, h->source);
             if (!trusted) any_untrusted = 1;
             if (!last || last->source != h->source || strcmp(last->matcher, h->matcher) ||
                 strcmp(last->plugin ? last->plugin : "", h->plugin ? h->plugin : ""))
                 sb_addf(out, "    matcher \"%s\" [%s%s%s]%s\n", h->matcher[0] ? h->matcher : "*",
-                        hook_source_str(h->source), h->plugin ? " " : "", h->plugin ? h->plugin : "", trusted ? "" : hs->consent == HOOKS_UNTRUSTED ? " - untrusted, not run" : " - not run");
+                        hook_source_str(h->source), h->plugin ? " " : "", h->plugin ? h->plugin : "", hooks_off(hs, h->source) ? " - not run"
+                        : trusted ? "" : hs->consent == HOOKS_UNTRUSTED ? " - untrusted, not run" : " - not run");
             last = h;
             describe_one(h, out);
             sb_add(out, "\n");

@@ -3,6 +3,7 @@
 #include "agent/tools.h"
 #include "agents.h"
 #include "config.h"
+#include "managed.h"
 #include "pluginset.h"
 #include "skills.h"
 
@@ -396,6 +397,14 @@ invalid:
     return NULL;
 }
 
+/* 1 after a word about it when the organization lets nothing come from there. */
+static int org_refuses(const char *market, const JVal *source, Sb *out) {
+    char *why = managed_market_refused(managed_settings(0), market, source);
+    if (why) sb_addf(out, "%s\n", why);
+    free(why);
+    return why != NULL;
+}
+
 /* The address git gets, malloc'd, or NULL: nothing to fetch. */
 static char *source_url(const JVal *s) {
     const char *kind = text(s, "source");
@@ -521,6 +530,10 @@ int store_market_add(const char *typed, const char *scope, const char *project, 
     if (!scope_ok(scope, out)) return 1;
     JVal *source = parse_source(typed, out);
     if (!source) return 1;
+    if (org_refuses(typed, source, out)) {           /* before anything is fetched or read */
+        j_free(source);
+        return 1;
+    }
     int lock = lock_store(), rc = 1;
     char *url = source_url(source), *made = url ? fetch_market(source, out) : NULL, *at = NULL;
     if (url && !made) goto out;
@@ -573,7 +586,9 @@ static int update_one(JVal *all, const char *name, Sb *out) {
     JVal *record = j_obj_get(all, name), *source = j_obj_get(record, "source");
     char *url = source_url(source), *made = NULL, *at = NULL;
     int rc = 0;
-    if (url) {
+    if (org_refuses(name, source, out)) {
+        rc = -1;
+    } else if (url) {
         made = fetch_market(source, out);
         at = made ? path_join(made, "clone") : NULL;
         JVal *catalog = at ? catalog_at(at, out) : NULL;
@@ -745,7 +760,12 @@ static int find_entry(Found *f, const char *spec, Sb *out) {
         f->market = xstrdup(market);
     }
     if (f->entry) {
+        if (org_refuses(f->market, j_obj_get(j_obj_get(f->markets, f->market), "source"), out)) return -1;
         f->id = xstrdupf("%s@%s", f->name, f->market);
+        if (managed_plugin(managed_settings(0), f->id) == 0) {
+            sb_addf(out, "Plugin \"%s\" is turned off by the managed settings of this machine\n", f->id);
+            return -1;
+        }
         return 0;
     }
     if (at && !j_obj_get(f->markets, at + 1))
@@ -1186,7 +1206,11 @@ int store_enable(const char *spec, const char *scope, const char *project, int o
             sb_free(&said);
         }
     }
-    if (id) {
+    int org = id ? managed_plugin(managed_settings(0), id) : -1;
+    if (org >= 0) {
+        sb_addf(out, "Plugin \"%s\" is turned %s by the managed settings of this machine\n", id, org ? "on" : "off");
+        rc = org != on;
+    } else if (id) {
         for (int i = 0; i < 3 && declared < 0; i++) {
             JVal *v = settings_get(SCOPES[i], project, "enabledPlugins", id);
             if (v) declared = i;

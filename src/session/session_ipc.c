@@ -70,7 +70,7 @@ static int role_allows(ClientRole role, const char *method) {
         "agent.revert_change", "agent.rewind", "agent.rewind_points", "agent.clear_history", "agent.compact", "session.cancel",
         "session.rename", "session.copy_terms", "session.adopt_terms", "session.leave",
         "session.set_model",
-        "agent.run_skill", "agent.background", "agent.send_now",
+        "agent.run_skill", "agent.background", "agent.send_now", "agent.await_background",
         "session.set_mode",
         "session.add_rule", "session.reload_sandbox",
         "session.add_dir", "session.remove_dir",
@@ -738,6 +738,16 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         j_obj_set(resp, "text", j_str(text));
         free(text);
 
+    } else if (!strcmp(method, "agent.await_background")) {
+        /* fdx -p has nothing more to say: what ends from now on begins a turn */
+        int watches = 0, commands = a && s->eng && s->eng->pm ? pm_owes(s->eng->pm, a->name, NULL, &watches) : 0;
+        s->print_waits = s->print_mode;
+        j_obj_set(resp, "commands", j_num(commands));
+        j_obj_set(resp, "watches", j_num(watches));
+        if (a) pthread_mutex_lock(&a->mx);
+        j_obj_set(resp, "working", j_bool(a && (a->status == AG_WORKING || a->status == AG_WAITING || a->nq)));
+        if (a) pthread_mutex_unlock(&a->mx);
+
     } else if (!strcmp(method, "agent.context_stats")) {
         if (a && a->prov) {
             provider_context_stats(a->prov, resp);
@@ -955,7 +965,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         free(why);
     } else if (!strcmp(method, "session.set_skills")) {
         /* {states}: lines as "off NAME", see Config.skill_states; from the next message on */
-        if (config_skill_states_add(s->cfg.skill_states, sizeof s->cfg.skill_states,
+        if (config_skill_states_add(&s->cfg,
                                     j_as_str(j_obj_get(pl, "states"), "")) != 0) {
             ok = 0; j_free(resp); resp = NULL;
             respond_error(cl, rid, "bad_request", "too many skillOverrides");

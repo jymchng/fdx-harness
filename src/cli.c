@@ -636,6 +636,7 @@ int cli_run_options(const CliArgs *a) {
     if (a->strict_mcp) j_obj_set(doc, "strictMcp", j_bool(1));
     if (a->no_commands) j_obj_set(doc, "noCommands", j_bool(1));
     if (a->bare) j_obj_set(doc, "bare", j_bool(1));
+    if (a->input_format && !strcmp(a->input_format, "stream-json")) j_obj_set(doc, "streamInput", j_bool(1));
     if (a->snapshot) j_obj_set(doc, "promptSnapshot", j_bool(a->snapshot > 0));
     if (!rc && doc->n) {
         char *text = j_dump(doc);

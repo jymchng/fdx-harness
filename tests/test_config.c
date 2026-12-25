@@ -423,7 +423,8 @@ static void test_claude_settings(void) {
         CHECK(c.nefforts == 1 && c.efforts[0].level == 1);
         Sb b; sb_init(&b);
         config_sources_report(&c, "/tmp/fdx_cs_proj", &b);
-        CHECK(!strncmp(b.s, "~/.claude/settings.json, .claude/settings.json", 46));
+        const char *own = strstr(b.s, "~/.claude/settings.json, .claude/settings.json");
+        CHECK(own && (own == b.s || !strncmp(b.s, "Enterprise managed settings", 27)));     /* this machine may have some */
         CHECK((strstr(b.s, "not trusted") != NULL) == !trusted && !strstr(b.s, ".config"));
         sb_free(&b);
     }

@@ -17,6 +17,7 @@
 #endif
 #include "agent/sandbox.h"
 #include "agents.h"
+#include "managed.h"
 #include "pluginset.h"
 #include "plugin_panel.h"
 #include "plugin_store.h"
@@ -860,6 +861,12 @@ static void app_report_rules(App *ap, const char *project) {
         sys_msg_error(ap, text);
         free(text);
     }
+    const char *notes = managed_settings(0)->notes;
+    if (notes) {
+        char *text = xstrdupf("About the managed settings of this machine:\n%.*s", (int)strlen(notes) - 1, notes);
+        sys_msg_error(ap, text);
+        free(text);
+    }
     sb_clear(&b);
     if (sandbox_start_note(c, &b)) sys_msg_error(ap, xstrdup(b.s));
     sb_free(&b);
@@ -880,7 +887,11 @@ void app_rules_at_start(App *ap) {
     Config *c = app_rules_of(ap, project);
     Sb b; sb_init(&b);
     int n = perm_rules_report(c, &b), m = config_unread_report(c, &b);
-    if (n && !ap->hub_note[0]) {
+    if (managed_settings(0)->notes && !ap->hub_note[0]) {
+        snprintf(ap->hub_note, sizeof ap->hub_note, "Something is wrong with the managed settings of this machine: "
+                 "a session names it, and /doctor there");
+        ap->hub_note_err = 1;
+    } else if (n && !ap->hub_note[0]) {
         snprintf(ap->hub_note, sizeof ap->hub_note, "%d permission rule%s not understood: "
                  "a session names %s, and /permissions there", n, n == 1 ? " is" : "s are",
                  n == 1 ? "it" : "them");
@@ -3750,6 +3761,9 @@ void app_doctor_text(Sb *b, const Config *c, const Config *rules, const char *pr
     free(home);
     sb_add(b, "\n· settings files: ");
     config_sources_report(rules, project, b);
+    const ManagedSettings *org = managed_settings(0);
+    if (org->notes) sb_addf(b, "\n✗ managed settings:\n%.*s", (int)strlen(org->notes) - 1, org->notes);
+    if (org->fatal) sb_addf(b, "\n✗ managed settings that keep fdx from starting:\n%.*s", (int)strlen(org->fatal) - 1, org->fatal);
     sb_add(b, sandbox_problem(rules) ? "\n✗ sandbox: " : "\n· sandbox: ");
     sandbox_report(rules, b);
     if (rules->unused_keys[0])
@@ -4535,6 +4549,11 @@ static void cmd_permissions(App *ap, const char *arg) {
         }
         if (!config_perm_valid(rest)) {
             sys_msg_error(ap, xstrdupf("Malformed rule '%s' (use Tool or Tool(specifier)).", rest));
+            return;
+        }
+        if (!strcmp(list, "allow") && ap->cfg.managed_rules_only) {
+            sys_msg_error(ap, "Not added: on this machine only the allow rules of the managed settings count "
+                              "(allowManagedPermissionRulesOnly).");
             return;
         }
         PermRuleSet *set = !strcmp(list, "deny") ? &ap->cfg.perm_deny :
@@ -5570,6 +5589,8 @@ void app_do_command(App *ap, const char *line) {
         Config *rules = app_rules_of(ap, t->project);
         Sb files; sb_init(&files);
         config_sources_report(rules, t->project, &files);
+        const char *notes = managed_settings(0)->notes;
+        if (notes) sb_addf(&files, "\nManaged settings:\n%.*s", (int)strlen(notes) - 1, notes);
         if (rules->unused_keys[0])
             sb_addf(&files, "\nNo effect in fdx:\n%.*s", (int)strlen(rules->unused_keys) - 1, rules->unused_keys);
         sb_add(&files, "\nSandbox: ");
@@ -5577,7 +5598,7 @@ void app_do_command(App *ap, const char *line) {
         free(rules);
         char msg[4000];
         snprintf(msg, sizeof msg,
-                 "session-%.8s · %s %s\nTask: %.300s\nCurrent: %.200s\nSession state: %.23s\nProject: %.300s\nMode: %s\nSettings files: %s",
+                 "session-%.8s · %s %s\nTask: %.300s\nCurrent: %.200s\nSession state: %.23s\nProject: %.300s\nMode: %s\nSetting sources: %s",
                  t->id, agent_status_sym(t->status), agent_status_str(t->status),
                  t->task[0] ? t->task : "(none)",
                  t->op[0] ? t->op : "-",
@@ -10272,8 +10293,8 @@ static void dispatch_key(App *ap, Key *k) {
             int is_question = t && !strcmp(t->appr_kind, "question");
             int is_exec = t && ux_perm_is_exec(t->appr_tool, t->appr_title), is_host = t && !strcmp(t->appr_kind, "network");
             UxPermOption opts[UX_PERM_OPTION_COUNT];
-            int nopts = is_plan ? 3 : ux_perm_options(is_host ? UX_PERM_FOR_HOST
-                                                          : t && t->appr_tool && !strcmp(t->appr_tool, "EnterPlanMode") ? UX_PERM_ONLY_ONCE
+            int nopts = is_plan ? 3 : ux_perm_options(ap->cfg.managed_rules_only || (t && t->appr_tool && !strcmp(t->appr_tool, "EnterPlanMode"))
+                                                          ? UX_PERM_ONLY_ONCE : is_host ? UX_PERM_FOR_HOST
                                                           : is_exec && t->appr_no_auto ? 2 : is_exec, opts);
             /* Tab opens/closes the comment field (Claude Code approval UX) */
             if (ap->appr_comment_open) {
