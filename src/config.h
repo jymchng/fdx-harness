@@ -424,6 +424,10 @@ void config_sources_report(const Config *c, const char *project_root, Sb *out);
 
 /* ---- /config settings rows (shared by the TUI popup and tests) ---- */
 
+/* c->hooks as the settings files and --settings have them, those of a project
+ * also when they do not run (see hooks_trusted()). */
+void config_hooks_load(Config *c, const char *project_root);
+
 /* Number of rows in the interactive settings menu. */
 int config_setting_count(void);
 /* Canonical command key (e.g. "animation") and human label (e.g. "Animation"). */

@@ -93,7 +93,7 @@ Claude Code, `[FDX]` how fdx does it.
 | `/status` | session, task, mode, settings files, sandbox |
 | `/cost` | tokens and cost by model |
 | `/insights` | an HTML report of the sessions on this machine |
-| `/doctor` | runtime folder, model, settings and what in them has no effect |
+| `/doctor` | runtime folder, model, settings, and what is wrong with them: files that are no JSON, rules, hooks, MCP servers and skills that cannot work |
 | `/debug` | paths and versions for a bug report |
 | `/bug [description]` | write a report to a local file; nothing is sent |
 | `/changelog [N]` | the `CHANGELOG.md` of your project |
@@ -197,8 +197,8 @@ Where a command differs from that of Claude Code, and which are missing:
 - Commands execute real operations through the TUI→session IPC or the
   runtime manager (no simulated success): `/model` switches the
   provider-runtime model (persisted), `/theme` switches + persists the
-  palette, `/export` writes a file, `/doctor` probes the runtime dir,
-  sockets and config, `/context` reports the session's live context
+  palette, `/export` writes a file, `/doctor` probes the runtime dir
+  and checks settings files, rules, hooks, MCP servers and skills, `/context` reports the session's live context
   breakdown (system prompt, memory files, tool declarations, history,
   prompt-cache usage and window), `/compact` asks the model for a summary of
   the oldest turns, keeps the newest complete turns and the summary (viewable

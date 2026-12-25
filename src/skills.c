@@ -104,13 +104,24 @@ static void skill_fields_free(Skill *sk) {
 
 /* insert or replace: Claude Code's precedence is user over project; within
  * one source the first (directory-sorted) skill keeps the name */
+static void note_hidden(SkillSet *s, const Skill *not_used, const Skill *used) {
+    char a[PATH_MAX], b[PATH_MAX];
+    if (!not_used->path || !used->path || (realpath(not_used->path, a) && realpath(used->path, b) && !strcmp(a, b))) return;
+    char *no = path_tilde(not_used->path), *yes = path_tilde(used->path);
+    sb_addf(&s->hidden, "/%s of %s is not used: %s has the same name and goes first\n", used->name, no, yes);
+    free(no);
+    free(yes);
+}
+
 static void skills_push(SkillSet *s, Skill sk) {
     for (size_t i = 0; i < s->n; i++) {
         if (strcmp(s->v[i].name, sk.name) != 0) continue;
         if (s->v[i].source <= sk.source) {
+            note_hidden(s, &sk, &s->v[i]);
             skill_fields_free(&sk);
             return;
         }
+        note_hidden(s, &s->v[i], &sk);
         skill_fields_free(&s->v[i]);
         s->v[i] = sk;
         return;
@@ -303,6 +314,7 @@ void skills_free(SkillSet *s) {
     if (!s) return;
     for (size_t i = 0; i < s->n; i++) skill_fields_free(&s->v[i]);
     free(s->v);
+    sb_free(&s->hidden);
     memset(s, 0, sizeof *s);
 }
 
@@ -382,6 +394,7 @@ void skills_of_plugin(SkillSet *s, const PluginEntry *e) {
         skills_push(s, *sk);
     }
     free(own.v);
+    sb_free(&own.hidden);
 }
 
 static size_t discover(SkillSet *s, const char *project_root) {

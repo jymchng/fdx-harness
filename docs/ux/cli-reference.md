@@ -263,7 +263,11 @@ All keys, files and variables: [settings.md](../settings.md).
 
 Prints what `/doctor` shows (runtime folder, sessions, model, theme, settings
 file, settings that restrict something and have no effect in fdx) without starting
-a session or asking a model.
+a session or asking a model. Then it names what is wrong, with the file and what
+to do: files that are not valid JSON, with line and column (nothing in such a file
+counts), rules that match nothing, hooks whose program is missing or whose matcher
+names no tool, MCP servers that cannot start or wait for your yes, and agents and
+skills with a name that is taken. It starts and changes nothing.
 
 ## Differences from Claude Code
 

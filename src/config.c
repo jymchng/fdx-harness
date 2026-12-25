@@ -1622,6 +1622,22 @@ ProjectHooks config_project_hooks(const char *project_root) {
     return ph;
 }
 
+void config_hooks_load(Config *c, const char *project_root) {
+    SettingsFile files[FDX_SETTINGS_FILES];
+    int nfiles = config_settings_files(project_root, files);
+    int trusted = project_root && project_root[0] && trust_is_trusted(project_root);
+    hooks_begin(c, project_root, trusted ? PROJECT_TRUSTED : PROJECT_UNTRUSTED);
+    for (int i = 0; i < nfiles; i++) {
+        if (!settings_file_begin(c, &files[i])) continue;
+        JVal *root = settings_read(files[i].path);
+        settings_apply_hooks(c, root, files[i].source, files[i].scope);
+        j_free(root);
+    }
+    c->restrict_only = 0;
+    settings_apply_hooks(c, (JVal *)run_options()->settings, PERM_SRC_FLAG, HOOK_SRC_EXPLICIT);
+    if (run_options()->bare) hooks_clear(&c->hooks);
+}
+
 int config_status_load(StatusCommand *to, const char *project_root) {
     StatusCommand now = { .command = "" };
     Config *c = xcalloc(1, sizeof *c);

@@ -70,6 +70,10 @@ Every merge is a release of its own; the number in brackets is the pull request.
   project's CLAUDE.md, skills, plugins, hooks, agents, MCP servers, output styles,
   themes, keys and status line, to find which of them causes trouble. Permission
   rules, model and sign-in stay.
+- `/doctor` and `fdx doctor` say what is wrong: settings files that are no JSON,
+  with line and column, rules that match nothing, hooks whose program is missing
+  or whose matcher names no tool, MCP servers that cannot start, and skills whose
+  name is taken.
 - MCP servers can ask you something during a call, with a form or a link; the hooks
   `Elicitation` and `ElicitationResult` can answer. Only `http://` and `https://`
   links are opened.

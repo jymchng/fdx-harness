@@ -6,6 +6,7 @@
 #include "app.h"
 #include "auth.h"
 #include "cli.h"
+#include "doctor.h"
 #include "runopts.h"
 #include "agent/tool_schema.h"
 #include "engine/engine.h"
@@ -1161,6 +1162,7 @@ static int cmd_doctor(void) {
     app_doctor_text(&b, &cfg, &cfg, root, ok ? mgr.rt.base : "", live);
     app_doctor_agents(&b, root, cfg.project_level);
     app_doctor_styles(&b, root, cfg.project_level);
+    doctor_problems(&b, &cfg, root);
     printf("%s\n", b.s);
     sb_free(&b);
     if (ok) smgr_free(&mgr);
