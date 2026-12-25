@@ -347,7 +347,7 @@ def test_nothing_is_ignored(w):
     for args in (["--nonsense"], ["--nonsense", "hi"], ["-c", "--nonsense"],
                  ["--restricted", "hi"],
                  ["--safe-mode"], ["--max-turns", "2", "hi"],
-                 ["--disallowed-tools", "Bash"], ["fix", "the", "bug"], ["plugin", "list"]):
+                 ["--disallowed-tools", "Bash"], ["fix", "the", "bug"], ["import", "x"]):
         a = w.app(*args)
         a.until("the end of fdx %s" % args, lambda: a.p.poll() is not None)
         a.pump(0.2)
