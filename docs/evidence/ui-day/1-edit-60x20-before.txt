@@ -1,0 +1,20 @@
+  mean(values):\n return sum(values) / (len(values) - 1)",
+  "new_string": "def mean(values):\n return sum(values) /
+  len(values)"}
+
+────────────────────────────────────────────────────────────
+ Edit file
+ calc.py
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ - def mean(values):
+ -     return sum(values) / (len(values) - 1)
+ + def mean(values):
+ +     return sum(values) / len(values)
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. Yes, and don't ask again this session
+   3. No
+
+ Esc to cancel · Tab to amend
