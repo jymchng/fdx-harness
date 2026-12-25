@@ -298,6 +298,8 @@ Every merge is a release of its own; the number in brackets is the pull request.
   you add it: no tool opens those of fdx, and those of other programs, such as
   `~/.aws` or `~/.vault-token`, need a yes or a rule. Searches, instruction
   files and copies for subagents leave them out.
+- A command that can read the stored keys of fdx or Claude Code needs your yes each
+  time, in every mode, also in auto and bypass mode. With `fdx -p` it does not run.
 - A stored key or token with more than 2047 characters is no longer cut off.
 - Commands in the sandbox cannot read a key that is stored while they run, and a
   project's settings cannot set an `FDX_AUTH_...` variable.

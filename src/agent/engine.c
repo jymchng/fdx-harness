@@ -141,6 +141,7 @@ typedef struct {
     char *far_full;    /* that path, absolute */
     char *far_real;    /* where it leads */
     int outside;       /* out of the project: needs a rule or a yes */
+    int keys;          /* the command can read stored keys: only a person says yes */
     int secret;        /* in the project, but it holds passwords: the same */
 } EngCtx;
 
@@ -1034,6 +1035,12 @@ static int host_answers(EngCtx *c, const char *host, char **said) {
     JVal *other;
     int ok = host_decides(c->a, host, c->call_tool ? c->call_tool : "", c->call_in, c->call_id, &c->a->cancel, &other, said);
     c->by_host = 1;
+    if ((ok || other) && c->keys) {
+        j_free(other);
+        free(*said);
+        *said = xstrdup("It can read stored keys, which needs the answer of a person; not supported via --permission-prompt-tool");
+        return 0;
+    }
     if ((ok || other) && c->call_tool && needs_person(c, c->call_tool)) {       /* as documented: a program is no person */
         j_free(other);
         free(*said);
@@ -2205,6 +2212,7 @@ static const char *skill_command_refused(SkillUse *u, const char *cmd) {
     if (pd == PERM_DENY) return "a permission rule denies it";
     if (pd == PERM_ASK) return "a permission rule asks before it runs";
     if (perm_is_destructive(cmd)) return "it may be destructive";
+    if (perm_command_reads_keys(root, cmd)) return "it can read stored keys, which needs the answer of a person";
     if (c->cfg->perm_block_reads && perm_may_read_outside(root, cmd))
         return "it may read files outside the project";
     int looks = perm_reads_unasked(c->cfg, root, cmd);
@@ -3578,7 +3586,9 @@ static int eng_tool_once(EngCtx *c, const char *name, const char *p, const char 
     if (c->hook_says == HOOK_ASK) pd = PERM_ASK;       /* a second path may have changed it */
     else if (c->hook_says == HOOK_ALLOW && pd == PERM_NONE && !planmode)
         pd = PERM_ALLOW;                /* in plan mode nothing is changed before the approval */
-    int person = needs_person(c, name);
+    int keys = cls == PC_EXEC && strncmp(name, "git.", 4) && !is_mcp_tool(name) && perm_command_reads_keys(a_root(c), p);
+    c->keys = keys;
+    int person = keys || needs_person(c, name);
     if (person) pd = PERM_ASK;          /* no rule, hook or mode answers for them */
 
     /* --- subagent delegation (PRD 3.2D): no filesystem target, handled by
@@ -3708,6 +3718,7 @@ static int eng_tool_once(EngCtx *c, const char *name, const char *p, const char 
             if (c->hook_says == HOOK_ASK)
                 sb_addf(&reason, "[%s] %s\n", c->hook_from ? c->hook_from : "settings", c->hook_why ? c->hook_why : "A hook asks for your confirmation.");
             if (blocked) sb_addf(&reason, "%s\n", blocked);
+            if (keys) sb_add(&reason, "This command can read the stored keys of fdx or Claude Code. What it reads goes to the model.\n");
             if (is_web) {
                 sb_addf(&reason, "The agent wants to fetch %s over the network.",
                         p && *p ? p : "a URL");

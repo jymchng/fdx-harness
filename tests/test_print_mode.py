@@ -517,6 +517,30 @@ def test_keys_in_the_project():
     w.close()
 
 
+def test_commands_that_read_keys():
+    """In no mode, by no rule and by no hook does a command read a stored key when nobody can be asked."""
+    yes = json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "allow"}})
+    w = World({"theme": "mono", "permissions": {"allow": ["Bash", "Bash(cat *)"]},
+               "hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "echo '%s'" % yes}]}]}})
+    os.makedirs(w.home + "/.fdx")
+    with open(w.home + "/.fdx/auth.json", "w") as f:
+        f.write('{"key": "KEY-1"}\n')
+    os.symlink(w.home + "/.fdx/auth.json", w.proj + "/link")
+    subprocess.run([FDX, "trust", "grant", w.proj], env=w.env(), check=True, capture_output=True)
+    reads = [("Bash", {"command": c, "description": "d"}) for c in
+             ("cat notes", "cat ~/.fdx/auth.json", "cat link", "cd ~/.fdx && cat *", "F=~/.fdx/auth.json; cat $F", "grep -r key ~/.fdx")]
+    in_back = ("Bash", {"command": "cat ~/.fdx/auth.json > out.txt", "description": "d", "run_in_background": True})
+    for mode in ("default", "acceptEdits", "plan", "dontAsk", "auto", "bypassPermissions"):
+        w.run("--permission-mode", mode, calls=reads + [in_back])
+        check("THE-NOTES" in w.results(), mode + ": an ordinary command: " + w.results())
+        check("KEY-1" not in json.dumps(w.requests) and not os.path.exists(w.proj + "/out.txt"), mode + ": " + w.results())
+    w.sub = reads
+    w.run("--permission-mode", "bypassPermissions", calls=[AGENT, WAIT])
+    sent = json.dumps(w.requests)
+    check("THE-NOTES" in sent and "KEY-1" not in sent, "subagent: " + w.results())
+    w.close()
+
+
 def test_bash_folder():
     """A `cd` stays for the next command, and rules look at the folder it runs in."""
     rules = {"allow": ["Bash(pwd)", "Bash(cd *)", "Bash(false)"], "deny": ["Read(sub/secret)"]}

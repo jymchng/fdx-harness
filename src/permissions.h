@@ -87,6 +87,11 @@ int perm_path_closed(const char *root, const char *path, int *device);
 int perm_path_secret(const char *root, const char *path);
 /* 1 when such files lie below this folder. */
 int perm_secrets_below(const char *root, const char *path);
+/* 1 when the line may read the stored keys of fdx or Claude Code: it names such
+ * a file, also through a link, a wildcard, `cd` or a variable, or goes through a
+ * folder with one in it. A program that puts the name together by itself is out
+ * of its sight. Such a call needs a person, in every mode. */
+int perm_command_reads_keys(const char *root, const char *command);
 /* In the home folder, with NULL at the end; ~/.ssh has public files too. */
 extern const char *const PERM_SECRETS[];
 const char *perm_decision_name(PermDecision d);
