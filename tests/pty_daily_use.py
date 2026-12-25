@@ -161,7 +161,7 @@ class World:
             TMPDIR=os.path.join(self.base, "tmp"), FDX_CONFIG="/dev/null",
             FDX_RUNTIME_DIR=self.rt, FDX_SESSION_BIN=BIN + "-session",
             FDX_TRUST_FILE=trust_env(self.proj, self.rt),
-            FDX_PROVIDER="openai", FDX_MODEL="stand-in", OPENAI_API_KEY="none",
+            FDX_START_VIEW="agents", FDX_PROVIDER="openai", FDX_MODEL="stand-in", OPENAI_API_KEY="none",
             FDX_BASE_URL="http://127.0.0.1:%d/v1" % self.server.server_port,
             **extra)
         self.apps = []
@@ -207,6 +207,7 @@ class World:
 
 class App:
     def __init__(self, world, args):
+        self.world = world
         master, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
         self.p = subprocess.Popen([BIN] + list(args), stdin=slave, stdout=slave,
@@ -257,12 +258,12 @@ class App:
         self.keys("\r")
 
     def new_session(self, prompt):
-        self.see("Agents Hub")
-        self.keys("\x0e")
-        self.see("what should the agent do?")
+        self.see("a new session")
+        before = set(self.world.pids())
         self.say(prompt)
-        self.see("session-")
-        return re.search(r"session-([0-9a-f]{8})", self.text()).group(1)
+        self.until("the session", lambda: set(self.world.pids()) - before)
+        self.gone("a new session")
+        return (set(self.world.pids()) - before).pop()
 
     def output_after_exit(self):
         self.until("the exit", lambda: self.p.poll() is not None)
@@ -406,9 +407,9 @@ def test_notices_stay(w):
               "Session theme override"]
     for _ in range(2):
         a.keys("\x1b[D")
-        a.see("Agents Hub")
+        a.see("a new session")
         a.keys("\r")
-        a.gone("Agents Hub")
+        a.gone("a new session")
         a.see("ANSWER to and more")
         found = re.findall("|".join(sorted(set(wanted))), a.text())
         assert found == wanted, "%s\n%s" % (found, a.text())

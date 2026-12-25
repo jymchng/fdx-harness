@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""The start of fdx: a conversation with its prompt, the question about an API
+key in the environment, the sign-in question, the agents view.
+usage: pty_start.py [test names]"""
+import json
+import os
+import subprocess
+import sys
+
+import pty_daily_use as day
+
+KEY = "sk-ant-stand-in-api03-0123456789abcdefghij-the-last-part-of-it"
+
+
+def bare(w, **env):
+    """No provider was ever chosen in this world."""
+    for name in ("FDX_PROVIDER", "FDX_MODEL", "FDX_BASE_URL", "FDX_START_VIEW", "OPENAI_API_KEY",
+                 "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_BASE_URL"):
+        w.env.pop(name, None)
+    w.env.update(env)
+
+
+def leave(a):
+    a.keys("\x03")
+    a.keys("\x03")
+    return a.output_after_exit()
+
+
+def test_start_is_a_conversation(w):
+    del w.env["FDX_START_VIEW"]
+    a = w.app()
+    a.see('Try "')
+    assert "fdx v" in a.text() and "a new session" not in a.text(), a.text()
+    a.say("hello")
+    a.see("ANSWER to hello")
+    a.gone("esc to interrupt")
+    assert len(w.pids()) == 1, w.pids()
+    a.keys("\x1b[D")
+    a.see("moved to the background")
+    a.see("Completed")
+    a.keys("\x1b")
+    a.see("ANSWER to hello")
+
+
+def test_words_before_the_session_is_there(w):
+    del w.env["FDX_START_VIEW"]
+    a = w.app()
+    os.write(a.master, b"typed early\rand a second one")
+    a.see("ANSWER to typed early")
+    a.see("and a second one")
+    a.keys("\r")
+    a.see("ANSWER to and a second one")
+    assert len(w.pids()) == 1, w.pids()
+
+
+def test_unused_conversation_leaves_nothing(w):
+    del w.env["FDX_START_VIEW"]
+    a = w.app()
+    a.see('Try "')
+    a.until("the session", w.pids)
+    a.keys("\x1b[D")
+    a.see("nothing running")
+    a.keys("\x1b")
+    a.see('Try "')
+    said = leave(a)
+    assert "Resume this session" not in said and "running" not in said, said
+    a.until("the end of the session", lambda: not w.pids())
+
+
+def test_old_start(w):
+    own = os.path.join(w.env["HOME"], ".config/fdx")
+    os.makedirs(own, exist_ok=True)
+    with open(os.path.join(own, "settings.json"), "w") as f:
+        json.dump({"startView": "agents"}, f)
+    for args, env in (((), {}), (("agents",), {"FDX_START_VIEW": "conversation"})):
+        w.env.pop("FDX_START_VIEW", None)
+        w.env.update(env)
+        a = w.app(*args)
+        a.see("a new session")
+        a.pump(0.5)
+        assert not w.pids(), args
+        a.close()
+
+
+def test_key_of_the_environment(w):
+    address = w.env["FDX_BASE_URL"].rsplit("/", 1)[0]
+    bare(w, ANTHROPIC_API_KEY=KEY, ANTHROPIC_BASE_URL=address)
+    a = w.app()
+    a.see("Detected a custom API key in your environment")
+    assert KEY[-20:] in a.text() and KEY[:30] not in a.text(), a.text()
+    a.keys("1")
+    a.see('Try "')
+    a.see("API Usage Billing")
+    leave(a)
+    b = w.app()                             # asked once
+    b.see('Try "')
+    b.close()
+    left = b"".join(open(os.path.join(d, f), "rb").read() for d, _, names in os.walk(w.env["HOME"]) for f in names)
+    assert KEY.encode() not in left, "the key was written down"
+
+
+def test_key_refused(w):
+    bare(w, ANTHROPIC_API_KEY=KEY)
+    a = w.app()
+    a.see("Do you want to use this API key?")
+    a.keys("2")
+    a.see("Select login method:")
+    a.keys("\x1b")
+    a.output_after_exit()
+    b = w.app()
+    b.see("Select login method:")
+    assert not w.pids()
+
+
+def test_sign_in(w):
+    bare(w)
+    a = w.app()
+    a.see("Select login method:")
+    a.keys("3")
+    a.see("Select a provider:")
+    a.keys("1")
+    a.see("Paste the API key of your OpenAI account")
+    a.keys("\x1b[200~" + KEY + "\n\x1b[201~")
+    a.see("****")
+    assert "stand-in" not in a.text(), a.text()
+    a.keys("\r")
+    a.see('Try "')
+    with open(os.path.join(w.env["HOME"], ".fdx/auth/credentials.json")) as f:
+        assert json.load(f)["providers"]["openai"]["api_key"] == KEY
+
+
+def test_no_simulated_answer(w):
+    bare(w)
+    r = subprocess.run([day.BIN, "-p", "hello"], env=w.env, cwd=w.proj, stdin=subprocess.DEVNULL,
+                       capture_output=True, text=True, timeout=30)
+    assert r.returncode == 1 and "Not logged in" in r.stderr and not r.stdout, r
+
+
+if __name__ == "__main__":
+    wanted = sys.argv[1:]
+    failed = 0
+    for name, test in list(globals().items()):
+        if not name.startswith("test_") or (wanted and name[5:] not in wanted):
+            continue
+        world = day.World()
+        day.time_limit(120, name[5:])
+        try:
+            test(world)
+            print("ok   " + name[5:], flush=True)
+        except AssertionError as e:
+            failed += 1
+            print("FAIL %s: %s" % (name[5:], e), flush=True)
+        finally:
+            world.close()
+    if failed:
+        sys.exit(1)
+    print("START TEST PASSED")

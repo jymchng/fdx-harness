@@ -11,6 +11,7 @@
 #define CLI_MAX_MCP 32
 
 typedef struct {
+    int agents_view;             /* `fdx agents`: open that, not a conversation */
     int help, version;
     int print;                    /* -p: answer and exit */
     int want_continue, resume, fork;

@@ -1095,6 +1095,11 @@ static void settings_apply_documented(Config *c, const JVal *o, int source) {
     if ((v = j_obj_get(o, "editorMode"))) c->vim = !strcmp(j_as_str(v, ""), "vim");
     if ((v = j_obj_get(o, "prefersReducedMotion"))) c->reduced_motion = j_as_bool(v, 0);
     if ((v = j_obj_get(o, "showTurnDuration"))) c->hide_turn_time = !j_as_bool(v, 1);
+    if ((v = j_obj_get(o, "startView"))) {
+        const char *view = j_as_str(v, "");
+        if (!strcmp(view, "agents") || !strcmp(view, "conversation")) c->start_agents = view[0] == 'a';
+        else if (!c->ui_only) fprintf(stderr, "fdx: ignoring startView: it is \"conversation\" or \"agents\"\n");
+    }
     int notif = ux_notif_find(j_as_str(j_obj_get(o, "preferredNotifChannel"), ""));
     if (notif >= 0) {
         c->notif = notif;
@@ -1242,6 +1247,7 @@ static const char *const CLAUDE_KEYS[] = {
 
 /* And those that only fdx's own files have. */
 static const char *const FDX_KEYS[] = {
+    "startView",
     "animation", "apiKeyEnv", "api_key_env", "autoScroll", "auto_scroll", "baseUrl", "base_url", "boardThemes",
     "board_themes", "dialect", "discoverModels", "discover_models", "fallbackModel", "keybindings", "mcpServers",
     "modelPricing", "persistShell", "persist_shell", "projects", "provider", "providers", "showActivity",
@@ -1905,6 +1911,35 @@ JVal *config_enabled_plugins(const char *project_root, int project_counts) {
     return out;
 }
 
+/* A provider whose login is in `fdx auth`'s store, the first in this order */
+static const char *stored_login(void) {
+    static const char *const ORDER[] = { "anthropic", "codex", "openai", "google", "xai" };
+    const char *env = getenv("FDX_AUTH_FILE"), *found = NULL;
+    char *home = fs_home_dir(), *path = env && *env ? xstrdup(env) : path_join(home, ".fdx/auth/credentials.json"), *text = NULL;
+    size_t n = 0;
+    JVal *root = fs_exists(path) && fs_read_file(path, &text, &n) == 0 ? j_parse(text, n) : NULL;
+    const JVal *all = j_obj_get(root, "providers");
+    for (size_t i = 0; !found && i < sizeof ORDER / sizeof *ORDER; i++) if (j_obj_get(all, ORDER[i])) found = ORDER[i];
+    j_free(root);
+    free(text);
+    free(path);
+    free(home);
+    return found;
+}
+
+/* Nobody chose a provider: the key in the environment decides, as in Claude
+ * Code, then what `fdx auth` keeps. */
+void config_login(Config *c) {
+    if (c->login) snprintf(c->provider, sizeof c->provider, "mock");
+    c->login = LOGIN_CHOSEN;
+    if (c->provider_set || strcmp(c->provider, "mock")) return;
+    const char *key = getenv("ANTHROPIC_API_KEY"), *token = getenv("ANTHROPIC_AUTH_TOKEN");
+    int here = (key && *key) || (token && *token) || c->api_key_helper[0];
+    const char *stored = here ? NULL : stored_login();
+    c->login = stored ? LOGIN_STORED : here ? LOGIN_ENV : LOGIN_NONE;
+    if (c->login != LOGIN_NONE) snprintf(c->provider, sizeof c->provider, "%s", stored ? stored : "anthropic");
+}
+
 void config_load_settings(Config *c, const char *project_root, int project_level) {
     c->project_held = 0;
     c->project_sends[0] = 0;
@@ -1982,6 +2017,7 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     if (c->reduced_motion) c->animation = 0;
     chosen = getenv("FDX_MODEL");
     if (chosen && *chosen) c->claude_model[0] = 0;
+    config_login(c);
     /* a custom provider's defaults fill whatever is still unset */
     config_apply_provider(c);
     /* theme files, lowest scope first: user themes, then project themes */

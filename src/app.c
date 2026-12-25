@@ -243,6 +243,12 @@ int app_session_count(App *ap) {
     return n;
 }
 
+int app_session_blank(const App *ap, const TuiSession *t) {
+    if (!ap->blank_id[0] || strcmp(ap->blank_id, t->id) || t->status == AG_WORKING || t->status == AG_WAITING || t->task[0]) return 0;
+    for (size_t i = 0; i < t->conv.n; i++) if (t->conv.msgs[i]->type == MSG_USER) return 0;
+    return 1;
+}
+
 TuiSession *app_pending_approval_session(App *ap) {
     if (ap->cur && ap->cur->appr_pending) return ap->cur;
     for (size_t i = 0; i < ap->nsess; i++)
@@ -571,6 +577,7 @@ static void hub_enter(App *ap) {
     app_sync_sessions(ap);
     ap->state = ST_AGENTS_HUB;
     ap->hub_sel = 0;
+    ap->hub_moved = ap->cur && !app_session_blank(ap, ap->cur);
     hub_refresh(ap);
     if (ap->hub_rows_n && ap->hub_rows[ap->hub_sel].header)
         for (size_t i = 0; i < ap->hub_rows_n; i++)
@@ -976,6 +983,11 @@ static int attach_and_open(App *ap, TuiSession *t) {
         }
         t->responds = 0;
         return -1;
+    }
+    if (ap->cur && ap->cur != t && app_session_blank(ap, ap->cur)) {
+        pthread_mutex_lock(&ap->smgr_mx);
+        if (smgr_stop(&ap->smgr, ap->blank_id, 2000) == 0) ap->cur->status = AG_STOPPED;
+        pthread_mutex_unlock(&ap->smgr_mx);
     }
     ap->cur = t;
     ap->unopened[0] = 0;
@@ -6903,16 +6915,6 @@ static void *create_thread_main(void *arg) {
     return NULL;
 }
 
-/* No provider was ever chosen, so the built-in simulator answers. */
-int app_simulated(const App *ap) {
-    return !ap->cfg.provider_set && !strcmp(ap->cfg.provider, "mock");
-}
-
-#define SIMULATED_HELP \
-    "No model provider is connected: the answers here are simulated.\n" \
-    "To connect one, run `fdx auth set <provider>` in a shell, then choose a model with /model. " \
-    "To keep the choice, set \"provider\" and \"model\" in ~/.config/fdx/settings.json."
-
 static void start_session_create(App *ap, const char *task) {
     if (ap->pending_create) return;
     ap->pending_create = 1;
@@ -7013,12 +7015,21 @@ static int send_to_unopened(App *ap) {
 
 static int hub_command(App *ap, const char *text);
 
-/* The command line gave a prompt (or an id) for a new session. */
+/* The screen of an empty conversation, while its session starts. */
+static void open_conversation(App *ap) {
+    ap->opening = 1;
+    ap->state = ST_NEW_AGENT;
+    ap->dirty = 1;
+}
+
+/* fdx opens a new conversation, or the agents view for those who want that. */
 static void start_from_command_line(App *ap) {
-    if (ap->start_resumed || (!ap->start_prompt && !ap->start_new)) return;
+    int talk = !ap->cfg.start_agents;
+    if (ap->start_resumed || (!ap->start_prompt && !ap->start_new && !talk)) return;
     char *prompt = ap->start_prompt;
     ap->start_prompt = NULL;
-    if (prompt && hub_command(ap, prompt)) { free(prompt); return; }
+    if (prompt && !talk && hub_command(ap, prompt)) { free(prompt); return; }
+    if (talk) open_conversation(ap);
     if (prompt && ap->hist_path) ed_history_append(ap->hist_path, prompt);
     if (prompt && ed_send_kind(prompt) != ED_SEND_AGENT) {
         /* a command needs its session first: it waits in the form */
@@ -7066,6 +7077,10 @@ static void continue_from_command_line(App *ap) {
         ap->start_name = NULL;
         ap->start_id = NULL;
         if (ap->start_prompt && !ap->new_ed.buf.len) ed_set_text(&ap->new_ed, ap->start_prompt);
+        if (!ap->cfg.start_agents) {
+            open_conversation(ap);
+            start_session_create(ap, NULL);
+        }
     } else {
         return;
     }
@@ -7088,9 +7103,10 @@ static void finish_session_create(App *ap) {
             copy_started(ap, t, 0);
         } else if (t) {
             int opened = open_started(ap, t);
+            if (!was_resume && !ap->create_task && ap->copy.kind != COPY_BRANCH)
+                snprintf(ap->blank_id, sizeof ap->blank_id, "%s", t->id);
             if (ap->copy.kind == COPY_BRANCH) copy_started(ap, t, opened);
             else if (ap->copy.kind == COPY_CLEAR) clear_started(ap, t, opened);
-            if (opened && !was_resume && app_simulated(ap)) sys_msg(ap, SIMULATED_HELP);
             if (opened) app_report_rules(ap, t->project);
             if (opened) send_waiting(ap);
             else ap->send_on_open = 0;
@@ -7133,6 +7149,7 @@ static void finish_session_create(App *ap) {
     }
     ap->create_resume_id[0] = 0;
     ap->create_err[0] = 0;
+    ap->opening = 0;
     ap->dirty = 1;
 }
 
@@ -10385,6 +10402,10 @@ static void dispatch_key(App *ap, Key *k) {
         }
         case ST_NEW_AGENT: {
             Editor *e = &ap->new_ed;
+            if (ap->opening && !e->buf.len && (k->code == K_ESC || k->code == CTRL_KEY('c'))) {
+                if (k->code != K_ESC) ap->state = ST_EXIT;
+                break;
+            }
             if (k->code == K_CHAR && k->cp == '?' && e->buf.len == 0) {
                 app_show_help(ap);
                 break;
@@ -10404,7 +10425,10 @@ static void dispatch_key(App *ap, Key *k) {
             ap->esc_arm = 0;
             if (k->code == K_PASTE) { compose_paste(ap); break; }
             /* arrows/home/end/delete/kills work like every other prompt */
-            if (ed_key(e, k->code, k->cp)) break;
+            if (ed_key(e, k->code, k->cp)) {
+                if (!e->buf.len && !ap->opening) ap->state = ST_AGENTS_HUB;     /* the keys of the list again */
+                break;
+            }
             switch (k->code) {
                 case K_ENTER: {
                     if (ed_backslash_newline(e)) break;

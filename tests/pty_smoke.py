@@ -116,7 +116,7 @@ def run_session(steps, final_wait=1.5):
 
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
-    env = dict(os.environ, TERM="xterm-256color", FDX_PROVIDER="mock", FDX_CONFIG=cfg.name,
+    env = dict(os.environ, TERM="xterm-256color", FDX_PROVIDER="mock", FDX_START_VIEW="agents", FDX_CONFIG=cfg.name,
                FDX_RUNTIME_DIR=rtdir, FDX_TRUST_FILE=trust_env(proj, rtdir),
                VISUAL="", EDITOR=edpath,
                FDX_SESSION_BIN=os.environ.get("FDX_SESSION_BIN_OVERRIDE") or os.path.abspath(BIN + "-session"))
@@ -174,8 +174,8 @@ def run_session(steps, final_wait=1.5):
         "hugeapproval": "Do you want to proceed?",
         "bang":       "\u23bf hi there",
         "bangpipe":   "X  Y",
-        "agent2":     "session-",
-        "hub2":       "2 sessions",
+        "agent2":     "check the todo items",
+        "hub2":       "Completed",
         "diff":       "Modified files:",
         "status":     "Session state:",
     }
@@ -278,8 +278,8 @@ def main():
         if needle not in t:
             failures.append("step %r missing %r" % (tag, needle))
 
-    expect("newsession", "New Session")
-    expect("created", "session-")
+    expect("newsession", "a new session")
+    expect("created", "review the project")
     expect("permplan", "plan mode on")
     expect("planblocked", "(plan mode)")
     expect("permmanual", "manual mode on")
@@ -297,11 +297,11 @@ def main():
     expect("bang", "\u23bf hi there")
     expect("bangpipe", "X  Y")                      # quotes and pipe intact
     expect("bangpipe", "oops")                      # stderr is captured
-    expect("hub1", "sessions")
-    expect("hub1", "session-")
-    expect("newagent", "New Session")
-    expect("agent2", "session-")
-    expect("hub2", "2 sessions")
+    expect("hub1", "Completed")
+    expect("hub1", "review the project")
+    expect("newagent", "a new session")
+    expect("agent2", "check the todo items")
+    expect("hub2", "check the todo items")
     expect("diff", "Modified files:")
     expect("status", "Session state:")
     # --- Phase 4 (Claude Code UX parity) ---

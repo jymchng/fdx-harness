@@ -105,7 +105,7 @@ def start_app(cols, rows, trusted=True, mcp=False):
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
     env = dict(os.environ, TERM="xterm-256color", FDX_CONFIG=cfg.name,
-               FDX_PROVIDER="mock",
+               FDX_PROVIDER="mock", FDX_START_VIEW="agents",
                HOME=rtdir, FDX_RUNTIME_DIR=rtdir, FDX_TRUST_FILE=trust_file,
                FDX_SESSION_BIN=os.environ.get("FDX_SESSION_BIN_OVERRIDE")
                or os.path.abspath(BIN + "-session"))
@@ -268,9 +268,9 @@ def approve_all(app, seconds=60.0):
 
 def new_session(app):
     """From the first screen to the empty New Session prompt."""
-    see(app, "type a task to start")
+    see(app, "a new session")
     send(app, "\x0e", 0.1)
-    see(app, "what should the agent do?")
+    see(app, "a new session")
 
 
 def send(app, keys, wait=0.4):
@@ -377,6 +377,7 @@ def normalize(text):
     t = re.sub(r"\d+s\)", "Ns)", t)                 # elapsed seconds
     t = re.sub(r"([✓✗]) \d+s\b", r"\1", t)         # tool elapsed suffix is timing-dependent
     t = re.sub(r"\b(running|done)\s+\d+s\b", r"\1 Ns", t)  # task-manager runtime
+    t = re.sub(r"(?m) {2,}\d+[smhd]$", "  Ns", t)   # agents view: age at the right
     t = re.sub(r"\b\d+s\b", "Ns", t)                # remaining elapsed/runtime counters
     t = re.sub(r"\b(Running|Completed|Failed|Stopped|Waiting|Idle)\s+\d+s\b", r"\1 Ns", t)  # team elapsed
     t = re.sub(r"(?m)([ \t]{2,})\d+s$", r"\1Ns", t)  # right-aligned elapsed (team/tasks)
@@ -418,11 +419,11 @@ def render_main():
         send(app, "\r", 0.1)                            # trust this folder
 
         # 01 initial application screen (Agents Hub, empty)
-        shot(app, goldens, "01-initial-screen", "type a task to start")
+        shot(app, goldens, "01-initial-screen", "a new session")
 
         # 02 empty conversation (new-session form)
         send(app, "\x0e", 0.1)
-        shot(app, goldens, "02-empty-conversation", "what should the agent do?")
+        shot(app, goldens, "02-empty-conversation", "a new session")
 
         # 30 new-session prompt with typed text (caret follows the text)
         send(app, "refactor the parser", 0.1)
@@ -434,7 +435,7 @@ def render_main():
         send(app, "?", 0.4)
         see(app, "Keyboard shortcuts")
         send(app, "?", 0.4)
-        see(app, "Welcome to fdx!")
+        gone(app, "Keyboard shortcuts")
 
         # 03 user message + full reply (long streamed greeting)
         send(app, "hello\r", 0.5)
@@ -657,9 +658,9 @@ def render_main():
         # 25 Agents Hub details pane (Tab) for the selected session
         send(app, "\x1b[D", 0.8)                        # ← hub
         send(app, "\x13", 0.5)                          # Ctrl+S compact view
-        shot(app, goldens, "35-hub-compact", "Agents Hub", "DONE · hello")
+        shot(app, goldens, "35-hub-compact", "hello", "a new session")
         send(app, "\x13", 0.1)                          # Ctrl+S back to sections
-        see(app, "Finished sessions wait here")
+        see(app, "Completed")
         send(app, " ", 0.1)                             # Space opens the reply composer
         see(app, "space close")
         send(app, "one more question", 0.1)
@@ -703,7 +704,7 @@ def render_main():
         send(app, "?", 0.1)                             # close help
         gone(app, "/ Keyboard shortcuts")
         send(app, "\x1b", 0.1)                          # back to conversation
-        gone(app, "Agents Hub")
+        gone(app, "a new session")
 
         # 43 trusted-directory settings view (/trust): list, revoke, reset.
         send(app, "/trust\r\r", 0.8)
@@ -781,7 +782,7 @@ def render_narrow():
     app = start_app(NARROW_COLS, NARROW_ROWS)
     try:
         new_session(app)
-        shot(app, goldens, "31-new-session-narrow", "what should the agent do?")
+        shot(app, goldens, "31-new-session-narrow", "a new session")
         send(app, "hello\r", 0.5)
         assert wait_for(app, "Anything else becomes a plan", 30.0), "greet narrow"
         assert wait_idle(app), "idle narrow"
@@ -893,8 +894,7 @@ def render_tiny():
     try:
         new_session(app)
         tiny = app["scr"].text()
-        assert "Welcome to fdx!" in tiny, "tiny welcome panel"
-        assert "what should the agent do?" in tiny, "tiny placeholder not clipped"
+        assert "a new session" in tiny, "tiny placeholder not clipped"
         send(app, "hello\r", 0.5)
         assert wait_for(app, "Anything else becomes a plan", 30.0), "greet tiny"
         assert wait_idle(app), "idle tiny"
@@ -987,7 +987,7 @@ def render_subagent():
         send(app, "\x1b", 0.1)                          # close details
         gone(app, "agents · 2")
         send(app, "\x1b", 0.1)                          # back to conversation
-        gone(app, "Agents Hub")
+        gone(app, "a new session")
         send(app, "/tasks\r", 0.6)                      # team panel
         assert wait_for(app, "coder-2", 30.0), "team panel lists the subagent"
         send(app, "/", 0.3)                             # team search

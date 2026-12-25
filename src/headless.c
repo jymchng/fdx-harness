@@ -1463,9 +1463,13 @@ int headless_main(const char *project, const char *prompt_arg,
         }
         warn_flag_rules("deny", "--disallowed-tools", r.deny, r.ndeny);
         warn_flag_rules("allow", "--allowed-tools", r.allow, r.nallow);
-        if (!eff.provider[0] || !strcmp(eff.provider, "mock"))
-            fprintf(stderr, "fdx: warning: no model provider is configured; "
-                            "this answer comes from the built-in simulator\n");
+        if (model.login == LOGIN_NONE && !strcmp(model.provider, "mock")) {
+            fprintf(stderr, "Not logged in: no model provider is connected. Start fdx to sign in, or set ANTHROPIC_API_KEY.\n");
+            free(prompt);
+            rules_free(r.allow, r.nallow);
+            rules_free(r.deny, r.ndeny);
+            return 1;
+        }
     }
     managed_rules(&r);
     SessionManager mgr;

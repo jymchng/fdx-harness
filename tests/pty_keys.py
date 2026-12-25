@@ -201,10 +201,10 @@ def test_editor(w):
     a.see("ANSWER to a PEAR and a PLUM")
     a.gone("esc to interrupt")
     a.keys("\x1b[D")
-    a.see("Agents Hub")
+    a.see("a new session")
     a.keys("\x07")
     a.see("and a PLUM")
-    a.see("↵ create")
+    a.see("enter to create")
 
 
 def test_hub_guard(w):
@@ -212,15 +212,15 @@ def test_hub_guard(w):
     a.keys("x\x7f\x1b[D")
     a.see("again to open agents")
     a.keys("\x1b[D")
-    assert "sections" not in a.text() and "Agents Hub ·" not in a.text(), a.text()
+    assert "a new session" not in a.text(), a.text()
     a.pump(1)
     a.keys("\x1b[D")
-    a.see("Agents Hub ·")
+    a.see("a new session")
     a.keys("\x1b")
-    a.gone("Agents Hub ·")
+    a.gone("a new session")
     a.pump(2.1)
     a.keys("\x1b[D")
-    a.see("Agents Hub ·")
+    a.see("a new session")
 
 
 def test_file(w):
@@ -257,7 +257,7 @@ def test_file(w):
     a.keys("\x13")
     a.until("the old key at work", lambda: a.text().count("Prompt stashed") == 2)
     a.keys("\x1bh")
-    a.see("Agents Hub ·")
+    a.see("a new session")
 
 
 def test_keybindings_command(w):

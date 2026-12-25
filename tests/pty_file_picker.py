@@ -25,7 +25,7 @@ class App:
             f.write("[ui]\nanimation = false\n")
         self.fd, slave = pty.openpty()
         fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
-        env = dict(os.environ, TERM="xterm-256color", FDX_PROVIDER="mock", FDX_CONFIG=self.cfg,
+        env = dict(os.environ, TERM="xterm-256color", FDX_PROVIDER="mock", FDX_START_VIEW="agents", FDX_CONFIG=self.cfg,
                    HOME=self.rt, FDX_RUNTIME_DIR=self.rt, FDX_TRUST_FILE=trust_env(proj, self.rt),
                    FDX_SESSION_BIN=BIN + "-session")
         self.p = subprocess.Popen([BIN, proj], stdin=slave, stdout=slave, stderr=slave,
@@ -59,7 +59,7 @@ class App:
         self.send("\x1b[200~" + text + "\x1b[201~", settle)
 
     def open_session(self):
-        assert self.wait(lambda t: "Agents Hub" in t), "hub"
+        assert self.wait(lambda t: "a new session" in t), "hub"
         time.sleep(0.3)
         self.send("\x0e", 0.5)
         self.send("hello\r")

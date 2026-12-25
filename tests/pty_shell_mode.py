@@ -90,12 +90,11 @@ def main():
     failure = None
     try:
         pump(0.6)
-        send("\x0e", 0.5)
-        if not wait_for("New Session", 6.0):
-            failure = "New Session screen never appeared"
+        if not wait_for("Try ", 6.0):
+            failure = "no prompt appeared"
         else:
             send("say hello\r", 0.5)
-            if not wait_for("session-", 10.0):
+            if not wait_for("backend", 15.0):
                 failure = "session never attached"
             else:
                 end = time.time() + 12.0

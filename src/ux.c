@@ -554,13 +554,22 @@ static int hint_append(char *out, size_t n, size_t *len, const char *hint) {
     return 1;
 }
 
-void ux_hub_count_line(int waiting, int working, int ready, int completed,
+void ux_model_label(const char *id, char *out, size_t n) {
+    char word[4][24];
+    int k = 0;
+    if (!strncmp(id, "claude-", 7))
+        k = sscanf(id + 7, "%23[a-z]-%23[0-9]-%23[0-9]", word[0], word[1], word[2]);
+    if (k < 2 || strlen(word[1]) > 2) { snprintf(out, n, "%s", id); return; }
+    snprintf(out, n, "%c%s %s%s%s", toupper((unsigned char)word[0][0]), word[0] + 1, word[1],
+             k > 2 && strlen(word[2]) < 3 ? "." : "", k > 2 && strlen(word[2]) < 3 ? word[2] : "");
+}
+
+void ux_hub_count_line(int waiting, int working, int completed,
                        char *out, size_t n) {
     if (!out || n == 0) return;
     out[0] = 0;
     struct { int count; const char *label; } parts[] = {
-        { waiting, "waiting" }, { working, "working" },
-        { ready, "ready" }, { completed, "completed" },
+        { waiting, "awaiting input" }, { working, "working" }, { completed, "completed" },
     };
     size_t used = 0;
     for (size_t i = 0; i < sizeof parts / sizeof *parts; i++) {
@@ -570,31 +579,18 @@ void ux_hub_count_line(int waiting, int working, int ready, int completed,
         if (w < 0 || (size_t)w >= n - used) break;
         used += (size_t)w;
     }
-    if (!out[0]) snprintf(out, n, "no sessions");
+    if (!out[0]) snprintf(out, n, "nothing running");
 }
 
-int ux_hub_hints(int width, int details, char *out, size_t n) {
-    static const char *const base[]   = { "type a task", "enter attach", "space reply", "? help", "tab details" };
-    static const char *const more[]   = { "ctrl+f filter", "alt+p model", "↑↓ select", "ctrl+r rename" };
-    static const char *const extra[]  = { "ctrl+s compact", "alt+d detach", "ctrl+c quit" };
+int ux_hub_hints(int width, int details, int sessions, char *out, size_t n) {
+    static const char *const base[]   = { "? for shortcuts", "enter to open", "space to reply" };
     static const char *const detail[] = { "↑↓ session", "? help", "alt+j/k agent", "alt+s stop", "alt+a spawn", "alt+p model", "tab close" };
     if (!out || n == 0) return 0;
     out[0] = 0;
-    size_t len = 0;
+    size_t len = 0, limit = width > 6 ? (size_t)width - 4 : 8;
+    size_t all = details ? sizeof detail / sizeof *detail : sessions ? sizeof base / sizeof *base : 1;
     int count = 0;
-    size_t limit = width > 6 ? (size_t)width - 4 : 8;
-    if (details) {
-        for (size_t i = 0; i < sizeof detail / sizeof *detail; i++)
-            count += hint_append(out, limit, &len, detail[i]);
-    } else {
-        for (size_t i = 0; i < sizeof base / sizeof *base; i++)
-            count += hint_append(out, limit, &len, base[i]);
-        for (size_t i = 0; i < sizeof more / sizeof *more; i++)
-            count += hint_append(out, limit, &len, more[i]);
-        for (size_t i = 0; i < sizeof extra / sizeof *extra; i++)
-            count += hint_append(out, limit, &len, extra[i]);
-    }
-    if (count == 0) hint_append(out, limit, &len, "? help");
+    for (size_t i = 0; i < all; i++) count += hint_append(out, limit, &len, details ? detail[i] : base[i]);
     return count;
 }
 

@@ -45,6 +45,7 @@ of it. `--setting-sources` leaves files out
 | `worktree` | [worktrees](worktrees.md) |
 | `theme`, `themes` | [themes](themes.md) |
 | `keybindings` | six keys; all others in `~/.claude/keybindings.json` ([keys](ux/keyboard-shortcuts.md#keybindingsjson)) |
+| `startView` | `"agents"`: `fdx` opens the agents view and not a conversation; also `FDX_START_VIEW=agents` |
 | `animation`, `showTimestamps`, `autoScroll`, `showActivity` | what the screen shows |
 | `persistShell` | keep the folder and variables of your `!` commands with the session, for when it is opened again |
 

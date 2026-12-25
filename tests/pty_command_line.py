@@ -237,7 +237,7 @@ def works_in(w, mode, args, typed):
         message, made = message % i, os.path.join(w.proj, "made%d" % i)
         a = w.app(*(args if typed else args + [message]))
         if typed:
-            a.see("Agents Hub")
+            a.see("a new session")
             a.say(message)
         if asks and not done:
             a.see(CARD)
@@ -305,7 +305,7 @@ def test_other_options_from_the_start_screen(w):
         f.write("FROM-THE-LIBRARY")
     a = w.app("--model", "gpt-5-large", "--effort", "low", "--add-dir", lib, "--append-system-prompt", "RULE-ONE",
               "--tools", "Read", "--settings", '{"permissions": {"deny": ["Read(notes/**)"]}}')
-    a.see("Agents Hub")
+    a.see("a new session")
     a.say("read: " + os.path.join(lib, "note"))
     a.see("FROM-THE-LIBRARY")
     assert Model.models[-1] == "gpt-5-large" and Model.tools[-1] == ["Read"], (Model.models, Model.tools)

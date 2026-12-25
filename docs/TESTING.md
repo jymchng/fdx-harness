@@ -70,7 +70,8 @@ refuses, and the memory figure of `pty_file_picker.py --bench`, read from `/proc
 ```sh
 make -j3 -k -Otarget smoke      # as CI runs it: three scripts at a time, goes on after a failure
 make smoke      # one after the other: PTY-driven UI flow with on-screen assertions, then @ picker, ! shell-mode, exit and theme hot-reload tests
-python3 tests/pty_hub_typing.py [name…]  # typed text is never lost or a shortcut; cut and simulated answers say so (part of smoke)
+python3 tests/pty_hub_typing.py [name…]  # typed text is never lost or a shortcut; cut answers say so (part of smoke)
+python3 tests/pty_start.py [name…]       # start in a conversation, API key question, sign-in, `fdx agents` (part of smoke)
 python3 tests/pty_command_line.py [name…]  # fdx "do this", -c/-r with a prompt, names, forks, models; no option is ignored (part of smoke)
 python3 tests/test_documented_settings.py [name…]  # keys and variables under Claude Code's names: address, token, headers, apiKeyHelper, proxy, screen, cleanup (part of mock-check)
 python3 tests/test_sandbox_run.py [name…]  # the sandbox in the real program: what runs where, who is asked, /sandbox (part of mock-check)

@@ -31,6 +31,8 @@ typedef struct {
  * free-form provider identity: a provider id is a slug, independent of the
  * wire dialect it speaks. */
 #define FDX_PROVIDER_ID_MAX      64
+/* LOGIN_NONE: there is no login of any kind, so no model can answer */
+enum { LOGIN_CHOSEN = 0, LOGIN_ENV, LOGIN_STORED, LOGIN_NONE };
 #define FDX_DIALECT_MAX          16
 #define FDX_KEY_ENV_MAX          64
 #define FDX_MAX_CUSTOM_PROVIDERS 16
@@ -178,6 +180,8 @@ typedef struct Config {
 
     char default_model[64];
     int  provider_set;                /* the person chose the provider, "mock" too */
+    int  login;                       /* if nobody did: where the provider comes from, LOGIN_* */
+    int  start_agents;                /* "startView": fdx opens the agents view, as before */
     char provider[FDX_PROVIDER_ID_MAX];
     char provider_base_url[256];
     char dialect[FDX_DIALECT_MAX];     /* explicit wire dialect, "" = auto */
@@ -578,6 +582,7 @@ const CustomProvider *config_provider_find(const Config *c, const char *id);
 int config_supports_images(const Config *c);
 /* Apply the custom definition of c->provider to the explicit fields that are
  * still empty (base URL, dialect, key env). Called after settings load. */
+void config_login(Config *c);
 void config_apply_provider(Config *c);
 
 /* ---- permission rules (shared by the settings parser and permissions.c) ---- */

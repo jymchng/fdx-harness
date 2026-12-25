@@ -944,6 +944,119 @@ static int trust_reply(App *ap, int yes) {
     return 1;
 }
 
+/* The answers about keys in the environment, one a line: "y HASH", "n HASH" */
+static int env_key_answer(const char *key, int answer) {
+    char *home = fs_home_dir(), *dir = path_join(home, ".local/state/fdx"), *path = path_join(dir, "env-keys"), *text = NULL;
+    char line[24];
+    size_t n = 0;
+    int said = -1;
+    snprintf(line, sizeof line, "%016llx", (unsigned long long)hash_str(key));
+    if (fs_exists(path) && fs_read_file(path, &text, &n) != 0) text = NULL;
+    const char *at = text ? strstr(text, line) : NULL;
+    if (at && at - text >= 2) said = at[-2] == 'y';
+    if (answer >= 0 && said < 0 && fs_mkdir_p(dir) == 0) {
+        char *all = xstrdupf("%s%c %s\n", text ? text : "", answer ? 'y' : 'n', line);
+        if (fs_write_file(path, all, strlen(all)) == 0) said = answer;
+        free(all);
+    }
+    free(text);
+    free(path);
+    free(dir);
+    free(home);
+    return answer >= 0 ? answer : said;
+}
+
+/* A question before the start. 1: a row was chosen; 0: Esc. */
+static int start_question(App *ap, AppState state, int rows) {
+    ap->state = state;
+    ap->signin_sel = 0;
+    msleep(300);
+    term_discard_input();
+    for (;;) {
+        ap->dirty = 1;
+        ui_render(ap);
+        Key k;
+        if (!term_read_key(&k, -1)) { if (term_eof()) return 0; continue; }
+        if (k.code == K_UP) ap->signin_sel = (ap->signin_sel + rows - 1) % rows;
+        else if (k.code == K_DOWN || k.code == K_TAB) ap->signin_sel = (ap->signin_sel + 1) % rows;
+        else if (k.code == K_ESC || k.code == CTRL_KEY('c')) return 0;
+        else if (k.code == K_ENTER) return 1;
+        else if (k.code == K_CHAR && k.cp >= '1' && (int)k.cp < '1' + rows) { ap->signin_sel = (int)k.cp - '1'; return 1; }
+    }
+}
+
+/* The key itself, never shown. 1: it is stored. */
+static int signin_key(App *ap, const char *provider) {
+    ap->signin_step = 2;
+    ap->signin_provider = provider;
+    ap->signin_note = NULL;
+    ed_clear(&ap->signin_ed);
+    for (;;) {
+        ap->dirty = 1;
+        ui_render(ap);
+        Key k;
+        if (!term_read_key(&k, -1)) { if (term_eof()) return 0; continue; }
+        if (k.code == K_ESC || k.code == CTRL_KEY('c')) { ed_clear(&ap->signin_ed); return 0; }
+        if (k.code == K_PASTE) {
+            size_t n = 0;
+            const char *text = term_paste(&n);
+            for (size_t i = 0; text && i < n; i++) if ((unsigned char)text[i] > 32) ed_insert_cp(&ap->signin_ed, (unsigned char)text[i]);
+        } else if (k.code == K_ENTER && ap->signin_ed.buf.len) {
+            AuthCredential c;
+            memset(&c, 0, sizeof c);
+            snprintf(c.provider, sizeof c.provider, "%s", provider);
+            snprintf(c.kind, sizeof c.kind, "api_key");
+            int fits = ap->signin_ed.buf.len < sizeof c.api_key;
+            if (fits) snprintf(c.api_key, sizeof c.api_key, "%s", ap->signin_ed.buf.s);
+            int ok = fits && auth_store(&c) == 0;
+            memset(&c, 0, sizeof c);
+            memset(ap->signin_ed.buf.s, 0, ap->signin_ed.buf.len);
+            ed_clear(&ap->signin_ed);
+            if (ok) return 1;
+            ap->signin_note = "The key could not be saved.";
+        } else if (k.code == K_CHAR && k.cp > 32 && k.cp < 127) ed_insert_cp(&ap->signin_ed, k.cp);
+        else if (k.code == K_BSP) ed_backspace(&ap->signin_ed);
+    }
+}
+
+/* Who answers? 0: the person left without an answer. */
+static int sign_in(App *ap) {
+    static const char *const OTHER[] = { "openai", "google", "xai" };
+    while (ap->cfg.login == LOGIN_NONE) {
+        ap->signin_step = 0;
+        if (!start_question(ap, ST_SIGN_IN, 3)) return 0;
+        if (ap->signin_sel == 0) signin_key(ap, "anthropic");
+        else if (ap->signin_sel == 1) {
+            char *args[] = { "auth", "login", "codex", NULL };
+            term_suspend();
+            auth_cli(3, args);
+            term_resume();
+        } else {
+            ap->signin_step = 1;
+            if (start_question(ap, ST_SIGN_IN, 3)) signin_key(ap, OTHER[ap->signin_sel]);
+        }
+        config_login(&ap->cfg);
+    }
+    return 1;
+}
+
+/* Before anything else: the key of the environment is used only after a yes,
+ * asked once, and without any login fdx asks for one. */
+static int login_prompt(App *ap) {
+    const char *key = getenv("ANTHROPIC_API_KEY");
+    if (ap->cfg.login == LOGIN_ENV && key && *key && !getenv("ANTHROPIC_AUTH_TOKEN") && !ap->cfg.api_key_helper[0]) {
+        int use = env_key_answer(key, -1);
+        if (use < 0) use = env_key_answer(key, start_question(ap, ST_KEY_ASK, 2) && ap->signin_sel == 0);
+        if (!use) {                                 /* neither here nor in the sessions */
+            unsetenv("ANTHROPIC_API_KEY");
+            config_login(&ap->cfg);
+        }
+    }
+    int ok = sign_in(ap);
+    snprintf(ap->launch_provider, sizeof ap->launch_provider, "%s", ap->cfg.provider);
+    return ok;
+}
+
 static int trust_prompt(App *ap, int ask) {
     ap->state = ST_TRUST;
     ap->trust_ask = ask;
@@ -1312,6 +1425,8 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
         ap.start_model = 1;
     }
     ap.verbose_asked = args->verbose;
+    if (args->agents_view) ap.cfg.start_agents = 1;
+    ed_init(&ap.signin_ed);
     snprintf(ap.launch_provider, sizeof ap.launch_provider, "%s", ap.cfg.provider);
     snprintf(ap.launch_model, sizeof ap.launch_model, "%s", ap.cfg.default_model);
     snprintf(ap.launch_base_url, sizeof ap.launch_base_url, "%s", ap.cfg.provider_base_url);
@@ -1404,6 +1519,11 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
      * No/Esc. Nothing in the project is opened before the answer. */
     int trust_ok = 1;
     char wanted_id[FDX_SESSION_ID_LEN + 1];      /* outlives app_run() */
+    if (!login_prompt(&ap)) {
+        term_restore();
+        printf("fdx did not start because no model provider is connected.\n");
+        return 1;
+    }
     ap.trust_ph = project_brings(ap.root);
     if (ap.trust_ph.waiting) trust_prompt(&ap, TRUST_ASK_HOOKS);
     if (!trust_is_trusted(ap.root)) {
@@ -1573,6 +1693,13 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
         ap.shell_thread_live = 0;
     }
     if (ap.pending_create) pthread_join(ap.create_thread, NULL);
+    /* a conversation in which nothing was said leaves nothing behind */
+    int unused = ap.cur && app_session_blank(&ap, ap.cur);
+    if (ap.pending_create && !ap.create_task && !ap.create_resume_id[0])
+        snprintf(ap.blank_id, sizeof ap.blank_id, "%s", ap.create_id);
+    else if (!unused) ap.blank_id[0] = 0;
+    if (ap.blank_id[0] && smgr_stop(&ap.smgr, ap.blank_id, 2000) != 0) smgr_kill(&ap.smgr, ap.blank_id);
+    if (unused) ap.cur = NULL;
     char *tree_said = NULL;
     if (trust_ok) worktree_end(&ap, args->worktree, &tree_said);
 
@@ -1682,6 +1809,12 @@ static int run_command(int argc, char **argv) {
     /* `fdx agents [--json]` is the reference's machine listing of live
      * sessions; it is the session list under a friendlier name. */
     if (!strcmp(cmd, "agents")) {
+        if (argc == 1 && isatty(0) && isatty(1)) {
+            CliArgs none;
+            memset(&none, 0, sizeof none);
+            none.agents_view = 1;
+            return tui_main(&none, NULL);
+        }
         char *args[4] = { "session", "list", argc > 1 ? argv[1] : NULL, NULL };
         if (argc > 2 || (argc == 2 && strcmp(argv[1], "--json"))) {
             fprintf(stderr, "usage: fdx agents [--json]\n");
