@@ -21,9 +21,6 @@ Every merge is a release of its own; the number in brackets is the pull request.
   every conversation, as notes and not as instructions. `/memory`,
   `autoMemoryEnabled: false` or `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1` turns it off.
 - `/memory` opens an instruction file or a note in your editor.
-- Output styles: `/output-style` lists and switches them. Five are built in, and
-  your own Markdown files in `.claude/output-styles/` or `.fdx/output-styles/`
-  work. A project's own styles wait for your trust. (#351)
 - `/rewind` restores code and conversation, only one of them, or summarizes from
   or up to the prompt you choose. It names the files that would go back first.
   (#357)

@@ -112,6 +112,8 @@ conversation alone, so name a check in the condition. The footer shows
 `/goal active`.
 
 - `/goal` alone: time, turns, tokens and the last answer. `/goal clear` ends it.
+- A goal allows nothing: commands and files are asked about as always. For work
+  without questions choose a [mode or rules](../permissions.md) first.
 - An error you have to mend clears the goal; after others fdx tries three more times.
 - After several turns without any tool call fdx waits for you, and the goal stays.
 - While a subagent or a command runs in the background the goal is not judged. After

@@ -61,7 +61,8 @@
 - **What you see.** A call shows the server and the tool, several in a row are one
   line (Ctrl+O shows all), and the model sees pictures that a server returns.
 - **Questions of a server.** A server can ask you something during a call: fdx shows
-  its name and a form with its fields, or a link (`http://` or `https://`) that opens
+  its name and a form with its fields (`*`: has to be
+  filled in), or a link (`http://` or `https://`) that opens
   after your yes. `Decline` says no, Esc cancels. With `-p` nobody can answer, so it
   is cancelled; the hooks `Elicitation` and `ElicitationResult` can answer.
 - **Long calls.** A call of the main conversation that takes more than two minutes
