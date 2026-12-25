@@ -3795,6 +3795,7 @@ next_prompt:
 void engine_start(AgentMgr *m, Agent *a) {
     eng_lock(a);
     if (a->thread_state == 1) { eng_unlock(a); return; }
+    a->thread_state = 1;        /* before the thread is there: a short turn is over at once, and says 2 */
     a->cancel = 0;
     free(a->last_error); a->last_error = NULL;
     a->status = AG_WORKING;
@@ -3808,11 +3809,11 @@ void engine_start(AgentMgr *m, Agent *a) {
     if (pthread_create(&a->th, NULL, engine_main, arg) != 0) {
         free(arg);
         eng_lock(a);
+        a->thread_state = 0;
         a->status = AG_FAILED;
         a->last_error = xstrdup("could not start agent thread");
         eng_unlock(a);
         ev_post(EV_STATUS, a->id);
         return;
     }
-    a->thread_state = 1;
 }
