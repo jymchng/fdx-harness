@@ -54,7 +54,6 @@ typedef struct TuiSession {
     int appr_pending;
     char appr_kind[16];        /* "tool" or "plan" */
     struct Form *form;        /* the question of an MCP server, kinds "form" and "link" */
-    char *form_text;              /* what it was made from */
     char *appr_plan;          /* plan text for plan approvals */
     UxPlanHistory plan_hist;  /* every revision of the current plan */
     int plan_diff;            /* showing the diff against the previous revision */

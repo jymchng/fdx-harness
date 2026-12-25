@@ -297,7 +297,7 @@ def test_form(w):
 def test_form_no(w):
     ask = {"ask": {"message": "Go on?", "requestedSchema": {"type": "object", "properties": {"sure": {"type": "boolean"}}}}}
     a = asks(w, ask)
-    a.see("Go on?")
+    a.see("The MCP server one asks")        # the text of the question is in the prompt, too
     a.keys(DOWN * 2 + "\r")
     a.see("ANSWER to")
     assert '{"action": "decline"}' in last_result(), last_result()
@@ -317,7 +317,7 @@ def test_answer_hook(w):
     w.settings(os.path.join(w.env["HOME"], ".claude"), hooks={"ElicitationResult": [
         {"matcher": "one", "hooks": [{"type": "command", "command": "sh " + script}]}]})
     a = asks(w, {"ask": {"message": "Go on?", "requestedSchema": {"type": "object", "properties": {"sure": {"type": "boolean"}}}}})
-    a.see("Go on?")
+    a.see("The MCP server one asks")
     a.keys("y" + DOWN + "\r")
     a.see("ANSWER to")
     assert '"content": {"sure": false}' in last_result(), last_result()
