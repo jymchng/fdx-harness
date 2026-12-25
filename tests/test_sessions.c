@@ -406,6 +406,8 @@ static void test_cross_session_message(Config *cfg) {
     setenv("FDX_MODEL", "mock-model", 1);
     setenv("FDX_BASE_URL", url, 1);
     setenv("ANTHROPIC_API_KEY", "test-key", 1);
+    /* no list of skills before the first message: its text is compared whole */
+    setenv("CLAUDE_CODE_DISABLE_BUNDLED_SKILLS", "1", 1);
     make_project(PROJ_A);
     SessionManager mgr;
     CHECK(smgr_init(&mgr, cfg) == 0);
@@ -492,6 +494,7 @@ static void test_cross_session_message(Config *cfg) {
     unsetenv("FDX_MODEL");
     unsetenv("FDX_BASE_URL");
     unsetenv("ANTHROPIC_API_KEY");
+    unsetenv("CLAUDE_CODE_DISABLE_BUNDLED_SKILLS");
 }
 
 static void test_log_path(void) {

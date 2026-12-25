@@ -587,6 +587,11 @@ char *utf8_sanitize(const char *s, size_t n) {
     return out.s;
 }
 
+int utf8_invisible(unsigned cp) {
+    return cp < 0x20 || (cp >= 0x7F && cp < 0xA0) || (cp >= 0x200B && cp <= 0x200F) ||
+           (cp >= 0x202A && cp <= 0x202E) || (cp >= 0x2060 && cp <= 0x206F) || cp == 0xFEFF || cp == 0xAD;
+}
+
 /* A repository can put anything into this text: nothing of it may act on the
  * terminal or be left out without a word. */
 char *utf8_visible(const char *in) {
@@ -597,9 +602,7 @@ char *utf8_visible(const char *in) {
         size_t len = c < 0x80 ? 1 : c < 0xE0 ? 2 : c < 0xF0 ? 3 : 4;
         unsigned cp = len == 1 ? c : c & (0x7Fu >> len);
         for (size_t k = 1; k < len; k++) cp = cp << 6 | ((unsigned char)p[k] & 0x3F);
-        int format = (cp >= 0x200B && cp <= 0x200F) || (cp >= 0x202A && cp <= 0x202E) ||
-                     (cp >= 0x2060 && cp <= 0x206F) || cp == 0xFEFF || cp == 0xAD;
-        if (cp < 0x20 || (cp >= 0x7F && cp < 0xA0) || format) sb_addf(&b, "<%04X>", cp);
+        if (utf8_invisible(cp)) sb_addf(&b, "<%04X>", cp);
         else sb_addn(&b, p, len);
         p += len;
     }

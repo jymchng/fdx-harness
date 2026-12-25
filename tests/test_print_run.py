@@ -330,7 +330,113 @@ def mcp(w):
     check(len(res) == 3 and pids[0] and pids[2] and pids[0] != pids[2], "a server that exits is started again", rc, res, err)
 
 
-TESTS = [arguments, piped, resume, compaction, still_ending, live_session, signals, neighbours, failures, lost_output, mcp]
+def commands(w):
+    """A prompt that begins with a skill or a command."""
+    def turn(prompt, *more, **kw):
+        n = len(seen)
+        rc, out, err = w.run("-p", prompt, "--output-format", "json", *more, **kw)
+        try:
+            res = json.loads(out)
+        except ValueError:
+            res = {}
+        return rc, res, err, seen[n:]
+
+    def skill(name, body, top=w.home + "/.claude/skills"):
+        os.makedirs("%s/%s" % (top, name), exist_ok=True)
+        open("%s/%s/SKILL.md" % (top, name), "w").write(body)
+
+    def said(req):
+        c = req["messages"][-1]["content"]
+        return c if isinstance(c, str) else " ".join(p.get("text", "") for p in c)
+
+    skill("greet", "---\ndescription: d\nallowed-tools: Bash(echo *)\n---\nGreet $ARGUMENTS now. !`echo from-shell`")
+    skill("broken", "---\ndescription: d\nallowed-tools: Bash\n---\nLook: !`echo seen; exit 3`")
+    skill("quiet", "---\ndescription: d\nuser-invocable: false\n---\nQUIET")
+    skill("theme", "---\ndescription: d\n---\nMY THEME")
+    skill("help", "---\ndescription: d\n---\nMY HELP $ARGUMENTS")
+    os.makedirs(w.home + "/.claude/commands", exist_ok=True)
+    open(w.home + "/.claude/commands/own.md", "w").write("OWN COMMAND $0")
+
+    rc, res, err, req = turn("/greet Ada /own x")
+    check(rc == 0 and "Greet Ada /own x now. from-shell" in said(req[0]), "a skill", rc, res, err, req[-1:])
+    rc, res, err, req = turn("/own first")
+    check(rc == 0 and "OWN COMMAND first" in said(req[0]), "a command of one's own", rc, res, err)
+    rc, res, err, req = turn("/help me")
+    check(rc == 0 and "MY HELP me" in said(req[0]), "the name help is free", rc, res, err)
+    rc, res, err, req = turn("/broken")
+    check(rc == 1 and not req and res.get("is_error") and "Shell command failed for pattern" in err and "seen" in res["result"],
+          "a shell line that fails ends the run", rc, res, err, req)
+    rc, res, err, req = turn("/quiet")
+    check(rc == 1 and not req and "user-invocable" in err, "a skill only for the model", rc, res, err)
+    rc, res, err, req = turn("/theme")
+    check(rc == 1 and not req and "/theme needs the fdx window" in res.get("result", "") + err and res.get("is_error"),
+          "a command that needs the screen", rc, res, err)
+    rc, res, err, req = turn("/hepl me")
+    check(rc == 0 and len(req) == 1 and "/hepl me" in said(req[0]) and "no command or skill /hepl" in said(req[0]),
+          "an unknown name goes to the model with a note", rc, res, err, req[-1:])
+    for text in ("/-- a comment", "/var/log/syslog is full"):
+        rc, res, err, req = turn(text)
+        check(rc == 0 and text in said(req[0]) and "no command or skill" not in said(req[0]), "no command: " + text, rc, res)
+
+    def local(prompt, want, name, *more):
+        rc, res, err, req = turn(prompt, *more)
+        return check(rc == 0 and not req and want in res.get("result", "") and res.get("local_command") == name and
+                     res["num_turns"] == 0 and res["subtype"] == "success" and not res["is_error"], prompt, rc, res, err, req)
+
+    local("/context", "Context", "context")
+    local("/cost", "total cost", "cost")
+    local("/usage", "total cost", "cost")
+    local("/mcp", "no servers configured", "mcp")
+    local("/output-style", "✓ default", "output_style")
+    local("/output-style explanatory", "Output style: Explanatory", "output_style")
+    kept = w.proj + "/.fdx/settings.local.json"
+    check("Explanatory" in open(kept).read(), "the style is kept for the project")
+    os.remove(kept)
+    local("/compact", "nothing to compact", "compact")
+    local("/config --help", "timestamps", "config")
+    local("/config timestamps=on theme=dark", "theme = dark", "config")
+    have = json.load(open(w.home + "/.config/fdx/settings.json"))
+    check(have.get("showTimestamps") is True and have.get("theme") == "dark", "/config saves", have)
+    for text, want in (("/config nosuch=1", "no setting 'nosuch'"), ("/config", "Usage: /config"), ("/model", "Usage: /model"),
+                       ("/effort loud", "Usage: /effort"), ("/rename \u200b\x07", "That name is empty"),
+                       ("/mcp disable a", "takes no argument"), ("/output-style nosuch", "no output style 'nosuch'")):
+        rc, res, err, req = turn(text)
+        check(rc == 1 and not req and res.get("is_error") and want in err, text, rc, res, err)
+    rc, out, err = w.run("-p", "/theme")
+    check(rc == 1 and not out and "needs the fdx window" in err, "text: an error is on stderr", rc, out, err)
+    rc, out, err = w.run("-p", "/mcp")
+    check(rc == 0 and out == "MCP: no servers configured.\n", "text: the result is on stdout", rc, out, err)
+
+    lines = "".join(json.dumps({"type": "user", "message": {"role": "user", "content": t}}) + "\n" for t in
+                    ("/model other-1", "hello", "/rename night\u200bshift", "/effort status", "hello again", "/compact"))
+    n = len(seen)
+    before = open(w.home + "/.config/fdx/settings.json").read()
+    rc, out, err = w.run("-p", "--input-format", "stream-json", "--output-format", "stream-json", feed=lines)
+    ev = [json.loads(ln) for ln in out.splitlines()]
+    res = [e for e in ev if e["type"] == "result"]
+    check(rc == 0 and len(res) == 6 and seen[n]["model"] == "other-1" and "Model set to openai/other-1" in res[0]["result"],
+          "/model counts for this session", rc, [r["result"] for r in res], err, [q["model"] for q in seen[n:]])
+    check(before == open(w.home + "/.config/fdx/settings.json").read(), "and is not saved")
+    check(len(res) == 6 and res[2]["result"] == "Session renamed to: night shift", "/rename", res[2:3])
+    texts = [e["message"]["content"][0].get("text") for e in ev if e["type"] == "assistant"]
+    check(len(res) == 6 and res[0]["result"] in texts and res[5]["result"] in texts, "the text comes as a message too", texts)
+    mark = [e for e in ev if e.get("subtype") == "compact_boundary"]
+    check(len(mark) == 1 and mark[0]["compact_metadata"]["trigger"] == "manual" and mark[0]["compact_metadata"]["pre_tokens"] > 0,
+          "compact_boundary", mark, res[5:])
+    init = ev[0]
+    check({"compact", "context", "cost", "mcp", "model", "greet", "own", "code-review", "debug"} <= set(init.get("slash_commands", [])) and
+          not {"theme", "quiet"} & set(init["slash_commands"]) and
+          {"greet", "quiet"} <= set(init.get("skills", [])) and "general-purpose" in init.get("agents", []),
+          "init names commands, skills and agents", {k: init.get(k) for k in ("slash_commands", "skills", "agents")})
+    rc, out, err = w.run("--resume", "night shift", "-p", "hello")
+    check(rc == 0, "the new name finds the conversation", rc, out, err)
+
+    rc, res, err, req = turn("/greet Ada", "--disable-slash-commands")
+    check(rc == 0 and "/greet Ada" in said(req[0]) and "no command or skill" not in said(req[0]) and "Greet Ada" not in said(req[0]),
+          "--disable-slash-commands", rc, res, err)
+
+
+TESTS = [arguments, piped, resume, commands, compaction, still_ending, live_session, signals, neighbours, failures, lost_output, mcp]
 
 
 def main():

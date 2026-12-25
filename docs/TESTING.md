@@ -85,11 +85,12 @@ python3 tests/test_own_agents.py [name…]  # kinds of subagents: files, --agent
 python3 tests/test_agent_messages.py [name…]  # SendMessage, ListAgents, model and effort of one Agent call, limits (part of smoke)
 python3 tests/test_skill_scope.py [name…]  # hooks in skills and agent files, skills above and below the folder, skillOverrides (part of smoke)
 python3 tests/pty_skills.py [name…]     # /skills, hooks of a skill you run, /add-dir of a folder below (part of smoke)
+python3 tests/pty_bundled_skills.py [name…]  # the skills that come with fdx: /code-review, /security-review, /debug, disableBundledSkills (part of smoke)
 python3 tests/test_plugin_parts.py [name…]  # plugins: each part of one in the real program, and what keeps it out
 python3 tests/test_plugin_store.py [name…]  # marketplaces and installed plugins, with local git repositories
 python3 tests/pty_plugins.py [name…]        # /plugin, /reload-plugins, and the question about plugins of Claude Code
 python3 tests/test_unknown_project.py [name…]  # fdx -p in a folder nobody decided about: what is used, what is not, after a no, with --bare (part of smoke)
-python3 tests/test_print_run.py [name…]  # fdx -p from outside: arguments, piped input, resume, signals, failures, lost output, MCP (part of smoke)
+python3 tests/test_print_run.py [name…]  # fdx -p from outside: arguments, piped input, resume, commands and skills, signals, failures, lost output, MCP (part of smoke)
 FDX_PROVIDER=… FDX_MODEL=… ANTHROPIC_API_KEY=… python3 tests/real_model.py [name…]  # 30 tasks for fdx -p with a real model; by hand only, never in CI: it costs money
 make mock-check # mock Messages API: SSE, validation, MOCK_FAULT injection
 python3 tests/test_resume_compacted.py [name…]  # compact, resume, and what the next request holds, in both dialects (part of mock-check)

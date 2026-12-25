@@ -40,8 +40,10 @@ Claude Code, `[FDX]` how fdx does it.
 | `/btw <question>` | a subagent that only reads answers a question on the side |
 | `/diff` | go through the changes: accept or revert files |
 | `/files` | the files of the project |
-| `/code-review [focus]` | the model reviews the changes in the working tree |
-| `/security-review [focus]` | the same for security |
+| `/code-review [level] [flags] [target]` | an agent in the background looks for bugs in this branch, a pull request, a range or a path ([details](skills-reference.md#skills-that-come-with-fdx)) |
+| `/security-review [focus]` | what this branch adds, for security |
+| `/simplify [target]` | clean up the changed code and apply the fixes |
+| `/verify`, `/run` | start the app and see a change work |
 | `/findings [id\|waive <id>]` | what the reviews of the engine found; waive one |
 
 ### Model and rules
@@ -67,6 +69,7 @@ Claude Code, `[FDX]` how fdx does it.
 | `/reload-skills` | read them again |
 | `/hooks` | the hooks and what fdx did not understand ([details](hooks-reference.md)) |
 | `/memory` | instruction files and notes: what is loaded, what waits, what is not loaded and why; Enter opens one in your editor. Turns [auto memory](../auto-memory.md) on and off |
+| `/fewer-permission-prompts` | allow the read-only commands you are asked about again and again |
 | `/init [focus]` | the model reads the project and writes `CLAUDE.md`, or improves the file that is there. Also `fdx -p /init` |
 
 ### Screen and settings
@@ -94,10 +97,14 @@ Claude Code, `[FDX]` how fdx does it.
 | `/cost` | tokens and cost by model |
 | `/insights` | an HTML report of the sessions on this machine |
 | `/doctor` | runtime folder, model, settings and what in them has no effect |
-| `/debug` | paths and versions for a bug report |
+| `/debug [what goes wrong]` | the model looks for the fault in the log of this session |
 | `/bug [description]` | write a report to a local file; nothing is sent |
 | `/changelog [N]` | the `CHANGELOG.md` of your project |
 | `/help` | all commands |
+
+`/code-review`, `/security-review`, `/simplify`, `/verify`, `/run`, `/debug` and
+`/fewer-permission-prompts` are skills that come with fdx; yours of the same name
+replace them.
 
 Besides these there are your [skills and commands](skills-reference.md), the prompts of
 MCP servers (`/server:prompt`) and `/heapdump`, which is not in the menu and only
@@ -152,6 +159,7 @@ The menu shows them next to the command and finds them while you type.
 | `/settings` | `/config` |
 | `/color` | `/theme` |
 | `/checkup` | `/doctor` |
+| `/review` | `/code-review` |
 | `/allowed-tools` | `/permissions` |
 | `/list-agents`, `/peers` | `/agents` |
 | `/plugins`, `/marketplace` | `/plugin` |

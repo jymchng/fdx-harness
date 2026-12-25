@@ -100,6 +100,7 @@ def test_switch(w):
     os.chmod(os.path.join(w.base, "editor"), 0o755)
     w.env["EDITOR"] = os.path.join(w.base, "editor")
     w.env.pop("VISUAL", None)
+    w.env["CLAUDE_CODE_DISABLE_BUNDLED_SKILLS"] = "1"     # their list would stand before the message
     a = w.app("hello")
     a.see("ANSWER to")
     place = folder(w)

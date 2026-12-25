@@ -23,6 +23,9 @@ void log_level_from_env(void);
 /* direct output to a file (append). NULL path -> stderr. 0 = ok */
 int  log_set_file(const char *path);
 void log_close(void);
+/* that file (malloc'd), or NULL */
+char *log_file(void);
+LogLevel log_level(void);
 
 void log_msg(LogLevel lv, const char *fmt, ...)
 #if defined(__GNUC__)
