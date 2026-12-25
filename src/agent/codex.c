@@ -72,7 +72,10 @@ static void add_message(JVal *input, const JVal *m) {
         const JVal *call = j_arr_get(calls, i), *fn = j_obj_get(call, "function");
         JVal *o = item("function_call");
         j_obj_set(o, "name", j_str(text_of(fn, "name")));
-        j_obj_set(o, "arguments", j_str(*text_of(fn, "arguments") ? text_of(fn, "arguments") : "{}"));
+        const char *args = text_of(fn, "arguments");
+        JVal *whole = *args ? j_parse(args, strlen(args)) : NULL;       /* what was no object was answered as a fault */
+        j_obj_set(o, "arguments", j_str(whole && whole->t == J_OBJ ? args : "{}"));
+        j_free(whole);
         j_obj_set(o, "call_id", j_str(text_of(call, "id")));
         j_arr_add(input, o);
     }
@@ -140,8 +143,8 @@ static void add_id(JVal *out, JVal *seen, const JVal *m, int show) {
 int codex_known(const char *url, char **first) {
     pthread_mutex_lock(&g_mx);
     size_t n = strlen(g_base);
-    int ok = n && !strncmp(url, g_base, n) && url[n] == '/' && now_ms() - g_at < 15 * 60 * 1000;
-    if (ok && g_first[0]) *first = xstrdup(g_first);
+    int ok = n && g_first[0] && !strncmp(url, g_base, n) && url[n] == '/' && now_ms() - g_at < 15 * 60 * 1000;
+    if (ok) *first = xstrdup(g_first);
     pthread_mutex_unlock(&g_mx);
     return ok;
 }
@@ -210,6 +213,23 @@ char *codex_page(const char *body) {
     return !page ? xstrdupf("ChatGPT answered with something fdx cannot read: %s", some)
          : xstrdupf("a web page came instead of an answer%s%s%s. A proxy, a firewall or ChatGPT itself may be holding the request back",
                     *some ? " (\"" : "", some, *some ? "\")" : "");
+}
+
+char *codex_said(const char *body, const char *token) {
+    if (!body || !body[strspn(body, " \t\r\n")]) return NULL;
+    char *text = xstrdup(body), *out = NULL;
+    if (token) codex_hide(text, token);
+    JVal *v = j_parse(text, strlen(text));
+    if (v && v->t == J_OBJ) {
+        const JVal *e = j_obj_get(v, "error"), *d = j_obj_get(v, "detail");
+        const char *said = j_as_str(d, "");
+        if (!*said) said = text_of(d && d->t == J_OBJ ? d : e && e->t == J_OBJ ? e : v, "message");
+        if (!*said) said = j_as_str(e, "");
+        out = *said ? xstrdup(said) : xstrndup(text, 300);
+    } else out = codex_page(text);
+    j_free(v);
+    free(text);
+    return out;
 }
 
 void codex_hide(char *text, const char *token) {

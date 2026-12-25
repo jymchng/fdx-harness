@@ -25,7 +25,7 @@
 #include <unistd.h>
 
 #define MODELS_STATUS_MARKER "__FDX_MODELS_STATUS__:"
-#define MODELS_BODY_MAX      (1024 * 1024)   /* a model list is never this big */
+#define MODELS_BODY_MAX      (8 * 1024 * 1024)   /* that of ChatGPT carries instructions for each model */
 
 static int g_timeout_seconds = 5;
 
@@ -257,6 +257,13 @@ static void seterr(char *err, size_t errn, const char *fmt, ...) {
 
 int model_discovery_fetch(const Config *cfg, char ***out, size_t *n,
                           char *err, size_t errn) {
+    int status;
+    return model_discovery_ask(cfg, out, n, err, errn, &status);
+}
+
+int model_discovery_ask(const Config *cfg, char ***out, size_t *n,
+                        char *err, size_t errn, int *http) {
+    *http = 0;
     if (out) *out = NULL;
     if (n) *n = 0;
     if (err && errn) err[0] = 0;
@@ -311,7 +318,9 @@ int model_discovery_fetch(const Config *cfg, char ***out, size_t *n,
 
     char *body = NULL;
     int status = 0, curl_rc = 0;
-    int rc = http_get(url, auth.lines, g_timeout_seconds, &body, &status, &curl_rc);
+    int rc = http_get(url, auth.lines, codex && !strcmp(cfg->default_model, "default") && g_timeout_seconds < 15 ? 15 : g_timeout_seconds, &body, &status, &curl_rc);
+    *http = status;
+    char *said = codex && !rc && status && (status < 200 || status >= 300) ? codex_said(body, auth.token) : NULL;
     auth_headers_free(&auth);
     if (rc != 0) {
         seterr(err, errn, "could not run curl");
@@ -324,7 +333,8 @@ int model_discovery_fetch(const Config *cfg, char ***out, size_t *n,
         return -1;
     }
     if (status < 200 || status >= 300) {
-        seterr(err, errn, "HTTP %d from the model endpoint", status);
+        seterr(err, errn, "HTTP %d%s%.200s", status, said ? ": " : " from the model endpoint", said ? said : "");
+        free(said);
         free(body);
         return -1;
     }

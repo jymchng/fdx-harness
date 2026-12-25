@@ -35,7 +35,7 @@ def text(t):
 
 
 class Server(http.server.BaseHTTPRequestHandler):
-    got, script, renewed, others, refuse, over = [], [], [], [], None, False
+    got, script, renewed, others, refuse, over, no_list, lists_too = [], [], [], [], None, False, None, False
 
     def log_message(self, *a):
         pass
@@ -49,8 +49,13 @@ class Server(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path == "http://example.com/page":
             return self.answer(200, "a page about plums")
-        Server.got.append((self.path, {k.lower(): v for k, v in self.headers.items()}, None))
-        self.answer(200, json.dumps({"models": [
+        head = {k.lower(): v for k, v in self.headers.items()}
+        Server.got.append((self.path, head, None))
+        if Server.no_list:
+            return self.answer(*Server.no_list)
+        if Server.refuse and Server.lists_too and head["authorization"] == "Bearer " + Server.refuse:
+            return self.answer(401, json.dumps({"detail": "Unauthorized"}))
+        self.answer(200, json.dumps({"instructions": "y" * 3000000, "models": [
             {"slug": "gpt-later", "visibility": "list", "priority": 7}, {"slug": "gpt-secret", "visibility": "hide", "priority": 0},
             {"slug": "gpt-first", "visibility": "list", "priority": 1}]}))
 
@@ -67,7 +72,7 @@ class Server(http.server.BaseHTTPRequestHandler):
         if self.path == "/oauth/token":
             Server.renewed.append({k: v[0] for k, v in urllib.parse.parse_qs(raw).items()})
             if Server.over:
-                return self.answer(400, json.dumps({"error": "invalid_grant"}))
+                return self.answer(401, json.dumps({"error": {"message": "over", "type": "invalid_request_error", "code": "token_expired"}}))
             return self.answer(200, json.dumps({"access_token": "stand-in-token-2", "refresh_token": "r-2", "expires_in": 3600}))
         head = {k.lower(): v for k, v in self.headers.items()}
         if self.path in ("/v1/chat/completions", "/v1/messages"):       # two other providers
@@ -105,7 +110,7 @@ class Server(http.server.BaseHTTPRequestHandler):
 class World(day.World):
     def __init__(self):
         super().__init__()
-        Server.others = []
+        Server.others, Server.no_list, Server.lists_too = [], None, False
         Server.got, Server.script, Server.renewed, Server.refuse, Server.over = [], [], [], None, False
         self.srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Server)
         threading.Thread(target=self.srv.serve_forever, daemon=True).start()
@@ -291,6 +296,49 @@ def test_keeps_the_conversation(w):
     assert "remember the plum" in json.dumps(asked()[-1][2]["input"])
 
 
+def test_other_providers(w):
+    """A conversation goes from one provider to ChatGPT and back, with its tool calls."""
+    a = talk(w, provider="gw", model="m1", baseUrl="", providers={
+        "gw": {"baseUrl": w.url + "/v1", "dialect": "openai", "models": ["m1"]},
+        "cl": {"baseUrl": w.url, "dialect": "anthropic", "models": ["m2"]},
+        "codex": {"baseUrl": w.url + "/codex"}})
+    a.say("the first plum")
+    a.see("gateway number 1", 30)
+    a.say("/model codex/gpt-first")
+    a.see("Model set to codex/gpt-first", 10)
+    with open(os.path.join(w.proj, "note.txt"), "w") as f:
+        f.write("a note\n")
+    call = {"type": "function_call", "call_id": "call_A", "name": "Read", "arguments": json.dumps({"file_path": "note.txt"})}
+    Server.script = [[ev("response.output_item.done", item=call), done()], text("chatgpt looked") + [done()]]
+    a.say("the second plum")
+    a.see("chatgpt looked", 30)
+    sent = json.dumps(asked()[-1][2]["input"])
+    assert "the first plum" in sent and "gateway number 1" in sent and "a note" in sent, sent
+    assert "x-api-key" not in asked()[-1][1] and asked()[-1][1]["authorization"] == "Bearer " + TOKEN
+    a.say("/model cl/m2")
+    a.see("Model set to cl/m2", 10)
+    a.say("the third plum")
+    a.see("claude looked", 30)
+    whole = json.dumps(Server.others[-1][1]["messages"])
+    assert '"id": "call_A"' in whole and '"tool_use_id": "call_A"' in whole and "chatgpt looked" in whole, whole
+    a.say("/model chatgpt/gpt-later")
+    a.see("Model set to codex/gpt-later", 10)
+    Server.script = [text("back again") + [done()]]
+    a.say("the fourth plum")
+    a.see("back again", 30)
+    body = asked()[-1][2]
+    calls = [i["call_id"] for i in body["input"] if i["type"] == "function_call"]
+    results = [i["call_id"] for i in body["input"] if i["type"] == "function_call_output"]
+    assert body["model"] == "gpt-later" and calls == results == ["call_A", "toolu_9"], body["input"]
+    assert "claude looked" in json.dumps(body["input"])
+    a.say("/model gw/m1")
+    a.see("Model set to gw/m1", 10)
+    a.say("the fifth plum")
+    a.until("the gateway was asked", lambda: "the fifth plum" in json.dumps(Server.others[-1][1]), 30)
+    assert "back again" in json.dumps(Server.others[-1][1])
+    assert "stand-in-token" not in json.dumps(Server.others), "the token went elsewhere"
+
+
 def test_project_address(w):
     """What came with a project does not choose where the sign-in goes."""
     path = os.path.join(w.proj, ".fdx/settings.json")
@@ -324,6 +372,24 @@ def test_session_over(w):
     assert "run `fdx auth login codex`" in out + err and len(asked()) <= 2 and len(Server.renewed) == 1, (out, err, len(asked()))
 
 
+def test_models_refused(w):
+    """The list of models is the first request of all: it renews the sign-in and says what is wrong."""
+    w.settings(model="")
+    Server.refuse, Server.lists_too = TOKEN, True
+    assert w.fdx("-p", "x")[0].strip() == "fine" and len(Server.renewed) == 1, Server.renewed
+    Server.refuse, Server.over = "stand-in-token-2", True
+    out, err = w.fdx("-p", "x", code=1)
+    assert "Sign in again with: fdx auth login codex" in out + err and not asked()[1:], (out, err)
+    # any other failure of the list: an answer all the same, with a model that is a guess
+    Server.refuse = None
+    for wrong in ((403, "<html><title>Blocked</title></html>"), (500, "{}"), (200, "{}"), (200, "no list")):
+        Server.got, Server.no_list = [], wrong
+        assert w.fdx("-p", "x")[0].strip() == "fine" and asked()[0][2]["model"] == "gpt-5-codex", (wrong, asked())
+    Server.script = [(400, {"detail": "The 'gpt-5-codex' model is not supported"})]
+    out, err = w.fdx("-p", "x", code=1)
+    assert "not available on this ChatGPT plan" in out + err and "/model" in out + err, (out, err)
+
+
 def test_refusals(w):
     Server.script = [(429, {"error": {"type": "usage_limit_reached", "message": "The usage limit has been reached", "resets_in_seconds": 7500}})]
     out, err = w.fdx("-p", "x", code=1)
@@ -331,6 +397,13 @@ def test_refusals(w):
     Server.got, Server.script = [], [(400, {"detail": "The 'gpt-x' model is not supported"})]
     out, err = w.fdx("-p", "x", code=1, FDX_MODEL="gpt-x")
     assert 'Model "gpt-x" is not available on this ChatGPT plan. Pick one your account offers with /model' in out + err, (out, err)
+    Server.got, Server.script = [], [(429, {"error": {"type": "usage_not_included", "message": "Not in your plan"}})]
+    out, err = w.fdx("-p", "x", code=1)
+    assert "Not in your plan" in out + err and len(asked()) == 1, (out, err)
+    # a failed response repeats what was asked: its words say nothing about the error
+    Server.got, Server.script = [], [[ev("response.failed", response={"instructions": "timed out", "error": {"code": "bad", "message": "no"}})]]
+    w.fdx("-p", "x", code=1)
+    assert len(asked()) == 1
     # a failure of theirs in the middle passes; one of the request does not
     Server.got, Server.script = [], [[ev("response.failed", response={"error": {"code": "server_error", "message": "upstream"}})]]
     assert w.fdx("-p", "x")[0].strip() == "fine" and len(asked()) == 2
