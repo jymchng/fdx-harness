@@ -53,8 +53,7 @@ The input zone and footer are always kept at the bottom.
 
 ## fdx comparison
 
-fdx keeps a fixed 1-row header (`✻ fdx · session-... ✓`) above the viewport
-instead of scrolling it away. fdx's input is `❯ ` with the `◐ medium · /effort` line above it until a
-turn has ended. It has no startup notice gutter.
-The input rules and bottom-anchored footer were added in this delivery and
-match the reference geometry.
+fdx's header is the same three rows beside a logo of its own, and scrolls away
+with the transcript. The effort line stands above the input until the first turn
+begins. There is no startup notice gutter. All captures of this folder's
+reference are compared one by one in [captures-compared.md](captures-compared.md).

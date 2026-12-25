@@ -96,7 +96,7 @@ events `src/engine/hooks.c`. What is still open stands in
 | `/subtask` | partly | a subagent with the conversation as text, not a real copy of the context (`cmd_side_agent()` in `src/app.c`) |
 | `/tasks` | partly | the board of agents (`app_do_command()` in `src/app.c`); run: `/bashes` is unknown |
 | `/terminal-setup` | partly | explains, changes nothing (`app_do_command()` in `src/app.c`) |
-| `/theme` | partly | own names and palettes; which of the documented ones are missing was not compared |
+| `/theme` | partly | the six styles of Claude Code by the same names, asked for at the very first start (`theme_question()` in `src/main.c`); no `Auto (match terminal)` |
 | `/tui` | missing | fdx has one renderer |
 | `/update-config` | missing | |
 | `/usage`, `/cost`, `/stats` | partly | one text: tokens and cost of the session by model, and of all sessions on this computer by day, 30 days back; also with `-p`; no limits of a plan and no recommendations; `test_usage` (`src/cmdtext.c`) |

@@ -411,6 +411,10 @@ def render_main():
     goldens, invs = {}, {}
     app = start_app(MAIN_COLS, MAIN_ROWS, trusted=False)
     try:
+        # 63 the theme, asked at the very first start
+        shot(app, goldens, "63-first-start-theme", "Let's get started")
+        send(app, "\r", 0.1)
+
         # 42 workspace trust prompt (first run in a directory); accepting it
         # makes the rest of this sweep run in a trusted project.
         shot(app, goldens, "42-workspace-trust", "Enter to confirm · Esc to cancel")
@@ -431,9 +435,9 @@ def render_main():
 
         # ? opens help from the new-session screen and returns to it
         send(app, "?", 0.4)
-        see(app, "Keyboard shortcuts")
+        see(app, "ctrl+f to find")
         send(app, "?", 0.4)
-        gone(app, "Keyboard shortcuts")
+        gone(app, "ctrl+f to find")
 
         # 03 user message + full reply (long streamed greeting)
         send(app, "hello\r", 0.5)
@@ -686,9 +690,9 @@ def render_main():
         gone(app, "Filter: hello")
         send(app, "\x1b[B", 0.3)                        # Down off the header
         send(app, "?", 0.5)                             # hub help
-        see(app, "model for new sessions")
+        see(app, "alt+p to switch model")
         send(app, "\x1b", 0.1)
-        gone(app, "model for new sessions")
+        gone(app, "alt+p to switch model")
         send(app, "\x18", 0.5)                          # Ctrl+X arms the stop
         shot(app, goldens, "40-hub-stop-confirm", "ctrl+x to confirm")
         send(app, "\x1b", 0.1)                          # cancel the stop
@@ -699,9 +703,9 @@ def render_main():
         send(app, "\t", 0.1)                            # close details
         gone(app, "❯ lead-1")
         send(app, "?", 0.1)                             # width-aware hub help
-        shot(app, goldens, "37-hub-help", "Keyboard shortcuts")
+        shot(app, goldens, "37-hub-help", "ctrl+f to find")
         send(app, "?", 0.1)                             # close help
-        gone(app, "Keyboard shortcuts")
+        gone(app, "ctrl+f to find")
         send(app, "\x1b", 0.1)                          # back to conversation
         gone(app, "a new session")
 

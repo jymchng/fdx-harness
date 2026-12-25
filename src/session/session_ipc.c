@@ -949,7 +949,10 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
                     respond_error(cl, rid, "unsupported", "provider keeps no compactable history");
                 } else if (j_as_bool(j_obj_get(resp, "compacted"), 0)) {
                     const char *summary = j_as_str(j_obj_get(resp, "summary"), "");
-                    const char *note = at ? FDX_SUMMARIZED_BEFORE : FDX_COMPACTED_NOTE;
+                    char *typed = xstrndup(focus, strcspn(focus, "\n"));      /* the row of the command, and below it what it did */
+                    char *note = at ? xstrdup(FDX_SUMMARIZED_BEFORE)
+                                    : xstrdupf(FDX_COMMAND_ROW "compact%s%s\n" FDX_COMPACTED_NOTE, *typed ? " " : "", typed);
+                    free(typed);
                     if (at && later) {
                         sagent_summarized(s, at, summary);
                         provider_mark_last(a->prov, a->conv.msgs[a->conv.n - 1]->id);
@@ -961,6 +964,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
                         j_obj_set(evpl, "detail", j_str(summary));
                         sess_publish(s, "agent.compacted", evpl);
                     }
+                    free(note);
                     j_obj_set(resp, "noted", j_bool(1));
                     agent_hooks_post_compact(&s->mgr, NULL, "manual", summary);
                 }

@@ -196,7 +196,7 @@ JVal *tui_context_stats_within(TuiSession *t, int timeout_ms);
 JVal *tui_review_request(TuiSession *t, const char *method, JVal *params,
                         char *err, size_t errn);
 /* The session goes on without a window: its scheduled prompts, too. How many
- * it has, or -1. */
+ * it has, -1 without a session, -2 when it did not answer. */
 int   tui_background(TuiSession *t);
 int   tui_scheduled(TuiSession *t, int *background);
 /* /loop. START: the prompt every `seconds`, or 0 = as the model paces it; an

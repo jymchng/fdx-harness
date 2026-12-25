@@ -1166,7 +1166,8 @@ def test_old_trust_without_hooks(w):
 
 def test_trust_question_names_hooks(w):
     h = project_hooks(w)
-    os.unlink(w.env["FDX_TRUST_FILE"])
+    with open(w.env["FDX_TRUST_FILE"], "w") as f:        # not the very first start: no question about the theme
+        f.write("{}")
     a = w.app()
     a.see("It has 3 hooks: " + FILES)
     a.see("MCP servers")

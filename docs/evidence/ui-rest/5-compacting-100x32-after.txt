@@ -1,0 +1,32 @@
+  deliberately slow stream used to capture animation
+  ⎿  Interrupted · What should fdx do instead?
+
+❯ BASH
+
+● I'll run a harmless command.
+
+● Bash(touch /data/tmp/perm-demo)
+  ⎿  Denied
+
+● The tool result came back, so this is the final turn: the task is complete and I will not call the
+  same tool again.
+
+✻ Worked for 3s · done 3:44 PM
+
+❯ TODO
+
+● I'll update the todo list.
+
+● The tool result came back, so this is the final turn: the task is complete and I will not call the
+  same tool again.
+
+✻ Cogitated for 2s · done 3:45 PM
+
+❯ /compact
+
+✶ Compacting conversation… (0s)
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ plan mode on (shift+tab to cycle)

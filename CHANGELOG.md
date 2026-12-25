@@ -9,6 +9,19 @@ Every merge is a release of its own; the number in brackets is the pull request.
 ## Unreleased
 
 ### Changed
+- A command typed at the prompt has a row of its own above what it says, as in
+  Claude Code. `/compact` shows its row at once, then `Compacting conversation…`
+  with the time, and row and result are there again after a resume.
+- While an answer arrives, its Markdown is shown only as far as it is certain: no
+  open backtick or asterisk, no half link, and a table from its first whole row.
+- The very first start asks for the theme, with a sample of its colours. It is
+  asked once, not when a theme is set or a folder was trusted before, and never
+  in `fdx -p`.
+- The agents view lists its commands and the skills after `/`, shows its keys below
+  the prompt after `?` instead of on a page of their own, and names the effort of
+  new sessions from the start.
+- The footer says `manual mode on` without a key, and no hint about the agents
+  view while an answer is written.
 - Other keys in the list of past conversations, as in Claude Code: Ctrl+E archives
   (was Ctrl+D), Ctrl+S shows the archived ones (was Ctrl+A). `j` and `k` move;
   any other letter, or `/`, begins a search, and Esc ends it first.
@@ -298,6 +311,8 @@ Every merge is a release of its own; the number in brackets is the pull request.
   tool search is off.
 
 ### Fixed
+- `/background` says so when the session does not answer and it is not known
+  whether its scheduled prompts go on.
 - A damaged or unreadable file with credentials is reported and never written over.
   Before, the next stored key replaced it, and all others were lost.
 - A stored key or token with more than 2047 characters is no longer cut off.

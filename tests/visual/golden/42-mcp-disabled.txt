@@ -1,4 +1,3 @@
- ▜██████▛  /tmp/fdx_vis_TMP
 
 ❯ hello
 
@@ -16,9 +15,10 @@
 
   Anything else becomes a plan you can steer. Ctrl+C interrupts me at any time.
 
+❯ /mcp disable visual-mcp
   ⎿  MCP disable: disabled for this project
 
 ────────────────────────────────────────────────────────────────────────────────
 ❯
 ────────────────────────────────────────────────────────────────────────────────
-  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
+  ⏸ manual mode on · ? for shortcuts

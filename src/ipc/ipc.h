@@ -117,6 +117,9 @@ int   ipc_client_hello_timeout(FdxIpcClient *c, const char *client_name,
 /* requests give up within ~100 ms once *cancel is non-zero (another thread may
  * set it); the flag must outlive the client. NULL = never */
 void  ipc_client_set_cancel(FdxIpcClient *c, const atomic_int *cancel);
+/* called about every 100 ms while a request waits, so that the screen can show
+ * that something goes on; it must not use the client. NULL = nothing */
+void  ipc_client_set_tick(FdxIpcClient *c, void (*tick)(void *), void *ud);
 /* send request and wait for the matching response (events are buffered).
  * payload is consumed. 0 ok: *success set, *resp_out = response payload
  * (owned; NULL when success==0 carries error payload). */

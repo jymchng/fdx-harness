@@ -659,7 +659,71 @@ static void test_nth_agent_reply(void) {
     conv_free(&c);
 }
 
+/* No character of an answer shows that the next one makes disappear. */
+static void test_arriving_text(void) {
+    static const char SAID[] =
+        "# Two `names`\n\nThe **bold _part_** calls `subtotal()` and *then* [the guide](https://example.com/a_b).\n\n"
+        "- first `one two`\n- **second** thing\n\n"
+        "| Name | What it does |\n|---|:--|\n| `subtotal` | adds **all** |\n| `tax` | the rest |\n\n"
+        "```c\nint a = 1;\n```\n\nThe end of `it`.\n";
+    char part[sizeof SAID];
+    for (size_t len = 1; len < sizeof SAID; len++) {
+        if (((unsigned char)SAID[len] & 0xC0) == 0x80) continue;
+        memcpy(part, SAID, len);
+        part[len] = 0;
+        Conv c; conv_init(&c);
+        Msg *m = conv_add_agent(&c);
+        msg_append(m, part, len);
+        msg_set_open(m, 1);
+        char *shown = conv_export_text(&c, 60);
+        if (shown && (strpbrk(shown, "`|") || strstr(shown, "**") || strstr(shown, "](") || strstr(shown, "---")))
+            printf("after %zu: %s\n", len, shown);
+        CHECK(!shown || (!strpbrk(shown, "`|") && !strstr(shown, "**") && !strstr(shown, "](") && !strstr(shown, "---")));
+        if (strstr(part, "| the rest |\n")) CHECK(shown && strstr(shown, "│ tax "));
+        free(shown);
+        msg_set_open(m, 0);                         /* and the end is as if it had come at once */
+        char *end = conv_export_text(&c, 60), *once = render_md(part, 60);
+        CHECK(end && once && !strcmp(end, once));
+        free(end);
+        free(once);
+        conv_free(&c);
+    }
+    /* what is meant as it stands comes back when the text is whole */
+    Conv c; conv_init(&c);
+    Msg *m = conv_add_agent(&c);
+    msg_append(m, "a ` b", 5);
+    msg_set_open(m, 1);
+    msg_set_open(m, 0);
+    char *t = conv_export_text(&c, 60);
+    CHECK(t && strstr(t, "a ` b"));
+    free(t);
+    conv_free(&c);
+}
+
+static void test_command_row(void) {
+    Conv c; conv_init(&c);
+    Msg *a = conv_add_agent(&c);
+    msg_append(a, "done", 4);
+    conv_add_system(&c, FDX_COMMAND_ROW "compact the plan\nCompacted.");
+    conv_add_system(&c, FDX_COMMAND_ROW "goal");
+    conv_add_system(&c, "No goal set\n");
+    static const char *const ROWS[] = { "● done", "", "❯ /compact the plan", "  ⎿  Compacted.", "", "❯ /goal", "  ⎿  No goal set" };
+    SegLine **lines = NULL;
+    size_t n = conv_build_lines(&c, 60, NULL, 0, &lines);
+    CHECK(n == sizeof ROWS / sizeof *ROWS);
+    for (size_t i = 0; i < n && i < sizeof ROWS / sizeof *ROWS; i++) {
+        Sb b; sb_init(&b);
+        for (size_t k = 0; k < lines[i]->n; k++) sb_add(&b, lines[i]->segs[k].text);
+        CHECK(!strcmp(b.s ? b.s : "", ROWS[i]));
+        CHECK((lines[i]->bg == BG_USER) == !strncmp(ROWS[i], "❯", 3));
+        sb_free(&b);
+    }
+    conv_free(&c);
+}
+
 int main(void) {
+    test_arriving_text();
+    test_command_row();
     test_reply_block();
     test_sender_text();
     test_queued();

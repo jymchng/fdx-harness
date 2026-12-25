@@ -79,14 +79,26 @@ static JVal *team_agent_by_name(App *ap, const char *name);
 static void team_mark_acked(App *ap, const char *name);
 static void start_session_resume(App *ap, const char *project, const char *id);
 static void start_session_create(App *ap, const char *task);
+/* A command stands above what it says, as a prompt stands above its answer. */
+static void command_row(App *ap) {
+    if (!ap->typed_command || !ap->cur) return;
+    char *row = xstrdupf("❯ %.*s", (int)strcspn(ap->typed_command, "\n"), ap->typed_command);
+    conv_add_system(&ap->cur->conv, row);
+    free(row);
+    free(ap->typed_command);
+    ap->typed_command = NULL;
+}
+
 static void sys_msg(App *ap, const char *text) {
     if (!ap->cur) return;
+    command_row(ap);
     conv_add_system(&ap->cur->conv, text);
     ap->dirty = 1;
 }
 
 static void sys_msg_error(App *ap, const char *text) {
     if (!ap->cur) return;
+    command_row(ap);
     conv_add_error(&ap->cur->conv, text);
     toast(ap, UX_TOAST_ERROR, text);
     ap->dirty = 1;
@@ -247,9 +259,9 @@ static void note_session_toast(App *ap, TuiSession *t) {
     if (before == AG_WAITING && ux_toast_dismiss(&ap->toasts, UX_TOAST_PERMISSION))
         ap->dirty = 1;
     if (t->status == AG_DONE) {
-        /* the open session already shows its own result; a toast is for the
-         * sessions the user is not looking at */
-        if (t != ap->cur) {
+        /* the open session already shows its own result, and the agents view
+         * lists them all; a toast is for the sessions the user does not see */
+        if (t != ap->cur && ap->state != ST_AGENTS_HUB && (ap->state != ST_NEW_AGENT || ap->opening)) {
             char b[220];
             snprintf(b, sizeof b, "session-%s finished", t->id);
             ux_toast_push_ex(&ap->toasts, UX_TOAST_TURN_DONE, b, t->id, now_ms());
@@ -709,6 +721,9 @@ static void send_to_background(App *ap) {
         snprintf(ap->hub_note, sizeof ap->hub_note, "%d scheduled prompt%s go%s on in the background", n,
                  n == 1 ? "" : "s", n == 1 ? "es" : "");
         ap->hub_note_err = 0;
+    } else if (n == -2) {
+        snprintf(ap->hub_note, sizeof ap->hub_note, "The session does not answer: unknown whether its scheduled prompts go on");
+        ap->hub_note_err = 1;
     }
 }
 
@@ -2816,8 +2831,23 @@ static void app_accept_effort(App *ap, int session_only) {
     ap->dirty = 1;
 }
 
+/* The commands of the agents view */
+static const char *const HUB_COMMANDS[] = { "/exit", "/help", "/model", "/resume", "/trust" };
+static int hub_own_command(const char *name) {
+    for (size_t i = 0; i < sizeof HUB_COMMANDS / sizeof *HUB_COMMANDS; i++) if (!strcmp(HUB_COMMANDS[i], name)) return 1;
+    return 0;
+}
+
 void app_popup_accept(App *ap) {
     if (ap->popup.kind == POPUP_NONE || ap->popup.n == 0) return;
+    if (ap->popup.kind == POPUP_HUB) {
+        char *text = xstrdupf("%s ", ap->popup.items[ap->popup.sel]);
+        text[strlen(text) - (hub_own_command(ap->popup.items[ap->popup.sel]) ? 1 : 0)] = 0;
+        ed_set_text(&ap->new_ed, text);
+        free(text);
+        app_popup_close(ap);
+        return;
+    }
     if (ap->popup.kind == POPUP_SHELL) {
         Editor *e = ap->cur ? &ap->cur->ed : &ap->new_ed;
         const char *pick = ap->popup.items[ap->popup.sel];
@@ -3845,6 +3875,7 @@ static void cmd_context(App *ap, const char *arg) {
     int bad = 0;
     char *text = cmdtext_context(t, arg, term_w() - 2, &bad);
     if (bad) { say(ap, text, 1); return; }
+    command_row(ap);
     conv_add_system(&t->conv, text)->act.detail_kind = ACT_DETAIL_GRID;
     free(text);
     ap->dirty = 1;
@@ -4385,6 +4416,13 @@ static void perm_scope_path(App *ap, const char *scope, char *buf, size_t n) {
     } else {
         snprintf(buf, n, "%s/.fdx/settings.local.json", config_local_root(ap->root, main_dir, sizeof main_dir));
     }
+}
+
+void app_save_theme(App *ap, const char *name) {
+    char path[1024];
+    perm_scope_path(ap, "user", path, sizeof path);
+    snprintf(ap->cfg.theme, sizeof ap->cfg.theme, "%s", name);
+    (void)config_theme_save(path, name);
 }
 
 static void tell_sessions(App *ap, const char *scope, const char *list, const char *rule);
@@ -5676,6 +5714,8 @@ static void clear_started(App *ap, TuiSession *t, int opened) {
                                    "earlier one: %s.", err));
     } else if (opened) {
         if (mode >= 0 && !app_mode_off(ap, (UxMode)mode, t->project)) ap->mode = (UxMode)mode;
+        free(ap->typed_command);
+        ap->typed_command = xstrdup("/clear");
         sys_msg_owned(ap, xstrdupf("New conversation · /resume %s goes back to the earlier one%s%s", ap->copy.from,
                                    ap->copy.was_working ? ", which finishes its turn" : "",
                                    ap->copy.scheduled ? "; its scheduled prompts wait there" : ""));
@@ -5786,7 +5826,18 @@ static void cmd_keybindings(App *ap) {
     free(path);
 }
 
-void app_do_command(App *ap, const char *line) {
+/* The screen while the session waits for the summary */
+static void compact_tick(void *ud) {
+    App *ap = ud;
+    int64_t now = now_ms();
+    if (now - ap->last_spin < 240) return;
+    ap->last_spin = now;
+    ap->spin++;
+    ap->dirty = 1;
+    ui_render(ap);
+}
+
+static void run_command(App *ap, const char *line) {
     char cmd[64] = "";
     const char *sp = strchr(line, ' ');
     const char *arg = "";
@@ -5814,14 +5865,22 @@ void app_do_command(App *ap, const char *line) {
     } else if (!strcmp(cmd, "/compact")) {
         if (ap->cur) {
             char err[256] = "";
+            command_row(ap);
+            Conv *c = &ap->cur->conv;
+            c->scroll_off = 0;
+            ap->compacting = now_ms();
+            if (ap->cur->cl) ipc_client_set_tick(ap->cur->cl, compact_tick, ap);
             JVal *st = tui_compact(ap->cur, arg, err, sizeof err);
+            if (ap->cur->cl) ipc_client_set_tick(ap->cur->cl, NULL, NULL);
+            ap->compacting = 0;
             const char *perr = st ? j_as_str(j_obj_get(st, "error"), "") : "";
             if (st && j_as_bool(j_obj_get(st, "compacted"), 0)) {
                 /* history is now the model summary plus recent turns; the
                  * session sends the mark, with the summary behind it (Ctrl+O) */
-                conv_compact(&ap->cur->conv, 4);
+                if (j_as_bool(j_obj_get(st, "noted"), 0)) conv_truncate(c, c->n - 1);      /* the mark has the command, too */
+                conv_compact(c, 4);
                 if (!j_as_bool(j_obj_get(st, "noted"), 0))     /* of an earlier fdx */
-                    msg_set_detail(conv_add_system(&ap->cur->conv, "Compacted (ctrl+o to see full summary)."),
+                    msg_set_detail(conv_add_system(c, "Compacted (ctrl+o to see full summary)."),
                                    j_as_str(j_obj_get(st, "summary"), ""));
                 ap->dirty = 1;
             } else {
@@ -6625,6 +6684,20 @@ void app_do_command(App *ap, const char *line) {
             sys_msg_error(ap, msg);
         }
     }
+}
+
+/* A picker says later what became of the command, until it is closed. */
+static void forget_command(App *ap) {
+    if (ap->popup.kind != POPUP_NONE) return;
+    free(ap->typed_command);
+    ap->typed_command = NULL;
+}
+
+void app_do_command(App *ap, const char *line) {
+    free(ap->typed_command);
+    ap->typed_command = xstrdup(line);
+    run_command(ap, line);
+    forget_command(ap);
 }
 
 /* ---- submit ---- */
@@ -9288,6 +9361,57 @@ static void compose_paste(App *ap) {
 
 /* The few commands that make sense without a session; the rest of the "/"
  * text is a prompt like any other (skills). Returns 1 when it ran one. */
+/* The menu of what is typed: those commands and the skills, whose name begins
+ * with it, then those that have it in their name. */
+static void hub_menu(App *ap) {
+    const Editor *e = &ap->new_ed;
+    const char *typed = e->buf.len ? e->buf.s : "";
+    if (ap->popup.kind == POPUP_HUB) app_popup_close(ap);
+    if (ap->state != ST_NEW_AGENT || ap->opening || *typed != '/' || typed[strcspn(typed, " \n")] || run_options()->no_commands) return;
+    size_t own = sizeof HUB_COMMANDS / sizeof *HUB_COMMANDS, all = own + ap->skills.n, n = 0;
+    char **items = xmalloc((all + 1) * sizeof *items), **descs = xmalloc((all + 1) * sizeof *descs);
+    for (int later = 0; later < 2; later++) {
+        size_t from = n;
+        for (size_t i = 0; i < all; i++) {
+            const Skill *sk = i < own ? NULL : &ap->skills.v[i - own];
+            if (sk && !skills_menu_visible(sk)) continue;
+            char *name = sk ? xstrdupf("/%s", sk->name) : xstrdup(HUB_COMMANDS[i]);
+            int first = !strncasecmp(name, typed, e->buf.len);
+            if (later ? first || !strcasestr(name, typed + 1) : !first) { free(name); continue; }
+            char *said = sk ? skills_menu_desc(sk) : NULL;
+            const char *about = sk ? said ? said : sk->desc : "";
+            for (size_t k = 0; !sk && k < ux_command_count(); k++)
+                if (!strcmp(ux_command_at(k)->name, name)) { about = ux_command_at(k)->desc; break; }
+            size_t at = n++;
+            for (; at > from && strcasecmp(items[at - 1], name) > 0; at--) { items[at] = items[at - 1]; descs[at] = descs[at - 1]; }
+            items[at] = name;
+            descs[at] = xstrdupf("%s · %s", sk ? "skill" : "command", about ? about : "");
+            free(said);
+        }
+    }
+    popup_set_owned(ap, POPUP_HUB, items, descs, n);
+    if (!n) app_popup_close(ap);
+}
+
+/* 1: the key was for the menu */
+static int hub_menu_key(App *ap, int key) {
+    Popup *p = &ap->popup;
+    if (p->kind != POPUP_HUB || !p->n) return 0;
+    int n = (int)p->n;
+    if (key == K_UP) p->sel = (p->sel + n - 1) % n;
+    else if (key == K_DOWN) p->sel = (p->sel + 1) % n;
+    else if (key == K_ESC) app_popup_close(ap);
+    else if (key == K_TAB) app_popup_accept(ap);
+    else if (key == K_ENTER) {
+        const char *pick = p->items[p->sel];
+        int whole = hub_own_command(pick) || !strcmp(pick, ap->new_ed.buf.s);
+        app_popup_accept(ap);
+        if (whole) return 0;            /* it is sent */
+    } else return 0;
+    ap->dirty = 1;
+    return 1;
+}
+
 static int hub_command(App *ap, const char *text) {
     if (run_options()->no_commands) return 0;
     if (!strcmp(text, "/trust")) trust_manager_open(ap);
@@ -9473,6 +9597,7 @@ static void dispatch(App *ap, Key *k) {
         case KA_EDITOR: edit_prompt(ap); break;
         case KA_BACKGROUND: background_now(ap); break;
     }
+    forget_command(ap);
     ap->dirty = 1;
 }
 
@@ -10034,6 +10159,10 @@ static void dispatch_key(App *ap, Key *k) {
                 ap->dirty = 1;
                 break;
             }
+            int panel = ap->help_panel;             /* as at the prompt of a conversation */
+            ap->help_panel = 0;
+            if (panel) ap->dirty = 1;
+            if (panel && k->code == K_ESC) break;
             hub_refresh(ap);
             n = ap->hub_rows_n;
             if (ap->hub_filter_active) {     /* Ctrl+F prompt owns the keys */
@@ -10256,8 +10385,8 @@ static void dispatch_key(App *ap, Key *k) {
                      * view; only these two keys mean something else, and only
                      * as the first one. Shortcuts are Ctrl and Alt chords. */
                     if (k->cp == ' ') hub_reply_open(ap);
-                    else if (k->cp == '?') app_show_help(ap);
-                    else { hub_compose(ap); ed_insert_cp(&ap->new_ed, k->cp); }
+                    else if (k->cp == '?') { ap->help_panel = !panel; ap->dirty = 1; }
+                    else { hub_compose(ap); ed_insert_cp(&ap->new_ed, k->cp); hub_menu(ap); }
                     break;
                 case K_ALT: {
                     if (k->cp == 'a' && ap->hub_details) {
@@ -11391,15 +11520,21 @@ static void dispatch_key(App *ap, Key *k) {
         }
         case ST_NEW_AGENT: {
             Editor *e = &ap->new_ed;
+            int panel = ap->help_panel;
+            ap->help_panel = 0;
+            if (panel) ap->dirty = 1;
+            if (panel && k->code == K_ESC) break;
             if (ap->opening && !e->buf.len && (k->code == K_ESC || k->code == CTRL_KEY('c'))) {
                 if (k->code != K_ESC) ap->state = ST_EXIT;
                 break;
             }
             if (ap->opening && !e->buf.len && k->code == K_LEFT) { ap->opening = 2; break; }      /* when it is there */
             if (k->code == K_CHAR && k->cp == '?' && e->buf.len == 0) {
-                app_show_help(ap);
+                ap->help_panel = !panel;
+                ap->dirty = 1;
                 break;
             }
+            if (hub_menu_key(ap, k->code)) break;
             if (e->buf.len && (k->code == K_ESC || k->code == CTRL_KEY('c') ||
                                k->code == CTRL_KEY('u'))) {
                 /* as in Claude Code's agents view: Esc clears a text only when
@@ -11413,10 +11548,11 @@ static void dispatch_key(App *ap, Key *k) {
                 break;
             }
             ap->esc_arm = 0;
-            if (k->code == K_PASTE) { compose_paste(ap); break; }
+            if (k->code == K_PASTE) { compose_paste(ap); hub_menu(ap); break; }
             /* arrows/home/end/delete/kills work like every other prompt */
             if (ed_key(e, k->code, k->cp)) {
                 if (!e->buf.len && !ap->opening) ap->state = ST_AGENTS_HUB;     /* the keys of the list again */
+                hub_menu(ap);
                 break;
             }
             switch (k->code) {
@@ -11739,6 +11875,7 @@ int app_run(App *ap) {
         int working = ap->shell_busy;
         for (size_t i = 0; i < ap->nsess; i++)
             if (ap->sess[i]->status == AG_WORKING || ap->sess[i]->status == AG_WAITING) working++;
+        if (ap->popup.kind == POPUP_HUB && ap->state != ST_NEW_AGENT) app_popup_close(ap);
         app_progress(ap, working > 0);
         if (working > 0 && ap->cfg.animation) {
             if (now - ap->last_spin >= 240) {
