@@ -151,6 +151,7 @@ static void app_progress(App *ap, int working) {
  * open for six seconds without a key, an answer from a minute ago. The session
  * measures the minute, for this and for the Notification hooks. */
 #define NOTIFY_ASKED_MS 6000
+#define NOTIFY_IDLE_MS 59000        /* the prompt of that answer is older than a minute */
 
 static void notify(App *ap, const char *text) {
     char *seq = ux_notif_sequence(ap->cfg.notif, text);
@@ -175,7 +176,7 @@ static void notify_away(App *ap, TuiSession *t) {
     }
     if (!t->idle_long) return;
     t->idle_long = 0;
-    if (!here && t->status != AG_STOPPED && ap->last_input <= t->ended_at) notify(ap, "fdx is waiting for your input");
+    if (!here && t->status != AG_STOPPED && now - ap->last_input >= NOTIFY_IDLE_MS) notify(ap, "fdx is waiting for your input");
 }
 
 static void note_turn_time(App *ap, TuiSession *t) {
