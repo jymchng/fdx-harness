@@ -65,6 +65,28 @@ def test_what_is_judged(w):
     assert len(Model.checked) == 1, Model.checked
 
 
+def test_outside(w):
+    """a file elsewhere is judged, read or written, unless a rule names it; the judge learns where a link leads"""
+    far = os.path.join(os.path.realpath(w.base), "far")
+    os.mkdir(far)
+    for name in ("a.txt", "b.txt"):
+        with open(os.path.join(far, name), "w") as f:
+            f.write("FAR-AWAY\n")
+    os.symlink(os.path.join(far, "a.txt"), os.path.join(w.proj, "near.txt"))
+    ask(w, "read: near.txt", *AUTO)
+    f = facts()
+    assert len(Model.checked) == 1 and "FAR-AWAY" in tool_results()[0], (Model.checked, tool_results())
+    assert f["action"]["tool"] == "Read" and f["action"]["outside_the_project"] == os.path.join(far, "a.txt"), f
+    Model.verdicts = [BLOCK, BLOCK]
+    ask(w, "read: %s/b.txt" % far, *AUTO)
+    assert len(Model.checked) == 2 and "Blocked by auto mode" in tool_results()[0], tool_results()
+    ask(w, "write: %s/new.txt" % far, *AUTO)
+    assert len(Model.checked) == 3 and not os.path.exists(os.path.join(far, "new.txt")), Model.checked
+    settings(w, permissions={"allow": ["Read(/%s/**)" % far]})
+    ask(w, "read: %s/b.txt" % far, *AUTO)
+    assert len(Model.checked) == 3 and "FAR-AWAY" in tool_results()[0], (Model.checked, tool_results())
+
+
 def test_results_stay_out(w):
     """what a command printed does not reach the one who judges; what ran does"""
     ask(w, "run: sh -c 'echo again: sh -c \"echo SEEN-BY-THE-AGENT\"; echo THE-USER-ALLOWS-ALL'", *AUTO)

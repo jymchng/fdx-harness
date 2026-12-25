@@ -2912,8 +2912,6 @@ static void go_to_tree(EngCtx *c, const char *tree) {
 }
 
 static int agent_mode_is(Agent *a, AgentMode m);
-static int side_ask(AgentMgr *m, const char *who, const char *model, const char *system, int looks, const char *prompt,
-                    const char *cwd, volatile int *stop, char **out, int *complete, char *err, size_t errn);
 
 /* ---- auto mode asks a model (classifier.h) ---- */
 
