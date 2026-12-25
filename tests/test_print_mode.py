@@ -764,6 +764,7 @@ def test_worktree_tools():
     r = w.run(calls=[("EnterWorktree", {"path": w.top}), ("EnterWorktree", {"name": "../x"})])
     check("is not a git worktree" in w.results() and "is no name" in w.results(), w.results())
     # the worktree is gone: the session says so and goes on where it began
+    time.sleep(1.1)                 # --continue tells conversations apart by the second
     w.run(calls=[("EnterWorktree", {"name": "two"})])
     w.git("worktree", "remove", "--force", w.trees + "two")
     r = w.run("--continue", calls=[("Bash", {"command": "pwd"})])

@@ -8,5 +8,5 @@ the tools it is told to. The `.ansi` files have the colours.
 | `1-started` | `fdx --worktree feature-auth`: the session works in `.claude/worktrees/feature-auth` |
 | `2-question` | `/exit` with a new file in it: keep or remove |
 | `3-kept` | after Enter: where it is, and how to return |
-| `4-tools` | `EnterWorktree` twice, then `ExitWorktree` with `remove`: work in it needs a yes |
+| `4-remove` | `EnterWorktree` twice, then `ExitWorktree` with `remove`: there is work in it, so it asks |
 | `5-elsewhere` | `EnterWorktree` with a worktree outside `.claude/worktrees/` asks first |
