@@ -83,6 +83,7 @@ typedef struct FdxSession {
     int interrupted;                   /* the person stopped this turn */
     int run_queue;                     /* after an interrupt: start queued messages */
     int64_t last_attached;             /* now_ms() when somebody was last attached */
+    int leaving;                       /* /clear left it: it stops when its work is done */
     int print_mode;            /* started for one `fdx -p`: ends when that is gone */
     int64_t print_gone;        /* since when it is */
 

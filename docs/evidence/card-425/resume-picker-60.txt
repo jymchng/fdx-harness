@@ -1,0 +1,36 @@
+✻ fdx / Resume a conversation                        2 saved
+  ❯ session-da333acb
+      write a test                         just now · 2 msgs
+    session-a299cac1
+      login work                           just now · 2 msgs
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ⎿ Hello from the stand-in. You said: write a test
+Filter:
+enter resume · ctrl+r rename · ctrl+d archive · ctrl+a archi
+
+  type to filter · ↑↓ select · enter resume · ctrl+r rena...

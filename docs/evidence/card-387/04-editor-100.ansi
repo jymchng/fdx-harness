@@ -1,0 +1,30 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.168[0m
+[1m[36m █  ✻   █  [0m[90msession-4372302e ✓ · stand-in[39m
+[1m[36m ▜██████▛  [0;2m[90m~/work[0m
+
+[1m> [0mhello
+
+[1m[36m● [0mANSWER to hello
+[1m> [0mrun: echo begun; sleep 90
+[1m[36m⏺ [39mRan `echo begun; sleep 90`[0;2m[32m  ✓ 2s[0m
+
+[1m[36m● [0mANSWER to ot start it again.
+  Output so far:
+  begun
+[2m[90m· Worked for 2s · done 04:45[0m
+[1m> [0mrun: sleep 80
+[1m[36m⏺ [39mRan `sleep 80`[0;2m[32m  ✓ 4s[0m
+[1m> [0mlook at the README
+[2m[90m· Message queued — the agent reads it after its current step.[0m
+[1m> [0mthen stop
+[2m[90m· Message queued — the agent reads it after its current step.[0m
+[1m[36m● [0mANSWER to  this message as well before you finish.
+[2m[90m· Worked for 4s · done 04:46[0m
+[2m[90m· Draft updated in the editor (Ctrl+_ undoes).[0m
+
+
+
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[36m> [0mfix the parser and the tests[7m [0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

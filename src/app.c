@@ -62,6 +62,7 @@ static int shell_cwd_valid(const char *path, char *out, size_t n);
 static JVal *team_agent_by_name(App *ap, const char *name);
 static void team_mark_acked(App *ap, const char *name);
 static void start_session_resume(App *ap, const char *project, const char *id);
+static void start_session_create(App *ap, const char *task);
 static void sys_msg(App *ap, const char *text) {
     if (!ap->cur) return;
     conv_add_system(&ap->cur->conv, text);
@@ -4298,6 +4299,119 @@ static void cmd_copy(App *ap, const char *arg, int kind) {
 
 /* The process of the copy t runs. A branch is open already (opened), a fork
  * stays in the background. */
+/* /clear [name]: go on in a new session that has nothing but the terms of this
+ * one. Until it is open the prompt of the new conversation takes what is typed. */
+static void cmd_clear(App *ap, const char *arg) {
+    TuiSession *t = ap->cur;
+    char sock[700], err[256] = "";
+    if (!t) return;
+    if (ap->pending_create || ap->pending_respawn) {
+        sys_msg_error(ap, "Another session is being started; try again in a moment.");
+        return;
+    }
+    session_socket(ap, t, sock, sizeof sock);
+    JVal *terms = tui_copy_terms(t, sock, err, sizeof err);
+    if (!terms) { sys_msg_error(ap, xstrdupf("Could not start a new conversation: %s.", err)); return; }
+    if (j_as_long(j_obj_get(terms, "messages"), 0) == 0) {
+        j_free(terms);
+        conv_free_msgs(&t->conv);           /* notices of this terminal */
+        sys_msg(ap, "This conversation is empty already.");
+        return;
+    }
+    if (arg[0] && rename_session(ap, t, arg) != 0) {
+        j_free(terms);
+        sys_msg_error(ap, "Could not name this conversation, so it was not left.");
+        return;
+    }
+    copy_forget(ap);
+    /* as documented, a name given with --name or /rename goes along */
+    if (!arg[0]) snprintf(ap->copy.name, sizeof ap->copy.name, "%s", j_as_str(j_obj_get(terms, "name"), ""));
+    j_obj_set(terms, "source", j_str("clear"));
+    ap->copy.terms = terms;
+    ap->copy.kind = COPY_CLEAR;
+    ap->copy.was_working = t->status == AG_WORKING || t->status == AG_WAITING;
+    snprintf(ap->copy.from, sizeof ap->copy.from, "%s", t->id);
+    snprintf(ap->create_project, sizeof ap->create_project, "%s", t->project);
+    ap->loop_active = 0;
+    ed_clear(&ap->new_ed);
+    ap->unopened[0] = 0;
+    ap->send_on_open = 0;
+    ap->state = ST_NEW_AGENT;
+    term_clear_screen();
+    ap->dirty = 1;
+    start_session_create(ap, NULL);
+}
+
+static void clear_started(App *ap, TuiSession *t, int opened) {
+    char sock[700], err[256] = "";
+    int mode = ux_mode_from_name(j_as_str(j_obj_get(ap->copy.terms, "mode"), ""));
+    session_socket(ap, t, sock, sizeof sock);
+    int rc = tui_copy_begin(t, sock, ap->copy.terms, NULL, NULL, err, sizeof err);
+    ap->copy.terms = NULL;                  /* consumed */
+    if (ap->copy.name[0]) rename_session(ap, t, ap->copy.name);
+    TuiSession *old = app_session_by_id(ap, ap->copy.from);
+    if (old) {
+        session_socket(ap, old, sock, sizeof sock);
+        tui_leave(old, sock);
+    }
+    if (opened && rc != 0) {
+        sys_msg_error(ap, xstrdupf("The new conversation has not taken over the model, mode and permissions of the "
+                                   "earlier one: %s.", err));
+    } else if (opened) {
+        if (mode >= 0 && !app_mode_off(ap, (UxMode)mode, t->project)) ap->mode = (UxMode)mode;
+        sys_msg_owned(ap, xstrdupf("New conversation · /resume %s goes back to the earlier one%s", ap->copy.from,
+                                   ap->copy.was_working ? ", which finishes its turn" : ""));
+    }
+    copy_forget(ap);
+}
+
+/* Nothing was started: back to the conversation, with what was typed. */
+static void clear_failed(App *ap) {
+    if (!ap->cur || ap->state != ST_NEW_AGENT) return;
+    if (ap->new_ed.buf.len && !ap->cur->ed.buf.len) {
+        ed_set_text(&ap->cur->ed, ap->new_ed.buf.s);
+        ed_clear(&ap->new_ed);
+    }
+    ap->state = ST_CONVERSATION;
+}
+
+/* /resume <id or name>: what `fdx --resume` finds, opened here. */
+static void cmd_resume(App *ap, const char *ref) {
+    char home[PATH_MAX], id[FDX_SESSION_ID_LEN + 1] = "";
+    const char *project = ap->cur ? ap->cur->project : ap->root;
+    if (ap->pending_create || ap->pending_respawn) {
+        sys_msg_error(ap, "Another session is being started; try again in a moment.");
+        return;
+    }
+    pthread_mutex_lock(&ap->smgr_mx);
+    int rc = smgr_locate(&ap->smgr, project, ref, home, sizeof home);
+    if (rc == SMGR_OK && !fs_is_dir(home) && (rc = smgr_bring(home, ref, project)) == SMGR_OK)
+        snprintf(home, sizeof home, "%s", project);
+    if (rc == SMGR_OK) rc = smgr_find_ref(&ap->smgr, home, ref, id);
+    pthread_mutex_unlock(&ap->smgr_mx);
+    if (rc == SMGR_ERR_AMBIGUOUS) {
+        sys_msg_error(ap, xstrdupf("Several conversations are named \"%s\". /resume lists them.", ref));
+    } else if (rc == SMGR_ERR_NOTFOUND) {
+        sys_msg_error(ap, xstrdupf("No conversation found with the id or name \"%s\".", ref));
+    } else if (rc != SMGR_OK) {
+        sys_msg_error(ap, xstrdupf("Could not resume \"%s\": %s.", ref, smgr_strerror(rc)));
+    } else if (ap->cur && !strcmp(ap->cur->id, id)) {
+        sys_msg(ap, "You are in this conversation.");
+    } else if (!trust_is_trusted(home)) {       /* fdx asks at its start, about that folder only */
+        char *shown = path_tilde(home);
+        sys_msg_error(ap, xstrdupf("That conversation belongs to %s, which you have not trusted. "
+                                   "Run fdx --resume %s in a shell to decide.", shown, id));
+        free(shown);
+    } else {
+        TuiSession *t = app_session_by_id(ap, id);
+        char sock[700];
+        if (t) session_socket(ap, t, sock, sizeof sock);
+        /* one that has just stopped is started again */
+        if (t && t->responds && fs_exists(sock) && attach_and_open(ap, t) == 0) return;
+        start_session_resume(ap, home, id);
+    }
+}
+
 static void copy_started(App *ap, TuiSession *t, int opened) {
     char sock[700], err[256] = "";
     int branch = ap->copy.kind == COPY_BRANCH;
@@ -4376,7 +4490,7 @@ void app_do_command(App *ap, const char *line) {
     else if (!strcmp(cmd, "/help")) cmd_help(ap);
     else if (!strcmp(cmd, "/keybindings")) cmd_keybindings(ap);
     else if (!strcmp(cmd, "/clear")) {
-        if (ap->cur) { tui_clear_history(ap->cur); sys_msg(ap, "Conversation cleared."); }
+        cmd_clear(ap, arg);
     } else if (!strcmp(cmd, "/compact")) {
         if (ap->cur) {
             char err[256] = "";
@@ -4800,10 +4914,6 @@ void app_do_command(App *ap, const char *line) {
         team_refresh_view(ap);
         ap->team_sel = 0;
         ap->state = ST_TEAM;
-    } else if (!strcmp(cmd, "/new")) {
-        ap->state = ST_NEW_AGENT;
-        ap->unopened[0] = 0;
-        ed_clear(&ap->new_ed);
     } else if (!strcmp(cmd, "/files")) {
         size_t n = 0;
         char **files = fs_walk_files(ap->root, &n, 4000);
@@ -5164,7 +5274,8 @@ void app_do_command(App *ap, const char *line) {
             sys_msg_error(ap, "Could not rename the session.");
         }
     } else if (!strcmp(cmd, "/resume")) {
-        app_open_resume_picker(ap);   /* Tab in the picker opens the live hub */
+        if (arg[0]) cmd_resume(ap, arg);
+        else app_open_resume_picker(ap);   /* Tab in the picker opens the live hub */
     } else if (!strcmp(cmd, "/rewind")) {
         app_open_rewind(ap);
     } else if (!strcmp(cmd, "/copy")) {
@@ -6280,7 +6391,7 @@ static void *create_thread_main(void *arg) {
     else if (ap->start_id)
         rc = smgr_start_id(&ap->smgr, ap->root, ap->create_task, ap->start_id, id);
     else
-        rc = smgr_create(&ap->smgr, ap->root,
+        rc = smgr_create(&ap->smgr, ap->copy.kind == COPY_CLEAR ? ap->create_project : ap->root,
                          ap->create_task, id);
     pthread_mutex_unlock(&ap->smgr_mx);
     snprintf(ap->create_id, sizeof ap->create_id, "%s", id);
@@ -6482,6 +6593,7 @@ static void finish_session_create(App *ap) {
         } else if (t) {
             int opened = open_started(ap, t);
             if (ap->copy.kind == COPY_BRANCH) copy_started(ap, t, opened);
+            else if (ap->copy.kind == COPY_CLEAR) clear_started(ap, t, opened);
             if (opened && !was_resume && app_simulated(ap)) sys_msg(ap, SIMULATED_HELP);
             if (opened) app_report_rules(ap, t->project);
             if (opened) send_waiting(ap);
@@ -6501,6 +6613,7 @@ static void finish_session_create(App *ap) {
     } else {
         const char *err = ap->create_err[0] ? ap->create_err : "Session creation failed.";
         ap->send_on_open = 0;
+        if (ap->copy.kind == COPY_CLEAR) clear_failed(ap);
         copy_forget(ap);                          /* it is saved, and /resume opens it */
         if (ap->cur) sys_msg_error(ap, err);
         if (!was_resume && ap->create_task) {     /* never lose what was typed */
@@ -7649,7 +7762,7 @@ static void background_now(App *ap) {
     int moved = tui_background(ap->cur);
     if (moved < 0) toast(ap, UX_TOAST_ERROR, "The session did not take the request.");
     else if (!moved) toast(ap, UX_TOAST_TURN_DONE, "Nothing is running that can go to the background.");
-    else toast(ap, UX_TOAST_BACKGROUND, "Moved to the background. /tasks shows agents, b there the commands.");
+    else toast(ap, UX_TOAST_BACKGROUND, "Moved to the background (/tasks, then b).");
 }
 
 /* The draft waits its turn in any case, also while a suggestion is marked. */
@@ -7668,7 +7781,7 @@ static void send_now(App *ap) {
     int sent = tui_send_now(t, &moved);
     if (sent < 0) toast(ap, UX_TOAST_ERROR, "The session did not take the request.");
     else if (!sent) toast(ap, UX_TOAST_TURN_DONE, "No message is queued.");
-    else if (moved) toast(ap, UX_TOAST_BACKGROUND, "Moved to the background; the model reads your messages now.");
+    else if (moved) toast(ap, UX_TOAST_BACKGROUND, "Moved to the background; messages are sent.");
 }
 
 /* Every agent but the main one, the first, that still works: pressed twice, they stop. */
@@ -10029,7 +10142,7 @@ int app_run(App *ap) {
         }
 
         if (keymap_expired(now_ms())) {
-            toast(ap, UX_TOAST_TURN_DONE, "Key sequence cancelled: the next key did not come within 3 seconds.");
+            toast(ap, UX_TOAST_TURN_DONE, "Key sequence cancelled after 3 seconds.");
             ap->dirty = 1;
         }
 

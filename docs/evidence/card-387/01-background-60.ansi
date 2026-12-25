@@ -1,0 +1,30 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.168[0m
+[1m[36m █  ✻   █  [0m[90msession-2b8b0fbe ✓ · stand-in[39m
+[1m[36m ▜██████▛  [0;2m[90m~/work[0m
+
+[1m> [0mhello
+
+[1m[36m● [0mANSWER to hello
+[1m> [0mrun: echo begun; sleep 90
+[1m[36m⏺ [39mRan `echo begun; sleep 90`[0;2m[32m  ✓ 2s[0m
+
+[1m[36m● [0mANSWER to ot start it again.
+  Output so far:
+  begun
+[2m[90m· Worked for 2s · done 04:46[0m
+
+
+
+
+
+
+
+
+
+
+
+ [7m[90m ✓ Moved to the background. /tasks shows agents, b ther...[0m
+[90m────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

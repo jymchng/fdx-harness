@@ -1,0 +1,30 @@
+ ▟██████▙  fdx 4.0.168
+ █  ✻   █  session-2b8b0fbe ✓ · stand-in
+ ▜██████▛  ~/work
+
+> hello
+
+● ANSWER to hello
+> run: echo begun; sleep 90
+⏺ Ran `echo begun; sleep 90`  ✓ 2s
+
+● ANSWER to ot start it again.
+  Output so far:
+  begun
+· Worked for 2s · done 04:46
+
+
+
+
+
+
+
+
+
+
+
+  ✓ Moved to the background. /tasks shows agents, b ther...
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts
