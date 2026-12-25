@@ -616,6 +616,7 @@ def test_interrupted_answer(w):
     a.gone("esc to interrupt")
     a.say("/stop")
     a.output_after_exit()
+    a.until("the end of the session", lambda: not w.pids())
     new, before = "Interrupted · What should fdx do instead?".encode(), "Interrupted — completed work is kept.".encode()
     old = 0                         # one of the two notes as fdx wrote it before
     for folder, _, names in os.walk(w.base):
@@ -624,8 +625,9 @@ def test_interrupted_answer(w):
             if data.startswith(b"SQLite format 3"):
                 db = sqlite3.connect(path)
                 with db:
-                    old += db.execute("UPDATE messages SET content = ? WHERE id = (SELECT min(id) FROM messages WHERE content = ?)",
-                                      (before.decode(), new.decode())).rowcount
+                    if db.execute("SELECT 1 FROM sqlite_master WHERE name = 'messages'").fetchone():
+                        old += db.execute("UPDATE messages SET content = ? WHERE id = (SELECT min(id) FROM messages WHERE content = ?)",
+                                          (before.decode(), new.decode())).rowcount
                 db.close()
             elif data.startswith(b"FDXSESSION1"):       # each text has its length before it
                 data, n = re.subn(rb"(M \d+ \d+ \d+ )%d( \d+\n)%s" % (len(new), re.escape(new)),
@@ -633,7 +635,7 @@ def test_interrupted_answer(w):
                 if n:
                     open(path, "wb").write(data)
                     old += 1
-    assert old, "no saved conversation"
+    assert old, ["no saved conversation"] + [os.path.join(d, n) for d, _, ns in os.walk(w.base) for n in ns]
     b = w.app("--resume", sid)
     b.see("ANSWER to go on")
     b.say("one more")
