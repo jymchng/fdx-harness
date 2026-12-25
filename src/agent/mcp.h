@@ -33,7 +33,8 @@
  * `entry`: only those may be shown. */
 typedef struct McpServerCfg {
     char name[64];
-    char scope[8];                /* user | project | local */
+    char scope[8];                /* user | project | local | managed */
+    int  managed;                 /* the organization brings it: allowedMcpServers does not matter */
     char type[8];                 /* stdio | http | sse */
     JVal *written;                /* owned: as the file has it, safe to show by mcp_command_text() */
     char *url;                    /* owned; NULL for stdio */

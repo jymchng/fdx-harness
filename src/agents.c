@@ -3,6 +3,7 @@
 #define _GNU_SOURCE
 #endif
 #include "agents.h"
+#include "managed.h"
 #include "agent/effort.h"
 #include "config.h"
 #include "permissions.h"
@@ -566,7 +567,8 @@ static void project_places(Scan *c, const char *project, const char *home) {
 
 static void user_places(Scan *c, const char *home) {
     const char *moved = getenv("CLAUDE_CONFIG_DIR");
-    if (run_options()->bare || !(run_options()->sources & SETTINGS_USER)) return;
+    if (run_options()->bare || !(run_options()->sources & SETTINGS_USER) ||
+        managed_locks(managed_settings(0), "agents")) return;
     c->source = AGENT_SRC_USER;
     scan_place(c, home, ".config/fdx/agents");
     scan_place(c, home, ".fdx/agents");
@@ -615,7 +617,8 @@ void agents_discover(AgentSet *s, const char *project, int level, int print, Sb 
     Scan mine = { .set = &own, .problems = problems };
     user_places(&mine, real);
     c.own = &own;
-    if (!run->bare && project && *project && (run->sources & SETTINGS_PROJECT)) {
+    if (!run->bare && project && *project && (run->sources & SETTINGS_PROJECT) &&
+        !managed_locks(managed_settings(0), "agents")) {
         c.source = AGENT_SRC_PROJECT;
         project_places(&c, project, real);
     }

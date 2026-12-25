@@ -5,6 +5,7 @@
 #define _GNU_SOURCE
 #endif
 #include "skills.h"
+#include "managed.h"
 #include "agent/effort.h"
 #include "runopts.h"
 #include "util.h"
@@ -316,7 +317,7 @@ static const struct { SkillSource src; const char *dir; int commands; } PLACES[]
 
 size_t skills_discover(SkillSet *s, const char *project_root) {
     const RunOptions *run = run_options();
-    if (!s || run->no_commands || run->bare) return 0;
+    if (!s || run->no_commands || run->bare || managed_locks(managed_settings(0), "skills")) return 0;
     char *home = fs_home_dir();
     const char *moved = getenv("CLAUDE_CONFIG_DIR");
     for (size_t i = 0; i < sizeof PLACES / sizeof PLACES[0]; i++) {
