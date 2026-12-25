@@ -164,6 +164,8 @@ Approval *approval_new(const char *tool, const char *title, const char *target,
                        const char *reason, const char *preview, int destructive);
 Approval *approval_new_plan(const char *plan);
 /* Bounded, line-oriented preview of a pending write (old_text NULL) or edit. */
+#define PERM_PREVIEW_MAX (32 * 1024)
+char *perm_preview_cut(const char *text, size_t max);
 char *perm_approval_preview(const char *old_text, const char *new_text);
 void approval_free(Approval *a);
 

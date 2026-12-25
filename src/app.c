@@ -4422,8 +4422,11 @@ static void persist_approval_rule(App *ap, TuiSession *t) {
     config_perm_add(&ap->cfg.perm_allow, rule, PERM_SRC_RUNTIME);
     char path[1024];
     perm_scope_path(ap, "local", path, sizeof path);
-    if (config_perm_settings_add(path, "allow", rule) == 0)
-        sys_msg(ap, xstrdupf("Saved permission rule %s to %s", rule, path_tilde(path)));
+    if (config_perm_settings_add(path, "allow", rule) == 0) {
+        char *seen = plain_sight(rule, 1);
+        sys_msg(ap, xstrdupf("Saved permission rule %s to %s", seen, path_tilde(path)));
+        free(seen);
+    }
 }
 
 /* Resolve one approval with the chosen option. The scope matters: the
