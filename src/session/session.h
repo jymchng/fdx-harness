@@ -85,6 +85,7 @@ typedef struct FdxSession {
     int64_t last_attached;             /* now_ms() when somebody was last attached */
     int background;            /* the person sent it there (/background): it goes on without a window */
     time_t sched_checked;      /* the second in which the scheduled prompts were looked at */
+    int leaving;                       /* /clear left it: it stops when its work is done */
     int print_mode;            /* started for one `fdx -p`: ends when that is gone */
     int64_t print_gone;        /* since when it is */
 

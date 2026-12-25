@@ -16,6 +16,7 @@
 #define _GNU_SOURCE
 #endif
 #include "agents.h"
+#include "styles.h"
 #include "app.h"
 #include "runopts.h"
 #include "engine/engine.h"
@@ -27,6 +28,7 @@
 #include "diffutil.h"
 #include "shellstate.h"
 #include "agent/provider_registry.h"
+#include "mcp_login.h"
 #include "auth.h"
 #include "log.h"
 #include "trust.h"
@@ -59,6 +61,7 @@ static int shell_cwd_valid(const char *path, char *out, size_t n);
 static JVal *team_agent_by_name(App *ap, const char *name);
 static void team_mark_acked(App *ap, const char *name);
 static void start_session_resume(App *ap, const char *project, const char *id);
+static void start_session_create(App *ap, const char *task);
 static void sys_msg(App *ap, const char *text) {
     if (!ap->cur) return;
     conv_add_system(&ap->cur->conv, text);
@@ -1728,6 +1731,116 @@ static void app_theme_commit_delete(App *ap) {
 static void perm_scope_path(App *ap, const char *scope, char *buf, size_t n);
 static void profiles_path(char *buf, size_t n);
 
+/* ---- output styles ---- */
+
+#define STYLE_ROW config_setting_count()         /* the row of /config behind the settings */
+
+static const char *app_project(const App *ap) { return ap->cur ? ap->cur->project : ap->root; }
+
+static void app_styles(const App *ap, StyleSet *s) {
+    const char *project = app_project(ap);
+    styles_discover(s, project, project && trust_is_trusted(project) ? PROJECT_TRUSTED : PROJECT_UNTRUSTED, 0, NULL);
+}
+
+static void app_style_now(App *ap, char *buf, size_t n) {
+    if (ap->cur && tui_style(ap->cur, NULL, buf, n) == 0 && buf[0]) return;
+    snprintf(buf, n, "%s", ap->cfg.output_style[0] ? ap->cfg.output_style : "default");
+}
+
+/* Switch to a style, and keep it for this project. */
+static void app_set_style(App *ap, const char *name) {
+    StyleSet s;
+    app_styles(ap, &s);
+    const Style *want = styles_find(&s, name);
+    if (!want) {
+        char *why = styles_missing(&s, name);
+        char *text = styles_held(&s, name) ? xstrdupf("The style was not changed: %s", why)
+                                           : xstrdupf("There is no output style '%s'. /output-style lists them.", name);
+        sys_msg_error(ap, text);
+        free(text);
+        free(why);
+        styles_free(&s);
+        return;
+    }
+    char path[1100], now[FDX_STYLE_NAME_MAX];
+    snprintf(path, sizeof path, "%s/.fdx/settings.local.json", app_project(ap));
+    int saved = config_style_save(path, want->name) == 0;
+    int told = tui_style(ap->cur, want->name, now, sizeof now) == 0;
+    snprintf(ap->cfg.output_style, sizeof ap->cfg.output_style, "%s", want->name);
+    char *shown = utf8_visible(want->name);
+    char *text = xstrdupf("Output style: %s · %s%s", shown,
+                          told ? "from your next message on" : "this session keeps its own until it is restarted",
+                          saved ? " · saved in .fdx/settings.local.json" : " · it could not be saved in .fdx/settings.local.json");
+    if (saved || told) sys_msg(ap, text);
+    else sys_msg_error(ap, text);
+    free(text);
+    free(shown);
+    styles_free(&s);
+    ap->dirty = 1;
+}
+
+/* A style in a list: what it does, and where it comes from unless built in. */
+static char *style_about(const Style *s) {
+    char *desc = utf8_visible(s->desc);
+    char *text = s->source == STYLE_SRC_BUILTIN ? xstrdup(desc)
+               : xstrdupf("%s%s(%s)", desc, *desc ? " " : "", styles_source_label(s->source));
+    free(desc);
+    return text;
+}
+
+static void app_list_styles(App *ap) {
+    StyleSet s;
+    char now[FDX_STYLE_NAME_MAX];
+    app_styles(ap, &s);
+    app_style_now(ap, now, sizeof now);
+    const Style *cur = styles_find(&s, now);
+    Sb b;
+    sb_init(&b);
+    sb_add(&b, "Output styles (/output-style <style> switches):");
+    for (size_t i = 0; i < s.n; i++) {
+        char *name = utf8_visible(s.v[i].name), *about = style_about(&s.v[i]);
+        sb_addf(&b, "\n%s %s%s%s", &s.v[i] == cur ? "✓" : "·", name, *about ? " · " : "", about);
+        free(name);
+        free(about);
+    }
+    for (size_t i = 0; i < s.nheld; i++) {
+        char *name = utf8_visible(s.held[i].name);
+        sb_addf(&b, "\n✗ %s · waits for your trust in its folder (fdx trust grant)", name);
+        free(name);
+    }
+    sys_msg(ap, b.s);
+    sb_free(&b);
+    styles_free(&s);
+}
+
+/* The picker behind the row of /config. */
+static void app_open_styles(App *ap) {
+    StyleSet s;
+    char now[FDX_STYLE_NAME_MAX];
+    app_styles(ap, &s);
+    app_style_now(ap, now, sizeof now);
+    const Style *cur = styles_find(&s, now);
+    char **items = xmalloc(s.n * sizeof *items), **descs = xmalloc(s.n * sizeof *descs);
+    int sel = 0;
+    for (size_t i = 0; i < s.n; i++) {
+        if (&s.v[i] == cur) sel = (int)i;
+        items[i] = utf8_visible(s.v[i].name);
+        descs[i] = style_about(&s.v[i]);
+    }
+    popup_set_owned(ap, POPUP_STYLE, items, descs, s.n);
+    ap->popup.sel = sel;
+    snprintf(ap->popup.notice, sizeof ap->popup.notice, "now %.80s · enter choose · esc", cur ? items[sel] : "default");
+    ap->dirty = 1;
+    styles_free(&s);
+}
+
+static void app_accept_style(App *ap) {
+    char *name = xstrdup(ap->popup.items[ap->popup.sel]);
+    app_popup_close(ap);
+    app_set_style(ap, name);
+    free(name);
+}
+
 static int app_settings_changed_count(App *ap) {
     Popup *p = &ap->popup;
     int changed = 0;
@@ -1787,12 +1900,21 @@ void app_build_settings_popup(App *ap) {
     int confirm_leave = p->confirm_leave;
 
     int matches[16];
-    int n = config_setting_filter(&ap->cfg, query, matches, 16);
+    int n = config_setting_filter(&ap->cfg, query, matches, 15);
+    char style[FDX_STYLE_NAME_MAX], hay[FDX_STYLE_NAME_MAX + 40];
+    app_style_now(ap, style, sizeof style);
+    snprintf(hay, sizeof hay, "output_style Output style %s", style);
+    if (!query[0] || strcasestr(hay, query)) matches[n++] = STYLE_ROW;
     char **items = xmalloc((size_t)(n + 1) * sizeof *items);
     char **descs = xmalloc((size_t)(n + 1) * sizeof *descs);
     for (int i = 0; i < n; i++) {
         int row = matches[i];
         char value[64], desc[128];
+        if (row == STYLE_ROW) {         /* it has a list of its own */
+            items[i] = xstrdup("Output style");
+            descs[i] = utf8_visible(style);
+            continue;
+        }
         config_setting_value(&ap->cfg, row, value, sizeof value);
         snprintf(desc, sizeof desc, "%s · %s", value, config_setting_scope_label(&ap->cfg, row));
         items[i] = xstrdup(config_setting_label(row));
@@ -1832,6 +1954,7 @@ static void app_settings_adjust(App *ap, int delta) {
     Popup *p = &ap->popup;
     if (p->sel < 0 || p->sel >= p->settings_count) return;
     int row = p->settings_rows[p->sel];
+    if (row == STYLE_ROW) { app_open_styles(ap); return; }
     if (!config_setting_adjust(&ap->cfg, row, delta)) return;
     char path[1024], ppath[1024];
     perm_scope_path(ap, "user", path, sizeof path);
@@ -1851,7 +1974,7 @@ static void app_settings_reset(App *ap, int all) {
         config_setting_reset_all(&ap->cfg);
         (void)config_settings_save_all(&ap->cfg, path);
     } else {
-        if (row < 0) return;
+        if (row < 0 || row == STYLE_ROW) return;
         config_setting_reset(&ap->cfg, row);
         (void)config_setting_save(&ap->cfg, row, path);
     }
@@ -2470,6 +2593,7 @@ void app_popup_accept(App *ap) {
         return;
     }
     if (ap->popup.kind == POPUP_EFFORT) { app_accept_effort(ap, 0); return; }
+    if (ap->popup.kind == POPUP_STYLE) { app_accept_style(ap); return; }
     if (ap->popup.kind == POPUP_MODEL) {
         app_accept_model_popup(ap, 0);
         return;
@@ -3413,6 +3537,28 @@ void app_doctor_agents(Sb *b, const char *project, int level) {
     agents_free(&set);
 }
 
+void app_doctor_styles(Sb *b, const char *project, int level) {
+    StyleSet set;
+    Sb bad;
+    sb_init(&bad);
+    styles_discover(&set, project, level, 0, &bad);
+    int own = 0;
+    for (size_t i = 0; i < set.n; i++) {
+        if (set.v[i].source == STYLE_SRC_BUILTIN) continue;
+        char *name = utf8_visible(set.v[i].name);
+        sb_addf(b, "%s%s (%s)", own++ ? ", " : "\n· output styles: ", name, styles_source_label(set.v[i].source));
+        free(name);
+    }
+    if (bad.len) sb_add(b, "\n✗ output styles:");
+    for (char *save = NULL, *l = bad.len ? strtok_r(bad.s, "\n", &save) : NULL; l; l = strtok_r(NULL, "\n", &save)) {
+        char *shown = utf8_visible(l);
+        sb_addf(b, "\n  %s", shown);
+        free(shown);
+    }
+    sb_free(&bad);
+    styles_free(&set);
+}
+
 static void cmd_doctor(App *ap) {
     Sb b; sb_init(&b);
     Config *c = app_rules_of(ap, ap->cur ? ap->cur->project : ap->root);
@@ -3420,6 +3566,7 @@ static void cmd_doctor(App *ap) {
     app_doctor_text(&b, &ap->cfg, c, ap->cur ? ap->cur->project : ap->root, ap->smgr.rt.base, app_session_count(ap));
     pthread_mutex_unlock(&ap->smgr_mx);
     app_doctor_agents(&b, ap->cur ? ap->cur->project : ap->root, c->project_level);
+    app_doctor_styles(&b, ap->cur ? ap->cur->project : ap->root, c->project_level);
     free(c);
     sys_msg(ap, b.s);
     sb_free(&b);
@@ -3711,22 +3858,36 @@ static void cmd_mcp(App *ap, const char *arg) {
             free(copy);
             return;
         }
+        int signs = !strcmp(action, "login") ? 1 : !strcmp(action, "logout") ? 2 : 0;
+        if (signs && server[0]) {
+            char said[900] = "";
+            int bad;
+            if (signs == 1) {
+                term_suspend();             /* as an editor: the address must be easy to copy */
+                bad = mcp_login(t->project, server, 0, said, sizeof said);
+                term_resume();
+            } else bad = mcp_logout(t->project, server, said, sizeof said);
+            if (bad) { sys_msg_error(ap, said); return; }
+            sys_msg(ap, said);
+            snprintf(action, sizeof action, "reconnect");      /* with the new token, or without */
+        }
         const char *method = !strcmp(action, "reconnect") ? "mcp.reconnect"
                            : !strcmp(action, "disable") ? "mcp.disable"
                            : !strcmp(action, "enable") ? "mcp.enable" : NULL;
         if (!method || !server[0]) {
-            sys_msg(ap, "usage: /mcp reconnect|disable|enable <server>");
+            sys_msg(ap, "usage: /mcp login|logout|reconnect|disable|enable <server>");
         } else {
             JVal *pl = j_obj();
             j_obj_set(pl, "server", j_str(server));
             int aok = 0;
             JVal *resp = NULL;
-            if (ipc_client_request(t->cl, method, pl, 5000, &aok, &resp) != 0 || !aok) {
+            if (ipc_client_request(t->cl, method, pl, signs ? 15000 : 5000, &aok, &resp) != 0 || !aok) {
                 sys_msg_error(ap, xstrdupf("MCP %s failed.", action));
             } else {
                 const char *err = j_as_str(j_obj_get(resp, "error"), "");
                 const char *msg = j_as_str(j_obj_get(resp, "message"), "ok");
-                if (err[0]) sys_msg_error(ap, xstrdupf("MCP %s: %s", action, err));
+                if (err[0] && signs == 2) {}         /* it is without a token now */
+                else if (err[0]) sys_msg_error(ap, xstrdupf("MCP %s: %s", action, err));
                 else sys_msg(ap, xstrdupf("MCP %s: %s", action, msg));
             }
             j_free(resp);
@@ -3771,6 +3932,7 @@ static void cmd_mcp(App *ap, const char *arg) {
                               : j_as_bool(j_obj_get(s, "rejected"), 0) ? "rejected"
                               : disabled ? "disabled"
                               : j_as_bool(j_obj_get(s, "connecting"), 0) ? "connecting"
+                              : j_as_bool(j_obj_get(s, "needs_auth"), 0) ? "needs authentication"
                               : alive ? (init ? "connected" : "starting")
                               : "disconnected";
             sb_addf(&b, "\n%s [%s] %s · %ld tools · %ld resources · %ld prompts\n", name, scope,
@@ -4341,6 +4503,121 @@ static void cmd_copy(App *ap, const char *arg, int kind) {
 
 /* The process of the copy t runs. A branch is open already (opened), a fork
  * stays in the background. */
+/* /clear [name]: go on in a new session that has nothing but the terms of this
+ * one. Until it is open the prompt of the new conversation takes what is typed. */
+static void cmd_clear(App *ap, const char *arg) {
+    TuiSession *t = ap->cur;
+    char sock[700], err[256] = "";
+    if (!t) return;
+    if (ap->pending_create || ap->pending_respawn) {
+        sys_msg_error(ap, "Another session is being started; try again in a moment.");
+        return;
+    }
+    session_socket(ap, t, sock, sizeof sock);
+    JVal *terms = tui_copy_terms(t, sock, err, sizeof err);
+    if (!terms) { sys_msg_error(ap, xstrdupf("Could not start a new conversation: %s.", err)); return; }
+    if (j_as_long(j_obj_get(terms, "messages"), 0) == 0) {
+        j_free(terms);
+        conv_free_msgs(&t->conv);           /* notices of this terminal */
+        sys_msg(ap, "This conversation is empty already.");
+        return;
+    }
+    if (arg[0] && rename_session(ap, t, arg) != 0) {
+        j_free(terms);
+        sys_msg_error(ap, "Could not name this conversation, so it was not left.");
+        return;
+    }
+    int background, scheduled = tui_scheduled(t, &background);
+    copy_forget(ap);
+    ap->copy.scheduled = scheduled;
+    /* as documented, a name given with --name or /rename goes along */
+    if (!arg[0]) snprintf(ap->copy.name, sizeof ap->copy.name, "%s", j_as_str(j_obj_get(terms, "name"), ""));
+    j_obj_set(terms, "source", j_str("clear"));
+    ap->copy.terms = terms;
+    ap->copy.kind = COPY_CLEAR;
+    ap->copy.was_working = t->status == AG_WORKING || t->status == AG_WAITING;
+    snprintf(ap->copy.from, sizeof ap->copy.from, "%s", t->id);
+    snprintf(ap->create_project, sizeof ap->create_project, "%s", t->project);
+    ed_clear(&ap->new_ed);
+    ap->unopened[0] = 0;
+    ap->send_on_open = 0;
+    ap->state = ST_NEW_AGENT;
+    term_clear_screen();
+    ap->dirty = 1;
+    start_session_create(ap, NULL);
+}
+
+static void clear_started(App *ap, TuiSession *t, int opened) {
+    char sock[700], err[256] = "";
+    int mode = ux_mode_from_name(j_as_str(j_obj_get(ap->copy.terms, "mode"), ""));
+    session_socket(ap, t, sock, sizeof sock);
+    int rc = tui_copy_begin(t, sock, ap->copy.terms, NULL, NULL, err, sizeof err);
+    ap->copy.terms = NULL;                  /* consumed */
+    if (ap->copy.name[0]) rename_session(ap, t, ap->copy.name);
+    TuiSession *old = app_session_by_id(ap, ap->copy.from);
+    if (old) {
+        session_socket(ap, old, sock, sizeof sock);
+        tui_leave(old, sock);
+    }
+    if (opened && rc != 0) {
+        sys_msg_error(ap, xstrdupf("The new conversation has not taken over the model, mode and permissions of the "
+                                   "earlier one: %s.", err));
+    } else if (opened) {
+        if (mode >= 0 && !app_mode_off(ap, (UxMode)mode, t->project)) ap->mode = (UxMode)mode;
+        sys_msg_owned(ap, xstrdupf("New conversation · /resume %s goes back to the earlier one%s%s", ap->copy.from,
+                                   ap->copy.was_working ? ", which finishes its turn" : "",
+                                   ap->copy.scheduled ? "; its scheduled prompts wait there" : ""));
+    }
+    copy_forget(ap);
+}
+
+/* Nothing was started: back to the conversation, with what was typed. */
+static void clear_failed(App *ap) {
+    if (!ap->cur || ap->state != ST_NEW_AGENT) return;
+    if (ap->new_ed.buf.len && !ap->cur->ed.buf.len) {
+        ed_set_text(&ap->cur->ed, ap->new_ed.buf.s);
+        ed_clear(&ap->new_ed);
+    }
+    ap->state = ST_CONVERSATION;
+}
+
+/* /resume <id or name>: what `fdx --resume` finds, opened here. */
+static void cmd_resume(App *ap, const char *ref) {
+    char home[PATH_MAX], id[FDX_SESSION_ID_LEN + 1] = "";
+    const char *project = ap->cur ? ap->cur->project : ap->root;
+    if (ap->pending_create || ap->pending_respawn) {
+        sys_msg_error(ap, "Another session is being started; try again in a moment.");
+        return;
+    }
+    pthread_mutex_lock(&ap->smgr_mx);
+    int rc = smgr_locate(&ap->smgr, project, ref, home, sizeof home);
+    if (rc == SMGR_OK && !fs_is_dir(home) && (rc = smgr_bring(home, ref, project)) == SMGR_OK)
+        snprintf(home, sizeof home, "%s", project);
+    if (rc == SMGR_OK) rc = smgr_find_ref(&ap->smgr, home, ref, id);
+    pthread_mutex_unlock(&ap->smgr_mx);
+    if (rc == SMGR_ERR_AMBIGUOUS) {
+        sys_msg_error(ap, xstrdupf("Several conversations are named \"%s\". /resume lists them.", ref));
+    } else if (rc == SMGR_ERR_NOTFOUND) {
+        sys_msg_error(ap, xstrdupf("No conversation found with the id or name \"%s\".", ref));
+    } else if (rc != SMGR_OK) {
+        sys_msg_error(ap, xstrdupf("Could not resume \"%s\": %s.", ref, smgr_strerror(rc)));
+    } else if (ap->cur && !strcmp(ap->cur->id, id)) {
+        sys_msg(ap, "You are in this conversation.");
+    } else if (!trust_is_trusted(home)) {       /* fdx asks at its start, about that folder only */
+        char *shown = path_tilde(home);
+        sys_msg_error(ap, xstrdupf("That conversation belongs to %s, which you have not trusted. "
+                                   "Run fdx --resume %s in a shell to decide.", shown, id));
+        free(shown);
+    } else {
+        TuiSession *t = app_session_by_id(ap, id);
+        char sock[700];
+        if (t) session_socket(ap, t, sock, sizeof sock);
+        /* one that has just stopped is started again */
+        if (t && t->responds && fs_exists(sock) && attach_and_open(ap, t) == 0) return;
+        start_session_resume(ap, home, id);
+    }
+}
+
 static void copy_started(App *ap, TuiSession *t, int opened) {
     char sock[700], err[256] = "";
     int branch = ap->copy.kind == COPY_BRANCH;
@@ -4391,7 +4668,7 @@ void app_do_command(App *ap, const char *line) {
     else if (!strcmp(cmd, "/help")) cmd_help(ap);
     else if (!strcmp(cmd, "/keybindings")) sys_msg(ap, ux_keybinding_help());
     else if (!strcmp(cmd, "/clear")) {
-        if (ap->cur) { tui_clear_history(ap->cur); sys_msg(ap, "Conversation cleared."); }
+        cmd_clear(ap, arg);
     } else if (!strcmp(cmd, "/compact")) {
         if (ap->cur) {
             char err[256] = "";
@@ -4556,6 +4833,8 @@ void app_do_command(App *ap, const char *line) {
                         return;
                     }
                 sys_msg_error(ap, "Unknown theme — try /theme for the list.");
+            } else if (!strcmp(key, "output_style") || !strcmp(key, "outputStyle")) {
+                app_set_style(ap, val);
             } else if (!strcmp(key, "model")) {
                 snprintf(ap->cfg.default_model, sizeof ap->cfg.default_model, "%.63s", val);
                 sys_msg(ap, xstrdupf("model = %s", ap->cfg.default_model));
@@ -4577,7 +4856,7 @@ void app_do_command(App *ap, const char *line) {
                 } else if (err[0]) {
                     sys_msg_error(ap, err);
                 } else {
-                    sys_msg_error(ap, "Usage: /config [key=value] — animation, timestamps, auto_scroll, activity, auto_approve_reads, auto_approve_writes, auto_approve_commands, network, permission_mode, theme, model");
+                    sys_msg_error(ap, "Usage: /config [key=value] — animation, timestamps, auto_scroll, activity, auto_approve_reads, auto_approve_writes, auto_approve_commands, network, permission_mode, output_style, theme, model");
                 }
             }
         } else {
@@ -4815,10 +5094,6 @@ void app_do_command(App *ap, const char *line) {
         team_refresh_view(ap);
         ap->team_sel = 0;
         ap->state = ST_TEAM;
-    } else if (!strcmp(cmd, "/new")) {
-        ap->state = ST_NEW_AGENT;
-        ap->unopened[0] = 0;
-        ed_clear(&ap->new_ed);
     } else if (!strcmp(cmd, "/files")) {
         size_t n = 0;
         char **files = fs_walk_files(ap->root, &n, 4000);
@@ -5091,6 +5366,10 @@ void app_do_command(App *ap, const char *line) {
             }
         }
     }
+    else if (!strcmp(cmd, "/output-style")) {
+        if (arg[0]) app_set_style(ap, arg);
+        else app_list_styles(ap);
+    }
     else if (!strcmp(cmd, "/statusline")) {
         int clear = !strcmp(arg, "clear") || !strcmp(arg, "delete") || !strcmp(arg, "remove") ||
                     !strcmp(arg, "remove it") || !strcmp(arg, "off");
@@ -5152,7 +5431,8 @@ void app_do_command(App *ap, const char *line) {
             sys_msg_error(ap, "Could not rename the session.");
         }
     } else if (!strcmp(cmd, "/resume")) {
-        app_open_resume_picker(ap);   /* Tab in the picker opens the live hub */
+        if (arg[0]) cmd_resume(ap, arg);
+        else app_open_resume_picker(ap);   /* Tab in the picker opens the live hub */
     } else if (!strcmp(cmd, "/rewind")) {
         app_open_rewind(ap);
     } else if (!strcmp(cmd, "/copy")) {
@@ -6275,7 +6555,7 @@ static void *create_thread_main(void *arg) {
     else if (ap->start_id)
         rc = smgr_start_id(&ap->smgr, ap->root, ap->create_task, ap->start_id, id);
     else
-        rc = smgr_create(&ap->smgr, ap->root,
+        rc = smgr_create(&ap->smgr, ap->copy.kind == COPY_CLEAR ? ap->create_project : ap->root,
                          ap->create_task, id);
     pthread_mutex_unlock(&ap->smgr_mx);
     snprintf(ap->create_id, sizeof ap->create_id, "%s", id);
@@ -6477,6 +6757,7 @@ static void finish_session_create(App *ap) {
         } else if (t) {
             int opened = open_started(ap, t);
             if (ap->copy.kind == COPY_BRANCH) copy_started(ap, t, opened);
+            else if (ap->copy.kind == COPY_CLEAR) clear_started(ap, t, opened);
             if (opened && !was_resume && app_simulated(ap)) sys_msg(ap, SIMULATED_HELP);
             if (opened) app_report_rules(ap, t->project);
             if (opened) send_waiting(ap);
@@ -6496,6 +6777,7 @@ static void finish_session_create(App *ap) {
     } else {
         const char *err = ap->create_err[0] ? ap->create_err : "Session creation failed.";
         ap->send_on_open = 0;
+        if (ap->copy.kind == COPY_CLEAR) clear_failed(ap);
         copy_forget(ap);                          /* it is saved, and /resume opens it */
         if (ap->cur) sys_msg_error(ap, err);
         if (!was_resume && ap->create_task) {     /* never lose what was typed */

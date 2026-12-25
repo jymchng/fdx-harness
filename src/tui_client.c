@@ -871,17 +871,6 @@ int tui_rewind(TuiSession *t, int to_msg_id, int code, int *nrev) {
     return 0;
 }
 
-void tui_clear_history(TuiSession *t) {
-    if (!t->cl || !t->attached) return;
-    int ok = 0;
-    JVal *resp = NULL;
-    if (ipc_client_request(t->cl, "agent.clear_history", j_obj(), 2000, &ok, &resp) == 0)
-        j_free(resp);
-    conv_free_msgs(&t->conv);
-    t->mirror_msg_id = -1;
-    t->text_open = 0;
-}
-
 /* Context accounting from the attached session (/context). NULL when the
  * session has no HTTP provider (mock) or is not attached. Owned JVal. */
 JVal *tui_review_request(TuiSession *t, const char *method, JVal *params,
@@ -1003,6 +992,16 @@ static int effort_request(TuiSession *t, const char *level, int turn_thinking, T
         out->can_stop = j_as_bool(j_obj_get(resp, "can_stop"), 0);
         out->stop = j_as_bool(j_obj_get(resp, "stop"), 0);
     }
+    j_free(resp);
+    return rc == 0 && ok ? 0 : -1;
+}
+
+int tui_style(TuiSession *t, const char *style, char *now, size_t n) {
+    if (!t || !t->cl || !t->attached) return -1;
+    JVal *pl = j_obj(), *resp = NULL;
+    if (style) j_obj_set(pl, "style", j_str(style));
+    int ok = 0, rc = ipc_client_request(t->cl, "session.set_style", pl, 1500, &ok, &resp);
+    if (rc == 0 && ok) snprintf(now, n, "%s", j_as_str(j_obj_get(resp, "style"), ""));
     j_free(resp);
     return rc == 0 && ok ? 0 : -1;
 }
@@ -1348,6 +1347,15 @@ JVal *tui_copy_terms(TuiSession *t, const char *socket_path, char *err, size_t e
     JVal *terms = controller_ask(c, "session.copy_terms", j_obj(), err, errn);
     if (own) ipc_client_free(c);
     return terms;
+}
+
+void tui_leave(TuiSession *t, const char *socket_path) {
+    int own = 0;
+    char err[200];
+    FdxIpcClient *c = hub_controller_client(t, socket_path, &own, err, sizeof err);
+    if (!c) return;                  /* it stops by itself after a while */
+    j_free(controller_ask(c, "session.leave", j_obj(), err, sizeof err));
+    if (own) ipc_client_free(c);
 }
 
 int tui_copy_begin(TuiSession *t, const char *socket_path, JVal *terms, const char *prompt,

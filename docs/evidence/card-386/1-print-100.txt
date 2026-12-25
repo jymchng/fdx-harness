@@ -1,0 +1,34 @@
+fdx: warning: MCP server 'docs' (http://127.0.0.1:44303) needs authentication, so this run is withou
+t its tools; `fdx mcp login docs` signs in
+Hello from the stand-in. You said: hello
+$
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

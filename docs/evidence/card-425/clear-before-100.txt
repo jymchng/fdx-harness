@@ -1,0 +1,36 @@
+✻ fdx / Resume a conversation                                                                1 saved
+  ❯ session-b5fca29f
+      fix the login                                                                just now · 2 msgs
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ⎿ Hello from the stand-in. You said: write a test
+Filter:
+enter resume · ctrl+r rename · ctrl+d archive · ctrl+a archived view · tab agents hub · esc cancel
+
+  type to filter · ↑↓ select · enter resume · ctrl+r rename · ctrl+d archive · tab agents hub · e...

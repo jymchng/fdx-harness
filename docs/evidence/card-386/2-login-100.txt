@@ -1,0 +1,34 @@
+Signing in to MCP server 'docs' (http://127.0.0.1:44303) ...
+
+Open this address in a browser to sign in:
+
+http://127.0.0.1:44303/ok/authorize?response_type=code&client_id=client-1&code_challenge=qAwSNCgwNna
+91uHUJzkHncUg8kSuTNT1WMbaSbr3ZQE&code_challenge_method=S256&redirect_uri=http%3A%2F%2Flocalhost%3A32
+823%2Fcallback&state=tR-atC0R8i3LS55yvy1iyYWbkIalYEPVf9FapdxiN5c&resource=http%3A%2F%2F127.0.0.1%3A4
+4303%2Fok%2Fmcp
+
+If the browser cannot reach fdx afterwards, copy the whole address from its address bar (it begins w
+ith http://localhost:32823/callback) and paste it here:
+>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

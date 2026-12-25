@@ -47,7 +47,7 @@ typedef enum {
     ST_EXIT
 } AppState;
 
-enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS, POPUP_PROFILES, POPUP_SHELL, POPUP_JOB_OUTPUT, POPUP_EMOJI, POPUP_AUTOCOMPACT, POPUP_EFFORT };
+enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS, POPUP_PROFILES, POPUP_SHELL, POPUP_JOB_OUTPUT, POPUP_EMOJI, POPUP_AUTOCOMPACT, POPUP_EFFORT, POPUP_STYLE };
 
 /* one rewind checkpoint (a user message); the label is a one-line excerpt */
 typedef struct {
@@ -431,15 +431,16 @@ typedef struct {
     pthread_t create_thread;
     char *create_task;               /* the whole first prompt, or NULL */
     char create_resume_id[64];       /* non-empty: reopen this id instead */
-    char create_project[1024];       /* where create_resume_id lives */
-    struct {                         /* /branch, /fork: the copy that is started */
-        int kind;                    /* COPY_NONE, COPY_BRANCH, COPY_FORK */
+    char create_project[1024];       /* where create_resume_id lives, or /clear begins */
+    struct {                         /* /branch, /fork, /clear: what is started from this session */
+        int kind;                    /* COPY_*; COPY_CLEAR takes no messages along */
         char from[FDX_SESSION_ID_LEN + 1];
         char name[256];
         JVal *terms;                 /* what it goes on with */
         char *prompt;                /* /fork <prompt>, or NULL */
         JVal *attachments;           /* of that prompt */
         int was_working;             /* the original, at that moment */
+        int scheduled;               /* prompts for later that stay with it (/clear) */
     } copy;
     Attachment **cmd_atts;           /* what the command that runs names: borrowed */
     size_t cmd_natt;
@@ -511,9 +512,10 @@ void app_doctor_text(Sb *b, const Config *c, const Config *rules, const char *pr
                      const char *runtime_dir, int sessions);
 /* The agents of a project's and the person's own files, and what is wrong with them. */
 void app_doctor_agents(Sb *b, const char *project, int level);
+void app_doctor_styles(Sb *b, const char *project, int level);
 /* the resume picker with a filter already typed */
 void app_open_resume_picker_for(App *ap, const char *name);
-enum { COPY_NONE, COPY_BRANCH, COPY_FORK };
+enum { COPY_NONE, COPY_BRANCH, COPY_FORK, COPY_CLEAR };
 
 int app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment **atts, size_t natt);
 void app_do_command(App *ap, const char *line);

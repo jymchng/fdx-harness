@@ -107,8 +107,11 @@ static void usage(void) {
         "  fdx mcp list|get [<name>] [--json]\n"
         "                               show the configured MCP servers (starts none)\n"
         "  fdx mcp add [-s local|project|user] [-t stdio|http|sse] [-e K=V] [-H 'N: V']\n"
+        "              [--client-id ID] [--client-secret] [--callback-port N]\n"
         "              <name> <url> | <name> -- <command> [args...]\n"
         "  fdx mcp add-json <name> '<json>'|-  ·  fdx mcp remove <name> [-s <scope>]\n"
+        "  fdx mcp login <name> [--no-browser]  ·  fdx mcp logout <name>\n"
+        "                               sign in to a remote server (OAuth), and out\n"
         "  fdx mcp reset-project-choices  ask again about this folder's .mcp.json\n"
         "  fdx session create [--project DIR] [--task \"...\"] [--model M]\n"
         "                     [--permission-mode MODE] [--json]\n"
@@ -1100,6 +1103,7 @@ static int cmd_doctor(void) {
     sb_init(&b);
     app_doctor_text(&b, &cfg, &cfg, root, ok ? mgr.rt.base : "", live);
     app_doctor_agents(&b, root, cfg.project_level);
+    app_doctor_styles(&b, root, cfg.project_level);
     printf("%s\n", b.s);
     sb_free(&b);
     if (ok) smgr_free(&mgr);

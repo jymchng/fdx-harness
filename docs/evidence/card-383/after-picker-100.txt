@@ -1,0 +1,36 @@
+ ▟██████▙  fdx 4.0.162
+ █  ✻   █  session-38882443 ✓ · standin-1
+ ▜██████▛  /tmp/demo
+
+> fix the login
+
+● Hello from the stand-in. You said: fix the login
+· Output styles (/output-style <style> switches):
+  ✓ default · Finishes the task and answers briefly
+  · Proactive · Starts at once and decides routine questions itself
+  · Concise · Leads with the result, without preamble or recap
+  · Explanatory · Explains the choices behind the code as it goes
+  · Learning · Explains, and leaves small pieces of code for you to write
+  · Diagrams first · Lead every explanation with a diagram (project)
+· Output style: Diagrams first · from your next message on · saved in .fdx/settings.local.json
+> explain the login
+
+● Hello from the stand-in. You said: explain the login
+
+
+
+
+
+
+
+    default                          output style · Finishes the task and answers briefly
+    Proactive                        output style · Starts at once and decides routine questions i…
+    Concise                          output style · Leads with the result, without preamble or rec…
+    Explanatory                      output style · Explains the choices behind the code as it goes
+    Learning                         output style · Explains, and leaves small pieces of code for …
+  ❯ Diagrams first                   output style · Lead every explanation with a diagram (project)
+    now Diagrams first · enter choose · esc
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ↑↓ select · tab/enter accept · esc close

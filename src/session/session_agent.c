@@ -10,6 +10,7 @@
 #define _GNU_SOURCE
 #endif
 #include "session.h"
+#include "../agent/sysprompt.h"
 #include "../agent/effort.h"
 #include "../agent/provider.h"
 #include "../agent/provider_http.h"
@@ -158,6 +159,9 @@ void sagent_status_facts(FdxSession *s, JVal *out) {
     if (s->eng && s->eng->named) j_obj_set(out, "session_name", j_str(s->task));
     int effort = provider_effort_now(a->prov);
     if (effort > 0) j_obj_set(out, "effort", j_str(effort_name(effort)));
+    char *style = sysprompt_style_name();
+    j_obj_set(out, "output_style", j_str(style));
+    free(style);
 }
 
 JVal *sagent_changes_json(FdxSession *s, int diff_index) {

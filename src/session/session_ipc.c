@@ -12,6 +12,8 @@
 #include "../agent/provider_http.h"
 #include "../storage.h"
 #include "../agent/tools.h"
+#include "../agent/sysprompt.h"
+#include "../styles.h"
 #include "../agent/tool_schema.h"
 #include "../agent/prompt_cache.h"
 #include "../agent/usage.h"
@@ -62,13 +64,13 @@ static int role_allows(ClientRole role, const char *method) {
         "schedule.loop", "schedule.stop_loops", "schedule.stop_wakeup", "session.background",
         "agent.send_message", "agent.interrupt", "agent.approve", "agent.reject",
         "agent.revert_change", "agent.rewind", "agent.clear_history", "agent.compact", "session.cancel",
-        "session.rename", "session.copy_terms", "session.adopt_terms",
+        "session.rename", "session.copy_terms", "session.adopt_terms", "session.leave",
         "session.set_model",
         "agent.run_skill",
         "session.set_mode",
         "session.add_rule",
         "session.add_dir", "session.remove_dir",
-        "session.set_autocompact", "session.set_effort",
+        "session.set_autocompact", "session.set_effort", "session.set_style",
         "session.set_theme",
         "terminal.stop",
         "session.detach", "context.add_file", "context.add_attachment",
@@ -436,6 +438,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         pthread_mutex_lock(&s->mx);
         if (!strcmp(want, "controller") && s->controller_cid < 0) {
             s->controller_cid = sc->cid;
+            s->leaving = 0;                 /* somebody is back */
             sc->role = ROLE_CONTROLLER;
             j_obj_set(resp, "role", j_str("controller"));
             log_msg(LOG_INFO, "client %d acquired controller lease", sc->cid);
@@ -546,6 +549,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         j_obj_set(resp, "interrupted", j_bool(1));
 
     } else if (!strcmp(method, "agent.send_message")) {
+        s->leaving = 0;
         const char *text = j_as_str(j_obj_get(pl, "text"), "");
         /* A sender that cannot be used must fail: without one the message
          * would count as the user's own words. */
@@ -846,6 +850,26 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             j_obj_set(resp, "levels", j_num(t.levels));
             j_obj_set(resp, "model", j_str(t.model));
         }
+    } else if (!strcmp(method, "session.set_style")) {
+        /* {style}: a name, it holds from the next message on. Without it: only
+         * what counts now. */
+        const char *name = j_as_str(j_obj_get(pl, "style"), "");
+        char *why = NULL;
+        StyleSet set;
+        styles_discover(&set, s->project, s->cfg.project_level, s->print_mode, NULL);
+        if (!styles_find(&set, name)) why = styles_missing(&set, name);
+        styles_free(&set);
+        if (why) {
+            ok = 0; j_free(resp); resp = NULL;
+            respond_error(cl, rid, "bad_request", why);
+        } else {
+            if (*name) styles_use(name, s->project, s->cfg.project_level, s->print_mode, NULL);
+            char *now = sysprompt_style_name();
+            snprintf(s->cfg.output_style, sizeof s->cfg.output_style, "%s", now);
+            j_obj_set(resp, "style", j_str(now));
+            free(now);
+        }
+        free(why);
     } else if (!strcmp(method, "session.set_autocompact")) {
         int pct = (int)j_as_long(j_obj_get(pl, "pct"), -1);
         if (pct < 0 || pct > 100) {
@@ -903,13 +927,23 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         } else {
             terms_fill(s, resp);
             j_obj_set(resp, "messages", j_num((double)messages));
+            if (s->eng && s->eng->named) j_obj_set(resp, "name", j_str(s->task));
         }
     } else if (!strcmp(method, "session.adopt_terms")) {
         const char *why = terms_adopt(s, pl);
         if (why) {
             ok = 0; j_free(resp); resp = NULL;
             respond_error(cl, rid, "bad_request", why);
+        } else if (s->eng && s->eng->start_source && !strcmp(j_as_str(j_obj_get(pl, "source"), ""), "clear")) {
+            s->eng->start_source = "clear";     /* for the SessionStart hooks */
         }
+    } else if (!strcmp(method, "session.leave")) {
+        /* the person went on in a new conversation: running work is finished,
+         * then the process stops. A message or somebody who attaches keeps it. */
+        pthread_mutex_lock(&s->mx);
+        s->leaving = 1;
+        s->background = 0;              /* its scheduled prompts wait for a resume */
+        pthread_mutex_unlock(&s->mx);
     } else if (!strcmp(method, "session.rename")) {
         const char *name = j_as_str(j_obj_get(pl, "name"), "");
         if (sagent_rename(s, name) != 0) {

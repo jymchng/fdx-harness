@@ -88,6 +88,10 @@ typedef struct TuiSession {
     int lost_told;            /* ... and the conversation says so */
 } TuiSession;
 
+/* Make `style` the output style of the attached session, from its next message
+ * on (NULL: only ask), and fill in the one that counts. -1: no answer. */
+int tui_style(TuiSession *t, const char *style, char *now, size_t n);
+
 /* what session.set_effort answers */
 typedef struct {
     char model[128];
@@ -132,7 +136,9 @@ void tui_reject(TuiSession *t);
 int  tui_refresh_changes(TuiSession *t, int diff_index);
 int  tui_revert_change(TuiSession *t, int index);
 int  tui_rewind(TuiSession *t, int to_msg_id, int code, int *nrev);
-void tui_clear_history(TuiSession *t);
+/* The conversation is left for a new one: its session stops when nothing runs
+ * in it any more. */
+void tui_leave(TuiSession *t, const char *socket_path);
 /* context accounting for /context; owned JVal or NULL (no provider stats) */
 JVal *tui_context_stats(TuiSession *t);
 JVal *tui_context_stats_within(TuiSession *t, int timeout_ms);

@@ -25,7 +25,7 @@
 const UxCmd UX_COMMANDS[] = {
     { "/help",        "",          "Show help and available commands", 0 },
     { "/keybindings", "",          "Show keyboard shortcuts", 0 },
-    { "/clear",       "",          "Clear conversation and start fresh", 0 },
+    { "/clear",       "[name]",    "Start a new conversation; /resume opens this one again", 0 },
     { "/compact",     "[focus]",   "Compact the model history and keep a summary", 0 },
     { "/context",     "",          "Show context usage breakdown", 0 },
     { "/model",       "[name]",    "Show or switch the AI model", 0 },
@@ -34,7 +34,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/status",      "",          "Show session and runtime status", 0 },
     { "/theme",       "[name]",    "Change the color theme", 0 },
     { "/permissions", "",          "Show permission rules and mode", 0 },
-    { "/mcp",         "[reconnect|enable|disable <server>]", "Show MCP servers and turn them on or off", 0 },
+    { "/mcp",         "[login|logout|reconnect|enable|disable <server>]", "Show MCP servers, sign in, turn them on or off", 0 },
     { "/trust",       "",          "Show, revoke and reset trusted folders", 0 },
     { "/background",  "",          "Move this session to the Agents Hub (it keeps running)", 0 },
     { "/agents",      "",          "Open the Agents Hub", 0 },
@@ -45,6 +45,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/memory",      "",          "Show memory files and session notes", 0 },
     { "/loop",        "[<interval>] [<prompt>]", "Repeat a prompt, on an interval or self-paced (/loop stop)", 0 },
     { "/findings",      "[id|waive <id>]", "List, show or waive code-review findings", 0 },
+    { "/output-style", "[style]", "List the output styles, or switch to one", 0 },
     { "/statusline",  "[description|clear]", "Set up the status line: say what it should show", 0 },
     { "/notifications", "",        "List the current session notifications", 0 },
     { "/bug",         "[description]", "Write a bug report with environment details", 0 },
@@ -64,7 +65,7 @@ const UxCmd UX_COMMANDS[] = {
     { "/init",        "",          "Create a starter AGENTS.md memory file", 0 },
     { "/skills",      "",          "List available skills and their sources", 0 },
     { "/rename",      "<name>",    "Rename this session", 0 },
-    { "/resume",      "",          "Open the session picker", 0 },
+    { "/resume",      "[id|name]", "Open an earlier conversation, or the picker", 0 },
     { "/rewind",      "",          "Restore conversation/code to a checkpoint", 0 },
     { "/changelog",   "[N]",       "Show the project changelog", 0 },
     { "/autocompact", "[on|off|N]", "Toggle automatic context compaction", 0 },
@@ -79,7 +80,6 @@ const UxCmd UX_COMMANDS[] = {
     { "/export",      "[file]",    "Export the conversation to a file", 0 },
     { "/doctor",      "",          "Check runtime and configuration health", 0 },
     { "/hooks",       "",          "View configured hooks", 0 },
-    { "/new",         "",          "Create a new session", 0 },
     { "/exit",        "",          "Detach from fdx (sessions keep running)", 0 },
     { "/stop",        "",          "End this session and exit", 0 },
     { "/heapdump",    "",          "internal", 1 },   /* hidden, CC parity */
@@ -88,11 +88,11 @@ const UxCmd UX_COMMANDS[] = {
 
 /* ---------- command aliases ---------- */
 /* Claude Code alias names that map onto an fdx command with the same
- * behavior. Aliases dispatch like their target but stay out of the menu.
- * /new is deliberately absent: fdx's /new creates a session while CC's
- * /new is an alias of /clear. */
+ * behavior. Aliases dispatch like their target but stay out of the menu. */
 static const struct { const char *alias, *target; } COMMAND_ALIASES[] = {
     { "/reset",         "/clear" },
+    { "/new",           "/clear" },
+    { "/continue",      "/resume" },
     { "/proactive",     "/loop" },
     { "/feedback",      "/bug" },
     { "/quit",          "/exit" },

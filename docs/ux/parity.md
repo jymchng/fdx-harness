@@ -37,7 +37,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/bug`, `/feedback` | partly | writes a report to a local file, sends nothing (`src/app.c:2765`); meant so |
 | `/cd` | partly | moves the terminal program; the open session keeps its project (`src/app.c:4177`) |
 | `/changelog` | partly | shows the project's `CHANGELOG.md`, not the release notes of fdx (`src/app.c:4202`) |
-| `/clear` | partly | empties this conversation; does not start a new one, takes no name (`src/app.c:3588`) |
+| `/clear` | same | a new session; `pty_new_conversation`, `docs/evidence/card-425` |
 | `/code-review`, `/review` | partly | a prompt about the working tree with a focus text; no effort level, `--fix`, `--comment` or pull request; `/review` is missing (`src/app.c:4057`) |
 | `/color` | partly | alias of `/theme`; documented is the colour of the prompt bar (`src/ux.c`, alias table) |
 | `/compact` | same | with focus text (`src/app.c:3590`) |
@@ -64,11 +64,11 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/keybindings` | partly | prints the keys; there is no keybindings file; card 387 |
 | `/list-agents` | partly | alias of `/agents` |
 | `/loop` | same | with an interval, or paced by the model; `loop.md` or a maintenance prompt; kept by the session (`pty_schedule`, `test_schedule`) |
-| `/mcp` | partly | list, reconnect, enable, disable; no login (`src/app.c:2953`, goldens 41 and 42); card 386 |
+| `/mcp` | partly | list, sign in and out, reconnect, enable, disable, as commands: no menu for one server; `mcp_login_in_session`, goldens 41 and 42 |
 | `/memory` | partly | lists what is loaded, what waits, what is not loaded and why, and the notes; no editing, no auto memory |
 | `/model` | partly | picker, also for this session only; no effort slider (goldens 13 and 37) |
 | `/notifications` | same | `src/app.c:4053` |
-| `/output-style` | missing | run: unknown command; card 383 |
+| `/output-style` | partly | lists and switches; saved in `.fdx/settings.local.json`; not in `-p`, where the setting counts ([Output styles](output-styles.md), `pty_output_style`) |
 | `/permissions` | partly | shows and adds rules by scope; no dialog (`src/app.c:3355`); also card 373 |
 | `/plan` | partly | a task, or `open`; the plan is a part of the conversation, not a file, so a change made in the editor is sent as a message (`pty_branch_fork`) |
 | `/plugin`, `/reload-plugins`, `/plugin-authoring` | missing | no plugins in fdx |
@@ -77,7 +77,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/reload-skills` | same | `src/app.c:4362` |
 | `/rename` | partly | needs a name, makes none up (`src/app.c:4373`) |
 | `/restart` | missing | after an update; `fdx session restart` exists |
-| `/resume` | partly | picker; takes no id or name (`src/app.c:4386`) |
+| `/resume` | partly | picker, or an id or name (`pty_new_conversation`); the mode is the one of the conversation, not of the session you come from; a folder that is not trusted has to be opened from the shell |
 | `/rewind` | partly | conversation and files; no "summarize from here"; `/undo` takes back the last file change instead of being its alias (`test_rewind`) |
 | `/run`, `/verify`, `/run-skill-generator` | missing | |
 | `/sandbox` | missing | run: unknown command; card 385 |
@@ -101,7 +101,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/dataviz`, `/claude-api` | missing | reference skills that come with Claude Code |
 | `/ship`, `/steward` | missing | |
 
-Commands of fdx alone: `/files`, `/findings`, `/new`, `/todos`, `/trust`, `/undo`.
+Commands of fdx alone: `/files`, `/findings`, `/todos`, `/trust`, `/undo`.
 
 Not for fdx: `/access`, `/advisor`, `/artifact-capabilities`,
 `/artifact-diagramming`, `/artifacts`, `/auto-mode-setup`, `/autofix-pr`,
@@ -132,8 +132,8 @@ are set with `fdx auth`.
 | `claude rm`, `claude purge` | missing | |
 | `claude auth login`, `logout`, `status` | partly | `fdx auth set`, `login`, `remove`, `status`, for any provider (`test_auth`) |
 | `claude mcp list`, `get`, `reset-project-choices` | partly | `list` and `get` read the configuration and do not connect; `src/mcp_cli.c`, `tests/pty_mcp_json.py` |
-| `claude mcp add`, `add-json`, `remove` | partly | `--scope`, `--transport`, `--env`, `--header`; no OAuth options (card 386); `mcp_from_the_shell` |
-| `claude mcp login`, `logout` | missing | card 386 |
+| `claude mcp add`, `add-json`, `remove` | same | `--scope`, `--transport`, `--env`, `--header`, `--client-id`, `--client-secret`, `--callback-port`; `mcp_from_the_shell`, `mcp_client_id` |
+| `claude mcp login`, `logout` | same | also `--no-browser` and pasting the answer; `mcp_login`, `docs/evidence/card-386` |
 | `claude doctor` | partly | `fdx doctor` prints the facts of `/doctor`; no checks of settings, no repairs |
 | `claude import`, `claude plugin` | missing | |
 | `claude daemon ...` | not for fdx | there is no supervisor process; `fdx runtime info` |
@@ -276,7 +276,8 @@ All of it, with the differences: [hooks-reference.md](hooks-reference.md).
 | WebSocket | missing | named as not supported by `/mcp` and `fdx mcp list` |
 | Approval of a project's servers | partly | each server of `.mcp.json`, and each remote one of `.fdx`, is asked about: `tests/pty_mcp_json.py`, `test_http_approval`, `docs/evidence/card-371`; the question names a private address, which the documentation does not mention; commands in `.fdx`, a place that only fdx has, run once the folder is trusted |
 | `-p` loads a project's servers without asking | same | documented (mcp page, "Project scope"): "In `claude -p` runs … Claude Code can't show that prompt: it loads project-scoped servers without asking"; each one without a yes is named on stderr. In a folder never trusted no variable that looks like a secret is filled in for a remote one, which the documentation says of credential variables only; after a no to the folder none starts; `test_remote_server`, `test_mcpjson_print` |
-| OAuth, `headersHelper` | missing | card 386 |
+| OAuth | partly | discovery, registration, PKCE, `state`, issuer, renewal, `oauth` object; no Client ID Metadata Document (fdx has no public page for one), and no compatibility mode that turns the issuer check off; `mcp_login`, `server_with_sign_in` |
+| `headersHelper` | same | `headers_helper` |
 | Scopes: local, project (`.mcp.json`), person | same | `local` is `projects["<path>"].mcpServers` in the person's file, `test_own_local_scope`; the settings files of fdx have servers too; `tests/pty_mcp_json.py` |
 | `${VAR}` in the configuration | same | `test_variables`, `test_mcpjson_variables`; the names withheld from remote servers: `mcp-reference.md`, 1.3; fdx also says which |
 | Enabling and disabling a server | partly | see card 373 |
@@ -394,7 +395,7 @@ managed settings, and `/doctor` names the keys without effect.
 | `showThinkingSummaries` | same | `tests/pty_thinking.py` folded |
 | `fallbackModel` | same | `test_print_mode.py` fallback |
 | `modelPricing` | partly | read from the settings of the person, fdx has no managed ones (`test_config`, `test_prompt_cache`) |
-| `outputStyle` | missing | card 383 |
+| `outputStyle` | same | `test_output_styles.py` |
 | `autoMemoryEnabled`, `autoMemoryDirectory`, `claudeMd` | missing | |
 | `claudeMdExcludes` | same | `take_settings()` in `src/agent/memory.c` |
 | `agent` | same | in a project only when it is trusted; `test_own_agents.py` |
@@ -470,8 +471,8 @@ is likely to set.
 | Compaction by itself, and by hand | same | golden 44; a resume keeps it: `test_resume_compacted.py` |
 | Extended thinking, effort | partly | asked for, sent back unchanged, dropped when refused (`test_thinking.py`), folded on the screen (`pty_thinking.py`); a thought is shown when it is complete, not while it streams |
 | Prompt cache | same | `test_prompt_cache` |
-| Output styles | missing | card 383 |
-| Status line from a command | partly | not in the JSON: `prompt_cache`, `rate_limits`, `pr`, `worktree`, `agent`, `output_style`, `thinking`, `fast_mode`, `transcript_path`; cost and duration start again when a session is resumed |
+| Output styles | partly | the five built-in ones in fdx's own words, own files with their three fields; none from plugins or managed settings; an untrusted project's file waits, also with `-p` ([Output styles](output-styles.md), `test_output_styles.py`, `docs/evidence/card-383`) |
+| Status line from a command | partly | not in the JSON: `prompt_cache`, `rate_limits`, `pr`, `worktree`, `agent`, `thinking`, `fast_mode`, `transcript_path`; cost and duration start again when a session is resumed |
 | Scheduled prompts | same | cron tools and `/loop`, seen and stopped in `/tasks`, sent only while a window is attached or after `/background`; in the terminal, not with `fdx -p` |
 | Worktrees for sessions | partly | only for fdx's own workers (`src/engine/workspace.c:207`); card 380 |
 | Many sessions at once | same | the Agents Hub, goldens 25, 26 and 35 to 40 |
@@ -504,7 +505,7 @@ Each line is one pull request.
 | 379 | Settings and variables under their documented names |
 | 380 | Worktrees |
 | 382 | Task tools and `EnterPlanMode` |
-| 383 | Output styles |
+| 383 | Output styles (done) |
 | 384 | Tool search |
 | 385 | Sandbox for commands |
 | 386 | MCP login |

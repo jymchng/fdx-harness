@@ -1,0 +1,34 @@
+Signing in to MCP server 'docs' (http://127.0.0.1:44303) ...
+
+Open this address in a browser to sign in:
+
+]8;;http://127.0.0.1:44303/ok/authorize?response_type=code&client_id=client-3&code_challenge=E12_8bzBpNoGQ9T1NzrZPDQAi2JEODSE_wVZAsfVHX4&code_challenge_method=S256&redirect_uri=http%3A%2F%2Flocalhost%3A41625%2Fcallback&state=OTUnJUhE_S-XvgAlpStCpsMxl_QuUwQADuxcFTaFeFY&resource=http%3A%2F%2F127.0.0.1%3A44303%2Fok%2Fmcp\http://127.0.0.1:44303/ok/authorize?response_type=code&clien]8;;\
+t_id=client-3&code_challenge=E12_8bzBpNoGQ9T1NzrZPDQAi2JEODS
+E_wVZAsfVHX4&code_challenge_method=S256&redirect_uri=http%3A
+%2F%2Flocalhost%3A41625%2Fcallback&state=OTUnJUhE_S-XvgAlpSt
+CpsMxl_QuUwQADuxcFTaFeFY&resource=http%3A%2F%2F127.0.0.1%3A4
+4303%2Fok%2Fmcp
+
+If the browser cannot reach fdx afterwards, copy the whole a
+ddress from its address bar (it begins with http://localhost
+:41625/callback) and paste it here:
+> http://localhost:41625/callback?code=code-yi1pZWrm2nyLgehi
+&state=xOTUnJUhE_S-XvgAlpStCpsMxl_QuUwQADuxcFTaFeFY&iss=http
+%3A%2F%2F127.0.0.1%3A44303%2Fok
+This answer is not of this sign-in (its state is another). P
+aste the whole address:
+> http://localhost:41625/callback?code=code-yi1pZWrm2nyLgehi
+&state=OTUnJUhE_S-XvgAlpStCpsMxl_QuUwQADuxcFTaFeFY&iss=http%
+3A%2F%2F127.0.0.1%3A44303%2Fok
+
+Signed in to MCP server 'docs' (http://127.0.0.1:44303).
+A session that runs already takes it with /mcp reconnect doc
+s.
+$
+
+
+
+
+
+
+

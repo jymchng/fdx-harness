@@ -35,9 +35,9 @@ override CFLAGS += $(SAN)
 
 # ---- shared core (conversation, agent engine, tools, persistence) ----
 CORE = src/util.c src/runopts.c src/text.c src/conversation.c src/diffutil.c src/permissions.c src/shellwords.c \
-       src/input.c src/ux.c src/skills.c src/frontmatter.c src/agents.c src/config.c src/shellstate.c src/events.c src/log.c \
+       src/input.c src/ux.c src/skills.c src/frontmatter.c src/agents.c src/styles.c src/config.c src/shellstate.c src/events.c src/log.c \
        src/auth.c src/mention.c src/notebook.c \
-       src/agent/manager.c src/agent/engine.c src/agent/agent_hooks.c src/agent/tools.c src/agent/grep.c src/agent/bash.c src/agent/media.c src/agent/weburl.c src/agent/mcp.c src/agent/mcp_http.c src/agent/provider_mock.c \
+       src/agent/manager.c src/agent/engine.c src/agent/agent_hooks.c src/agent/tools.c src/agent/grep.c src/agent/bash.c src/agent/media.c src/agent/weburl.c src/agent/mcp.c src/agent/mcp_http.c src/agent/mcp_oauth.c src/sha256.c src/agent/provider_mock.c \
        src/agent/provider_registry.c \
        src/agent/provider_http.c \
        src/agent/model_discovery.c \
@@ -59,7 +59,7 @@ SESSION_SRC = src/session/session.c src/session/session_ipc.c \
 	      src/session/session_agent.c src/session/session_main.c src/session/sidecar.c
 
 # ---- TUI + manager + CLI (PRD 6, 13, 14, 20) ----
-UI_SRC = src/main.c src/cli.c src/mcp_cli.c src/app.c src/fileindex.c src/headless.c src/render.c src/statusbar.c src/statusline.c src/term.c src/tui_client.c src/update.c \
+UI_SRC = src/main.c src/cli.c src/mcp_cli.c src/mcp_login.c src/app.c src/fileindex.c src/headless.c src/render.c src/statusbar.c src/statusline.c src/term.c src/tui_client.c src/update.c \
 	 src/session/manager.c src/session/persisted.c src/session/sidecar.c src/session/sweep.c src/session/respawn.c src/session/actions.c src/session/fdxsession.c
 
 SRC = $(UI_SRC) $(CORE) $(RUNTIME) $(IPC)
@@ -109,8 +109,8 @@ test: $(TESTS)
 	pkill -9 -f -- '^[^ ]*fdx-session .*--runtime-dir /tmp/fdx[-_][a-z]' >/dev/null 2>&1 || true; \
 	if [ $$fail = 0 ]; then echo "ALL TESTS PASSED"; else echo "TESTS FAILED"; exit 1; fi
 
-tests/test_update: tests/test_update.c src/update.c src/util.c src/ipc/json.c
-	$(CC) $(CFLAGS) -o $@ tests/test_update.c src/update.c src/util.c src/ipc/json.c $(LDLIBS)
+tests/test_update: tests/test_update.c src/update.c src/sha256.c src/util.c src/ipc/json.c
+	$(CC) $(CFLAGS) -o $@ tests/test_update.c src/update.c src/sha256.c src/util.c src/ipc/json.c $(LDLIBS)
 
 tests/test_util: tests/test_util.c src/util.c src/log.c
 	$(CC) $(CFLAGS) -o $@ tests/test_util.c src/util.c src/log.c $(LDLIBS)
@@ -130,8 +130,8 @@ tests/test_input: tests/test_input.c src/input.c src/term.c src/text.c src/util.
 	$(CC) $(CFLAGS) -o $@ tests/test_input.c src/input.c src/term.c src/text.c src/util.c $(LDLIBS)
 tests/test_skills: tests/test_skills.c src/skills.c src/frontmatter.c src/ux.c src/text.c src/util.c src/runopts.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_skills.c src/skills.c src/frontmatter.c src/ux.c src/text.c src/util.c src/runopts.c src/ipc/json.c $(LDLIBS)
-tests/test_mcp: tests/test_mcp.c src/agent/mcp.c src/agent/mcp_http.c src/agent/weburl.c src/config.c src/engine/hooks.c src/trust.c src/ux.c src/text.c src/util.c src/runopts.c src/ipc/json.c src/log.c
-	$(CC) $(CFLAGS) -o $@ tests/test_mcp.c src/agent/mcp.c src/agent/mcp_http.c src/agent/weburl.c src/config.c src/engine/hooks.c src/trust.c src/ux.c src/text.c src/util.c src/runopts.c src/ipc/json.c src/log.c $(LDLIBS)
+tests/test_mcp: tests/test_mcp.c src/agent/mcp.c src/agent/mcp_http.c src/agent/mcp_oauth.c src/sha256.c src/auth.c src/agent/provider_registry.c src/agent/weburl.c src/config.c src/engine/hooks.c src/trust.c src/ux.c src/text.c src/util.c src/runopts.c src/ipc/json.c src/log.c
+	$(CC) $(CFLAGS) -o $@ tests/test_mcp.c src/agent/mcp.c src/agent/mcp_http.c src/agent/mcp_oauth.c src/sha256.c src/auth.c src/agent/provider_registry.c src/agent/weburl.c src/config.c src/engine/hooks.c src/trust.c src/ux.c src/text.c src/util.c src/runopts.c src/ipc/json.c src/log.c $(LDLIBS)
 tests/test_statusline: tests/test_statusline.c src/statusline.c src/engine/hooks.c src/text.c src/util.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_statusline.c src/statusline.c src/engine/hooks.c src/text.c src/util.c src/ipc/json.c $(LDLIBS)
 tests/test_hooks: tests/test_hooks.c src/engine/hooks.c src/util.c src/ipc/json.c
@@ -201,15 +201,8 @@ tests/test_sweep: tests/test_sweep.c src/session/sweep.h $(SWEEP_TEST_SRC)
 	$(CC) $(CFLAGS) -o $@ tests/test_sweep.c $(SWEEP_TEST_SRC) $(LDLIBS)
 
 # ---- Phase 3: execution engine tests ----
-ENGINE_CORE = src/engine/task_board.c src/engine/workspace.c src/engine/toolreg.c \
-	src/engine/procmgr.c src/engine/schedule.c src/engine/codeintel.c src/engine/approvals.c \
-	src/engine/hooks.c src/trust.c src/worktree.c \
-	src/engine/comm.c src/engine/review.c src/engine/integration.c \
-	src/engine/persist.c src/engine/core.c src/engine/orchestrator.c \
-	src/agent/manager.c src/agent/engine.c src/agent/agent_hooks.c src/agent/tools.c src/agent/grep.c src/agent/bash.c src/agent/media.c src/agent/weburl.c src/agent/mcp.c src/agent/mcp_http.c src/agent/provider_mock.c src/agent/provider_http.c src/agent/provider_registry.c \
-	src/agent/prompt_cache.c src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/effort.c src/agent/sysprompt.c src/agent/memory.c src/agent/tool_schema.c \
-	src/util.c src/runopts.c src/text.c src/conversation.c src/diffutil.c src/permissions.c src/shellwords.c src/ux.c \
-	src/input.c src/config.c src/events.c src/log.c src/auth.c src/notebook.c src/ipc/json.c src/skills.c src/frontmatter.c src/agents.c $(STORAGE_SRC)
+# The program's own list, so that a new source file is in both.
+ENGINE_CORE = $(filter-out src/agent/model_discovery.c src/mention.c src/shellstate.c,$(CORE)) src/ipc/json.c
 
 tests/test_taskboard: tests/test_taskboard.c src/engine/task_board.c src/util.c src/log.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_taskboard.c src/engine/task_board.c src/util.c src/log.c src/ipc/json.c $(LDLIBS)
@@ -254,10 +247,9 @@ tests/test_trust: tests/test_trust.c src/trust.c src/ipc/json.c src/util.c src/l
 	$(CC) $(CFLAGS) -o $@ tests/test_trust.c src/trust.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
 tests/test_worktree: tests/test_worktree.c src/worktree.c src/trust.c src/ipc/json.c src/util.c src/log.c
 	$(CC) $(CFLAGS) -o $@ tests/test_worktree.c src/worktree.c src/trust.c src/ipc/json.c src/util.c src/log.c $(LDLIBS)
-IPC_NOJSON = src/ipc/framing.c src/ipc/socket.c src/ipc/server.c \
-	src/ipc/client.c src/ipc/protocol.c src/ipc/events.c
+IPC_NOJSON = $(filter-out src/ipc/json.c,$(IPC))
 ENGINE_IPC_SRC = $(RUNTIME) $(IPC_NOJSON) src/session/manager.c src/session/respawn.c src/tui_client.c \
-	src/session/session.c src/session/session_ipc.c src/session/session_agent.c src/session/sidecar.c src/shellstate.c $(ENGINE_CORE)
+	$(filter-out src/session/session_main.c,$(SESSION_SRC)) src/shellstate.c $(ENGINE_CORE)
 tests/test_engine_ipc: tests/test_engine_ipc.c src/session/session.h $(ENGINE_IPC_SRC)
 	$(CC) $(CFLAGS) -o $@ tests/test_engine_ipc.c $(ENGINE_IPC_SRC) $(LDLIBS)
 tests/test_recovery2: tests/test_recovery2.c $(RUNTIME) $(IPC_NOJSON) src/session/manager.c $(ENGINE_CORE)
@@ -279,12 +271,15 @@ smoke: $(BIN) $(BIN_SESSION)
 	python3 tests/pty_command_line.py
 	python3 tests/pty_resume_anywhere.py
 	python3 tests/pty_branch_fork.py
+	python3 tests/pty_output_style.py
+	python3 tests/pty_new_conversation.py
 	python3 tests/pty_mcp_json.py
 	python3 tests/pty_thinking.py
 	python3 tests/pty_schedule.py
 	python3 tests/test_print_run.py
 	python3 tests/test_run_options.py
 	python3 tests/test_own_agents.py
+	python3 tests/test_output_styles.py
 	python3 tests/test_unknown_project.py
 
 # mock Anthropic Messages API: SSE sequence, tool blocks, validation; and the
@@ -363,7 +358,7 @@ FUZZ = json sse ipc mcp config keys shell
 fuzz_src_json   = $(FUZZ_FMT)
 fuzz_src_sse    = $(FUZZ_FMT) $(FUZZ_HTTP) $(MEMORY_NEEDS)
 fuzz_src_ipc    = $(FUZZ_FMT) src/ipc/framing.c src/ipc/protocol.c
-fuzz_src_mcp    = $(FUZZ_FMT) $(FUZZ_CONF) src/agent/mcp_http.c src/agent/weburl.c
+fuzz_src_mcp    = $(FUZZ_FMT) $(FUZZ_CONF) src/agent/mcp_http.c src/agent/mcp_oauth.c src/sha256.c src/auth.c src/agent/provider_registry.c src/agent/weburl.c
 fuzz_src_config = $(FUZZ_FMT) $(FUZZ_CONF)
 fuzz_src_shell  = $(FUZZ_FMT) $(FUZZ_CONF)
 fuzz_src_keys   = src/input.c src/text.c src/util.c
