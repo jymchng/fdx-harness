@@ -5181,7 +5181,7 @@ static char *eng_next_message(void *ud) {
     eng_lock(c->a);
     /* paused: messages wait for the resume, like prompts do */
     /* a skill the person runs is a prompt of its own, with its own terms */
-    int stays = c->a->paused || c->a->cancel || (c->a->nq && c->a->queue[0][0] == AGENT_ITEM);
+    int stays = c->a->paused || c->a->cancel || (c->a->nq && c->a->queue[0].prompt[0] == AGENT_ITEM);
     char *m = stays ? NULL : agent_pop_queue(c->a);
     if (m && !c->a->nq) c->a->move = MOVE_NO;
     eng_unlock(c->a);
@@ -5342,10 +5342,7 @@ static char *initial_first(EngCtx *c, char *prompt) {
     char *all = NULL;
     if (prompt[0] == AGENT_ITEM) {
         eng_lock(c->a);
-        agent_push_queue(c->a, "");
-        free(c->a->queue[c->a->nq - 1]);
-        for (size_t i = c->a->nq - 1; i > 0; i--) c->a->queue[i] = c->a->queue[i - 1];
-        c->a->queue[0] = prompt;
+        agent_push_front(c->a, prompt);
         eng_unlock(c->a);
         return first;
     }
@@ -5520,14 +5517,7 @@ next_prompt:
         }
         if (c.held_prompt) {        /* the hook's message first, this one after it */
             eng_lock(c.a);
-            agent_push_queue(c.a, "");
-            free(c.a->queue[c.a->nq - 1]);
-            c.a->queue[c.a->nq - 1] = prompt;       /* as it is: it may be an item */
-            for (size_t i = c.a->nq - 1; i > 0; i--) {
-                char *x = c.a->queue[i];
-                c.a->queue[i] = c.a->queue[i - 1];
-                c.a->queue[i - 1] = x;
-            }
+            agent_push_front(c.a, prompt);       /* as it is: it may be an item */
             eng_unlock(c.a);
             prompt = c.held_prompt;
             c.held_prompt = NULL;

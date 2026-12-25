@@ -922,9 +922,10 @@ static void draw_input(App *ap, int y0, int rows) {
         }
         /* Empty prompt: show a dim placeholder with the caret on its first
          * glyph, like the reference's rotating "Try ..." hint. */
+        int waits = ap->cur && e == &ap->cur->ed && ap->cur->attached && ap->cur->queue_editable > 0;
         if (r == 0 && idx == ir.cur_row && e->buf.len == 0 && !ap->search_active &&
-            !(ap->cur && ap->cur->conv.n)) {
-            const char *ph = "Try \"how does this project work?\"";
+            (waits || !(ap->cur && ap->cur->conv.n))) {
+            const char *ph = waits ? "Press up to edit queued messages" : "Try \"how does this project work?\"";
             char *cut = ellipsize(ph, W - 2);
             put_text(2, y0, cut, FG_GRAY, AT_DIM, W - 2);
             size_t ci = 0; int cw = 0;

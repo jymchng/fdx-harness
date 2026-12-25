@@ -102,6 +102,12 @@ typedef struct TuiSession {
     int64_t retry_at;         /* and when it was true (ux_countdown) */
     int lost;                 /* the process went away while we were attached */
     int lost_told;            /* ... and the conversation says so */
+
+    int queue_known;          /* the session says what waits (agent.queue) */
+    int queue_editable;       /* messages that can be taken back */
+    char take_id[64];         /* agent.take_queued without an answer so far, "" = none */
+    int take_due;             /* ask again, or take what the event brought: */
+    JVal *taken;
 } TuiSession;
 
 /* Make `style` the output style of the attached session, from its next message
@@ -143,7 +149,9 @@ void tui_use_dirs(const TuiSession *t);
 int  tui_pump(TuiSession *t, int timeout_ms);
 
 /* control operations (controller) */
-int  tui_send(TuiSession *t, const char *text, JVal *attachments, int *queued);
+/* typed: what the person sees in the input for it (NULL = text), to come back
+ * there when the message is taken back. */
+int  tui_send(TuiSession *t, const char *text, const char *typed, JVal *attachments, int *queued);
 /* Run a skill as the person: /name args. */
 int  tui_run_skill(TuiSession *t, const char *name, const char *args, char *err, size_t errn);
 /* The MCP tool of --permission-prompt-tool answers the open question. 1 = it was
@@ -155,6 +163,11 @@ int  tui_interrupt(TuiSession *t);
 int  tui_move_work(TuiSession *t);
 /* The queued messages now: how many there were, -1 failed. */
 int  tui_send_now(TuiSession *t, int *moved);
+/* Takes back what the person queued, out of the session: an array of {"text",
+ * "attachments"}, the oldest first. NULL: the session did not answer; then
+ * take_due is set as soon as asking again can give what this call has missed.
+ * commands: a /command may come, alone. */
+JVal *tui_take_queued(TuiSession *t, int commands);
 void tui_approve(TuiSession *t, int always);
 void tui_approve_ex(TuiSession *t, int always, const char *comment);  /* Tab comment */
 void tui_reject_ex(TuiSession *t, const char *comment);               /* decline w/ comment */

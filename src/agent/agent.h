@@ -81,6 +81,18 @@ struct Provider;
 
 enum { MOVE_NO = 0, MOVE_ONCE, MOVE_QUEUED };
 
+/* A prompt that waits. Those that came in while the agent worked are `queued`;
+ * what the person typed can be taken back until the agent reads it. */
+typedef struct {
+    char *prompt;          /* for the model, or an item (AGENT_ITEM) */
+    int msg_id;            /* its row in the conversation, 0 = none */
+    int queued;
+    char *typed;           /* what the person typed; NULL = not from the person */
+    JVal *files;           /* and what they attached, as it was sent */
+    int cid;               /* the client it came from */
+    int command;           /* typed is a /command: it stands alone */
+} QItem;
+
 typedef struct Agent {
     int id;
     char name[32];
@@ -105,7 +117,7 @@ typedef struct Agent {
     struct Provider *prov;
     struct AgentMgr *mgr;  /* backpointer (stable: mgr owns Agent* pointers) */
     struct Engine *eng;    /* execution engine backpointer (may be NULL) */
-    char **queue; size_t nq, qcap;
+    QItem *queue; size_t nq, qcap;
     char *last_error;
     int max_turns;         /* --max-turns of the prompt, 0 = none (guarded by mx) */
     int turns;             /* answers of the model to the last prompt */
@@ -232,6 +244,8 @@ void agent_set_summary(Agent *a, const char *summary, int from);
 #define AGENT_ITEM '\x02'         /* what such a prompt starts with */
 void agent_push_item(Agent *a, const JVal *item);
 char *agent_pop_queue(Agent *a);        /* malloc'd, caller frees; NULL if empty */
+void agent_push_front(Agent *a, char *prompt);     /* takes over prompt, which may be an item */
+void agent_queue_drop(Agent *a, size_t i);
 void agent_changes_add(Agent *a, const char *path,
                        const char *before, size_t blen,
                        const char *after, size_t alen);

@@ -1225,7 +1225,7 @@ int app_send_user_message(App *ap, TuiSession *t, const char *text, Attachment *
     Sb attached; sb_init(&attached);
     if (text && strchr(text, '@')) attach_resources(ap, t, text, payload, &attached);
     int queued = 0;
-    if (tui_send(t, prompt.s, payload, &queued) != 0) {
+    if (tui_send(t, prompt.s, text, payload, &queued) != 0) {
         j_free(payload);   /* freed by tui_send on success (consumed) */
         sb_free(&prompt);
         sb_free(&attached);
@@ -6022,9 +6022,88 @@ static void submit_input(App *ap) {
     free(text);
 }
 
-/* ---- multi-row aware Up/Down (CC semantics: cursor rows first, then history) */
-static void key_up(Editor *e) {
-    if (!ed_line_up(e)) ed_history_prev(e);
+/* ---- Up and Down: the rows of the input first, then what is queued, then the history ---- */
+
+/* The attachment that a chip of a message names, as this terminal has it or as
+ * the session gave it back: another terminal may have sent it. */
+static Attachment *chip_attachment(App *ap, const char *chip, int image, int num, const JVal *files) {
+    char ref[160], id[16];
+    for (size_t i = 0; i < ap->natt && !j_arr_len(files); i++) {
+        att_ref(ref, sizeof ref, ap->atts[i]);
+        if (ap->atts[i]->image == image && !strncmp(chip, ref, strlen(ref))) return ap->atts[i];
+    }
+    snprintf(id, sizeof id, "%d", num);
+    for (size_t i = 0; i < j_arr_len(files); i++) {
+        JVal *f = j_arr_get(files, i);
+        if (strcmp(j_as_str(j_obj_get(f, "name"), ""), id) ||
+            image != !strcmp(j_as_str(j_obj_get(f, "kind"), ""), "image")) continue;
+        if (!image) return app_add_attachment(ap, j_as_str(j_obj_get(f, "content"), ""));
+        char *home = fs_home_dir(), *dir = path_join(home, ".local/state/fdx/images");
+        char *path = media_save_picture(dir, j_as_str(j_obj_get(f, "data"), ""));
+        Attachment *at = path ? app_add_image_attachment(ap, path) : NULL;
+        free(path);
+        free(dir);
+        free(home);
+        return at;
+    }
+    return NULL;
+}
+
+/* The text of a message that came back, its chips naming what this terminal has. */
+static char *with_own_chips(App *ap, const char *text, const JVal *files) {
+    Sb b; sb_init(&b);
+    while (*text) {
+        int image = !strncmp(text, "[Image #", 8);
+        const char *end = image || !strncmp(text, "[Pasted text #", 14) ? strchr(text, ']') : NULL;
+        Attachment *at = end ? chip_attachment(ap, text, image, atoi(text + (image ? 8 : 14)), files) : NULL;
+        if (!at) { sb_addch(&b, *text++); continue; }
+        char ref[160];
+        att_ref(ref, sizeof ref, at);
+        sb_add(&b, ref);
+        text = end + 1;
+    }
+    return b.s ? b.s : xstrdup("");
+}
+
+/* Up on the first line: what is queued comes back into the input, one message
+ * per line, ahead of what was typed. 0 = there is nothing to take. */
+static int take_queued(App *ap, TuiSession *t) {
+    Editor *e = &t->ed;
+    if (!t->take_id[0] && (t->queue_editable <= 0 || ed_send_kind(e->buf.s) != ED_SEND_AGENT || ed_shell_mode(e)))
+        return 0;
+    JVal *msgs = tui_take_queued(t, !e->buf.len);
+    if (!msgs) {
+        toast(ap, UX_TOAST_ERROR, "The session did not answer. Queued messages come back when it does.");
+        ap->dirty = 1;
+        return 1;
+    }
+    size_t n = j_arr_len(msgs), cur = e->cur;
+    Sb b; sb_init(&b);
+    for (size_t i = 0; i < n; i++) {
+        const JVal *m = j_arr_get(msgs, i);
+        char *text = with_own_chips(ap, j_as_str(j_obj_get(m, "text"), ""), j_obj_get(m, "attachments"));
+        ed_history_keep(e, text);
+        if (i) sb_addch(&b, '\n');
+        sb_add(&b, text);
+        free(text);
+    }
+    j_free(msgs);
+    if (n) {
+        if (e->buf.len) {
+            sb_addch(&b, '\n');
+            cur += b.len;
+            sb_add(&b, e->buf.s);
+        } else cur = b.len;
+        ed_set_text(e, b.s);
+        e->cur = cur;
+        ap->dirty = 1;
+    }
+    sb_free(&b);
+    return n > 0;
+}
+
+static void key_up(App *ap, Editor *e) {
+    if (!ed_line_up(e) && !take_queued(ap, ap->cur)) ed_history_prev(e);
 }
 
 static void key_down(Editor *e) {
@@ -6890,9 +6969,9 @@ static void dispatch_conversation(App *ap, Key *k) {
             }
             return;
         case K_ENTER: if (ed_backslash_newline(e)) return; submit_input(ap); return;
-        case K_UP: key_up(e); return;
+        case K_UP: key_up(ap, e); return;
         case K_DOWN: key_down(e); return;
-        case CTRL_KEY('p'): key_up(e); return;
+        case CTRL_KEY('p'): key_up(ap, e); return;
         case CTRL_KEY('n'): key_down(e); return;
         case K_BSP:
             /* Backspace on the bare `!` prefix leaves shell mode */
@@ -10713,6 +10792,7 @@ int app_run(App *ap) {
         /* pump IPC events for all attached sessions */
         for (size_t i = 0; i < ap->nsess; i++) {
             if (tui_pump(ap->sess[i], 0)) ap->dirty = 1;
+            if (ap->sess[i]->take_due) take_queued(ap, ap->sess[i]);
             note_session_toast(ap, ap->sess[i]);
             if (ap->sess[i]->turn_took) note_turn_time(ap, ap->sess[i]);
             notify_away(ap, ap->sess[i]);

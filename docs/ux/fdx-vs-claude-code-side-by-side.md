@@ -76,7 +76,7 @@ Verdict legend for the tables:
 | Tool block | Consolidated summary line, 2-space indent, no bullet: `Read 1 file` **[O]** (33) | The same **[F]** (`fold_lines`) | Match |
 | Turn completion | `✻ Cogitated for 2s · done 8:27 AM` **[O]** (29/32) | The same line with five verbs; not under one second, as before **[F]** (`note_turn_time`) | Match |
 | Interrupt | Partial text kept, then `  ⎿ Interrupted · What should Claude do instead?` **[O]** (37/40) | `  ⎿  Interrupted · What should fdx do instead?`; Ctrl+C the same **[F]** (`FDX_INTERRUPTED_NOTE`) | Match |
-| Queued message | `  ⎿ Queued · ctrl+x ctrl+s to send now`; input `Press up to edit queued messages` **[O]** (27) | `  ⎿  Queued · ctrl+x ctrl+s to send now`, gone when the turn ends. Up recalls the last prompt but does not take it out of the queue, so the input does not say `Press up to edit queued messages` **[F]** (`src/tui_client.c`) | Close |
+| Queued message | `  ⎿ Queued · ctrl+x ctrl+s to send now`; input `Press up to edit queued messages` **[O]** (27) | The same row and the same words in the input. The messages that wait stand below what the agent adds, and the row goes as soon as the agent has read its message **[F]** (`mirror_queue`) | Match |
 | System notices | Not captured inside the conversation **[U]** | `  ⎿  ` + grey text **[F]** | UNKNOWN |
 | Error | Not observed in a conversation **[U]** | `  ⎿  ` + red text **[F]** (`MSG_ERROR`) | UNKNOWN |
 | Spacing | Blank line between user message and reply, and before the completion line **[O]** (28/29) | One empty row between message, answer, tool, completion line and next message **[F]** (`blank_before`) | Match |
@@ -190,7 +190,7 @@ Reference sample: `MARKDOWN` prompt, capture 50. fdx: `docs/evidence/ui-1/50-mar
 | Turn completion | `✻ {Verb} for {n}s · done {h:mm AM/PM}` **[O]** (29/32) | The same **[F]** (`note_turn_time`) | Match |
 | Interrupt | Partial text + `⎿ Interrupted · What should Claude do instead?` **[O]** (37/40) | The same **[F]** | Match |
 | Waiting / retry | `✻ Waiting for API response · will retry in 3m 37s · check your network` **[O]** (27) | The same words; between two tries the verb and `retrying in 8s · attempt 4/10 · HTTP 529` **[F]** (`ux_countdown`) | Close |
-| Queued message | `⎿ Queued · ctrl+x ctrl+s to send now` **[O]** (27) | The same row; no edit with Up **[F]** | Close |
+| Queued message | `⎿ Queued · ctrl+x ctrl+s to send now` **[O]** (27) | The same row; Up takes the messages back into the input **[F]** (`take_queued`) | Match |
 | Resize mid-stream | Re-wraps, work continues **[O]** (39) | Same; visual screen 21-part-B asserts `esc to interrupt` and live content after a resize **[F]** | Match |
 
 ## 12. Tool call / result
@@ -413,8 +413,6 @@ fdx still clears silently.
   `ctrl+x r to report unwanted prompt`; "don't ask again" is session-scoped
   for file edits (matching the reference docs) and persists a project rule
   for Bash (`src/render.c` `draw_approval`, `src/app.c`).
-- **Queued messages** — no editing of a queued message with Up
-  (`src/app.c`, `src/tui_client.c`).
 - **Startup notices** — the `▎` notice has no fdx equivalent.
 - **Model dialog depth** — no prices, no short names for models
   (`src/agent/model_discovery.c`).

@@ -159,6 +159,16 @@ void storage_save_summary(Agent *a) {
     pthread_mutex_unlock(&MX);
 }
 
+void storage_delete_message(Agent *a, int id) {
+    if (!DB || !a) return;
+    pthread_mutex_lock(&MX);
+    run_sql("DELETE FROM attachments WHERE agent_id=?1 AND message_id=?2 AND project_path=?3;", NULL, NULL, "iis",
+            a->id, id, PROJ);
+    run_sql("DELETE FROM messages WHERE agent_id=?1 AND id=?2 AND project_path=?3;", NULL, NULL, "iis",
+            a->id, id, PROJ);
+    pthread_mutex_unlock(&MX);
+}
+
 void storage_clear_agent(Agent *a) {
     static const char *const WHAT[] = {
         "DELETE FROM messages WHERE agent_id=?1 AND project_path=?2;",

@@ -164,6 +164,9 @@ Every merge is a release of its own; the number in brackets is the pull request.
   between messages, what was read or searched in one line, `● Bash(make)` with its
   output, edits as a numbered diff, `✻ Worked for 2s · done 8:27 AM`, tips while
   working (`spinnerTipsEnabled`), the effort above the input.
+- Up on the first line of the input takes back the messages you queued, one per
+  line, ahead of what you had typed, with their pictures and pasted texts. Until the
+  model reads a message, it stays at the end of the conversation.
 - `Agent` without a type starts `general-purpose`, which works in the project itself,
   not `coder` in a copy. 64 subagents may work at once (32 with 4 GB of memory or
   less), three levels deep; `CLAUDE_CODE_MAX_CONCURRENT_SUBAGENTS` and

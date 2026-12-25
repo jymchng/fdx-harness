@@ -1068,7 +1068,7 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
             JVal *set = tui_goal(t, NULL, cmd.text, refused, sizeof refused);
             send_rc = set ? 0 : -1;
             j_free(set);
-        } else { send_rc = tui_send(t, cmd.text ? cmd.text : prompt, r->pictures, &queued); r->pictures = NULL; }
+        } else { send_rc = tui_send(t, cmd.text ? cmd.text : prompt, NULL, r->pictures, &queued); r->pictures = NULL; }
         headless_command_free(&cmd);
         if (r->pictures) fprintf(stderr, "fdx: warning: a command takes no pictures: those of this message were not sent\n");
         j_free(r->pictures);

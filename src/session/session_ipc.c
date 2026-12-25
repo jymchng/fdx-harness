@@ -71,7 +71,7 @@ static int role_allows(ClientRole role, const char *method) {
         "agent.revert_change", "agent.rewind", "agent.rewind_points", "agent.clear_history", "agent.compact", "session.cancel",
         "session.rename", "session.copy_terms", "session.adopt_terms", "session.leave",
         "session.set_model",
-        "agent.run_skill", "agent.background", "agent.send_now", "agent.await_background",
+        "agent.run_skill", "agent.background", "agent.send_now", "agent.take_queued", "agent.await_background",
         "session.set_mode",
         "session.add_rule", "session.reload_sandbox",
         "session.add_dir", "session.remove_dir",
@@ -589,6 +589,10 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         if (j_as_bool(j_obj_get(pl, "history"), 0)) {
             sagent_pump(s);
             j_obj_set(resp, "history", sagent_history_so_far(s));
+            JVal *q = j_obj();
+            j_obj_set(q, "waiting", j_num((double)s->queue_told));
+            j_obj_set(q, "editable", j_num((double)s->edit_told));
+            j_obj_set(resp, "queue", q);
         }
         pthread_mutex_lock(&s->mx);
         sc->subscribed = 1;
@@ -655,6 +659,18 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         j_obj_set(resp, "sent", j_num(sagent_send_now(s, &moved)));
         j_obj_set(resp, "moved", j_bool(moved));
 
+    } else if (!strcmp(method, "agent.take_queued")) {
+        const char *id = j_as_str(j_obj_get(pl, "id"), "");
+        if (a && strlen(id) < sizeof s->take_id) {
+            j_free(resp);
+            resp = sagent_take_queued(s, id, sc->cid, j_as_bool(j_obj_get(pl, "commands"), 0));
+        } else {
+            ok = 0;
+            j_free(resp);
+            resp = NULL;
+            respond_error(cl, rid, "bad_request", a ? "id is too long" : "the session has no agent");
+        }
+
     } else if (!strcmp(method, "agent.send_message")) {
         s->leaving = 0;
         const char *text = j_as_str(j_obj_get(pl, "text"), "");
@@ -686,6 +702,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
                 a->max_turns = max_turns > 0 ? max_turns : 0;
             if (a) pthread_mutex_unlock(&a->mx);
             sagent_send_message(s, text, j_obj_get(pl, "attachments"), from, reply_to, &queued);
+            if (a && !from) sagent_typed(s, j_as_str(j_obj_get(pl, "typed"), text), j_obj_take(pl, "attachments"), sc->cid, 0);
             j_obj_set(resp, "queued", j_bool(queued));
         }
 
@@ -700,6 +717,10 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
             resp = NULL;
             respond_error(cl, rid, "bad_request", why);
         } else {
+            const char *args = j_as_str(j_obj_get(pl, "args"), "");
+            char *typed = xstrdupf("/%s%s%s", j_as_str(j_obj_get(pl, "name"), ""), *args ? " " : "", args);
+            sagent_typed(s, typed, NULL, sc->cid, 1);
+            free(typed);
             j_obj_set(resp, "queued", j_bool(queued));
         }
 
