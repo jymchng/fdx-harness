@@ -152,7 +152,7 @@ def test_monitor(w):
     open(log, "w").close()
     ask(a, "Monitor", command="tail -n 0 -f app.log", description="errors in app.log")
     a.see("1. Yes")
-    a.keys("1")
+    a.keys("\r")
     a.see("Monitoring `tail -n 0 -f app.log`")
     a.gone("esc to interrupt")
     a.pump(1)
@@ -188,7 +188,7 @@ def test_refusals(w):
     ask(a, "CronDelete", id="12345678")
     a.see("CronDelete: no scheduled task '12345678'")
     ask(a, "ScheduleWakeup", delay_seconds=60)
-    a.see("ScheduleWakeup: no self-paced loop runs")
+    a.see("ced loop runs in this session; CronCreate schedules a prompt")
 
 
 def test_turned_off(w):
