@@ -108,6 +108,11 @@ static JVal *engine_state_doc(Engine *e) {
         j_obj_set(o, "role", j_str(agent_role_str(a->role)));
         j_obj_set(o, "caps", j_num((double)a->caps));
         j_obj_set(o, "ws", j_str(a->ws_id));
+        /* what limits it has to be there again when it goes on */
+        if (a->def) j_obj_set(o, "def", agentdef_json(a->def));
+        if (a->model) j_obj_set(o, "model", j_str(a->model));
+        if (a->own_mode >= 0) j_obj_set(o, "mode", j_num(a->own_mode));
+        if (a->max_turns) j_obj_set(o, "max_turns", j_num(a->max_turns));
         j_obj_set(o, "restarts", j_num(a->restarts));
         j_obj_set(o, "primary", j_bool(i == 0));
         j_obj_set(o, "depth", j_num(a->delegation_depth));
@@ -263,6 +268,13 @@ static int engine_state_apply(Engine *e, JVal *doc) {
         snprintf(a->name, sizeof a->name, "%s", name);
         mgr_set_role(a, role, caps);
         a->caps = caps;
+        snprintf(a->name, sizeof a->name, "%s", name);
+        a->def = agentdef_from_json(j_obj_get(o, "def"));
+        if (*j_as_str(j_obj_get(o, "model"), "")) a->model = xstrdup(j_as_str(j_obj_get(o, "model"), ""));
+        a->own_mode = (int)j_as_long(j_obj_get(o, "mode"), -1);
+        if (a->own_mode >= AGM_COUNT) a->own_mode = AGM_PLAN;
+        a->mode = agent_mode_under(a->mode, a->own_mode);
+        a->max_turns = (int)j_as_long(j_obj_get(o, "max_turns"), 0);
         a->restarts = (int)j_as_long(j_obj_get(o, "restarts"), 0);
         a->delegation_depth = (int)j_as_long(j_obj_get(o, "depth"), 0);
         snprintf(a->ws_id, sizeof a->ws_id, "%s", j_as_str(j_obj_get(o, "ws"), ""));
@@ -352,6 +364,7 @@ static char *terms_dump(Engine *e) {
     j_obj_set(doc, "permission_mode", j_str(agent_mode_str(mgr_mode(e->mgr))));
     pthread_mutex_lock(&e->todos_mx);
     if (e->todos_json) j_obj_set(doc, "todos", j_str(e->todos_json));
+    if (e->agent) j_obj_set(doc, "agent", j_str(e->agent));
     pthread_mutex_unlock(&e->todos_mx);
     if (e->sched && sched_count(e->sched)) j_obj_set(doc, "crons", sched_list(e->sched));
     char *json = j_dump(doc);
@@ -384,6 +397,11 @@ static void terms_apply(Engine *e, const char *json, size_t len) {
         pthread_mutex_unlock(&e->todos_mx);
     }
     if (e->sched) sched_restore(e->sched, j_obj_get(doc, "crons"), time(NULL));
+    const char *agent = j_as_str(j_obj_get(doc, "agent"), "");
+    if (*agent) {
+        free(e->agent);
+        e->agent = xstrdup(agent);
+    }
     /* The mode the session was in, as Claude Code resumes one; only bypassing
      * the permissions has to be asked for again. `fdx -p` sets its own. */
     AgentMode mode;
@@ -501,6 +519,12 @@ void epersist_save(Engine *e) {
 
 static void terms_key(EPersist *p, char *out, size_t n) {
     snprintf(out, n, "%s/terms", p->session_id);
+}
+
+static char *terms_get(EPersist *p) {
+    char key[96];
+    terms_key(p, key, sizeof key);
+    return snapshot_get(p, key);
 }
 
 void epersist_copy_terms(const char *project, const char *from, const char *to) {
@@ -675,6 +699,14 @@ void epersist_save(Engine *e) {
     free(json);
 }
 
+static char *terms_get(EPersist *p) {
+    char path[1200], *json = NULL;
+    size_t len = 0;
+    flat_path(p, "terms.json", path, sizeof path);
+    if (fs_read_file(path, &json, &len) != 0) return NULL;
+    return json;
+}
+
 void epersist_copy_terms(const char *project, const char *from, const char *to) {
     EPersist *a = epersist_open(project, from), *b = epersist_open(project, to);
     char path[1200], *json = NULL;
@@ -793,6 +825,18 @@ size_t epersist_load_events(EPersist *p, long after, char ***out) {
 }
 
 #endif
+
+char *epersist_agent(const char *project, const char *id) {
+    EPersist *p = epersist_open(project, id);
+    char *json = p ? terms_get(p) : NULL;
+    epersist_close(p);
+    JVal *doc = json ? j_parse(json, strlen(json)) : NULL;
+    const char *name = j_as_str(j_obj_get(doc, "agent"), "");
+    char *out = *name ? xstrdup(name) : NULL;
+    j_free(doc);
+    free(json);
+    return out;
+}
 
 /* ---------------- backend-agnostic wrappers used by the engine -------- */
 

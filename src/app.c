@@ -15,6 +15,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "agents.h"
 #include "app.h"
 #include "runopts.h"
 #include "engine/engine.h"
@@ -565,6 +566,7 @@ static Config *app_rules_of(const App *ap, const char *project) {
     c->permissions_only = 1;
     config_load_settings(c, project, project && trust_is_trusted(project) ? PROJECT_TRUSTED
                                                                           : PROJECT_UNTRUSTED);
+    agents_announce(project, c->project_level);
     return c;
 }
 
@@ -1080,6 +1082,20 @@ static void mention_extras_build(App *ap, MentionExtra **v, size_t *n, size_t *c
         snprintf(text, sizeof text, "%s (agent)", agent_role_str(AGENT_ROWS[i].role));
         mention_extra_push(v, n, cap, text, AGENT_ROWS[i].desc, MENT_AGENT);
     }
+    const char *project = ap->cur ? ap->cur->project : ap->root;
+    AgentSet set;
+    agents_discover(&set, project, project && trust_is_trusted(project) ? PROJECT_TRUSTED : PROJECT_UNTRUSTED, NULL);
+    for (size_t i = 0; i < set.n; i++) {
+        char *name = xstrdupf("%s (agent)", set.v[i].name), *shown = utf8_visible(name);
+        char *desc = utf8_visible(set.v[i].desc);
+        AgentRole r;                    /* the name of a role has its row above */
+        if (agent_role_from_str(set.v[i].name, &r) != 0)
+            mention_extra_push(v, n, cap, shown, desc, MENT_AGENT);
+        free(name);
+        free(shown);
+        free(desc);
+    }
+    agents_free(&set);
     for (size_t i = 0; i < ap->skills.n; i++) {
         const Skill *sk = &ap->skills.v[i];
         char *dir = xstrdupf("%s/", sk->dir);
@@ -3234,12 +3250,39 @@ void app_doctor_text(Sb *b, const Config *c, const Config *rules, const char *pr
     sb_free(&unread);
 }
 
+void app_doctor_agents(Sb *b, const char *project, int level) {
+    AgentSet set;
+    Sb bad;
+    sb_init(&bad);
+    agents_discover(&set, project, level, &bad);
+    int own = 0;
+    for (size_t i = 0; i < set.n; i++) {
+        if (set.v[i].source == AGENT_SRC_BUILTIN) continue;
+        char *name = utf8_visible(set.v[i].name);
+        sb_addf(b, "%s%s (%s)", own++ ? ", " : "\n· agents: ", name, agents_source_label(set.v[i].source));
+        free(name);
+    }
+    for (size_t i = 0; i < set.n; i++)
+        if (set.v[i].problems) sb_addf(&bad, "%s: not supported, without effect: %s\n", set.v[i].name, set.v[i].problems);
+    if (bad.len) {
+        sb_add(b, "\n✗ agents:");
+        for (char *save = NULL, *l = strtok_r(bad.s, "\n", &save); l; l = strtok_r(NULL, "\n", &save)) {
+            char *shown = utf8_visible(l);
+            sb_addf(b, "\n  %s", shown);
+            free(shown);
+        }
+    }
+    sb_free(&bad);
+    agents_free(&set);
+}
+
 static void cmd_doctor(App *ap) {
     Sb b; sb_init(&b);
     Config *c = app_rules_of(ap, ap->cur ? ap->cur->project : ap->root);
     pthread_mutex_lock(&ap->smgr_mx);
     app_doctor_text(&b, &ap->cfg, c, ap->cur ? ap->cur->project : ap->root, ap->smgr.rt.base, app_session_count(ap));
     pthread_mutex_unlock(&ap->smgr_mx);
+    app_doctor_agents(&b, ap->cur ? ap->cur->project : ap->root, c->project_level);
     free(c);
     sys_msg(ap, b.s);
     sb_free(&b);
@@ -4792,15 +4835,23 @@ void app_do_command(App *ap, const char *line) {
         }
     }
     else if (!strcmp(cmd, "/statusline")) {
-        if (!arg[0]) {
-            if (ap->cfg.statusline[0])
-                sys_msg(ap, xstrdupf("Status line: %s", ap->cfg.statusline));
-            else
-                sys_msg(ap, "Status line: (default mode line)");
-            sys_msg(ap, "Placeholders: {model} {mode} {cwd} {session} {project} · /statusline clear");
+        int clear = !strcmp(arg, "clear") || !strcmp(arg, "delete") || !strcmp(arg, "remove") ||
+                    !strcmp(arg, "remove it") || !strcmp(arg, "off");
+        if (!clear && !ux_statusline_is_template(arg)) {
+            if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
+            char *prompt = ux_statusline_prompt(arg);
+            app_send_user_message(ap, ap->cur, prompt, NULL, 0);
+            free(prompt);
             return;
         }
-        if (!strcmp(arg, "clear")) ap->cfg.statusline[0] = 0;
+        if (clear && config_status_clear() != 0) {
+            sys_msg_error(ap, "The status line could not be taken out of settings.json.");
+            return;
+        }
+        if (clear) {
+            ap->cfg.statusline[0] = 0;
+            config_status_load(&ap->cfg.status, ap->root);
+        }
         else snprintf(ap->cfg.statusline, sizeof ap->cfg.statusline, "%s", arg);
         char path[1024];
         char *home = fs_home_dir();
@@ -4808,7 +4859,9 @@ void app_do_command(App *ap, const char *line) {
         free(home);
         if (config_statusline_save(path, ap->cfg.statusline) != 0)
             sys_msg_error(ap, "Status line set, but it could not be saved to settings.json.");
-        else sys_msg(ap, "Status line updated.");
+        else if (clear && ap->cfg.status.command[0])
+            sys_msg(ap, "Your status line is removed; the one shown now comes from the settings of this project.");
+        else sys_msg(ap, clear ? "Status line removed." : "Status line updated.");
         ap->dirty = 1;
     }
     else if (!strcmp(cmd, "/debug")) cmd_debug(ap);
@@ -9589,6 +9642,7 @@ int app_run(App *ap) {
         }
 
         if (term_check_resize()) { term_clear_screen(); ap->dirty = 1; }
+        statusbar_tick(ap);
 
         if (ap->dirty) {
             ui_render(ap);
@@ -9604,6 +9658,7 @@ int app_run(App *ap) {
         }
     }
 
+    statusbar_end(ap);
     sweeper_free(ap->sweeper);     /* cancels a probe in flight */
     ap->sweeper = NULL;
     /* detach: sessions keep running (Rule 2); nothing else to clean up */

@@ -226,6 +226,7 @@ static void mirror_set_history(TuiSession *t, JVal *hist) {
             if (det && *det && !strcmp(dk, "diff")) conv_set_activity_kind(am, ACT_DETAIL_DIFF);
             else if (det && *det && !strcmp(dk, "plan")) conv_set_activity_kind(am, ACT_DETAIL_PLAN);
             conv_set_activity_expanded(am, j_as_str(j_obj_get(m, "expanded"), ""));
+            am->from_id = (int)j_as_long(j_obj_get(m, "id"), 0);
         } else if (!strcmp(type, "error")) conv_add_error(&t->conv, text);
         else msg_set_detail(conv_add_system(&t->conv, text), j_as_str(j_obj_get(m, "detail"), ""));
         t->conv.msgs[t->conv.n - 1]->mirrored = 1;
@@ -347,7 +348,20 @@ static Msg *mirror_running_activity(TuiSession *t) {
     return NULL;
 }
 
-static void mirror_activity(TuiSession *t, const char *summary, const char *op,
+/* The row an event is about: ids only grow, so a lower one ends the search. */
+static Msg *mirror_row(TuiSession *t, int id) {
+    for (size_t i = t->conv.n; i > 0; i--) {
+        Msg *m = t->conv.msgs[i - 1];
+        if (m->type != MSG_ACTIVITY || !m->from_id) continue;
+        if (m->from_id == id) return m;
+        if (m->from_id < id) break;
+    }
+    return NULL;
+}
+
+/* `id`: of the row in the session; 0 from an older one, which tells only of
+ * its latest row. */
+static void mirror_activity(TuiSession *t, int id, const char *summary, const char *op,
                             const char *detail, const char *detailKind,
                             const char *expanded, const char *status) {
     ActStatus as = !strcmp(status, "running") ? ACT_RUNNING
@@ -359,12 +373,12 @@ static void mirror_activity(TuiSession *t, const char *summary, const char *op,
      * survive under a completed tool row. */
     const char *shown = detail && *detail ? detail
         : op && *op && !(as != ACT_RUNNING && ux_transient_activity(op)) ? op : NULL;
-    Msg *live = mirror_running_activity(t);
-    Msg *m = live;
+    Msg *m = id ? mirror_row(t, id) : mirror_running_activity(t);
     if (m) {
         conv_set_activity(m, summary, shown, as);
     } else {
         m = conv_add_activity(&t->conv, summary, shown, as);
+        m->from_id = id;
     }
     if (m && detail && *detail)
         conv_set_activity_kind(m, !strcmp(detailKind, "diff") ? ACT_DETAIL_DIFF :
@@ -448,7 +462,7 @@ int tui_pump(TuiSession *t, int timeout_ms) {
              * to mirror. A row made up here ("Working") would belong to no
              * activity of the session, and nothing would ever finish it. */
         } else if (!strcmp(ev, "agent.activity")) {
-            mirror_activity(t,
+            mirror_activity(t, (int)j_as_long(j_obj_get(pl, "message_id"), 0),
                             j_as_str(j_obj_get(pl, "description"), ""),
                             j_as_str(j_obj_get(pl, "operation"), ""),
                             j_as_str(j_obj_get(pl, "detail"), ""),
@@ -508,6 +522,9 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             snprintf(t->mode, sizeof t->mode, "%s",
                      j_as_str(j_obj_get(pl, "mode"), "default"));
             changed = 1;
+        } else if (t->run_calls && !strcmp(ev, "agent.spawned")) {
+            const char *said = j_as_str(j_obj_get(pl, "passed_over"), "");
+            if (*said) fprintf(stderr, "fdx: warning: %s\n", said);        /* nobody sees the row */
         } else if (t->run_calls && (!strcmp(ev, "agent.tool_call") || !strcmp(ev, "agent.hook_stopped"))) {
             j_arr_add(t->run_calls, pl);
             pl = NULL;
@@ -894,11 +911,13 @@ JVal *tui_loop(TuiSession *t, long seconds, const char *prompt, char *err, size_
     return NULL;
 }
 
-JVal *tui_context_stats(TuiSession *t) {
+JVal *tui_context_stats(TuiSession *t) { return tui_context_stats_within(t, 1500); }
+
+JVal *tui_context_stats_within(TuiSession *t, int timeout_ms) {
     if (!t || !t->cl || !t->attached) return NULL;
     int ok = 0;
     JVal *resp = NULL;
-    if (ipc_client_request(t->cl, "agent.context_stats", j_obj(), 1500, &ok,
+    if (ipc_client_request(t->cl, "agent.context_stats", j_obj(), timeout_ms, &ok,
                            &resp) != 0 || !ok) {
         j_free(resp);
         return NULL;

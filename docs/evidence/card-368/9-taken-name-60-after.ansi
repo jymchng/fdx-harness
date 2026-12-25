@@ -1,0 +1,24 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.154[0m
+[1m[36m █  ✻   █  [0m[90msession-8090cc8e ✓ · stand-in-1[39m
+[1m[36m ▜██████▛  [0;2m[90m/work[0m
+
+[1m> [0mcall: Agent {"description":"review it","prompt":"look at
+  a.c","subagent_type":"reviewer"}
+
+[1m[36m● [0mI look first.
+[1m[36m⏺ [39mSpawning subagent reviewer · review it[0;2m[32m  ✓[0m
+[2m[90m  ⎿ your own 'reviewer' counts, not /data/workspace/wt/...[0m
+
+● answer to <spawned reviewer-2 (workspace shared) - running
+  in the background; use wait_agent to collect its result>
+
+
+
+
+
+
+
+[90m────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m

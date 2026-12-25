@@ -1662,6 +1662,13 @@ static void test_statusline_format(void) {
     CHECK(s && !strcmp(s, ""));                          /* known, no value */
     free(s);
     CHECK(ux_statusline_format(NULL, "m", "auto", "c", "s", "p") == NULL);
+    CHECK(ux_statusline_is_template("{model} x") && !ux_statusline_is_template("the {branch} and the model"));
+    s = ux_statusline_prompt("the branch");
+    CHECK(strstr(s, "It should show this: the branch\n") && strstr(s, "~/.config/fdx/statusline.sh") && !strstr(s, "PS1"));
+    free(s);
+    s = ux_statusline_prompt("");
+    CHECK(strstr(s, "PS1") != NULL && strstr(s, "\"statusLine\"") != NULL);
+    free(s);
 }
 /* /notifications lists the notice stack */
 static void test_toast_list_text(void) {

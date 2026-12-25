@@ -3,10 +3,10 @@
 ## Unit / integration suites
 
 ```sh
-make test          # all 51 suites
+make test          # all 53 suites
 ```
 
-The suite list is the `TESTS` variable in the `Makefile` (51 entries).
+The suite list is the `TESTS` variable in the `Makefile` (53 entries).
 
 `make docs-check` verifies that the suite and visual-screen counts quoted in
 the docs match the `Makefile` and `tests/visual_capture.py`.
@@ -70,6 +70,7 @@ python3 tests/pty_schedule.py [name…]   # CronCreate, /loop and /tasks in the 
 python3 tests/pty_daily_use.py [name…]  # a day of real use: crash, hang, 429, resume, late attach, idle stop (part of smoke)
 python3 tests/hooks_events.py [name…]  # every hook event in the real program: what it is told, what its answer does (part of smoke)
 python3 tests/test_run_options.py [name…]  # system prompt, settings, MCP, tools, --bare and --max-turns of one run (part of smoke)
+python3 tests/test_own_agents.py [name…]  # kinds of subagents: files, --agents, --agent, never more than the parent (part of smoke)
 python3 tests/test_print_run.py [name…]  # fdx -p from outside: arguments, piped input, resume, signals, failures, lost output, MCP (part of smoke)
 FDX_PROVIDER=… FDX_MODEL=… ANTHROPIC_API_KEY=… python3 tests/real_model.py [name…]  # 30 tasks for fdx -p with a real model; by hand only, never in CI: it costs money
 make mock-check # mock Messages API: SSE, validation, MOCK_FAULT injection

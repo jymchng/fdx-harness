@@ -116,8 +116,7 @@ static const ToolDecl TOOLS[] = {
       "{\"type\":\"object\",\"properties\":{"
       "\"description\":{\"type\":\"string\",\"description\":\"Short label for the task\"},"
       "\"prompt\":{\"type\":\"string\",\"description\":\"Complete instructions for the subagent\"},"
-      "\"subagent_type\":{\"type\":\"string\",\"enum\":[\"planner\",\"researcher\",\"architect\","
-      "\"coder\",\"tester\",\"debugger\",\"reviewer\"],\"description\":\"Role (default: coder)\"}},"
+      "\"subagent_type\":{\"type\":\"string\",\"description\":\"Kind of agent (default: coder)\"}},"
       "\"required\":[\"description\",\"prompt\"]}" },
     { "TaskOutput",
       "Wait for subagents started with Agent and return their results. Set "
@@ -341,6 +340,43 @@ int tool_schema_add_mcp(JVal *arr, const JVal *mcp, int anthropic) {
         added++;
     }
     return added;
+}
+
+/* the part of a declaration that has "name", "description" and the schema */
+static JVal *decl_of(JVal *arr, size_t i, int anthropic) {
+    JVal *d = j_arr_get(arr, i);
+    return anthropic ? d : j_obj_get(d, "function");
+}
+
+void tool_schema_set_agents(JVal *arr, const JVal *kinds, int anthropic) {
+    for (size_t i = 0; i < j_arr_len(arr); i++) {
+        JVal *d = decl_of(arr, i, anthropic);
+        if (strcmp(j_as_str(j_obj_get(d, "name"), ""), "Agent") != 0) continue;
+        Sb b;
+        sb_init(&b);
+        sb_addf(&b, "%s\n\nKinds of agents (subagent_type):", j_as_str(j_obj_get(d, "description"), ""));
+        JVal *names = j_arr();
+        for (size_t k = 0; k < j_arr_len(kinds); k++) {
+            const char *name = j_as_str(j_obj_get(j_arr_get(kinds, k), "name"), "");
+            sb_addf(&b, "\n- %s: %s", name, j_as_str(j_obj_get(j_arr_get(kinds, k), "description"), ""));
+            j_arr_add(names, j_str(name));
+        }
+        j_obj_set(d, "description", j_str(b.s));
+        sb_free(&b);
+        JVal *props = j_obj_get(j_obj_get(d, anthropic ? "input_schema" : "parameters"), "properties");
+        if (j_arr_len(names)) j_obj_set(j_obj_get(props, "subagent_type"), "enum", names);
+        else j_free(names);
+    }
+}
+
+void tool_schema_keep(JVal *arr, int anthropic, int (*offered)(void *ud, const char *name), void *ud) {
+    size_t n = 0;
+    for (size_t i = 0; i < arr->n; i++) {
+        const char *name = j_as_str(j_obj_get(decl_of(arr, i, anthropic), "name"), "");
+        if (offered(ud, name)) arr->items[n++] = arr->items[i];
+        else j_free(arr->items[i]);
+    }
+    arr->n = n;
 }
 
 int tool_schema_check(const char *name, const JVal *input, char *err, size_t errn) {

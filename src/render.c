@@ -932,7 +932,7 @@ int ui_input_rows(App *ap) {
     int H = term_h();
     int header = (ap->state == ST_CONVERSATION && ap->cur && ap->cur->conv.n > 0)
                  ? 0 : ui_header_rows(ap);
-    int budget = H - header - 1 /* footer */ - 2 /* rules */ - 3 /* conversation */;
+    int budget = H - header - 1 /* footer */ - statusbar_rows(ap) - 2 /* rules */ - 3 /* conversation */;
     if (budget > 11) budget = 11;
     if (budget < 1) budget = 1;
     if (rows > budget) rows = budget;
@@ -1114,7 +1114,8 @@ static void draw_footer(App *ap, int y0) {
             case UX_MODE_DONT_ASK:
                 snprintf(line, sizeof line, "  ⏵⏵ don't ask mode on (shift+tab to cycle)"); break;
             default:
-                snprintf(line, sizeof line, "  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts"); break;
+                snprintf(line, sizeof line, "  ⏸ manual mode on (shift+tab to cycle)%s",
+                         ap->cfg.status.command[0] ? "" : " · ? for shortcuts"); break;
         }
     } else {
         char hubhints[256];
@@ -1178,7 +1179,7 @@ static void draw_footer(App *ap, int y0) {
     }
     if (ap->state == ST_CONVERSATION) {
         Editor *ve = ap->cur ? &ap->cur->ed : &ap->new_ed;
-        if (ve->vim) {
+        if (ve->vim && !(ap->cfg.status.command[0] && ap->cfg.status.hide_vim)) {
             char vline[512], reg[32] = "";
             if (ve->vim_register) ux_vim_register_label(ve->vim_register, reg, sizeof reg);
             snprintf(vline, sizeof vline, "  %s%s%s · %.380s", ux_vim_mode_label(ve->vim_mode),
@@ -1213,6 +1214,25 @@ static int team_acked(App *ap, const char *name) {
     for (int i = 0; name && i < ap->team_nack; i++)
         if (!strcmp(ap->team_ack[i], name)) return 1;
     return 0;
+}
+
+/* The kind of an agent (its role when it has none of its own) as wide as its
+ * column, malloc'd, and the color its definition gives it. */
+static char *agent_kind_cell(JVal *a, int width) {
+    char *shown = utf8_visible(j_as_str(j_obj_get(a, "type"), j_as_str(j_obj_get(a, "role"), "?")));
+    char *cut = ellipsize(shown, width);
+    free(shown);
+    return cut;
+}
+
+static int agent_color_of(JVal *a) {
+    static const struct { const char *name; int fg; } C[] = {
+        { "red", FG_RED }, { "blue", FG_BLUE }, { "green", FG_GREEN }, { "yellow", FG_YELLOW },
+        { "purple", FG_MAGENTA }, { "orange", FG_YELLOW }, { "pink", FG_MAGENTA }, { "cyan", FG_CYAN },
+    };
+    const char *name = j_as_str(j_obj_get(a, "color"), "");
+    for (size_t i = 0; i < sizeof C / sizeof *C; i++) if (!strcmp(C[i].name, name)) return C[i].fg;
+    return ux_color(UXC_ACCENT);
 }
 
 static void draw_team(App *ap, int y0, int rows) {
@@ -1295,7 +1315,7 @@ static void draw_team(App *ap, int y0, int rows) {
             }
         }
         const char *name = j_as_str(j_obj_get(a, "name"), "?");
-        const char *role = j_as_str(j_obj_get(a, "role"), "?");
+        char *role = agent_kind_cell(a, 13);
         const char *status = j_as_str(j_obj_get(a, "status"), "?");
         int depth = (int)j_as_long(j_obj_get(a, "delegation_depth"), 0);
         if (depth < 0) depth = 0;
@@ -1309,7 +1329,8 @@ static void draw_team(App *ap, int y0, int rows) {
         put_text(name_x, y, name, FG_DEFAULT, sel ? AT_REV : AT_BOLD, W - name_x);
         int role_x = name_x + 16;
         if (role_x < 24) role_x = 24;
-        put_text(role_x, y, role, ux_color(UXC_ACCENT), 0, W - role_x);
+        put_text(role_x, y, role, agent_color_of(a), 0, W - role_x);
+        free(role);
         int status_x = role_x + 14;
         if (status_x < 40) status_x = 40;
         char stbuf[96];
@@ -2013,10 +2034,10 @@ static int hub_agent_status_color(const char *s) {
     return FG_GRAY;
 }
 
-/* one agent row: name, role, status (agent.list fields) */
+/* one agent row: name, kind, status (agent.list fields) */
 static void draw_hub_agent_row(int y, int W, JVal *a, int compact, int sel) {
     const char *name = j_as_str(j_obj_get(a, "name"), "?");
-    const char *role = j_as_str(j_obj_get(a, "role"), "?");
+    char *role = agent_kind_cell(a, compact ? 20 : 9);
     const char *status = j_as_str(j_obj_get(a, "status"), "?");
     int depth = (int)j_as_long(j_obj_get(a, "delegation_depth"), 0);
     if (depth < 0) depth = 0;
@@ -2035,9 +2056,10 @@ static void draw_hub_agent_row(int y, int W, JVal *a, int compact, int sel) {
         if (depth) put_text(2, y, "└", FG_GRAY, AT_DIM, W);
         int nx = 2 + depth * 2;
         put_text(nx, y, name, FG_DEFAULT, sel ? AT_BOLD : 0, W - nx);
-        if (W > 24) put_text(18, y, role, ux_color(UXC_ACCENT), 0, W - 18);
+        if (W > 24) put_text(18, y, role, agent_color_of(a), 0, W - 18);
         if (W > 34) put_text(28, y, status, stfg, 0, W - 28);
     }
+    free(role);
 }
 
 /* Details pane: session id / project / task / status / process state plus
@@ -3067,7 +3089,8 @@ void ui_render(App *ap) {
     int W = term_w();
     (void)W;
 
-    int footer = 1;
+    int status = statusbar_rows(ap);
+    int footer = 1 + status;
     int input_rows = ui_input_rows(ap);
     int working = session_working(ap) && ap->state == ST_CONVERSATION;
     int status_rows = working ? 1 : 0;
@@ -3092,6 +3115,7 @@ void ui_render(App *ap) {
             bb[y * W + x].fg = FG_DEFAULT;
             bb[y * W + x].attr = 0;
             bb[y * W + x].flags = 0;
+            bb[y * W + x].xfg = bb[y * W + x].xbg = 0;
         }
 
     draw_header(ap);
@@ -3141,6 +3165,7 @@ void ui_render(App *ap) {
     /* notices live above the input, never on top of it */
     ap->toast_y = H - footer - input_rows - rules - status_rows;
     draw_toasts(ap, ap->toast_y);
-    draw_footer(ap, H - footer);
+    if (status) statusbar_draw(ap, H - footer, status);
+    draw_footer(ap, H - 1);
     term_flip();
 }

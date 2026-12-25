@@ -1,0 +1,24 @@
+ ▟██████▙  fdx 4.0.153
+ █  ✻   █  session-62330f34 ✓ · standin-1
+ ▜██████▛  /home/me/shop
+
+> hello
+
+● Hello from the stand-in. You said: hello
+· Session renamed to: spring sale
+· Status line removed.
+
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏵⏵ accept edits on (shift+tab to cycle)

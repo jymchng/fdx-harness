@@ -770,7 +770,7 @@ def test_prompt_ends_the_turn_on_screen(w):
         a = w.app()
         a.new_session("run: touch made")
         a.see("Blocked by a hook: Bash")
-        a.see("not in production")
+        a.see("Stopped by a hook: not in production")       # a row right behind the other
 
 
 def test_prompt_that_cannot_judge(w):

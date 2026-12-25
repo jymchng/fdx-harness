@@ -393,8 +393,24 @@ static void test_stop_agent_tool(void) {
     rmrf(proj);
 }
 
+/* permissionMode of a kind of agent, as the reference has it: it counts under
+ * the default mode and dontAsk, and never gives a mode that asks nobody. */
+static void test_mode_under(void) {
+    fprintf(stderr, "== the mode of a subagent ==\n");
+    for (int own = -1; own < AGM_COUNT; own++) {
+        CHECK(agent_mode_under(AGM_PLAN, own) == AGM_PLAN);
+        CHECK(agent_mode_under(AGM_ACCEPT_EDITS, own) == AGM_ACCEPT_EDITS);
+        CHECK(agent_mode_under(AGM_BYPASS, own) == AGM_BYPASS);
+        CHECK(agent_mode_under(AGM_MANUAL, own) != AGM_BYPASS && agent_mode_under(AGM_DONT_ASK, own) != AGM_AUTO);
+    }
+    CHECK(agent_mode_under(AGM_MANUAL, -1) == AGM_MANUAL);
+    CHECK(agent_mode_under(AGM_MANUAL, AGM_PLAN) == AGM_PLAN);
+    CHECK(agent_mode_under(AGM_MANUAL, AGM_ACCEPT_EDITS) == AGM_ACCEPT_EDITS);
+}
+
 int main(void) {
     signal(SIGPIPE, SIG_IGN);
+    test_mode_under();
     test_spawn_two();
     test_depth_limit();
     test_capability_inheritance();

@@ -2,6 +2,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "agents.h"
 #include "app.h"
 #include "auth.h"
 #include "cli.h"
@@ -70,6 +71,9 @@ static void usage(void) {
         "      --effort <level>         how much the model thinks: low, medium, high, xhigh, max\n"
         "      --fallback-model <list>  models to go on with when the model is overloaded or\n"
         "                               not available\n"
+        "      --agent <name>           run as this agent: its prompt, tools and model\n"
+        "      --agents <json>          agents for this run: {\"name\": {\"description\": ...,\n"
+        "                               \"prompt\": ...}}; with -p also a file\n"
         "      --bare                   no hooks, skills, MCP servers or memory files;\n"
         "                               only Bash, Read and Edit\n"
         "  -v, --version                print the version\n"
@@ -913,7 +917,7 @@ static int trust_reply(App *ap, int yes) {
     if (ap->trust_ask == TRUST_ASK_FOLDER) return yes && trust_set(ap->root, 1) == 0;
     /* the question named these and no more */
     const ProjectHooks *ph = &ap->trust_ph;
-    int claude = ph->allow || ph->dirs || ph->mode || ph->env || ph->other || ph->skills;
+    int claude = ph->allow || ph->dirs || ph->mode || ph->env || ph->other || ph->status || ph->skills;
     trust_answer(ap->root, (ph->n ? TRUST_HOOKS : 0) | (claude ? TRUST_CLAUDE : 0), yes);
     return 1;
 }
@@ -1059,6 +1063,7 @@ static int cmd_doctor(void) {
     Sb b;
     sb_init(&b);
     app_doctor_text(&b, &cfg, &cfg, root, ok ? mgr.rt.base : "", live);
+    app_doctor_agents(&b, root, cfg.project_level);
     printf("%s\n", b.s);
     sb_free(&b);
     if (ok) smgr_free(&mgr);
@@ -1483,6 +1488,34 @@ static int run_command(int argc, char **argv) {
     return rc;
 }
 
+/* --agent names one that exists. 0 = go on. */
+static int agent_option(const CliArgs *a) {
+    if (!a->agent) return 0;
+    char cwd[PATH_MAX], root[PATH_MAX];
+    const char *dir = a->dir ? a->dir : getcwd(cwd, sizeof cwd) ? cwd : ".";
+    if (!realpath(dir, root)) snprintf(root, sizeof root, "%s", dir);
+    AgentSet set;
+    agents_discover(&set, root, trust_is_trusted(root) ? PROJECT_TRUSTED : a->print ? PROJECT_PRINT
+                                                                                    : PROJECT_UNTRUSTED, NULL);
+    const AgentDef *d = agents_find(&set, a->agent);
+    if (!d) {
+        fprintf(stderr, "Error: --agent '%s' not found. Available agents:", a->agent);
+        for (size_t i = 0; i < set.n; i++) fprintf(stderr, "%s %s", i ? "," : "", set.v[i].name);
+        fprintf(stderr, "\n");
+    } else {
+        if (d->problems)
+            fprintf(stderr, "fdx: warning: agent %s: not supported, without effect: %s\n", d->name, d->problems);
+        char *passed = agents_passed_over(&set, d->name);
+        if (passed) fprintf(stderr, "fdx: warning: %s\n", passed);
+        free(passed);
+        if (d->mode >= 0)
+            fprintf(stderr, "fdx: warning: agent %s: permissionMode counts for subagents, not with --agent; "
+                            "use --permission-mode\n", d->name);
+    }
+    agents_free(&set);
+    return d ? 0 : 1;
+}
+
 int main(int argc, char **argv) {
     signal(SIGPIPE, SIG_IGN);
     log_level_from_env();
@@ -1500,6 +1533,9 @@ int main(int argc, char **argv) {
     if (a.version) { printf("fdx " FDX_VERSION "\n"); return 0; }
     rc = cli_run_options(&a);
     if (rc) { cli_args_free(&a); return rc; }
+    rc = agent_option(&a);
+    if (rc) { cli_args_free(&a); return rc; }
+    if (a.model) setenv("FDX_MODEL_ASKED", "1", 1);
     const JVal *tools = run_options()->tools;
     for (size_t i = 0; i < j_arr_len(tools); i++) {
         const char *t = j_as_str(j_arr_get(tools, i), "");

@@ -1,0 +1,24 @@
+$ fdx -p --agents '{"-a":{"prompt":"p"},"b":{"prompt":"p"}}' hi; echo code $?
+fdx: --agents is not supported yet; nothing was started
+code 2
+$
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

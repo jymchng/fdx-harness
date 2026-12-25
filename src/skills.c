@@ -1,10 +1,6 @@
 /* fdx - skills.c: Agent Skills (SKILL.md) discovery, frontmatter parsing and
  * instruction rendering. See skills.h and docs/ux/skills-reference.md.
- *
- * The frontmatter parser is a deliberately small YAML subset: top-level
- * scalars (plain, quoted, folded `>` or literal `|` blocks) and lists. The
- * lines of nested maps such as `metadata:` or `hooks:` are skipped, so
- * real-world SKILL.md files load without a YAML library. */
+ */
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
@@ -18,89 +14,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-/* ---------- small string helpers ---------- */
-
-/* collapse every whitespace run to one space and trim (frontmatter values
- * are single-line menu text / instruction prefixes, never multi-line) */
-static char *normalize_ws(const char *s) {
-    Sb out; sb_init(&out);
-    int pending = 0;
-    for (const char *p = s ? s : ""; *p; p++) {
-        unsigned char c = (unsigned char)*p;
-        if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
-            if (out.len) pending = 1;
-            continue;
-        }
-        if (pending) { sb_addch(&out, ' '); pending = 0; }
-        sb_addch(&out, (char)c);
-    }
-    sb_add(&out, "");
-    return out.s;
-}
-
-static char *normalize_range(const char *s, size_t n) {
-    char *tmp = xstrndup(s, n);
-    char *r = normalize_ws(tmp);
-    free(tmp);
-    return r;
-}
-
-/* append one YAML scalar value (plain, "double" or 'single' quoted) */
-static void sb_add_scalar(Sb *b, const char *v, size_t n) {
-    if (n >= 2 && v[0] == '"') {
-        Sb tmp; sb_init(&tmp);
-        size_t i = 1;
-        int closed = 0;
-        while (i < n) {
-            char c = v[i];
-            if (c == '\\' && i + 1 < n) {
-                char e = v[++i];
-                if (e == 'n') sb_addch(&tmp, '\n');
-                else if (e == 't') sb_addch(&tmp, '\t');
-                else sb_addch(&tmp, e);
-            } else if (c == '"') {
-                closed = 1;
-                break;
-            } else {
-                sb_addch(&tmp, c);
-            }
-            i++;
-        }
-        if (closed) {
-            sb_add(b, tmp.s ? tmp.s : "");
-            sb_free(&tmp);
-            return;
-        }
-        sb_free(&tmp);
-    } else if (n >= 2 && v[0] == '\'') {
-        Sb tmp; sb_init(&tmp);
-        size_t i = 1;
-        int closed = 0;
-        while (i < n) {
-            if (v[i] == '\'') {
-                if (i + 1 < n && v[i + 1] == '\'') { sb_addch(&tmp, '\''); i += 2; continue; }
-                closed = 1;
-                break;
-            }
-            sb_addch(&tmp, v[i++]);
-        }
-        if (closed) {
-            sb_add(b, tmp.s ? tmp.s : "");
-            sb_free(&tmp);
-            return;
-        }
-        sb_free(&tmp);
-    }
-    /* plain scalar: drop a trailing " # comment" and surrounding blanks */
-    size_t m = n;
-    for (size_t i = 1; i < m; i++) {
-        if (v[i] == '#' && (v[i - 1] == ' ' || v[i - 1] == '\t')) { m = i; break; }
-    }
-    while (m && (v[m - 1] == ' ' || v[m - 1] == '\t' || v[m - 1] == '\r')) m--;
-    while (m && (v[0] == ' ' || v[0] == '\t')) { v++; m--; }
-    sb_addn(b, v, m);
-}
-
 /* ---------- frontmatter ---------- */
 
 /* The fields fdx reads. LIST: one entry on each line may follow; ITEMS of a
@@ -109,8 +22,8 @@ enum { F_NAME, F_DESC, F_HINT, F_ARGS, F_WHEN, F_USER, F_NO_MODEL, F_ALLOW, F_DE
        F_MODEL, F_CONTEXT, F_AGENT, F_BACKGROUND, F_PATHS, F_SHELL,
        F_EFFORT,
        F_KNOWN,                     /* the rest is only looked at to name it */
-       F_HOOKS = F_KNOWN, F_INERT, F_N };
-static const struct { const char *key; int field, list; } FIELDS[] = {
+       F_HOOKS = F_KNOWN, F_INERT };
+static const FmField FIELDS[] = {
     { "name", F_NAME, 0 }, { "description", F_DESC, 0 }, { "argument-hint", F_HINT, 0 },
     { "arguments", F_ARGS, 0 }, { "when_to_use", F_WHEN, 0 }, { "user-invocable", F_USER, 0 },
     { "disable-model-invocation", F_NO_MODEL, 0 }, { "allowed-tools", F_ALLOW, 1 },
@@ -120,157 +33,6 @@ static const struct { const char *key; int field, list; } FIELDS[] = {
     /* accepted, and there is nothing to do for them */
     { "license", F_INERT, 0 }, { "compatibility", F_INERT, 0 }, { "metadata", F_INERT, 0 },
 };
-
-typedef struct {
-    Sb v[F_N];
-    int have[F_N];
-    Sb unknown; /* keys that are no field, "a, b" */
-    int field;  /* the one being read, -1 none */
-    int list;
-    int mode;   /* 0 none, 1 plain, 2 folded (>), 3 literal (|) */
-} Fm;
-
-static int yaml_bool(const char *s, int def) {
-    while (s && *s == ' ') s++;
-    if (!s || !*s) return def;
-    if (!strncasecmp(s, "true", 4) || !strncasecmp(s, "yes", 3) ||
-        !strncasecmp(s, "on", 2) || *s == '1') return 1;
-    if (!strncasecmp(s, "false", 5) || !strncasecmp(s, "no", 2) ||
-        !strncasecmp(s, "off", 3) || *s == '0') return 0;
-    return def;
-}
-
-static void fm_key(Fm *fm, const char *key, size_t klen) {
-    fm->field = -1;
-    fm->mode = fm->list = 0;
-    for (size_t i = 0; i < sizeof FIELDS / sizeof FIELDS[0]; i++) {
-        if (strlen(FIELDS[i].key) != klen || memcmp(FIELDS[i].key, key, klen) != 0) continue;
-        fm->field = FIELDS[i].field;
-        fm->list = FIELDS[i].list;
-        fm->have[fm->field] = 1;
-        sb_clear(&fm->v[fm->field]);
-        return;
-    }
-    if (!klen || klen > 64 || fm->unknown.len > 256) return;
-    for (size_t i = 0; i < klen; i++)
-        if (!isalnum((unsigned char)key[i]) && key[i] != '-' && key[i] != '_') return;
-    if (fm->unknown.len) sb_add(&fm->unknown, ", ");
-    sb_addn(&fm->unknown, key, klen);
-}
-
-static void fm_line(Fm *fm, const char *line, size_t n) {
-    while (n && line[n - 1] == '\r') n--;
-    size_t ind = 0;
-    while (ind < n && (line[ind] == ' ' || line[ind] == '\t')) ind++;
-
-    if (ind == 0 && n && line[0] == '#') return;
-    if (ind == 0 && !(n && line[0] == '-')) {
-        const char *colon = memchr(line, ':', n);
-        if (colon) {
-            size_t klen = (size_t)(colon - line);
-            while (klen && (line[klen - 1] == ' ' || line[klen - 1] == '\t')) klen--;
-            const char *val = colon + 1;
-            size_t vlen = n - (size_t)(val - line);
-            while (vlen && (val[0] == ' ' || val[0] == '\t')) { val++; vlen--; }
-
-            fm_key(fm, line, klen);
-            if (fm->field < 0) return;
-            if (vlen && (val[0] == '>' || val[0] == '|')) {
-                fm->mode = val[0] == '>' ? 2 : 3;
-            } else {
-                fm->mode = 1;   /* without a value, lines with it follow */
-                if (vlen) sb_add_scalar(&fm->v[fm->field], val, vlen);
-            }
-            return;
-        }
-    }
-
-    if (fm->field < 0) return;
-    Sb *dst = &fm->v[fm->field];
-    if (fm->mode == 3) {                     /* literal block */
-        sb_addn(dst, line + ind, n - ind);
-        sb_addch(dst, '\n');
-    } else if (fm->mode == 2) {              /* folded block */
-        if (n == ind) { sb_addch(dst, '\n'); return; }
-        if (dst->len) sb_addch(dst, fm->list ? '\n' : ' ');
-        sb_addn(dst, line + ind, n - ind);
-    } else if (fm->mode == 1 && n > ind) {   /* plain continuation */
-        if (dst->len) sb_addch(dst, fm->list ? '\n' : ' ');
-        sb_addn(dst, line + ind, n - ind);
-    }
-}
-
-static void fm_parse(const char *start, const char *end, Fm *fm) {
-    fm->field = -1;
-    const char *p = start;
-    while (p < end) {
-        const char *nl = memchr(p, '\n', (size_t)(end - p));
-        const char *le = nl ? nl : end;
-        fm_line(fm, p, (size_t)(le - p));
-        p = nl ? nl + 1 : end;
-    }
-}
-
-static void fm_free(Fm *fm) {
-    for (int i = 0; i < F_N; i++) sb_free(&fm->v[i]);
-    sb_free(&fm->unknown);
-}
-
-/* the text of a field, NULL when it is absent or empty */
-static const char *fm_get(const Fm *fm, int field) {
-    return fm->have[field] && fm->v[field].len ? fm->v[field].s : NULL;
-}
-
-/* one value on one line, or NULL */
-static char *fm_word(const Fm *fm, int field) {
-    char *w = fm_get(fm, field) ? normalize_ws(fm->v[field].s) : NULL;
-    if (w && !*w) { free(w); w = NULL; }
-    return w;
-}
-
-static void list_add(SkillList *l, const char *s, size_t n) {
-    while (n && isspace((unsigned char)*s)) { s++; n--; }
-    while (n && isspace((unsigned char)s[n - 1])) n--;
-    if (n >= 2 && (*s == '"' || *s == '\'') && s[n - 1] == *s) { s++; n -= 2; }
-    if (!n) return;
-    l->v = xrealloc(l->v, (l->n + 1) * sizeof *l->v);
-    l->v[l->n++] = xstrndup(s, n);
-}
-
-static void list_free(SkillList *l) {
-    for (size_t i = 0; i < l->n; i++) free(l->v[i]);
-    free(l->v);
-    memset(l, 0, sizeof *l);
-}
-
-/* "Read, Bash(git add *)", "Read Bash(git add *)", "[Read, ...]" or lines with
- * "- Read". A separator inside ( ) or { } is part of the entry; `blanks`: a
- * space separates too. */
-static void parse_list(SkillList *l, const char *raw, int blanks) {
-    for (const char *p = raw ? raw : ""; *p;) {
-        size_t n = strcspn(p, "\n");
-        const char *s = p, *e = p + n;
-        p += n + (p[n] == '\n');
-        while (s < e && isspace((unsigned char)*s)) s++;
-        while (e > s && isspace((unsigned char)e[-1])) e--;
-        int item = e - s >= 2 && s[0] == '-' && isspace((unsigned char)s[1]);
-        if (item) s += 2;
-        else if (e - s >= 2 && *s == '[' && e[-1] == ']') { s++; e--; }
-        while (s < e && isspace((unsigned char)*s)) s++;
-        if (item && e - s >= 2 && (*s == '"' || *s == '\'') && e[-1] == *s) { s++; e--; }
-        const char *from = s;
-        int depth = 0;
-        for (; s < e; s++) {
-            if (*s == '(' || *s == '{') depth++;
-            else if ((*s == ')' || *s == '}') && depth) depth--;
-            else if (!depth && (*s == ',' || (blanks && isspace((unsigned char)*s)))) {
-                list_add(l, from, (size_t)(s - from));
-                from = s + 1;
-            }
-        }
-        list_add(l, from, (size_t)(e - from));
-    }
-}
 
 /* ---------- skill loading ---------- */
 
@@ -295,6 +57,12 @@ static char *cap_desc(char *d) {
     return r;
 }
 
+static char *first_line(const char *s, size_t n) {
+    char *tmp = xstrndup(s, n), *r = fm_one_line(tmp);
+    free(tmp);
+    return r;
+}
+
 static char *first_line_desc(const char *b, size_t n) {
     size_t i = 0;
     while (i < n) {
@@ -307,7 +75,7 @@ static char *first_line_desc(const char *b, size_t n) {
             a++;
             while (a < e && b[a] == ' ') a++;
         }
-        if (e > a) return normalize_range(b + a, e - a);
+        if (e > a) return first_line(b + a, e - a);
         i = j + 1;
     }
     return xstrdup("");
@@ -326,9 +94,9 @@ static void skill_fields_free(Skill *sk) {
     free(sk->model);
     free(sk->agent);
     free(sk->problems);
-    list_free(&sk->allowed);
-    list_free(&sk->disallowed);
-    list_free(&sk->paths);
+    fm_list_free(&sk->allowed);
+    fm_list_free(&sk->disallowed);
+    fm_list_free(&sk->paths);
     memset(sk, 0, sizeof *sk);
 }
 
@@ -401,50 +169,13 @@ static void load_skill(SkillSet *s, const char *dir, const char *path,
     size_t len = 0;
     if (fs_read_file(path, &data, &len) != 0 || !data) { free(data); return; }
 
-    const char *end = data + len;
-    const char *p = data;
-    /* tolerate a UTF-8 BOM before the opening delimiter */
-    if (len >= 3 && (unsigned char)p[0] == 0xEF && (unsigned char)p[1] == 0xBB &&
-        (unsigned char)p[2] == 0xBF) p += 3;
-
-    const char *first_nl = memchr(p, '\n', (size_t)(end - p));
-    const char *first_end = first_nl ? first_nl : end;
-    size_t first_len = (size_t)(first_end - p);
-    if (first_len && p[first_len - 1] == '\r') first_len--;
-    int has_fm = first_len == 3 && memcmp(p, "---", 3) == 0;
-
     Fm fm;
-    memset(&fm, 0, sizeof fm);
-    const char *body = p;
-    if (has_fm) {
-        const char *q = first_nl ? first_nl + 1 : end;
-        const char *close = NULL;
-        while (q < end) {
-            const char *nl = memchr(q, '\n', (size_t)(end - q));
-            const char *le = nl ? nl : end;
-            size_t ln = (size_t)(le - q);
-            if (ln && q[ln - 1] == '\r') ln--;
-            if (ln == 3 && (memcmp(q, "---", 3) == 0 || memcmp(q, "...", 3) == 0)) {
-                close = q;
-                break;
-            }
-            q = nl ? nl + 1 : end;
-        }
-        if (!close) {           /* unclosed frontmatter: malformed, skip */
-            free(data);
-            fm_free(&fm);
-            return;
-        }
-        fm_parse(first_nl ? first_nl + 1 : end, close, &fm);
-        const char *after = memchr(close, '\n', (size_t)(end - close));
-        body = after ? after + 1 : end;
+    const char *b;
+    size_t blen;
+    if (fm_open(&fm, data, len, FIELDS, sizeof FIELDS / sizeof FIELDS[0], &b, &blen) < 0) {
+        free(data);             /* unclosed frontmatter: malformed, skip */
+        return;
     }
-
-    const char *b = body;
-    while (b < end && (*b == '\n' || *b == '\r')) b++;
-    size_t blen = (size_t)(end - b);
-    while (blen && (b[blen - 1] == '\n' || b[blen - 1] == '\r' ||
-                    b[blen - 1] == ' ' || b[blen - 1] == '\t')) blen--;
 
     const char *base = fallback_name && *fallback_name ? fallback_name
                                                       : path_base(dir);
@@ -486,12 +217,12 @@ static void load_skill(SkillSet *s, const char *dir, const char *path,
     sk.source = src;
     parse_arg_names(&sk, fm_get(&fm, F_ARGS));
     int command_file = fallback_name && *fallback_name;
-    sk.user_invocable = yaml_bool(fm_get(&fm, F_USER), 1);
+    sk.user_invocable = fm_bool(fm_get(&fm, F_USER), 1);
     /* a value that is neither yes nor no still says that somebody cared */
-    sk.no_model = yaml_bool(fm_get(&fm, F_NO_MODEL), fm_get(&fm, F_NO_MODEL) != NULL);
-    parse_list(&sk.allowed, fm_get(&fm, F_ALLOW), 1);
-    parse_list(&sk.disallowed, fm_get(&fm, F_DENY), 1);
-    if (!command_file) parse_list(&sk.paths, fm_get(&fm, F_PATHS), 0);
+    sk.no_model = fm_bool(fm_get(&fm, F_NO_MODEL), fm_get(&fm, F_NO_MODEL) != NULL);
+    fm_list_parse(&sk.allowed, fm_get(&fm, F_ALLOW), 1);
+    fm_list_parse(&sk.disallowed, fm_get(&fm, F_DENY), 1);
+    if (!command_file) fm_list_parse(&sk.paths, fm_get(&fm, F_PATHS), 0);
     sk.model = fm_word(&fm, F_MODEL);
     if (sk.model && !strcasecmp(sk.model, "inherit")) { free(sk.model); sk.model = NULL; }
     char *effort = fm_word(&fm, F_EFFORT);
@@ -501,7 +232,7 @@ static void load_skill(SkillSet *s, const char *dir, const char *path,
     sk.fork = ctx && !strcasecmp(ctx, "fork");
     free(ctx);
     sk.agent = sk.fork ? fm_word(&fm, F_AGENT) : NULL;
-    sk.background = yaml_bool(fm_get(&fm, F_BACKGROUND), 1);
+    sk.background = fm_bool(fm_get(&fm, F_BACKGROUND), 1);
     sk.problems = field_problems(&fm, &sk, command_file);
     skills_push(s, sk);
 

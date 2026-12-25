@@ -15,6 +15,7 @@
 #include <strings.h>
 #include <sys/stat.h>
 #include <glob.h>
+#include <pthread.h>
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <unistd.h>
@@ -1821,6 +1822,27 @@ static int fdx_tool_name(const char *pat) {
     return !strcasecmp(pat, "Cd");
 }
 
+static char *G_agent_types;      /* perm_agent_types() */
+static pthread_mutex_t G_agent_types_mx = PTHREAD_MUTEX_INITIALIZER;
+
+void perm_agent_types(const char *names) {
+    pthread_mutex_lock(&G_agent_types_mx);
+    free(G_agent_types);
+    G_agent_types = names ? xstrdup(names) : NULL;
+    pthread_mutex_unlock(&G_agent_types_mx);
+}
+
+static int own_agent_type(const char *spec) {
+    int hit = 0;
+    pthread_mutex_lock(&G_agent_types_mx);
+    char *all = G_agent_types ? xstrdup(G_agent_types) : NULL, *save = NULL;
+    pthread_mutex_unlock(&G_agent_types_mx);
+    for (char *t = all ? strtok_r(all, "\n", &save) : NULL; t && !hit; t = strtok_r(NULL, "\n", &save))
+        hit = glob_match_ci(spec, t);
+    free(all);
+    return hit;
+}
+
 static int agent_type_known(const char *spec) {
     static const char *const TYPES[] = {
         "planner", "researcher", "architect", "coder", "tester", "debugger", "reviewer",
@@ -1828,7 +1850,7 @@ static int agent_type_known(const char *spec) {
     };
     const char *role = perm_agent_role(spec);
     for (int i = 0; TYPES[i]; i++) if (glob_match_ci(role, TYPES[i])) return 1;
-    return 0;
+    return own_agent_type(spec);
 }
 
 static int host_pattern_ok(const char *h) {
