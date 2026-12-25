@@ -7,6 +7,7 @@
  *   the root of its repository,
  *   the same below the home folder (~/.config/fdx/agents, ~/.fdx/agents,
  *   ~/.claude/agents),
+ *   those of plugins, as PLUGIN:NAME,
  *   Explore, Plan and general-purpose.
  * The seven roles of fdx (planner ... reviewer) come after them.
  * With print (`fdx -p`) that order holds unless the person said no to the folder,
@@ -18,13 +19,14 @@
 
 #include "frontmatter.h"
 #include "ipc/json.h"
+#include "pluginset.h"
 
 #define AGENT_NAME_MAX   256         /* as documented */
 #define AGENT_FILE_MAX   (1u << 20)
 #define AGENT_DESC_MAX   1536        /* characters the model gets of a description */
 #define AGENT_SKILLS_MAX 32
 
-typedef enum { AGENT_SRC_FLAG, AGENT_SRC_PROJECT, AGENT_SRC_USER, AGENT_SRC_BUILTIN } AgentSource;
+typedef enum { AGENT_SRC_FLAG, AGENT_SRC_PROJECT, AGENT_SRC_USER, AGENT_SRC_PLUGIN, AGENT_SRC_BUILTIN } AgentSource;
 
 typedef struct AgentDef {
     char *name, *desc;
@@ -61,6 +63,8 @@ void agents_discover(AgentSet *s, const char *project, int level, int print, Sb 
  * built-in one, in an `fdx -p` with this level. */
 int agents_replacing(const char *project, int level);
 void agents_free(AgentSet *s);
+/* What one plugin brings, as PLUGIN:NAME. */
+void agents_of_plugin(AgentSet *s, const PluginEntry *e);
 /* How many agents in the project's .claude/ need the person's trust, for a
  * permission mode or a name that is taken: for the question about it. */
 int agents_claude_acting(const char *project);

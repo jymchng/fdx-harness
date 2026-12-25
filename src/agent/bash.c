@@ -200,6 +200,7 @@ ToolResult tool_bash(BashCall *b) {
     if (start) sb_add(&s, start);
     if (b->effort && *b->effort) sb_addf(&s, "export CLAUDE_EFFORT=%s\n", b->effort);
     if (env) sb_addf(&s, ". %s\n", env);
+    sb_add(&s, shell_path_line());
     /* eval: an alias counts from the next line that is read */
     sb_addf(&s, "eval %s\n", q);
     if (qw) sb_addf(&s, "{ __fdx=$?; [ $__fdx = 0 ] && [ -e %s ] && \\pwd -P >|%s; exit $__fdx; } 2>/dev/null", qw, qw);
@@ -209,7 +210,7 @@ ToolResult tool_bash(BashCall *b) {
     char *spill = results ? xstrdupf("%s/bash-%ld-%u.txt", results, (long)getpid(), nth) : NULL;
     ExecSpec x = { .argv = av, .cwd = b->cwd, .timeout_ms = bash_timeout_ms(b->timeout_ms), .cancel = b->cancel,
                    .keep = keep, .spill = spill, .move = b->move, .adopt = b->adopt, .adopt_ud = b->adopt_ud };
-    ToolResult t = tool_exec(&x);
+    ToolResult t = b->run ? b->run(b->run_ud, &x, where) : tool_exec(&x);
     if (!t.ok && t.code == 1 && t.err && !strcmp(t.err, "exit 1") && exit_1_is_fine(b->cmd)) {
         t.ok = 1;
         free(t.err);
@@ -223,7 +224,8 @@ ToolResult tool_bash(BashCall *b) {
     if (x.spilled && (!t.ok || x.moved)) unlink(spill);
     if (x.moved) {
         char *all = xstrdupf("The user moved this command to the background. It goes on as proc-%d, without a "
-                             "time limit: read its output with BashOutput, stop it with KillShell. Do not start "
+                             "time limit, and you are told when it ends: do not wait or poll. BashOutput reads its "
+                             "output, KillShell stops it. Do not start "
                              "it again.%s%s", x.moved - 1, t.out && *t.out ? "\nOutput so far:\n" : "", t.out ? t.out : "");
         free(t.out);
         t.out = all;

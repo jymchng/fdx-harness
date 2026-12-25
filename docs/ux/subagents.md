@@ -78,7 +78,7 @@ refused; an empty list is an agent without tools.
   built-in kind: yours counts, and fdx says so when it is started. In `fdx -p` they
   can, unless you said no to the folder. Folders
   above a trusted one need trust of their own for that.
-- `AskUserQuestion` is never there, `ExitPlanMode` only with
+- `AskUserQuestion` and `EnterPlanMode` are never there, `ExitPlanMode` only with
   `permissionMode: plan`, `Agent` not at the deepest level.
 - As in Claude Code, the `tools` list of an agent does not limit what the kinds
   it starts may use. Leave out `Agent`, or deny a kind.

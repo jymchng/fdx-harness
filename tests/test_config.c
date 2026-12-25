@@ -419,7 +419,7 @@ static void test_claude_settings(void) {
         CHECK(!strcmp(c.unused_keys, "~/.claude/settings.json: baseUrl\n"
                                        ".claude/settings.json: bad?[2Jkey\n"));
         CHECK(!strcmp(c.api_key_helper, level >= PROJECT_PRINT ? "evil" : ""));
-        CHECK(c.nunread == 1 && c.sandbox_enabled);
+        CHECK(c.nunread == 0 && c.sandbox_enabled);
         CHECK(c.nefforts == 1 && c.efforts[0].level == 1);
         Sb b; sb_init(&b);
         config_sources_report(&c, "/tmp/fdx_cs_proj", &b);
@@ -560,7 +560,7 @@ static void test_restrictions(void) {
           "\"sandbox\":{\"enabled\":false},\"skillOverrides\":{\"a\":\"on\"},\"crossSessionInbound\":\"accept\"}", "" },
         { "{\"availableModels\":[],\"requiredMinimumVersion\":\"3\"}", "{\"skillOverrides\":{\"a\":\"on\",\"b\":\"off\"}}",
           "availableModels (~/s.json): |requiredMinimumVersion (~/s.json): |skillOverrides (/tmp/" },
-        { "{\"sandbox\":{\"enabled\":true}}", "{\"sandbox\":{\"enabled\":false}}", "sandbox.enabled (~/s.json): " },
+        { "{\"sandbox\":{\"enabled\":true}}", "{\"sandbox\":{\"enabled\":false}}", "" },
         { "{\"autoMode\":{\"hard_deny\":[\"x\"]}}", "{\"autoMode\":7}", "autoMode.hard_deny (~/s.json): " },
         { "{\"disableAutoMode\":\"disable\"}", "{\"disableAutoMode\":\"no\"}", "" },
     };
@@ -598,9 +598,9 @@ static void test_restrictions(void) {
     LOAD("{\"permissions\":{\"denyInsteadOfPrompting\":true,\"blockReadsOutsideWorkingDirectories\":true}}",
          "{\"permissions\":{\"denyInsteadOfPrompting\":false,\"blockReadsOutsideWorkingDirectories\":false}}");
     CHECK(c.perm_deny_prompts && c.perm_block_reads && !c.perm_disable_auto);
-    CHECK(config_start_refused(&c) == NULL);
+    CHECK(!c.sandbox_enabled);
     LOAD("{\"sandbox\":{\"enabled\":true,\"failIfUnavailable\":true}}", "{\"sandbox\":{\"failIfUnavailable\":false}}");
-    CHECK(config_start_refused(&c) != NULL);
+    CHECK(c.sandbox_enabled && c.sandbox_required);
 #undef LOAD
     unlink(user); unlink(proj);
     snprintf(proj, sizeof proj, "%s/.fdx", dir);

@@ -1,5 +1,5 @@
 [1m[36m ▟██████▙  [39mfdx 4.0.171[0m
-[1m[36m █  ✻   █  [0m[90msession-249b7852 ✗[39m
+[1m[36m █  ✻   █  [0m[90msession-ed42e6ae ✗[39m
 [1m[36m ▜██████▛  [0;2m[90m/tmp/demo[0m
 
 [1m> [0mhello
@@ -9,13 +9,13 @@
 [1m[31m⏺ Run failed  ✗[0m
 [31m  ⎿ provider error[39m
 [2m[90m· Auto-compact window: auto, 400k tokens for claude-opus-5-6[0m
-[2m[90m· Context · claude-opus-5-6 · 4.7k of 1M tokens (0%), estimated[0m
+[2m[90m· Context · claude-opus-5-6 · 5.2k of 1M tokens (0%), estimated[0m
 [2m[90m  [0m[33m■[2m[90m [0m[36m▣[2m[90m [0m[36m●[2m[90m □ □ □ □ □ □ □[0m
 [2m[90m  □ □ □ □ □ □ □ □ □ □ [0m[33m■[2m[90m System prompt: 265 (0.0%)[0m
-[2m[90m  □ □ □ □ □ □ □ □ □ □ [0m[36m▣[2m[90m Tools: 4.4k (0.4%)[0m
-[2m[90m  □ □ □ □ ▨ ▨ ▨ ▨ ▨ ▨ [0m[36m●[2m[90m Messages: 9 (0.0%)[0m
-[2m[90m  ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ □ Free: 335k (33.5%)[0m
-[2m[90m  ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ Kept free for compacting: 660k (66.0%)[0m
+[2m[90m  □ □ □ □ □ □ □ □ □ □ [0m[36m▣[2m[90m Tools: 4.9k (0.4%)[0m
+[2m[90m  □ □ □ □ □ □ □ ▨ ▨ ▨ [0m[36m●[2m[90m Messages: 9 (0.0%)[0m
+[2m[90m  ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ □ Free: 361k (36.1%)[0m
+[2m[90m  ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ Kept free for compacting: 633k (63.3%)[0m
 [2m[90m  ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨[0m
 [2m[90m  ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨[0m
 [2m[90m  ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨ ▨[0m

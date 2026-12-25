@@ -71,6 +71,7 @@ void model_plain_name(const char *model, char *out, size_t n) {
 #define SMALL_WINDOW 200000
 #define BIG_WINDOW   1000000
 #define AUTO_WINDOW  400000
+#define AUTO_POINT   367000      /* documented: "about 367K" */
 
 int env_on(const char *name) {
     const char *v = getenv(name);
@@ -99,6 +100,11 @@ long model_window_at(const char *base, const char *model, long limit) {
 
 long compact_window_auto(const char *model, long window) {
     return window >= BIG_WINDOW && model_window(model) >= BIG_WINDOW ? AUTO_WINDOW : window;
+}
+
+long compact_auto_point(long window, int pct) {
+    if (window == AUTO_WINDOW && pct == FDX_AUTOCOMPACT_PCT) return AUTO_POINT;
+    return (long)((long long)window * pct / 100);
 }
 
 int model_of_family(const char *model, const char *alias) {

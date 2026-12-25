@@ -284,7 +284,7 @@ static void test_schema(void) {
         JVal *a = tool_schema_build(anthropic), *b = tool_schema_build(anthropic);
         char *sa = j_dump(a), *sb = j_dump(b);
         CHECK(!strcmp(sa, sb));
-        CHECK(j_arr_len(a) == 28);
+        CHECK(j_arr_len(a) == 32);
         for (size_t i = 0; i < j_arr_len(a); i++) {
             JVal *d = j_arr_get(a, i);
             if (!anthropic) d = j_obj_get(d, "function");
@@ -293,7 +293,8 @@ static void test_schema(void) {
             CHECK(j_as_str(j_obj_get(d, "description"), "")[0]);
         }
         CHECK(strstr(sa, "ExitPlanMode") && strstr(sa, "Glob") && strstr(sa, "Grep") &&
-              strstr(sa, "AskUserQuestion") && strstr(sa, "NotebookEdit"));
+              strstr(sa, "AskUserQuestion") && strstr(sa, "NotebookEdit") &&
+              strstr(sa, "TaskCreate") && strstr(sa, "EnterPlanMode") && !strstr(sa, "TodoWrite"));
         free(sa); free(sb); j_free(a); j_free(b);
     }
     char err[256];
@@ -817,9 +818,9 @@ static void test_message_at_the_end(void) {
 static void test_models_of_today(void) {
     fprintf(stderr, "-- models, windows, subagent models\n");
     static const struct { const char *base, *model; long window, full; } W[] = {
-        { "", "claude-opus-5-6", 1000000, 340000 }, { "", "default", 1000000, 340000 },
-        { "https://api.anthropic.com/", "claude-sonnet-5", 1000000, 340000 },
-        { "", "claude-sonnet-4-6", 200000, 170000 }, { "", "claude-opus-4-8", 1000000, 340000 },
+        { "", "claude-opus-5-6", 1000000, 367000 }, { "", "default", 1000000, 367000 },
+        { "https://api.anthropic.com/", "claude-sonnet-5", 1000000, 367000 },
+        { "", "claude-sonnet-4-6", 200000, 170000 }, { "", "claude-opus-4-8", 1000000, 367000 },
         { "http://127.0.0.1:1", "claude-opus-5-6", 200000, 170000 },
     };
     Config *c = calloc(1, sizeof *c);
