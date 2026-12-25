@@ -76,6 +76,7 @@ static void usage(void) {
         "      --tools <list>           built-in tools the model has; \"\" for none\n"
         "      --disable-slash-commands no skills and no commands\n"
         "      --effort <level>         how much the model thinks: low, medium, high, xhigh, max\n"
+        "      --autocompact <tokens>   compact when the context has this size: 200000, 500k, 1M\n"
         "      --fallback-model <list>  models to go on with when the model is overloaded or\n"
         "                               not available\n"
         "      --agent <name>           run as this agent: its prompt, tools and model\n"
@@ -108,8 +109,11 @@ static void usage(void) {
         "  fdx mcp list|get [<name>] [--json]\n"
         "                               show the configured MCP servers (starts none)\n"
         "  fdx mcp add [-s local|project|user] [-t stdio|http|sse] [-e K=V] [-H 'N: V']\n"
+        "              [--client-id ID] [--client-secret] [--callback-port N]\n"
         "              <name> <url> | <name> -- <command> [args...]\n"
         "  fdx mcp add-json <name> '<json>'|-  ·  fdx mcp remove <name> [-s <scope>]\n"
+        "  fdx mcp login <name> [--no-browser]  ·  fdx mcp logout <name>\n"
+        "                               sign in to a remote server (OAuth), and out\n"
         "  fdx mcp reset-project-choices  ask again about this folder's .mcp.json\n"
         "  fdx session create [--project DIR] [--task \"...\"] [--model M]\n"
         "                     [--permission-mode MODE] [--json]\n"
@@ -1101,6 +1105,7 @@ static int cmd_doctor(void) {
     sb_init(&b);
     app_doctor_text(&b, &cfg, &cfg, root, ok ? mgr.rt.base : "", live);
     app_doctor_agents(&b, root, cfg.project_level);
+    app_doctor_styles(&b, root, cfg.project_level);
     printf("%s\n", b.s);
     sb_free(&b);
     if (ok) smgr_free(&mgr);
@@ -1295,6 +1300,7 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
     ed_init(&ap.team_note_ed);
     ed_init(&ap.resume_ed);
     ed_init(&ap.resume_rename_ed);
+    ed_init(&ap.rewind_ed);
     sb_init(&ap.stash);
     sb_init(&ap.appr_comment);
     sb_init(&ap.search_query);
@@ -1533,6 +1539,9 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
     ed_free(&ap.team_note_ed);
     ed_free(&ap.resume_ed);
     ed_free(&ap.resume_rename_ed);
+    ed_free(&ap.rewind_ed);
+    j_free(ap.rewind_files);
+    free(ap.rewind_text);
     free(ap.resume_v);
     free(ap.resume_idx);
     free(ap.rewind_v);
@@ -1565,6 +1574,8 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
     if (tree_said) printf("%s\n", tree_said);
     free(tree_said);
     if (!ap.trust_declined) print_running_sessions(&ap.smgr, &ap.cfg);
+    if (ap.sched_note) printf("%s", ap.sched_note);
+    free(ap.sched_note);
     smgr_free(&ap.smgr);
     free(ap.root);
     free(ap.extra_dirs);

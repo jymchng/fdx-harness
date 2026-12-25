@@ -28,9 +28,11 @@
 #include "permissions.h"
 #include "trust.h"
 #include "skills.h"
+#include "styles.h"
 #include "ux.h"
 #include "util.h"
 #include "agent/effort.h"
+#include "agent/tool_search.h"
 #include "agent/mcp.h"
 #include "agent/provider.h"
 #include "engine/engine.h"
@@ -63,6 +65,7 @@ typedef struct {
     const char *project;
     const char *from;            /* where the conversation to resume is */
     UxMode mode;            /* the permission mode in force, which the session has too */
+    char style[FDX_STYLE_NAME_MAX];     /* the output style */
     TuiSession *t;
     int stream_out;
     int turns;
@@ -251,6 +254,7 @@ static void init_tools(Run *r, JVal *o) {
             JVal *s = j_arr_get(resp, i), *v = j_obj();
             j_obj_set(v, "name", j_str(j_as_str(j_obj_get(s, "name"), "")));
             j_obj_set(v, "status", j_str(j_as_bool(j_obj_get(s, "disabled"), 0) ? "disabled"
+                                         : j_as_bool(j_obj_get(s, "needs_auth"), 0) ? "needs-auth"
                                          : j_as_bool(j_obj_get(s, "initialized"), 0) ? "connected" : "failed"));
             j_arr_add(servers, v);
         }
@@ -272,6 +276,7 @@ static void emit_init(Run *r) {
     j_obj_set(o, "permissionMode", j_str(ux_mode_ipc_name(r->mode)));
     init_tools(r, o);
     j_obj_set(o, "apiKeySource", j_str("none"));
+    j_obj_set(o, "output_style", j_str(r->style));
     char u[48];
     uuid_for(r, u, sizeof u);
     j_obj_set(o, "uuid", j_str(u));
@@ -672,7 +677,11 @@ static char *collect_answer(Run *r, size_t base) {
         for (size_t i = start; i < n; i++) {
             JVal *m = j_arr_get(hist, i);
             const char *type = j_as_str(j_obj_get(m, "type"), "");
-            if (!strcmp(type, "activity")) after_tool = 1;
+            if (!strcmp(type, "activity")) {
+                const char *row = j_as_str(j_obj_get(m, "summary"), "");
+                if (strstr(row, TOOLS_LEFT_OUT)) fprintf(stderr, "fdx: warning: %s\n", row);
+                else after_tool = 1;
+            }
             int thought = !strcmp(type, "thinking");
             if (!thought && strcmp(type, "agent")) continue;
             emit_calls(r, (int)j_as_long(j_obj_get(m, "id"), 0));   /* those before it */
@@ -914,6 +923,15 @@ static void tell_project_servers(TuiSession *t) {
             JVal *s = j_arr_get(st, i);
             const char *origin = j_as_str(j_obj_get(s, "origin"), ""), *why = j_as_str(j_obj_get(s, "problem"), "");
             int project = j_as_bool(j_obj_get(s, "project"), 0);
+            if (j_as_bool(j_obj_get(s, "helper_off"), 0) && !j_as_bool(j_obj_get(s, "disabled"), 0))
+                fprintf(stderr, "fdx: warning: MCP server '%s': headersHelper not run: this folder has not been trusted itself; "
+                        "start fdx here and agree, or `fdx trust grant`\n", j_as_str(j_obj_get(s, "name"), ""));
+            if (j_as_bool(j_obj_get(s, "needs_auth"), 0)) {
+                fprintf(stderr, "fdx: warning: MCP server '%s' (%s) needs authentication, so this run is without its tools; "
+                        "`fdx mcp login %s` signs in\n", j_as_str(j_obj_get(s, "name"), ""), origin,
+                        j_as_str(j_obj_get(s, "name"), ""));
+                continue;
+            }
             if (*origin && !j_as_bool(j_obj_get(s, "disabled"), 0) &&
                 ((project && !j_as_bool(j_obj_get(s, "alive"), 0)) || j_as_bool(j_obj_get(s, "withheld"), 0)))
                 fprintf(stderr, "fdx: warning: MCP server '%s'%s (%s): %s\n", j_as_str(j_obj_get(s, "name"), ""),
@@ -1187,10 +1205,11 @@ int headless_main(const char *project, const char *prompt_arg,
         int level = project_trust_level(proj, 1), refused = trust_refused(proj);
         config_load_settings(&eff, proj, level);
         ProjectHooks ph = project_brings(proj);
+        ph.styles = 0;                  /* these wait here too, see below */
         Sb has; sb_init(&has);
         if (level == PROJECT_PRINT) {   /* nobody has said yes to these */
             ProjectHooks runs = ph;
-            runs.n = runs.allow = runs.dirs = runs.mode = runs.other = runs.status = runs.agents = 0;
+            runs.n = runs.allow = runs.dirs = runs.mode = runs.other = runs.status = runs.agents = runs.styles = 0;
             runs.skills = skills_project_acting(proj);
             if (!hooks_trusted(&eff.hooks, HOOK_SRC_PROJECT)) runs.helper = 0;
             else runs.n = eff.hooks.disabled ? ph.helper : ph.n;
@@ -1206,6 +1225,7 @@ int headless_main(const char *project, const char *prompt_arg,
                                 "your key go: %s\n", eff.project_sends);
         }
         config_project_has(&ph, &has);
+        if (!has.len) ph.waiting = 0;
         if (refused)
             fprintf(stderr, "fdx: you said no to this folder, so nothing that its files bring along is used, only what "
                             "they forbid; `fdx trust grant` opens it\n");
@@ -1259,6 +1279,16 @@ int headless_main(const char *project, const char *prompt_arg,
         if (sandbox_start_note(&eff, &box)) fprintf(stderr, "fdx: warning: %s\n", box.s);
         sb_free(&box);
         if (!opts->resume_id && !opts->continue_latest) warn_setting_agent(proj, eff.agent);
+        {
+            StyleSet styles;
+            styles_discover(&styles, proj, eff.project_level, 1, NULL);
+            const Style *style = styles_find(&styles, eff.output_style);
+            char *why = styles_missing(&styles, eff.output_style);
+            if (why) fprintf(stderr, "fdx: warning: %s\n", why);
+            free(why);
+            snprintf(r.style, sizeof r.style, "%s", style ? style->name : "default");
+            styles_free(&styles);
+        }
         warn_flag_rules("deny", "--disallowed-tools", r.deny, r.ndeny);
         warn_flag_rules("allow", "--allowed-tools", r.allow, r.nallow);
         if (!eff.provider[0] || !strcmp(eff.provider, "mock"))
@@ -1392,7 +1422,8 @@ ProjectHooks project_brings(const char *project_root) {
     if (trusted && asked) return ph;
     ph.skills = skills_claude_acting(project_root);
     ph.agents = agents_claude_acting(project_root);
-    if (!ph.skills && !ph.agents) return ph;
+    ph.styles = styles_in_claude(project_root);
+    if (!ph.skills && !ph.agents && !ph.styles) return ph;
     ph.waiting |= trusted;
     size_t at = strlen(ph.files);
     snprintf(ph.files + at, sizeof ph.files - at, "%s.claude/", at ? ", " : "");

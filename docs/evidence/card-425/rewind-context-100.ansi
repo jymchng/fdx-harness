@@ -1,0 +1,36 @@
+[1m[36m✻ fdx / Rewind[0m                                                                          [90m1 checkpoint
+[39m  [90m>[39m [1mremember the login[0m
+    [2m[90mLeft alone:[0m
+      [33mlogin.c (changed outside of fdx)[39m
+
+  [36m [39m 1. Restore conversation
+  [36m❯[39m [1m2. Summarize from here[0m  keep the names[7m [0m
+  [36m [39m 3. Summarize up to here  [2m[90madd context (optional)[0m
+  [36m [39m 4. Never mind
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[2m[90m  ↑↓ or number select · enter confirm · esc back[0m

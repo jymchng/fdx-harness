@@ -14,6 +14,7 @@
 
 #include <stddef.h>
 #include <stdio.h>
+#include "ipc/json.h"
 
 #define AUTH_PROVIDER_MAX 64
 #define AUTH_SECRET_MAX   2048
@@ -44,6 +45,16 @@ int auth_remove(const char *provider);
 /* Provider ids present in the store, sorted. Caller frees with auth_free_list. */
 int auth_list(char ***providers, size_t *n);
 void auth_free_list(char **providers, size_t n);
+
+/* An object of its own in the same file, beside the providers: what mcp_oauth.c
+ * keeps for a server. Every writer of the file holds a lock, so that sessions
+ * do not lose each other's entries. */
+JVal *auth_section_get(const char *section, const char *key);           /* owned, or NULL */
+/* value NULL removes it; value is not taken. 0 = ok, also when there was none. */
+int auth_section_set(const char *section, const char *key, const JVal *value);
+/* Holds other processes off from one key while it is renewed: a descriptor for
+ * close(), -1 when another one kept it for longer than timeout_ms. */
+int auth_section_lock(const char *key, int timeout_ms);
 
 /* ---- helpers ---- */
 

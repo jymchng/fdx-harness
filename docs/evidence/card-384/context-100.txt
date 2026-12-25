@@ -1,0 +1,44 @@
+  107 BashOutput
+  93 mcp__tracker__tool_7
+  93 mcp__tracker__tool_9
+  83 TaskStop
+  78 WebSearch
+  74 LS
+  70 KillShell
+  Not loaded: ToolSearch loads them when they are needed
+  99 mcp__tracker__tool_0
+  99 mcp__tracker__tool_1
+  99 mcp__tracker__tool_2
+  99 mcp__tracker__tool_3
+  99 mcp__tracker__tool_4
+  99 mcp__tracker__tool_5
+  99 mcp__tracker__tool_6
+  99 mcp__tracker__tool_8
+  99 mcp__tracker__tool_10
+  99 mcp__tracker__tool_11
+  99 mcp__tracker__tool_12
+  99 mcp__tracker__tool_13
+  99 mcp__tracker__tool_14
+  99 mcp__tracker__tool_15
+  99 mcp__tracker__tool_16
+  99 mcp__tracker__tool_17
+  99 mcp__tracker__tool_18
+  99 mcp__tracker__tool_19
+  99 mcp__tracker__tool_20
+  99 mcp__tracker__tool_21
+  99 mcp__tracker__tool_22
+  99 mcp__tracker__tool_23
+  99 mcp__tracker__tool_24
+  99 mcp__tracker__tool_25
+  99 mcp__tracker__tool_26
+  99 mcp__tracker__tool_27
+  99 mcp__tracker__tool_28
+  99 mcp__tracker__tool_29
+  Returned by tools
+  21 ToolSearch
+  3 mcp__tracker__tool_7
+  Last request: 10 input tokens, as the provider counts
+────────────────────────────────────────────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

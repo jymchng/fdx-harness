@@ -367,18 +367,21 @@ static char *terms_dump(Engine *e) {
     if (e->todos_json) j_obj_set(doc, "todos", j_str(e->todos_json));
     if (e->agent) j_obj_set(doc, "agent", j_str(e->agent));
     pthread_mutex_unlock(&e->todos_mx);
+    if (e->sched && sched_count(e->sched)) j_obj_set(doc, "crons", sched_list(e->sched));
     char *json = j_dump(doc);
     j_free(doc);
     return json;
 }
 
-/* As documented, a fork does not resume plan mode. */
+/* As documented, a fork does not resume plan mode. The scheduled prompts stay
+ * with the session they were made in: both would run them. */
 static char *terms_for_fork(const char *json) {
     JVal *doc = json ? j_parse(json, strlen(json)) : NULL;
     if (!doc) return NULL;
     AgentMode mode;
     if (agent_mode_from_str(j_as_str(j_obj_get(doc, "permission_mode"), ""), &mode) == 0 && mode == AGM_PLAN)
         j_free(j_obj_take(doc, "permission_mode"));
+    j_free(j_obj_take(doc, "crons"));
     char *out = j_dump(doc);
     j_free(doc);
     return out;
@@ -394,6 +397,7 @@ static void terms_apply(Engine *e, const char *json, size_t len) {
         e->todos_json = xstrdup(todos);
         pthread_mutex_unlock(&e->todos_mx);
     }
+    if (e->sched) sched_restore(e->sched, j_obj_get(doc, "crons"), time(NULL));
     const char *agent = j_as_str(j_obj_get(doc, "agent"), "");
     if (*agent) {
         free(e->agent);

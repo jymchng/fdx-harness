@@ -9,6 +9,7 @@
 #include "input.h"
 #include "permissions.h"
 #include "agents.h"
+#include "checkpoint.h"
 
 typedef enum { AG_IDLE, AG_WORKING, AG_WAITING, AG_DONE, AG_FAILED, AG_STOPPED } AgentStatus;
 
@@ -73,6 +74,8 @@ char *tool_transcript_detail(const char *name, const char *p, const char *q,
 
 struct Provider;
 
+enum { MOVE_NO = 0, MOVE_ONCE, MOVE_QUEUED };
+
 typedef struct Agent {
     int id;
     char name[32];
@@ -104,6 +107,7 @@ typedef struct Agent {
     int turn_limit;        /* the limit that ended that prompt (TurnLimit) */
     char *summary;         /* what the model knows of the conversation before message */
     int summary_from;      /* summary_from, after a compaction (or NULL) */
+    FileSteps steps;       /* what its turns did to files, for /rewind (guarded by mx) */
 
     /* ---- execution engine extensions (Phase 3) ---- */
     char *root;            /* workspace root override (NULL = project root) */
@@ -133,6 +137,9 @@ typedef struct Agent {
     char prompt_id[48];    /* of the prompt being worked on */
     char *hook_context;    /* what hooks have for the next request (guarded by mx) */
     int64_t turn_ended_ms; /* since when it waits for the user, 0 = told already */
+    int movable;           /* it runs a command, or waits for an agent, that can go to the
+                            * background (guarded by mx, like move) */
+    volatile int move;     /* do that: MOVE_ONCE, or MOVE_QUEUED: until it has read what is queued */
     int report_due;        /* its last text goes into the session's conversation: 1 for the
                             * person, 2 as a message to the model */
     struct Memory *memory; /* its instruction files (memory.h); only its own thread uses it */
@@ -213,5 +220,8 @@ const char *agent_status_sym(AgentStatus s);
 
 /* engine (engine.c) */
 void engine_start(AgentMgr *m, Agent *a);
+/* Output and end of commands in the background (pm_watch_take): a row on the screen, and a
+ * reminder for the model at the end of *context. Takes text and shown. */
+void engine_monitor_note(Agent *a, char *text, char *shown, char **context);
 
 #endif

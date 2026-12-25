@@ -72,6 +72,14 @@ typedef struct AgentOps {
        them (owned array, or NULL). Asked once per prompt; calls go through
        tool() with the name mcp__<server>__<tool> and p=JSON arguments. */
     JVal *(*mcp_tools)(void *ud);
+    /* Optional: what the MCP servers say of themselves, as mcp_notes_json(). */
+    JVal *(*mcp_notes)(void *ud, int wait_ms);
+    /* Optional: keep the names of the loaded tools (JSON) with the
+       conversation; NULL reads them (malloc'd or NULL). */
+    char *(*mcp_loaded)(void *ud, const char *names);
+    int no_tool_search;     /* a rule denies ToolSearch */
+    /* Optional: a line for the person in the conversation. */
+    void (*say)(void *ud, const char *line, const char *detail, int bad);
 
     /* Optional: lifecycle hooks around each tool call of the model, with the
        tool's name and arguments as the model gave them.

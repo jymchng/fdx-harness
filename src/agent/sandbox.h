@@ -52,16 +52,17 @@ int sandbox_wrap(const Config *c, const char *root, const char *cwd, const char 
 /* After it ended. */
 void sandbox_done(BoxedCommand *b);
 
-/* tool_exec() in the sandbox; ud is a SandboxUse (a ToolRunner of tools.h). */
-typedef struct { const Config *c; const char *root, *env_file; void *who; } SandboxUse;
+struct ProcMgr;
+/* tool_exec() in the sandbox; ud is a SandboxUse (a ToolRunner of tools.h). pm
+ * has the command when it moves to the background, who is asked about hosts. */
+typedef struct { const Config *c; const char *root, *env_file; struct ProcMgr *pm; void *who; } SandboxUse;
 ToolResult sandbox_exec(void *ud, ExecSpec *x, const char *file);
 
 /* 1 for the tools behind which a command of the project runs. */
 int sandbox_covers(const char *tool);
-/* pm_start() in the sandbox. */
-struct ProcMgr;
+/* pm_start() in the sandbox; with watch, pm_watch(). */
 int sandbox_start(const Config *c, struct ProcMgr *pm, const char *root, const char *cwd, const char *cmd,
-                  const char *agent, void *who, char *err, size_t errn);
+                  const char *agent, const char *watch, long ms, void *who, char *err, size_t errn);
 
 /* For the model: what the sandbox means to it. Nothing when there is none. */
 void sandbox_prompt(const Config *c, Sb *out);

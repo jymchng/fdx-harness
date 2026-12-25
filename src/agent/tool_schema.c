@@ -6,6 +6,8 @@
 #define _GNU_SOURCE
 #endif
 #include "tool_schema.h"
+#include "tool_search.h"
+#include "../engine/engine.h"
 #include "../runopts.h"
 #include "prompt_cache.h"
 #include "../log.h"
@@ -158,6 +160,47 @@ static const ToolDecl TOOLS[] = {
       "\"activeForm\":{\"type\":\"string\",\"description\":\"Present continuous form shown while in progress\"}},"
       "\"required\":[\"content\",\"status\"]}}},"
       "\"required\":[\"todos\"]}" },
+    { "Monitor",
+      "Run a command in the background and get each line it writes as it comes, "
+      "also after your turn has ended: errors in a log, a changed CI status, new "
+      "files. The command must write only what you want to react to (filter with "
+      "grep --line-buffered; print a polled status only when it changes) and "
+      "end when it is done. Too many lines at once are left out. The "
+      "permission rules of Bash apply. TaskStop with the returned id ends it.",
+      "{\"type\":\"object\",\"properties\":{"
+      "\"command\":{\"type\":\"string\",\"description\":\"The shell command or script\"},"
+      "\"description\":{\"type\":\"string\",\"description\":\"What is watched, in a few words\"},"
+      "\"timeout_ms\":{\"type\":\"integer\",\"description\":\"It ends after this time: 300000 (default) to at most 1800000\"}},"
+      "\"required\":[\"command\",\"description\"]}" },
+    { "CronCreate",
+      "Schedule a prompt for later in this session: a reminder for once, or "
+      "work that repeats. It is sent to you between turns, as if the user had "
+      "typed it, while the user has the session open or in the background. Times are local. A repeated task ends "
+      "after 30 days. For a single time name the minute, hour, day and month. "
+      "When the exact minute does not matter, take one other than 0 and 30.",
+      "{\"type\":\"object\",\"properties\":{"
+      "\"cron\":{\"type\":\"string\",\"description\":\"minute hour day-of-month month day-of-week: numbers, *, lists, ranges, steps\"},"
+      "\"prompt\":{\"type\":\"string\",\"description\":\"The prompt to send then\"},"
+      "\"recurring\":{\"type\":\"boolean\",\"description\":\"true (default): every time it matches; false: once\"}},"
+      "\"required\":[\"cron\",\"prompt\"]}" },
+    { "CronList",
+      "List the scheduled prompts of this session with their ids and next runs.",
+      "{\"type\":\"object\",\"properties\":{}}" },
+    { "CronDelete",
+      "Cancel a scheduled prompt.",
+      "{\"type\":\"object\",\"properties\":{"
+      "\"id\":{\"type\":\"string\",\"description\":\"The id from CronCreate or CronList\"}},"
+      "\"required\":[\"id\"]}" },
+    { "ScheduleWakeup",
+      "Only in a self-paced loop (/loop without an interval): call it at the "
+      "end of every iteration to choose when the next one runs, or with stop "
+      "when the task is complete. Wait briefly while something is about to "
+      "finish, long when nothing is pending. An iteration that ends without "
+      "this call ends the loop.",
+      "{\"type\":\"object\",\"properties\":{"
+      "\"delay_seconds\":{\"type\":\"integer\",\"description\":\"Seconds until the next iteration, 60 to 3600\"},"
+      "\"reason\":{\"type\":\"string\",\"description\":\"Why then, in a few words; the user sees it\"},"
+      "\"stop\":{\"type\":\"boolean\",\"description\":\"true ends the loop\"}}}" },
     { "EnterWorktree",
       "Work in a git worktree: a checkout of its own with its own branch, so that changes "
       "do not touch the main checkout. Only when the user asks for a worktree, or the project's "
@@ -273,6 +316,8 @@ JVal *tool_schema_build_only(int anthropic, int print_mode, const char *const *n
         if (names && !names[k]) continue;
         if (print_mode && (!strcmp(d->name, "AskUserQuestion") || !strcmp(d->name, "ExitPlanMode")))
             continue;
+        /* a run of `fdx -p` ends with its turn: nothing would come later */
+        if ((!strncmp(d->name, "Cron", 4) || !strcmp(d->name, "ScheduleWakeup")) && (print_mode || !sched_enabled())) continue;
         if (!run_tool_offered(d->name)) continue;
         add_decl(arr, d->name, d->description,
                  j_parse(d->schema, strlen(d->schema)), anthropic);
@@ -290,7 +335,7 @@ void tool_schema_add_output(JVal *arr, const JVal *schema, int anthropic) {
 int tool_schema_known(const char *name) {
     for (size_t i = 0; i < NTOOLS; i++) if (!strcasecmp(TOOLS[i].name, name)) return 1;
     /* declared only while an MCP server has resources */
-    return !strcasecmp(name, "ListMcpResourcesTool") || !strcasecmp(name, "ReadMcpResourceTool");
+    return !strcasecmp(name, TOOL_SEARCH) || !strcasecmp(name, "ListMcpResourcesTool") || !strcasecmp(name, "ReadMcpResourceTool");
 }
 
 /* Documented limits: Messages API names are up to 128 characters; Chat
@@ -307,20 +352,26 @@ static int declared(const JVal *arr, const char *name, int anthropic) {
     return 0;
 }
 
-int tool_schema_add_mcp(JVal *arr, const JVal *mcp, int anthropic) {
+size_t tool_schema_room(int anthropic) { return anthropic ? SIZE_MAX : OPENAI_TOOLS_MAX; }
+
+static void left_out(JVal *left, const char *name) {
+    log_msg(LOG_WARN, "mcp: tool not offered to the model: %s", name);
+    if (left) j_arr_add(left, j_str(name));
+}
+
+int tool_schema_add_mcp(JVal *arr, const JVal *mcp, int anthropic, JVal *left) {
     int added = 0;
     for (size_t i = 0; i < j_arr_len(mcp); i++) {
         const JVal *t = j_arr_get(mcp, i);
         const char *name = j_as_str(j_obj_get(t, "name"), "");
         if (!name[0] || declared(arr, name, anthropic)) continue;
         if (!anthropic && strlen(name) > OPENAI_NAME_MAX) {
-            log_msg(LOG_WARN, "mcp: tool not offered, its name is over %d characters: %s",
-                    OPENAI_NAME_MAX, name);
+            left_out(left, name);
             continue;
         }
-        if (!anthropic && j_arr_len(arr) >= OPENAI_TOOLS_MAX) {
-            log_msg(LOG_WARN, "mcp: only the first %d tools are offered", OPENAI_TOOLS_MAX);
-            break;
+        if (j_arr_len(arr) >= tool_schema_room(anthropic)) {
+            left_out(left, name);
+            continue;
         }
         const JVal *given = j_obj_get(t, "input_schema");
         JVal *schema = given && given->t == J_OBJ ? prompt_cache_clone(given) : j_obj();

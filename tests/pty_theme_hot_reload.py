@@ -77,7 +77,7 @@ class ColorScreen:
                     i += m.end(); continue
                 m = re.match(r"\x1b\[\?[0-9;]*[hl]", s[i:])
                 if m: i += m.end(); continue
-                m = re.match(r"\x1b\[[0-9;]*[A-Za-z]", s[i:])
+                m = re.match(r"\x1b\[[<=>]?[0-9;]*[A-Za-z]", s[i:])
                 if m: i += m.end(); continue
                 i += 1; continue
             if c == "\r": self.x = 0; i += 1; continue
@@ -169,7 +169,7 @@ def run():
     # Two independent sessions in the hub.
     send("\x0e", 0.5, "New Session")
     send("first session\r", 3.0, "session-")
-    send("\x07", 0.6, "Agents")
+    send("\x1b[D", 0.6, "Agents")
     send("\x0e", 0.5, "New Session")
     send("second session\r", 3.0, "session-")
 
@@ -179,7 +179,7 @@ def run():
     text_before = screen.text()
 
     # Attach the first session and change the global theme.
-    send("\x07", 0.6)
+    send("\x1b[D", 0.6)
     send("\r", 1.2, "first session", 4.0)
     unpinned_before = snap("unpinned_before")
     send("/theme light\r", 1.0, "Theme set to")
@@ -190,14 +190,14 @@ def run():
     unpinned_after_second = snap("unpinned_after_second")
 
     # Revisit the pinned session: it must not have followed the global change.
-    send("\x07", 0.6)
+    send("\x1b[D", 0.6)
     send("\x1b[B\r", 1.2, "second session", 4.0)
     pinned_after = snap("pinned_after", pinned_before)
     if pinned_after != pinned_before:
         print("---- pinned before ----\n%s\n---- pinned after ----\n%s" % (text_before, screen.text()))
 
     # Back to the first session: its background state survived.
-    send("\x07", 0.6)
+    send("\x1b[D", 0.6)
     send("\r", 1.2, "first session", 4.0)
     unpinned_return = snap("unpinned_return", unpinned_after_second)
 

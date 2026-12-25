@@ -78,6 +78,11 @@ typedef struct {
 } EffortTerms;
 
 void effort_terms(const EffortAsk *ask, EffortTerms *out);
+/* The auto-compact window for a model: of the environment, --autocompact, this
+ * session's /autocompact, then the settings, where the last file that has one
+ * counts, in it the entry of the model first. 0: the whole window of the model. */
+long compact_window_of(const Config *c, const char *model);
+long compact_window_saved(const Config *c, const char *model);     /* the settings alone */
 /* Writes them into a request that has its other fields. */
 void effort_apply(JVal *req, const EffortTerms *t, int openai);
 

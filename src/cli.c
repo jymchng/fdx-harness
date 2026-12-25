@@ -38,7 +38,7 @@ enum {
     O_INPUT_FORMAT, O_MAX_TURNS, O_ALLOWED, O_DISALLOWED, O_VERBOSE, O_ADD_DIR,
     O_SYSTEM, O_SYSTEM_FILE, O_APPEND, O_APPEND_FILE, O_SNAPSHOT, O_SETTINGS, O_SOURCES,
     O_MCP, O_STRICT_MCP, O_TOOLS, O_NO_COMMANDS, O_BARE,
-    O_BUDGET, O_SCHEMA, O_FALLBACK, O_PARTIAL, O_NO_SAVE, O_AGENT, O_AGENTS, O_WORKTREE, O_EFFORT, O_COUNT
+    O_BUDGET, O_SCHEMA, O_FALLBACK, O_PARTIAL, O_NO_SAVE, O_AGENT, O_AGENTS, O_WORKTREE, O_EFFORT, O_AUTOCOMPACT, O_COUNT
 };
 
 typedef struct {
@@ -59,6 +59,7 @@ static const Option OPTIONS[] = {
     { O_NAME,             "--name",             "-n",                ARG_VALUE,    IN_ALL },
     { O_MODEL,            "--model",            NULL,                ARG_VALUE,    IN_ALL },
     { O_EFFORT,           "--effort",           NULL,                ARG_VALUE,    IN_ALL },
+    { O_AUTOCOMPACT,      "--autocompact",      NULL,                ARG_VALUE,    IN_ALL },
     { O_PERMISSION_MODE,  "--permission-mode",  NULL,                ARG_VALUE,    IN_ALL },
     { O_SKIP_PERMISSIONS, "--dangerously-skip-permissions", NULL,    ARG_NONE,     IN_ALL },
     { O_OUTPUT_FORMAT,    "--output-format",    NULL,                ARG_VALUE,    IN_PRINT },
@@ -103,7 +104,7 @@ static const struct { const char *name; int limits; } NOT_YET[] = {
     { "--append-subagent-system-prompt-file", 0 },
     { "--exclude-dynamic-system-prompt-sections", 0 },
     { "--advisor", 0 }, { "--allow-account-switch", 0 },
-    { "--allow-dangerously-skip-permissions", 0 }, { "--autocompact", 0 },
+    { "--allow-dangerously-skip-permissions", 0 },
     { "--ax-screen-reader", 0 }, { "--betas", 0 }, { "--bg", 0 }, { "--background", 0 },
     { "--channels", 0 }, { "--chrome", 0 }, { "--cloud", 0 }, { "--correlation-id", 0 },
     { "--dangerously-load-development-channels", 0 }, { "--debug", 0 }, { "-d", 0 },
@@ -242,6 +243,13 @@ static int set_option(CliArgs *a, const Option *o, const char *v) {
                 fprintf(stderr, "fdx: warning: fdx has no ultracode, this run works at xhigh effort\n");
             else if (!effort_parse(v)) {
                 fprintf(stderr, "fdx: unknown --effort '%s' (expected low, medium, high, xhigh or max)\n", v);
+                return 2;
+            }
+            break;
+        case O_AUTOCOMPACT:
+            a->compact_window = config_window_parse(v, 1);
+            if (a->compact_window < COMPACT_WINDOW_MIN) {
+                fprintf(stderr, "fdx: --autocompact '%s': expected a size of 100k tokens or more, such as 200000, 500k or 1M\n", v);
                 return 2;
             }
             break;
@@ -602,6 +610,7 @@ int cli_run_options(const CliArgs *a) {
     if (a->agent) j_obj_set(doc, "agent", j_str(a->agent));
     if (a->max_budget > 0) j_obj_set(doc, "maxBudgetUsd", j_num(a->max_budget));
     if (a->effort) j_obj_set(doc, "effort", j_str(a->effort));
+    if (a->compact_window) j_obj_set(doc, "compactWindow", j_num((double)a->compact_window));
     if (a->no_save) j_obj_set(doc, "noSave", j_bool(1));
     if (a->strict_mcp) j_obj_set(doc, "strictMcp", j_bool(1));
     if (a->no_commands) j_obj_set(doc, "noCommands", j_bool(1));
@@ -630,8 +639,10 @@ static const struct {
     { "session", "spawn", "--project= --task= --model= --permission-mode= --dangerously-skip-permissions --json", 0 },
     { "session", "logs", "-f --follow -n= --lines=", 0 },
     { "agents", NULL, "--json", 0 },
-    { "mcp", "add", "-s= --scope= -t= --transport= -e= --env= -H= --header= --", 0 },
-    { "mcp", "add-json", "-s= --scope=", 0 },
+    { "mcp", "add", "-s= --scope= -t= --transport= -e= --env= -H= --header= --client-id= --client-secret --callback-port= --", 0 },
+    { "mcp", "add-json", "-s= --scope= --client-secret", 0 },
+    { "mcp", "login", "--no-browser", 0 },
+    { "mcp", "logout", "", 0 },
     { "mcp", "remove", "-s= --scope=", 0 },
     { "mcp", NULL, "--json", 0 },
     { "auth", "set", "--key=", 0 },

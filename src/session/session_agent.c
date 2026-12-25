@@ -10,12 +10,14 @@
 #define _GNU_SOURCE
 #endif
 #include "session.h"
+#include "../agent/sysprompt.h"
 #include "../agent/effort.h"
 #include "../agent/provider.h"
 #include "../agent/provider_http.h"
 #include "../events.h"
 #include "../storage.h"
 #include "../diffutil.h"
+#include "../trust.h"
 #include "../util.h"
 #include "../log.h"
 #include "../ux.h"
@@ -157,6 +159,9 @@ void sagent_status_facts(FdxSession *s, JVal *out) {
     if (s->eng && s->eng->named) j_obj_set(out, "session_name", j_str(s->task));
     int effort = provider_effort_now(a->prov);
     if (effort > 0) j_obj_set(out, "effort", j_str(effort_name(effort)));
+    char *style = sysprompt_style_name();
+    j_obj_set(out, "output_style", j_str(style));
+    free(style);
 }
 
 JVal *sagent_changes_json(FdxSession *s, int diff_index) {
@@ -191,10 +196,18 @@ int sagent_revert_change(FdxSession *s, int index) {
     int rc = 0;
     if (!ch->reverted) {
         char *abs = ch->path[0] == '/' ? xstrdup(ch->path) : path_join(s->project, ch->path);
+        char *now = NULL;
+        size_t len = 0;
+        steps_sync(&a->steps, 1);
+        fs_read_file(abs, &now, &len);
         if (ch->before) rc = fs_write_file(abs, ch->before, ch->before_len);
         else rc = unlink(abs) == 0 ? 0 : -1;
+        if (rc == 0) {
+            ch->reverted = 1;
+            steps_add(&a->steps, abs, now, len, ch->before, ch->before_len);
+        }
+        free(now);
         free(abs);
-        if (rc == 0) ch->reverted = 1;
     }
     pthread_mutex_unlock(&a->mx);
     return rc;
@@ -261,7 +274,9 @@ void sagent_restore_model(FdxSession *s) {
         /* the text of a skill was the user's or a tool's, never the model's */
         int skill = m && m->type == MSG_ACTIVITY && m->act.summary && m->act.detail &&
                     !strncmp(m->act.summary, SKILL_ROW, strlen(SKILL_ROW));
-        if (m && (m->type == MSG_USER || skill)) want = "user";
+        int summed = m && m->type == MSG_SYSTEM && m->act.detail && m->text &&
+                     !strcmp(m->text, FDX_SUMMARIZED_NOTE);
+        if (m && (m->type == MSG_USER || skill || summed)) want = "user";
         else if (m && (m->type == MSG_AGENT || m->type == MSG_ACTIVITY)) want = "assistant";
         if (m && a->summary && m->id < a->summary_from) continue;
         if (m && !want) continue;         /* notices and errors are for the person */
@@ -278,7 +293,7 @@ void sagent_restore_model(FdxSession *s) {
         }
         if (!m) break;
         role = want;
-        const char *text = skill ? m->act.detail : m->type == MSG_ACTIVITY ? m->act.summary : m->text;
+        const char *text = skill || summed ? m->act.detail : m->type == MSG_ACTIVITY ? m->act.summary : m->text;
         if (!text || !*text) continue;
         if (cur.len) sb_add(&cur, "\n\n");
         else first = m->id;
@@ -302,50 +317,149 @@ void sagent_restore_model(FdxSession *s) {
         log_msg(LOG_INFO, "model history restored: %zu message(s)", n);
 }
 
-int sagent_rewind(FdxSession *s, int to_msg_id, int code, int *nrev) {
-    if (nrev) *nrev = 0;
+/* Everything from to_msg_id on leaves the conversation; its index, or -1. */
+static int drop_from(Agent *a, int to_msg_id) {
+    pthread_mutex_lock(&a->mx);
+    int at = -1;
+    for (size_t i = 0; i < a->conv.n && at < 0; i++)
+        if (a->conv.msgs[i]->id == to_msg_id) at = (int)i;
+    if (at >= 0) {
+        conv_truncate(&a->conv, (size_t)at);
+        steps_forget_turns(&a->steps, to_msg_id);
+    }
+    pthread_mutex_unlock(&a->mx);
+    return at;
+}
+
+static void save_shorter(FdxSession *s) {
+    storage_clear_agent(s->agent);
+    sagent_save_all(s);
+    storage_flush();
+}
+
+/* /diff shows a file that was put back as it is now. */
+static void change_restored(FdxSession *s, const RestoreFile *f) {
+    Agent *a = s->agent;
+    for (size_t i = 0; i < a->nch; i++) {
+        Change *ch = &a->changes[i];
+        char *abs = ch->path[0] == '/' ? xstrdup(ch->path) : path_join(s->project, ch->path);
+        int hit = !strcmp(abs, f->path);
+        free(abs);
+        if (!hit) continue;
+        int first = f->to ? ch->before && ch->before_len == f->to_len &&
+                            !memcmp(ch->before, f->to, f->to_len) : !ch->before;
+        ch->reverted = first;
+        if (first) continue;                /* its diff stays to be seen */
+        free(ch->after);
+        ch->after = f->to ? xstrndup(f->to, f->to_len) : NULL;
+        ch->after_len = f->to_len;
+        free(ch->diff_text);
+        ch->diff_text = NULL;
+        ch->stats_done = 0;
+    }
+}
+
+#define POINT_LABEL_MAX 200
+
+JVal *sagent_rewind_points(FdxSession *s, int msg_id) {
+    Agent *a = s->agent;
+    JVal *out = j_obj(), *points = j_arr(), *files = j_arr();
+    pthread_mutex_lock(&a->mx);
+    for (size_t i = 0; i < a->conv.n; i++) {
+        const Msg *m = a->conv.msgs[i];
+        if (m->type != MSG_USER) continue;
+        JVal *o = j_obj();
+        j_obj_set(o, "msg_id", j_num(m->id));
+        char *line = xstrncut(m->text, POINT_LABEL_MAX);
+        line[strcspn(line, "\n")] = 0;
+        j_obj_set(o, "label", j_str(line));
+        free(line);
+        if (m->id == msg_id) j_obj_set(out, "text", j_str(m->text ? m->text : ""));
+        j_obj_set(o, "turn", j_bool(steps_is_turn(&a->steps, m->id)));
+        j_obj_set(o, "files", j_num(steps_changed(&a->steps, m->id)));
+        j_arr_add(points, o);
+    }
+    if (a->status != AG_WORKING && a->status != AG_WAITING && steps_is_turn(&a->steps, msg_id)) {
+        size_t n = 0;
+        RestoreFile *f = steps_plan(&a->steps, msg_id, &n);
+        for (size_t i = 0; i < n; i++) {
+            JVal *o = j_obj();
+            j_obj_set(o, "path", j_str(f[i].path));
+            j_obj_set(o, "state", j_str(restore_state_str(f[i].state)));
+            j_obj_set(o, "deletes", j_bool(!f[i].to));
+            j_obj_set(o, "add", j_num(f[i].add));
+            j_obj_set(o, "del", j_num(f[i].del));
+            j_arr_add(files, o);
+        }
+        restore_files_free(f, n);
+    }
+    pthread_mutex_unlock(&a->mx);
+    j_obj_set(out, "points", points);
+    j_obj_set(out, "files", files);
+    return out;
+}
+
+int sagent_rewind(FdxSession *s, int to_msg_id, int what, JVal *out) {
     Agent *a = s->agent;
     if (!a) return -1;
     pthread_mutex_lock(&a->mx);
-    if (a->status == AG_WORKING || a->status == AG_WAITING) {
-        pthread_mutex_unlock(&a->mx);
-        return -2;
-    }
-    size_t keep = 0, left = 0;
-    int found = 0;
-    for (size_t i = 0; i < a->conv.n; i++) {
-        if (a->conv.msgs[i]->id == to_msg_id) { keep = i; found = 1; break; }
-    }
-    if (!found) { pthread_mutex_unlock(&a->mx); return -1; }
-    size_t ch_from = a->nch, ch_to = a->nch;
-    long ck = -1;
-    for (size_t i = 0; i < s->nckpt; i++)
-        if (s->ckpt[i].msg_id == to_msg_id) { ch_from = s->ckpt[i].nch; ck = (long)i; break; }
-    conv_truncate(&a->conv, keep);
-    left = a->conv.n;
-    if (ck >= 0) s->nckpt = (size_t)ck;   /* this checkpoint and later ones are gone */
+    int busy = a->status == AG_WORKING || a->status == AG_WAITING, found = 0;
+    for (size_t i = 0; i < a->conv.n; i++) found |= a->conv.msgs[i]->id == to_msg_id;
+    int turn = steps_is_turn(&a->steps, to_msg_id);
     pthread_mutex_unlock(&a->mx);
-    if (to_msg_id < a->summary_from) agent_set_summary(a, NULL, 0);   /* it tells of what is gone */
-    sagent_restore_model(s);              /* the model forgets the turns too */
+    if (busy) return -2;
+    if (!found) return -1;
+    if (what == REWIND_CODE && !turn) return -3;
 
-    /* the agent is idle, so no engine turn can add changes while we revert */
+    /* the agent is idle, so no turn can change files meanwhile */
     int reverted = 0;
-    if (code)
-        for (size_t i = ch_from; i < ch_to; i++)
-            if (sagent_revert_change(s, (int)i) == 0) reverted++;
+    JVal *skipped = j_arr();
+    if ((what & REWIND_CODE) && turn) {
+        size_t n = 0;
+        pthread_mutex_lock(&a->mx);
+        RestoreFile *f = steps_plan(&a->steps, to_msg_id, &n);
+        steps_restore(&a->steps, to_msg_id, f, n);
+        for (size_t i = 0; i < n; i++) {
+            if (f[i].state == RESTORE_YES) {
+                reverted++;
+                change_restored(s, &f[i]);
+                continue;
+            }
+            JVal *o = j_obj();
+            j_obj_set(o, "path", j_str(f[i].path));
+            j_obj_set(o, "state", j_str(restore_state_str(f[i].state)));
+            j_arr_add(skipped, o);
+        }
+        pthread_mutex_unlock(&a->mx);
+        restore_files_free(f, n);
+    }
+    if (what & REWIND_CONVERSATION) {
+        drop_from(a, to_msg_id);
+        if (to_msg_id < a->summary_from) agent_set_summary(a, NULL, 0);   /* it tells of what is gone */
+        sagent_restore_model(s);          /* the model forgets the turns too */
+    }
+    save_shorter(s);
 
-    storage_clear_agent(a);
-    sagent_save_all(s);
-    storage_flush();
-
-    if (nrev) *nrev = reverted;
     JVal *pl = j_obj();
     j_obj_set(pl, "to_msg_id", j_num(to_msg_id));
-    j_obj_set(pl, "messages_left", j_num((double)left));
+    j_obj_set(pl, "messages_left", j_num((double)a->conv.n));
     j_obj_set(pl, "code_reverted", j_num(reverted));
+    j_obj_set(out, "code_reverted", j_num(reverted));
+    j_obj_set(out, "skipped", skipped);
     sess_publish(s, "agent.rewound", pl);
     sess_sync_state(s);
     return 0;
+}
+
+void sagent_summarized(FdxSession *s, int to_msg_id, const char *summary) {
+    drop_from(s->agent, to_msg_id);
+    sagent_notice(s, FDX_SUMMARIZED_NOTE, summary);
+    save_shorter(s);
+    JVal *pl = j_obj();
+    j_obj_set(pl, "to_msg_id", j_num(to_msg_id));
+    j_obj_set(pl, "messages_left", j_num((double)s->agent->conv.n));
+    j_obj_set(pl, "code_reverted", j_num(0));
+    sess_publish(s, "agent.rewound", pl);
 }
 
 /* ---- agent-facing operations ---- */
@@ -436,18 +550,8 @@ static void accept_prompt(FdxSession *s, const char *display, const char *prompt
                           const char *text, const char *from, const char *reply_to, int *queued) {
     Agent *a = s->agent;
     pthread_mutex_lock(&a->mx);
-    size_t nch_before = a->nch;
     Msg *m = conv_add_user(&a->conv, display, NULL, 0);
     int busy = (a->status == AG_WORKING || a->status == AG_WAITING);
-    /* checkpoint: this user message is a rewind target, and the changes it
-     * causes start at the current count */
-    if (s->nckpt == s->ckptcap) {
-        s->ckptcap = s->ckptcap ? s->ckptcap * 2 : 8;
-        s->ckpt = xrealloc(s->ckpt, s->ckptcap * sizeof *s->ckpt);
-    }
-    s->ckpt[s->nckpt].msg_id = m->id;
-    s->ckpt[s->nckpt].nch = nch_before;
-    s->nckpt++;
     if (item) agent_push_item(a, item);
     else agent_push_queue(a, prompt);
     if (!a->task) a->task = xstrdup(text);
@@ -557,6 +661,92 @@ int sagent_send_message(FdxSession *s, const char *text, const char *goal, JVal 
     return 0;
 }
 
+void sagent_monitors(FdxSession *s) {
+    Agent *a = s->agent;
+    if (!a || !s->eng || !s->eng->pm || s->print_mode) return;
+    pthread_mutex_lock(&a->mx);
+    int busy = a->status == AG_WORKING || a->status == AG_WAITING || a->nq || a->paused;
+    pthread_mutex_unlock(&a->mx);
+    if (busy) return;                                  /* the turn takes them, or its end */
+    if (!sess_attended(s)) return;                     /* they wait for a window, as scheduled prompts do */
+    char *shown = NULL, *context = NULL, *text = pm_watch_take(s->eng->pm, a->name, 1, &shown);
+    if (!text) return;
+    engine_monitor_note(a, text, shown, &context);
+    pthread_mutex_lock(&a->mx);
+    char *all = a->hook_context ? xstrdupf("%s\n\n%s", a->hook_context, context) : xstrdup(context);
+    free(a->hook_context);
+    a->hook_context = all;
+    agent_push_queue(a, AGENT_HOOK_WAKE);
+    pthread_mutex_unlock(&a->mx);
+    free(context);
+    start_turn(s);
+}
+
+/* A mark that comes while clients watch. */
+static void tell(FdxSession *s, const char *text) {
+    sagent_notice(s, text, NULL);
+    JVal *pl = j_obj();
+    j_obj_set(pl, "text", j_str(text));
+    sess_publish(s, "agent.notice", pl);
+}
+
+int sagent_stop_wakeup(FdxSession *s) {
+    if (!s->eng || !s->eng->sched || !sched_cancel_wakeup(s->eng->sched)) return 0;
+    engine_terms_save(s->eng);
+    tell(s, "Pending wakeup cancelled");
+    return 1;
+}
+
+void sagent_scheduled(FdxSession *s) {
+    time_t now = time(NULL);
+    Agent *a = s->agent;
+    if (now == s->sched_checked || !a || !s->eng || !s->eng->sched || s->print_mode || !sched_enabled()) return;
+    s->sched_checked = now;
+    pthread_mutex_lock(&a->mx);
+    int busy = a->status == AG_WORKING || a->status == AG_WAITING || a->nq || a->paused;
+    pthread_mutex_unlock(&a->mx);
+    if (busy) return;                                  /* it waits for the end of the turn */
+    const char *keep = getenv("CLAUDE_CODE_LOOP_KEEPALIVE");
+    int over = sched_iteration_over(s->eng->sched, now, keep && !strcmp(keep, "1"));
+    if (over) {
+        engine_terms_save(s->eng);
+        tell(s, over == 2 ? "The loop has nothing scheduled: one more iteration in 20 minutes"
+                          : "The loop is over: its last iteration scheduled no other");
+    }
+    if (!sess_attended(s)) return;                     /* it costs money: not unseen. It comes with the next window */
+    char id[9];
+    int paced = 0;
+    char *prompt = sched_take_due(s->eng->sched, now, id, &paced);
+    if (!prompt) return;
+    engine_terms_save(s->eng);
+    log_msg(LOG_INFO, "scheduled prompt %s", id);
+    const char *file = NULL;
+    char *text = NULL;
+    if (!*prompt) {
+        char *home = fs_home_dir();
+        /* what an untrusted project says is not the person's word */
+        text = sched_default_prompt(trust_is_trusted(s->project) ? s->project : NULL, home, &file);
+        free(home);
+    }
+    char *note = xstrdupf("The next prompt comes from the scheduled task %s, set up earlier in this session; the user "
+                          "did not type it now and may not be there.%s%s", id, prompt[0] == '/'
+                          ? " It begins with a slash: if that is a skill you can use, use it. Other commands do not run "
+                            "from a schedule." : "", paced
+                          ? " It is one iteration of a self-paced loop. At its end call ScheduleWakeup: with the seconds "
+                            "until the next iteration and the reason, or with stop when the task is complete. Without "
+                            "that call the loop ends." : "");
+    agent_hook_context(a, "", note);
+    free(note);
+    int queued = 0;
+    if (text) {
+        char *shown = xstrdupf("/loop (%s)", file ? file : "maintenance");
+        accept_prompt(s, shown, text, NULL, shown, NULL, NULL, &queued);
+        free(shown);
+    } else sagent_send_message(s, prompt, NULL, NULL, NULL, NULL, &queued);
+    free(text);
+    free(prompt);
+}
+
 int sagent_rename(FdxSession *s, const char *name) {
     size_t n = strlen(name);
     if (!n || n >= sizeof s->task) return -1;
@@ -598,6 +788,36 @@ void sagent_interrupt(FdxSession *s) {
     mgr_cancel(a);
     s->run_queue = 1;         /* what the person queued goes next */
     sess_sync_state(s);
+}
+
+/* Ctrl+B: what the agent waits for goes on in the background. 0: nothing that can. */
+int sagent_background(FdxSession *s) {
+    Agent *a = s->agent;
+    if (!a) return 0;
+    pthread_mutex_lock(&a->mx);
+    int can = a->movable;
+    if (can && !a->move) a->move = MOVE_ONCE;
+    pthread_mutex_unlock(&a->mx);
+    return can;
+}
+
+/* The queued messages now: what runs goes to the background and the model reads
+ * them in this turn, else the turn ends and they begin the next. Returns how
+ * many there were. */
+int sagent_send_now(FdxSession *s, int *moved) {
+    Agent *a = s->agent;
+    *moved = 0;
+    if (!a) return 0;
+    pthread_mutex_lock(&a->mx);
+    int n = (int)a->nq, works = a->status == AG_WORKING || a->status == AG_WAITING;
+    /* a skill is a prompt of its own: no turn takes it in */
+    if (n && works && a->movable && !a->paused && a->queue[0][0] != AGENT_ITEM) {
+        a->move = MOVE_QUEUED;
+        *moved = 1;
+    }
+    pthread_mutex_unlock(&a->mx);
+    if (n && works && !*moved) sagent_interrupt(s);
+    return n;
 }
 
 /* ---- event bridge ---- */
