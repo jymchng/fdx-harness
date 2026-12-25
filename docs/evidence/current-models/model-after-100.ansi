@@ -1,0 +1,36 @@
+[1m[36m ▟██████▙[0m  [1mfdx 4.0.171[0m
+[1m[36m █  ✻   █[0m  [90mAgents Hub · 0 sessions[39m
+[1m[36m ▜██████▛[0m  [2m[90m/tmp/demo[0m
+  [1mNeeds input[0m
+  [2m[90mSessions with a question or a permission request land here[0m
+
+  [1mWorking[0m
+  [2m[90mAgents at work, even while you are detached[0m
+
+  [1mCompleted[0m
+  [2m[90mFinished sessions wait here for review[0m
+
+  [2m[90mNo live sessions discovered. Type a task to start one.[0m
+
+
+
+
+
+
+[36m  ❯ [1m[39manthropic/default ✔[0m              model · current · https://api.anthropic.com · 1m ctx
+[90m    [39manthropic/claude-opus-5-6        [2m[90mmodel · Anthropic · 1m ctx · Messages API · flagship coding m…[0m
+[90m    [39manthropic/claude-sonnet-5-6      [2m[90mmodel · Anthropic · 1m ctx · Messages API · lighter coding ta…[0m
+[90m    [39manthropic/claude-haiku-5-5       [2m[90mmodel · Anthropic · 1m ctx · Messages API · fast, for simple …[0m
+[90m    [39manthropic/claude-fable-5-2       [2m[90mmodel · Anthropic · 1m ctx · Messages API · hardest and longe…[0m
+[90m    [39manthropic/claude-opus-5-5        [2m[90mmodel · Anthropic · 1m ctx · Messages API · an earlier Opus[0m
+[90m    [39manthropic/claude-sonnet-5        [2m[90mmodel · Anthropic · 1m ctx · Messages API · an earlier Sonnet[0m
+[90m    [39mxai/grok-4                       [2m[90mmodel · xAI · 131k ctx · OpenAI-compatible · flagship · no AP…[0m
+[90m    [39mopencode/default                 [2m[90mmodel · OpenCode · OpenAI-compatible · configured default · n…[0m
+[90m    [39mopenai/gpt-5                     [2m[90mmodel · OpenAI · 128k ctx · OpenAI-compatible · flagship · no…[0m
+[90m    [39mgoogle/gemini-2.5-pro            [2m[90mmodel · Google · 1m ctx · OpenAI-compatible endpoint · flagsh…[0m
+[90m    [39mcodex/gpt-5-codex                [2m[90mmodel · Codex · 128k ctx · OpenAI-compatible · Codex subscrip…[0m
+[90m    [39mmock/default                     [2m[90mmodel · Built-in · simulated backend · no key needed[0m
+[90m    [39mdefault                          [2m[90mmodel · Reset to configured default[0m
+  [2m[90mSessions keep running after you detach; reattach any time.[0m
+
+[2m[90m  type a task to start · ? help[0m

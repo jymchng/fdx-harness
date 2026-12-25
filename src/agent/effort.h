@@ -82,6 +82,23 @@ void effort_terms(const EffortAsk *ask, EffortTerms *out);
  * session's /autocompact, then the settings, where the last file that has one
  * counts, in it the entry of the model first. 0: the whole window of the model. */
 long compact_window_of(const Config *c, const char *model);
+/* Without one: what "auto" is for a model with this window. */
+long compact_window_auto(const char *model, long window);
+/* The size at which such an "auto" window is compacted, with fdx's percentage. */
+long compact_auto_point(long window, int pct);
+/* The documented context window of a Claude model at Anthropic's own address,
+ * 0 for any other model. CLAUDE_CODE_DISABLE_1M_CONTEXT makes it 200,000. */
+long model_window(const char *model);
+/* Is this the address of Anthropic's own API? */
+int  anthropic_address(const char *base);
+/* The window behind the address `base`, 0 = unknown. `limit` is what the
+ * catalog says. At an address that is not Anthropic's nobody knows what is
+ * passed on: a Claude model has 200,000 there, until the person sets more. */
+long model_window_at(const char *base, const char *model, long limit);
+/* A variable that switches something on: set, and not 0, false, no or off. */
+int  env_on(const char *name);
+/* Is `model` of the family that a short name (opus, sonnet ...) means? */
+int  model_of_family(const char *model, const char *alias);
 long compact_window_saved(const Config *c, const char *model);     /* the settings alone */
 /* Writes them into a request that has its other fields. */
 void effort_apply(JVal *req, const EffortTerms *t, int openai);

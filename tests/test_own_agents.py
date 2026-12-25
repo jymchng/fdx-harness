@@ -84,6 +84,21 @@ def of_a_file(w):
     check("not found. Available agents: code-reviewer" in text(seen[-1]), "one that does not exist", text(seen[-1])[-400:])
 
 
+def model_of_all(w):
+    """CLAUDE_CODE_SUBAGENT_MODEL: below what the agent says, _FORCE above it"""
+    agent(w, "plain")
+    agent(w, "other", "model: other-model\n")
+    agent(w, "same", "model: inherit\n")
+    main = w.env["FDX_MODEL"]
+    for force, want in ((None, {"plain": "small", "other": "other-model", "same": main, "Explore": main, "coder": "small"}),
+                        ("1", {"other": "small", "Explore": "small"})):
+        w.env["CLAUDE_CODE_SUBAGENT_MODEL"] = "small"
+        if force: w.env["CLAUDE_CODE_SUBAGENT_MODEL_FORCE"] = force
+        for kind, model in want.items():
+            subs, r = child(w, kind, "JOB-%s look" % kind, *BYPASS)
+            check(subs and subs[0]["model"] == model, "the model of %s, force %s" % (kind, force), subs and subs[0]["model"], r)
+
+
 def built_in(w):
     write(w.proj + "/CLAUDE.md", "PROJECT-MEMORY")
     for kind in ("Explore", "Plan"):
@@ -297,7 +312,7 @@ def skills_and_turns(w):
     check(subs and "SKILL-TEXT" not in text(subs[0]), "a denied skill is not among them", r)
 
 
-base.TESTS = [of_a_file, built_in, not_more, taken_names, rules, no_tools, flag_agents, main_agent, project_setting, doctor, mentions,
+base.TESTS = [of_a_file, model_of_all, built_in, not_more, taken_names, rules, no_tools, flag_agents, main_agent, project_setting, doctor, mentions,
               skills_and_turns]
 
 if __name__ == "__main__":

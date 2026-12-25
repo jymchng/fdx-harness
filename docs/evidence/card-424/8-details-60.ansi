@@ -1,0 +1,34 @@
+[1m[36m✻ fdx[0m[32m · session-3f[90m/work
+[39m
+  [1mPlugins[0m  [1m[36mDiscover[0m  [90mInstalled[39m  [90mMarketplaces[39m  [90mErrors[39m
+
+  [1mdeploy-tools@acme[0m
+  Deploys and reviews
+
+  Skills: /deploy-tools:deploy
+  Agents: deploy-tools:reviewer
+  These run with your rights:
+    hook PostToolUse: "${CLAUDE_PLUGIN_ROOT}/format.sh"
+  || true
+    programs in bin/: deploy
+
+  Make sure you trust a plugin before you install it. Its
+  programs run with your rights, and nobody has checked
+  them for you.
+
+  [36m❯ [1m[39mBack to the list[0m
+  [36m  [39mInstall for you (user scope)
+  [36m  [39mInstall for all collaborators on this repository (proj
+  [36m  [39mInstall for you, in this repo only (local scope)
+
+
+
+
+
+
+
+
+
+
+
+[2m[90m  ↑↓ select · enter confirm · esc back[0m

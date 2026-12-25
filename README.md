@@ -202,7 +202,7 @@ outside `.claude/worktrees/` always asks first) and `ExitWorktree`.
   resumes its mission on restart - including integrating work that was
   sitting in an agent workspace when the crash happened.
 
-Inside a session, `Ctrl+T` opens the Agents panel: a live table of agents
+Inside a session, `/tasks` opens the Agents panel: a live table of agents
 (name, role, status) with `P` pause, `R` resume, `S` stop, `F` refresh and
 `Esc` back. See `docs/PHASE3.md` for the engine map and the honest
 real-vs-simulated account.
@@ -225,7 +225,7 @@ Reference artifacts live in `research/` (tmux captures at matching sizes, frame 
 
 | Provider | Catalog models | Dialect | Default base URL | API key |
 |---|---|---|---|---|
-| Anthropic | `claude-opus-5-5`, `claude-sonnet-5` | Anthropic Messages (`/v1/messages`) | `https://api.anthropic.com` | `ANTHROPIC_API_KEY` |
+| Anthropic | `claude-opus-5-6`, `claude-sonnet-5-6`, `claude-haiku-5-5`, `claude-fable-5-2`, and the earlier `claude-opus-5-5`, `claude-sonnet-5` | Anthropic Messages (`/v1/messages`) | `https://api.anthropic.com` | `ANTHROPIC_API_KEY` |
 | xAI | `grok-4` | OpenAI-compatible (`/chat/completions`) | `https://api.x.ai/v1` | `XAI_API_KEY` |
 | OpenCode | `default` | OpenAI-compatible | none - configure `baseUrl`/`FDX_BASE_URL` | `OPENCODE_API_KEY` |
 | OpenAI | `gpt-5` | OpenAI-compatible | `https://api.openai.com/v1` | `OPENAI_API_KEY` |
@@ -258,6 +258,7 @@ The files in `<project>/.fdx` and `<project>/.claude` come with the project, so 
 | `env`, provider, base URL, key variable, MCP servers of `.fdx` | no | **yes** | yes; a session asks first about a remote server |
 | hooks; commands and `allowed-tools` of skills | no | **yes** | yes |
 | servers of `<project>/.mcp.json`, see below | no | **yes** | yes; a session asks first, `fdx -p` does not |
+| [plugins](docs/ux/plugins.md) in `.claude/skills`, or installed for the project | no | no, with a warning | yes; a session asks first about their servers |
 | agents with the name of one of yours or of a built-in one | yours counts | **theirs counts** | theirs counts |
 | `allow` rules, added folders, `autoApprove*`, `network`, `defaultMode`, `trustProjectHooks`, the `permissionMode` of agents, key bindings | no | no, with a warning | yes |
 
@@ -338,9 +339,55 @@ Other settings of Claude Code that restrict something. A project's file can add 
 | `allowedMcpServers`, `deniedMcpServers` | entries `{"serverName": "x"}`, `{"serverCommand": ["cmd", "arg"]}` and `{"serverUrl": "https://*.example.com/*"}`; the lists of all files count together, a denied server never starts, and an empty allow list leaves none |
 | `disabledMcpServers` in your own settings | the server stays off, whatever a project's `enabledMcpServers` or `mcpServers` says |
 | `disabledMcpjsonServers` | these servers of a `.mcp.json` never start; wins over every approval |
-| `sandbox.enabled` with `sandbox.failIfUnavailable` | fdx has no sandbox, so it does not start |
 
-One that fdx knows and does not follow, such as `sandbox.enabled` alone, `availableModels`, `maxEffortLevel` or `skillOverrides`, is named with its file and what to do instead: when a session opens, in `/doctor`, and on stderr by `fdx -p`.
+The `sandbox` settings are described [below](#sandbox-for-commands). One that fdx knows and does not follow, such as `availableModels`, `maxEffortLevel` or `skillOverrides`, is named with its file and what to do instead: when a session opens, in `/doctor`, and on stderr by `fdx -p`.
+
+### Sandbox for commands
+
+Off by default. With `"sandbox": {"enabled": true}` in a settings file, or `/sandbox` in a session, the operating system keeps the commands of the agent inside the project: with [bubblewrap](https://github.com/containers/bubblewrap) on Linux (`apt install bubblewrap`), with `sandbox-exec` on macOS. **The macOS part has not been tried on a Mac yet.**
+
+| | In the sandbox |
+|---|---|
+| write | the project, the added folders and `$TMPDIR` (a folder of its own). Read-only there: `.claude`, `.fdx`, `.mcp.json`, `.git/hooks`, `.git/config`, `.vscode`, `.idea`, shell start files |
+| read | everything you can, except `~/.ssh` (`known_hosts`, `allowed_signers` and `*.pub` stay), `~/.aws`, `~/.azure`, `~/.config/gcloud`, `~/.gnupg`, `~/.okta`, `~/.vault-token`, Terraform's credentials and the saved keys of fdx and Claude Code |
+| network | only through a proxy in fdx, which looks at the host: see below. Nothing else, also not this computer itself, and no Unix sockets (Docker, an SSH agent) |
+
+**Hosts.** A host that no setting allows makes fdx ask: "Network request outside of sandbox". Yes holds for the session; the second answer saves `WebFetch(domain:host)` for the project. Bypass mode connects without a question, don't ask mode refuses, and so does `fdx -p`, where nobody can be asked. While the question is open, the time of the command does not run.
+
+| Key under `sandbox.network` | |
+|---|---|
+| `allowedDomains` | hosts that need no question: `example.com` (only this one), `*.example.com` (what is below it), an address, each also with `:port`. `allow` rules `WebFetch(domain:...)` count too, in `fdx -p` also those of `--allowed-tools` |
+| `deniedDomains` | hosts that are always refused, also when another entry allows them; `deny` rules `WebFetch(domain:...)` count too |
+| `strictAllowlist` | in your own file or `--settings`: no question, all other hosts are refused, and what a project allows does not count. fdx has no managed settings; `allowManagedDomainsOnly` in your own file does the same |
+| `httpProxyPort`, `socksProxyPort` | a proxy of your own on this computer. It decides then: fdx does not check that traffic. The port of a project does not count when you use `strictAllowlist`, `allowUnsandboxedCommands: false` or `deniedDomains` |
+| `allowUnixSockets`, `allowLocalBinding` | macOS only, as with Claude Code. On Linux each command has a loopback of its own, on which it can listen |
+
+- An allowed name that leads to this computer or into a private network is refused, unless its address is an entry too: `["app.test:3000", "127.0.0.1:3000"]`. The address that was checked is the one that is used.
+- When fdx itself needs a proxy (`HTTPS_PROXY`, `http_proxy`, `NO_PROXY`; only `http://` addresses), allowed connections go through it. That proxy looks names up by itself, so there the check of the address is only as good as the lookup on your computer.
+- When fdx ends, the proxy ends with it, and the network of a command that still runs stays closed.
+- Programs find the proxy in `HTTPS_PROXY` and its relatives; it speaks HTTP and SOCKS5. `git` over SSH works too. Plain `ssh`, `dig` and most database clients ignore these variables and cannot connect: put such a command into `excludedCommands`. Node needs `NODE_USE_ENV_PROXY=1`.
+
+**What the proxy cannot see.** It filters by the name of the host and the port and does not look into TLS. It does not know what is sent, only where to. Everything a command can read can go to a host that you allow, and a large provider may pass a request on to another of its sites (domain fronting). So allow few and narrow hosts, better not `github.com` as a whole.
+
+| Key under `sandbox` | |
+|---|---|
+| `autoAllowBashIfSandboxed` | commands in the sandbox run without a question. `deny` and `ask` rules still hold, dangerous commands still ask, and it does not count in plan and auto mode |
+| `failIfUnavailable` | fdx does not start when the sandbox cannot run. Without it commands run **without** a sandbox then, which fdx says at the start, in `/status` and in `/doctor` |
+| `allowUnsandboxedCommands: false` | nothing runs outside at the agent's wish. Otherwise it may ask with `dangerouslyDisableSandbox`: you see a question that says "unsandboxed", unless an `allow` rule or bypass mode answers it. The rule `Bash(dangerouslyDisableSandbox:true)` under `ask` makes it ask always |
+| `excludedCommands` | commands that run outside, such as `["docker *"]`. Every command of the line has to be covered; a line with `cd`, `$(...)`, `( )`, a redirection, a full path or `sudo` stays inside |
+| `filesystem.allowWrite`, `denyWrite`, `denyRead`, `allowRead` | paths: `/x`, `~/x`, `./x` or `x` (from the project, in your own file from its folder). `denyRead` takes patterns. `Edit(...)` rules and `Read(...)` deny rules count too |
+| `credentials.files`, `credentials.envVars` | files that cannot be read, variables that are not set. `"preset": "none"`, in your own file only, opens the list above |
+| `filesystem.disabled` | only the network is limited; in your own file only |
+| `enableWeakerNestedSandbox` | for containers in which bubblewrap cannot mount `/proc`. Weaker: a command sees your other processes and can reach files through them, also credentials and files outside the project |
+| `network.allowAllUnixSockets`, `allowNestedUserNamespaces` | open these two |
+
+A project you trust can set all of this, also switch the sandbox off, as with Claude Code. One you have not trusted can only make it stricter. A command for which the sandbox cannot be made, for example because `.claude` is a link, does not run: fdx says why.
+
+**What runs inside and what does not.** Inside is every command that the model starts, also in a subagent, from a scheduled prompt or `/loop`, with `Monitor`, in the background or moved there with Ctrl+B, and the `!` commands of skills. Outside, as with Claude Code, is what you or the settings set up: hooks (also those for worktrees), MCP servers, the status line, `apiKeyHelper` and `headersHelper`, all of these also when a plugin brings them, what you type after `!`, your editor, and fdx's own steps: the file and web tools, `git` for worktrees and marketplaces, the programs that read PDF files, and your shell's start file, which is read once for aliases.
+
+So a command inside cannot write the files of the project that these name, such as `scripts/lint.sh` in a hook or `server.js` of a server; the agent's file tools still can, with your leave. That covers what is there when the command starts and is named itself, not what such a script reads or starts in turn, and not a link in the top folder of the project. Other things you run later, `make` or `npm run` for example, can be changed inside too. List such files under `filesystem.denyWrite`. When a program that a hook names has to be replaced, as by `npm install`, run that command outside.
+
+`/sandbox` writes `.fdx/settings.local.json`, and the running sessions of the project follow at once.
 
 ### MCP servers
 
@@ -436,7 +483,7 @@ Add an entry to `CATALOG` in `src/agent/provider_registry.c` (provider id, label
 | `Ctrl+B` | Send the running command or subagent to the background; the turn goes on |
 | `Ctrl+Enter` or `Ctrl+X Ctrl+S` | Send queued messages now, and the draft with them |
 | `Ctrl+X Ctrl+K` | Stop all subagents (press twice) |
-| `Ctrl+T` | Agents panel (task board) |
+| `Ctrl+T` | Show or hide the task list of the agent (`/todos`: all of it) |
 | `Ctrl+O` | Transcript viewer |
 | `Ctrl+R` | Search prompt history (in hub: rename session) |
 | `Ctrl+S` | Stash / restore the prompt |
@@ -453,7 +500,7 @@ Add an entry to `CATALOG` in `src/agent/provider_registry.c` (provider id, label
 
 In the hub: `↑↓` navigate, `Enter`/`→` attach, `Space` reply, `Ctrl+R` rename, `Tab` details pane, `Alt+A` spawn subagent and `Alt+S` twice stop agent (details open), `Ctrl+X` twice stop session, `Alt+P` model, `Alt+T` or `/trust` trusted directories, `Alt+D` detach, `Ctrl+C` twice quit. Anything else you type is a task for a new session (`Ctrl+N` opens the empty prompt); `/model`, `/resume`, `/trust`, `/help` and `/exit` work there too.
 
-Slash commands: `/help /clear /compact /context /model /config /status /theme /permissions /mcp /trust /agents /tasks /files /diff /undo /memory /rename /resume /plan /branch /fork /export /doctor /exit` (plus the hidden `/heapdump`).
+Slash commands: `/help /clear /compact /context /model /config /status /theme /permissions /mcp /plugin /reload-plugins /trust /agents /tasks /files /diff /undo /memory /rename /resume /plan /branch /fork /export /doctor /exit` (plus the hidden `/heapdump`).
 
 `/config` opens a settings panel: `↑/↓` selects a row, `←/→`, `Space` or `Enter` changes it, `/` searches by key, label or value, `?` shows the key legend, `r` resets the row, `R` resets everything and `Esc` closes. Each row shows its value and scope (`default`, `user`, `project`, `project (local)` or `env-managed`). A bottom line tracks pending changes as `before→after`; leaving with changes asks for confirmation (`Enter` leaves, `Esc` keeps editing). Changes apply immediately and persist atomically in `~/.config/fdx/settings.json`, preserving unknown keys. `/config key=value` still works for scripts (`animation`, `timestamps`, `auto_scroll`, `activity`, `auto_approve_reads`, `auto_approve_writes`, `auto_approve_commands`, `network`, `permission_mode`, `theme`, `model`); invalid values are rejected with the allowed choices.
 
@@ -482,7 +529,7 @@ base_url = ""               # required for OpenCode; optional override otherwise
 discover_models = false     # ask <base_url>/models for the /model picker
 max_iterations = 50
 max_concurrent_agents = 4
-context_window = 200000     # model context window in tokens; 0 disables the limit
+context_window = 200000     # only for another window than fdx assumes (see docs/ux/provider-reference.md); 0 disables the limit
 autocompact = 90            # auto-compact at % of the window; false/off disables
 
 [ui]
@@ -622,7 +669,7 @@ Controller and View run in the TUI process; Model and Service live in the indepe
 
 ## Testing
 
-- `make test` - 60 suites. Core and UX: `test_util`, `test_text`, `test_diff`, `test_config`, `test_permissions` (rule syntax, aliases, precedence), `test_conversation`, `test_storage`, `test_ux`, `test_input` (input modes: `!` shell mode routing), `test_statusline` (the status line command: its JSON, its colours, how it is ended), `test_skills`, `test_media` (pictures, PDF files and notebooks for the model), `test_memory` (instruction files: which are read, imports, rules with paths), `test_fileindex` (`@` picker index). Runtime and IPC: `test_runtime_dir`, `test_registry`, `test_json`, `test_framing`, `test_ipc`, `test_sessions` (PRD §29 milestone with two independent session processes), `test_resume` (resume/continue saved conversations), `test_rewind` (rewind checkpoint truncation, restore after restart, unknown checkpoint rejected), `test_spawn` (session process spawning, CLI aliases, startup timeout), `test_sweep` (background session probes with a mute session), `test_headless` (print mode: text/json/stream-json output, stream-json input, max-turns, tool policy, session resume, errors), `test_recovery`, `test_security`, `test_stress` (10 sessions × 3 clients). Engine: `test_taskboard`, `test_workspace`, `test_toolreg`, `test_tools_exec` (command throughput, cap, timeout/cancel, background children), `test_media` (pictures and PDF files for the model), `test_hooks` (settings.json lifecycle hooks: matchers, JSON stdin, exit codes, timeouts, trust), `test_approvals`, `test_orchestrator`, `test_subagents` (spawn/wait, delegation depth, capability inheritance, recursive stop), `test_notebook` (one cell of a `.ipynb` file replaced, inserted or deleted, the rest byte for byte the same), `test_plan_mode` (plan-mode read-only gate, ExitPlanMode approval, subagent inheritance), `test_background` (background shells, terminal tools, tool declarations), `test_permissions_engine` (deny/ask/allow on real tool calls), `test_engine_ipc` (PRD §21 flows over real sessions), `test_recovery2` (failure recovery incl. `kill -9`), `test_mcp`. Providers: `test_prompt_cache`, `test_provider_retry`, `test_agent_loop` (tool declarations, system prompt and paired tool history in both dialects), `test_worktree` (names, making and removing, what comes along, trust), `test_trust` (per-directory workspace trust: grant/revoke, sorted list, fail-closed sidecar), `test_auth` (credential store permissions/roundtrip, free-form provider slug normalization, env > file precedence including `apiKeyEnv > catalog > <PROVIDER>_API_KEY`, masking, login exchange, no secret on any output path), `test_model_discovery` (live `/models` discovery: settings key + alias + env, dialect precedence, response shapes, dedupe/sort, fallback, timeout, picker rows with custom provider models against the mock API), `test_update` (self-update semver ordering, release asset selection, checksum lookup and SHA-256 vectors).
+- `make test` - 64 suites. Core and UX: `test_util`, `test_text`, `test_diff`, `test_config`, `test_permissions` (rule syntax, aliases, precedence), `test_conversation`, `test_storage`, `test_ux`, `test_input` (input modes: `!` shell mode routing), `test_statusline` (the status line command: its JSON, its colours, how it is ended), `test_skills`, `test_media` (pictures, PDF files and notebooks for the model), `test_memory` (instruction files: which are read, imports, rules with paths), `test_fileindex` (`@` picker index). Runtime and IPC: `test_runtime_dir`, `test_registry`, `test_json`, `test_framing`, `test_ipc`, `test_sessions` (PRD §29 milestone with two independent session processes), `test_resume` (resume/continue saved conversations), `test_rewind` (rewind checkpoint truncation, restore after restart, unknown checkpoint rejected), `test_spawn` (session process spawning, CLI aliases, startup timeout), `test_sweep` (background session probes with a mute session), `test_headless` (print mode: text/json/stream-json output, stream-json input, max-turns, tool policy, session resume, errors), `test_recovery`, `test_security`, `test_stress` (10 sessions × 3 clients). Engine: `test_taskboard`, `test_workspace`, `test_toolreg`, `test_tools_exec` (command throughput, cap, timeout/cancel, background children), `test_media` (pictures and PDF files for the model), `test_hooks` (settings.json lifecycle hooks: matchers, JSON stdin, exit codes, timeouts, trust), `test_approvals`, `test_orchestrator`, `test_subagents` (spawn/wait, delegation depth, capability inheritance, recursive stop), `test_notebook` (one cell of a `.ipynb` file replaced, inserted or deleted, the rest byte for byte the same), `test_tasks` (the task list: status, dependencies, one set of tools), `test_plan_mode` (plan-mode read-only gate, ExitPlanMode approval, subagent inheritance), `test_background` (background shells, terminal tools, tool declarations), `test_permissions_engine` (deny/ask/allow on real tool calls), `test_engine_ipc` (PRD §21 flows over real sessions), `test_recovery2` (failure recovery incl. `kill -9`), `test_mcp`. Providers: `test_prompt_cache`, `test_provider_retry`, `test_agent_loop` (tool declarations, system prompt and paired tool history in both dialects), `test_plugins` (manifests, where plugins come from, which are on), `test_worktree` (names, making and removing, what comes along, trust), `test_trust` (per-directory workspace trust: grant/revoke, sorted list, fail-closed sidecar), `test_auth` (credential store permissions/roundtrip, free-form provider slug normalization, env > file precedence including `apiKeyEnv > catalog > <PROVIDER>_API_KEY`, masking, login exchange, no secret on any output path), `test_model_discovery` (live `/models` discovery: settings key + alias + env, dialect precedence, response shapes, dedupe/sort, fallback, timeout, picker rows with custom provider models against the mock API), `test_update` (self-update semver ordering, release asset selection, checksum lookup and SHA-256 vectors).
 - `make smoke` - `tests/pty_smoke.py` drives the real binary in a pseudo-terminal through a full multi-session flow (session creation, attach, tool runs, `@` references, approvals over IPC, hub of live sessions, second session, diff review, status, clean exit) and asserts on the reconstructed screen.
 - `make visual-check` - 78 screens (72 golden frames + 6 invariant runs) captured from the real binary in a PTY at 80×24, 60×20, 100×30 and 40×16; `make visual` regenerates the goldens.
 - `make milestone` / `make milestone3` - CLI end-to-end demos: two independent Phase 2 sessions; the Phase 3 engine mission (multi-agent workspaces, integration, permission gate, interrupt/resume, TUI-disconnect survival, adversarial review gate).

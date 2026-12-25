@@ -1,0 +1,36 @@
+ ▟██████▙  fdx 4.0.170
+ █  ✻   █  Agents Hub · 3 sessions · 3 completed
+ ▜██████▛  /tmp/demo
+  Completed
+  Finished sessions wait here for review
+  ❯ ✗ session-4c50337b  default · 0% ctx              FAILED
+      hello
+    ✗ session-73a8cbf6  claude-opus-5-6 · 0% ctx      FAILED
+      hello
+    ✗ session-d7208762  claude-opus-5-6 · 0% ctx      FAILED
+      hello
+
+
+
+
+
+
+
+
+
+
+
+
+  ❯ anthropic/default ✔     model · current · https://ap…
+                            .anthropic.com · 200k ctx
+    anthropic/claude-opus…  model · Anthropic · 200k ctx ·…
+    anthropic/claude-sonn…  model · Anthropic · 200k ctx ·…
+    xai/grok-4              model · xAI · 131k ctx · OpenA…
+    opencode/default        model · OpenCode · OpenAI-comp…
+    openai/gpt-5            model · OpenAI · 128k ctx · Op…
+    google/gemini-2.5-pro   model · Google · 1m ctx · Open…
+    codex/gpt-5-codex       model · Codex · 128k ctx · Ope…
+    mock/default            model · Built-in · simulated b…
+
+
+  type a task · enter attach · space reply · ? help

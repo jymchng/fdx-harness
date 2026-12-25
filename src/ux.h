@@ -94,6 +94,12 @@ char *ux_terminal_setup_text(const char *term);
 /* The todo checklist rendered for /todos: a box per item and a summary.
  * Takes the todo.list response ({"todos":[...]}). Caller frees. */
 char *ux_todo_list_text(JVal *resp);
+/* The tasks shown under the conversation: at most `max` places in the array
+ * `todos`, in its order. What is being done comes first into the choice, then
+ * what is open, then what was finished last. Returns how many. */
+size_t ux_todo_pick(const JVal *todos, size_t max, size_t *out);
+/* One task as a line: its mark, its text and what it still waits for. */
+char *ux_todo_line(const JVal *todos, size_t i);
 /* One row of the /insights report: a session log on disk. */
 typedef struct {
     char id[64];
@@ -134,6 +140,8 @@ const char *ux_perm_label(UxPermOption o);
  * exec dialogs add the project-allow and switch-to-auto choices, file edits
  * keep the three-option set. exec covers "run"/"test.run" approvals. */
 /* exec: 0 no command, 1 a command, 2 a command where auto mode is turned off */
+#define UX_PERM_ONLY_ONCE 3     /* in place of exec: a question that is asked each time: yes or no */
+#define UX_PERM_FOR_HOST 4      /* and one about a host that a command wants to reach */
 int ux_perm_options(int exec, UxPermOption *out);
 /* True when this approval is an exec-class one (command/Bash). */
 int ux_perm_is_exec(const char *tool, const char *title);
