@@ -1,0 +1,24 @@
+ ▟██████▙  fdx 4.0.154
+ █  ✻   █  session-bd809eda ✓ · stand-in
+ ▜██████▛  /home/user/proj
+
+> run: sh -c 'date > made'
+⏺ Denied Execute command · sh -c 'date > made' (plan mode)
+
+● The command said: Error: plan mode: read-only; present a
+  plan with ExitPlanMode
+⏺ Denied Execute command · sh -c 'date > made' (plan mode)
+
+
+
+
+
+
+
+
+
+
+────────────────────────────────────────────────────────────
+> Try "how does this project work?"
+────────────────────────────────────────────────────────────
+  ⏸ plan mode on (shift+tab to cycle)
