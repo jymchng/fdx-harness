@@ -128,7 +128,12 @@ void tui_reject(TuiSession *t);
 /* fetch the change list (and optionally the diff for one file) */
 int  tui_refresh_changes(TuiSession *t, int diff_index);
 int  tui_revert_change(TuiSession *t, int index);
-int  tui_rewind(TuiSession *t, int to_msg_id, int code, int *nrev);
+/* The checkpoints, and what going back to msg_id does to files
+ * (sagent_rewind_points); NULL: no answer. Owned. */
+JVal *tui_rewind_points(TuiSession *t, int msg_id);
+/* Go back to before the prompt to_msg_id: the files (code), the conversation or
+ * both. The owned answer has code_reverted and skipped; NULL with err. */
+JVal *tui_rewind(TuiSession *t, int to_msg_id, int code, int conversation, char *err, size_t errn);
 /* The conversation is left for a new one: its session stops when nothing runs
  * in it any more. */
 void tui_leave(TuiSession *t, const char *socket_path);
@@ -144,6 +149,8 @@ JVal *tui_review_request(TuiSession *t, const char *method, JVal *params,
 JVal *tui_todos(TuiSession *t);
 /* compact the provider history for /compact [focus]; owned stats or NULL */
 JVal *tui_compact(TuiSession *t, const char *focus, char *err, size_t errn);
+/* What is before the message at becomes a summary, or (later) it and all after it. */
+JVal *tui_summarize(TuiSession *t, const char *focus, int at, int later, char *err, size_t errn);
 int  tui_rename(TuiSession *t, const char *socket_path, const char *name);
 /* `err`: why a hook of the session refused, else "". */
 int  tui_set_model(TuiSession *t, const Config *c, const char *source, const char *requested,

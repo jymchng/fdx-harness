@@ -78,7 +78,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/rename` | partly | needs a name, makes none up (`src/app.c:4373`) |
 | `/restart` | missing | after an update; `fdx session restart` exists |
 | `/resume` | partly | picker, or an id or name (`pty_new_conversation`); the mode is the one of the conversation, not of the session you come from; a folder that is not trusted has to be opened from the shell |
-| `/rewind` | partly | conversation and files; no "summarize from here"; `/undo` takes back the last file change instead of being its alias (`test_rewind`) |
+| `/rewind`, `/undo` | partly | the same menu; files can go back only while the session runs, and one changed outside of fdx is left alone (`pty_rewind`, `test_checkpoint`, `docs/evidence/card-425`) |
 | `/run`, `/verify`, `/run-skill-generator` | missing | |
 | `/sandbox` | missing | run: unknown command; card 385 |
 | `/scroll-speed` | missing | |
@@ -101,7 +101,7 @@ events `src/engine/hooks.c`. Card numbers are explained in
 | `/dataviz`, `/claude-api` | missing | reference skills that come with Claude Code |
 | `/ship`, `/steward` | missing | |
 
-Commands of fdx alone: `/files`, `/findings`, `/todos`, `/trust`, `/undo`.
+Commands of fdx alone: `/files`, `/findings`, `/todos`, `/trust`.
 
 Not for fdx: `/access`, `/advisor`, `/artifact-capabilities`,
 `/artifact-diagramming`, `/artifacts`, `/auto-mode-setup`, `/autofix-pr`,
@@ -452,7 +452,7 @@ is likely to set.
 
 | Feature | Status | Difference, and proof |
 | --- | --- | --- |
-| Checkpoints: conversation and files | same | `test_rewind` |
+| Checkpoints: conversation and files | same | `test_rewind`, `test_checkpoint` |
 | Compaction by itself, and by hand | same | golden 44; a resume keeps it: `test_resume_compacted.py` |
 | Extended thinking, effort | partly | asked for, sent back unchanged, dropped when refused (`test_thinking.py`), folded on the screen (`pty_thinking.py`); a thought is shown when it is complete, not while it streams |
 | Prompt cache | same | `test_prompt_cache` |

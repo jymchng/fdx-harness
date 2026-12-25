@@ -202,72 +202,219 @@ void app_open_resume_picker_for(App *ap, const char *name) {
     resume_filter(ap);
 }
 
-/* ---- rewind menu (/rewind, fast double Esc on empty input) ---- */
+static void cmd_resume(App *ap, const char *ref);
+static void sys_msg_owned(App *ap, char *text);
+
+/* ---- rewind menu (/rewind, /undo, fast double Esc on empty input) ----
+ * First the prompts, then what can be done at the chosen one. */
+
+const char *app_rewind_action(int act) {
+    static const char *const NAMES[RW_N] = {
+        "Restore code and conversation", "Restore conversation", "Restore code",
+        "Summarize from here", "Summarize up to here", "Never mind",
+    };
+    return NAMES[act];
+}
+
+static void rewind_add(App *ap, int msg_id, const char *text) {
+    ap->rewind_v = xrealloc(ap->rewind_v, (ap->rewind_n + 1) * sizeof *ap->rewind_v);
+    RewindItem *it = &ap->rewind_v[ap->rewind_n++];
+    memset(it, 0, sizeof *it);
+    it->msg_id = msg_id;
+    size_t w = strcspn(text, "\n");
+    char *line = xstrncut(text, w < sizeof it->label ? w : sizeof it->label - 1);
+    snprintf(it->label, sizeof it->label, "%s", line[0] ? line : "(empty message)");
+    free(line);
+}
 
 void app_open_rewind(App *ap) {
     free(ap->rewind_v);
     ap->rewind_v = NULL;
     ap->rewind_n = 0;
     ap->rewind_sel = 0;
-    ap->rewind_code = 1;
+    ap->rewind_open = 0;
     ap->rewind_note[0] = 0;
     TuiSession *t = ap->cur;
     if (!t) { sys_msg(ap, "No session attached."); return; }
+    if (ap->cleared_from[0] && !strcmp(ap->cleared_in, t->id))
+        rewind_add(ap, 0, "/resume  (previous session)");
+    size_t top = ap->rewind_n;
     /* newest checkpoint first: rewinding usually targets the last turn */
     for (size_t i = t->conv.n; i > 0; i--) {
         Msg *m = t->conv.msgs[i - 1];
-        if (m->type != MSG_USER) continue;
-        ap->rewind_v = xrealloc(ap->rewind_v, (ap->rewind_n + 1) * sizeof *ap->rewind_v);
-        RewindItem *it = &ap->rewind_v[ap->rewind_n++];
-        it->msg_id = m->id;
-        const char *txt = m->text ? m->text : "";
-        size_t w = 0;
-        while (txt[w] && txt[w] != '\n' && w < sizeof it->label - 1) {
-            it->label[w] = txt[w]; w++;
-        }
-        it->label[w] = 0;
-        if (!it->label[0]) snprintf(it->label, sizeof it->label, "(empty message)");
+        if (m->type == MSG_USER) rewind_add(ap, m->id, m->text ? m->text : "");
     }
     if (ap->rewind_n == 0) {
         sys_msg(ap, "Nothing to rewind to yet.");
         return;
     }
+    if (ap->rewind_n > top) ap->rewind_sel = (int)top;
+    JVal *got = tui_rewind_points(t, 0), *points = j_obj_get(got, "points");
+    for (size_t i = 0; i < j_arr_len(points); i++) {
+        const JVal *p = j_arr_get(points, i);
+        for (size_t k = top; k < ap->rewind_n; k++) {
+            RewindItem *it = &ap->rewind_v[k];
+            if (it->msg_id != (int)j_as_long(j_obj_get(p, "msg_id"), -1)) continue;
+            it->turn = j_as_bool(j_obj_get(p, "turn"), 0);
+            it->files = (int)j_as_long(j_obj_get(p, "files"), 0);
+        }
+    }
+    j_free(got);
     ap->state = ST_REWIND;
     ap->dirty = 1;
 }
 
-static void rewind_apply(App *ap) {
-    if (!ap->cur || ap->rewind_n == 0) return;
+/* The chosen prompt: which files would change is said before anything is done. */
+static void rewind_choose(App *ap) {
     RewindItem *it = &ap->rewind_v[ap->rewind_sel];
-    /* keep the full prompt: the mirror drops it when the rewind lands */
-    char *draft = NULL;
-    for (size_t i = 0; i < ap->cur->conv.n; i++) {
-        Msg *m = ap->cur->conv.msgs[i];
-        if (m->type == MSG_USER && m->id == it->msg_id) {
-            draft = xstrdup(m->text ? m->text : "");
-            break;
-        }
-    }
-    int nrev = 0;
-    if (tui_rewind(ap->cur, it->msg_id, ap->rewind_code, &nrev) != 0) {
-        free(draft);
-        snprintf(ap->rewind_note, sizeof ap->rewind_note,
-                 "Rewind failed (the agent may be working).");
-        ap->dirty = 1;
+    ap->rewind_note[0] = 0;
+    if (!it->msg_id) {
+        char id[sizeof ap->cleared_from];
+        snprintf(id, sizeof id, "%s", ap->cleared_from);
+        ap->state = ST_CONVERSATION;
+        cmd_resume(ap, id);
         return;
     }
-    /* put the rewound prompt back in the editor, like Claude Code */
-    ed_set_text(&ap->cur->ed, draft ? draft : it->label);
+    j_free(ap->rewind_files);
+    JVal *got = tui_rewind_points(ap->cur, it->msg_id);
+    ap->rewind_files = j_obj_take(got, "files");
+    j_free(got);
+    int restorable = 0;
+    for (size_t i = 0; i < j_arr_len(ap->rewind_files); i++)
+        restorable |= !strcmp(j_as_str(j_obj_get(j_arr_get(ap->rewind_files, i), "state"), ""), "restore");
+    ap->rewind_nact = 0;
+    for (int a = 0; a < RW_N; a++)
+        if (restorable || (a != RW_BOTH && a != RW_CODE)) ap->rewind_act[ap->rewind_nact++] = a;
+    ap->rewind_at = 0;
+    ap->rewind_open = 1;
+    ed_clear(&ap->rewind_ed);
+}
+
+/* The path of one file of a rewind, short where it is in the project. */
+static const char *rewind_path(const App *ap, const JVal *f) {
+    const char *path = j_as_str(j_obj_get(f, "path"), ""), *project = ap->cur ? ap->cur->project : "";
+    size_t n = strlen(project);
+    return n && !strncmp(path, project, n) && path[n] == '/' ? path + n + 1 : path;
+}
+
+char *app_rewind_file(const App *ap, const JVal *f) {
+    const char *state = j_as_str(j_obj_get(f, "state"), ""), *path = rewind_path(ap, f);
+    if (!strcmp(state, "outside")) return xstrdupf("%s (changed outside of fdx)", path);
+    if (!strcmp(state, "link")) return xstrdupf("%s (a link)", path);
+    if (!strcmp(state, "failed")) return xstrdupf("%s (could not be written)", path);
+    if (j_as_bool(j_obj_get(f, "deletes"), 0)) return xstrdupf("%s  is deleted: it was new", path);
+    return xstrdupf("%s  +%ld -%ld", path, j_as_long(j_obj_get(f, "add"), 0), j_as_long(j_obj_get(f, "del"), 0));
+}
+
+static char *prompt_text(TuiSession *t, int msg_id) {
+    for (size_t i = 0; i < t->conv.n; i++) {
+        const Msg *m = t->conv.msgs[i];
+        if (m->type == MSG_USER && m->id == msg_id) return xstrdup(m->text ? m->text : "");
+    }
+    return xstrdup("");
+}
+
+/* "Restored the code (2 files), but left 1 file alone: src/a.c (changed outside of fdx)" */
+static char *restored_text(App *ap, const JVal *got, int conversation) {
+    const JVal *skipped = j_obj_get(got, "skipped");
+    int n = (int)j_as_long(j_obj_get(got, "code_reverted"), 0);
+    size_t left = j_arr_len(skipped);
+    Sb b;
+    sb_init(&b);
+    sb_addf(&b, "Restored the code%s (%d file%s)", conversation ? " and the conversation" : "", n, n == 1 ? "" : "s");
+    if (left) sb_addf(&b, ", but left %zu file%s alone:", left, left == 1 ? "" : "s");
+    for (size_t i = 0; i < left && i < 5; i++) {
+        char *file = app_rewind_file(ap, j_arr_get(skipped, i));
+        sb_addf(&b, "%s %s", i ? "," : "", file);
+        free(file);
+    }
+    if (left > 5) sb_addf(&b, " and %zu more", left - 5);
+    return b.s;
+}
+
+static void rewind_do(App *ap, int act, const char *focus) {
+    TuiSession *t = ap->cur;
+    RewindItem *it = &ap->rewind_v[ap->rewind_sel];
+    char err[256] = "";
+    if (act == RW_NEVER || !t) { ap->rewind_open = 0; return; }
+    char *draft = prompt_text(t, it->msg_id);     /* the mirror drops it when the rewind lands */
+    int summary = act == RW_SUM_LATER || act == RW_SUM_EARLIER;
+    int code = act == RW_BOTH || act == RW_CODE, conversation = act != RW_CODE && act != RW_SUM_EARLIER;
+    JVal *got = summary ? tui_summarize(t, focus, it->msg_id, act == RW_SUM_LATER, err, sizeof err)
+                        : tui_rewind(t, it->msg_id, code, conversation, err, sizeof err);
+    if (got && summary && !j_as_bool(j_obj_get(got, "compacted"), 0)) {
+        snprintf(err, sizeof err, "%s", j_as_str(j_obj_get(got, "error"), "no summary was made"));
+        j_free(got);
+        got = NULL;
+    }
+    if (!got) {
+        snprintf(ap->rewind_note, sizeof ap->rewind_note, "Nothing was changed: %.200s.", err);
+    } else {
+        ap->state = ST_CONVERSATION;
+        ap->rewind_open = 0;
+        /* put the prompt back in the editor, like Claude Code */
+        if (conversation) ed_set_text(&t->ed, draft);
+        if (code) sys_msg_owned(ap, restored_text(ap, got, conversation));
+        else if (!summary) sys_msg(ap, "Restored the conversation; the files stay as they are.");
+    }
+    j_free(got);
     free(draft);
-    if (nrev > 0)
-        sys_msg(ap, xstrdupf("Rewound to checkpoint; restored conversation and %d file change%s.",
-                             nrev, nrev == 1 ? "" : "s"));
-    else
-        sys_msg(ap, ap->rewind_code
-                    ? "Rewound to checkpoint; restored conversation (no file changes to undo)."
-                    : "Rewound to checkpoint; restored conversation only.");
-    ap->state = ST_CONVERSATION;
+}
+
+/* One key for a field of one line. */
+static void line_key(Editor *e, const Key *k) {
+    switch (k->code) {
+        case K_CHAR: ed_insert_cp(e, k->cp); break;
+        case K_BSP: ed_backspace(e); break;
+        case K_DEL: ed_delete(e); break;
+        case K_LEFT: ed_left(e); break;
+        case K_RIGHT: ed_right(e); break;
+        case K_HOME: case CTRL_KEY('a'): ed_home(e); break;
+        case K_END: case CTRL_KEY('e'): ed_end(e); break;
+        case CTRL_KEY('u'): ed_kill_home(e); break;
+        case CTRL_KEY('k'): ed_kill_end(e); break;
+        case CTRL_KEY('w'): ed_kill_word(e); break;
+        case CTRL_KEY('y'): ed_yank(e); break;
+        case K_PASTE: {
+            size_t len = 0;
+            const char *paste = term_paste(&len);
+            for (size_t i = 0; i < len; i++) ed_insert(e, paste[i] == '\n' || paste[i] == '\r' ? " " : paste + i, 1);
+            break;
+        }
+        default: break;
+    }
+}
+
+static void rewind_key(App *ap, const Key *k) {
+    int back = k->code == K_ESC || k->code == CTRL_KEY('c') || k->code == CTRL_KEY('g');
+    int *sel = ap->rewind_open ? &ap->rewind_at : &ap->rewind_sel;
+    int n = ap->rewind_open ? ap->rewind_nact : (int)ap->rewind_n;
+    int move = k->code == K_UP ? -1 : k->code == K_DOWN ? 1 : k->code == K_PGUP ? -10 : k->code == K_PGDN ? 10 : 0;
     ap->dirty = 1;
+    if (move) {
+        *sel += move;
+        if (*sel >= n) *sel = n - 1;
+        if (*sel < 0) *sel = 0;
+        return;
+    }
+    if (!ap->rewind_open) {
+        if (back) ap->state = ST_CONVERSATION;
+        else if (k->code == K_ENTER) rewind_choose(ap);
+        return;
+    }
+    int act = ap->rewind_act[ap->rewind_at];
+    int field = act == RW_SUM_LATER || act == RW_SUM_EARLIER;
+    if (back) {
+        ap->rewind_open = 0;
+        ap->rewind_note[0] = 0;
+    } else if (k->code == K_ENTER) {
+        rewind_do(ap, act, field ? ap->rewind_ed.buf.s : NULL);
+    } else if (k->code == K_CHAR && k->cp >= '1' && k->cp < (uint32_t)('1' + n) &&
+               !(field && ap->rewind_ed.buf.len)) {
+        rewind_do(ap, ap->rewind_act[k->cp - '1'], NULL);
+    } else if (field) {
+        line_key(&ap->rewind_ed, k);
+    }
 }
 
 /* ---- Agents Hub details pane ---- */
@@ -4233,6 +4380,8 @@ static void clear_started(App *ap, TuiSession *t, int opened) {
     int rc = tui_copy_begin(t, sock, ap->copy.terms, NULL, NULL, err, sizeof err);
     ap->copy.terms = NULL;                  /* consumed */
     if (ap->copy.name[0]) rename_session(ap, t, ap->copy.name);
+    snprintf(ap->cleared_from, sizeof ap->cleared_from, "%s", ap->copy.from);
+    snprintf(ap->cleared_in, sizeof ap->cleared_in, "%s", t->id);
     TuiSession *old = app_session_by_id(ap, ap->copy.from);
     if (old) {
         session_socket(ap, old, sock, sizeof sock);
@@ -4787,17 +4936,6 @@ void app_do_command(App *ap, const char *line) {
         if (tui_refresh_changes(ap->cur, -1) != 0 || ap->cur->nch == 0)
             sys_msg(ap, "No file changes recorded for this session yet.");
         else { ap->state = ST_CHANGE_REVIEW; ap->diff_sel = 0; ap->diff_open = 0; ap->diff_off = 0; ap->diff_ask = 0; }
-    } else if (!strcmp(cmd, "/undo")) {
-        TuiSession *t = ap->cur;
-        if (!t) { sys_msg(ap, "No session attached."); return; }
-        if (tui_refresh_changes(t, -1) != 0) { sys_msg_error(ap, "Could not fetch changes."); return; }
-        int target = -1;
-        for (size_t i = t->nch; i > 0; i--)
-            if (!t->changes[i - 1].reverted) { target = (int)(i - 1); break; }
-        if (target >= 0 && tui_revert_change(t, target) == 0)
-            sys_msg(ap, "Reverted last file change.");
-        else
-            sys_msg(ap, "Nothing to undo.");
     } else if (!strcmp(cmd, "/focus")) {
         ap->focus = !ap->focus;
         sys_msg(ap, ap->focus ? "Focus view on (/focus to exit)." : "Focus view off.");
@@ -8385,54 +8523,13 @@ static void dispatch(App *ap, Key *k) {
             }
             break;
         }
-        case ST_REWIND: {
-            switch (k->code) {
-                case K_UP:
-                    if (ap->rewind_sel > 0) ap->rewind_sel--;
-                    break;
-                case K_DOWN:
-                    if (ap->rewind_sel < (int)ap->rewind_n - 1) ap->rewind_sel++;
-                    break;
-                case K_PGUP:
-                    ap->rewind_sel -= 10;
-                    if (ap->rewind_sel < 0) ap->rewind_sel = 0;
-                    break;
-                case K_PGDN:
-                    ap->rewind_sel += 10;
-                    if (ap->rewind_sel >= (int)ap->rewind_n)
-                        ap->rewind_sel = ap->rewind_n ? (int)ap->rewind_n - 1 : 0;
-                    break;
-                case K_TAB:
-                    ap->rewind_code = !ap->rewind_code;
-                    break;
-                case K_ENTER:
-                    rewind_apply(ap);
-                    break;
-                case K_ESC: case CTRL_KEY('c'): case CTRL_KEY('g'):
-                    ap->state = ST_CONVERSATION;
-                    break;
-                default: break;
-            }
-            ap->dirty = 1;
+        case ST_REWIND:
+            rewind_key(ap, k);
             break;
-        }
         case ST_RESUME: {
             if (ap->resume_rename_active) {      /* Ctrl+R prompt owns the keys */
                 Editor *re = &ap->resume_rename_ed;
                 switch (k->code) {
-                    case K_CHAR: ed_insert_cp(re, k->cp); break;
-                    case K_BSP: ed_backspace(re); break;
-                    case K_DEL: ed_delete(re); break;
-                    case K_LEFT: ed_left(re); break;
-                    case K_RIGHT: ed_right(re); break;
-                    case K_HOME: ed_home(re); break;
-                    case K_END: ed_end(re); break;
-                    case CTRL_KEY('a'): ed_home(re); break;
-                    case CTRL_KEY('e'): ed_end(re); break;
-                    case CTRL_KEY('u'): ed_kill_home(re); break;
-                    case CTRL_KEY('k'): ed_kill_end(re); break;
-                    case CTRL_KEY('w'): ed_kill_word(re); break;
-                    case CTRL_KEY('y'): ed_yank(re); break;
                     case K_ENTER:
                         if (ap->resume_m > 0 && re->buf.len) {
                             StoredSession *s = &ap->resume_v[ap->resume_idx[ap->resume_sel]];
@@ -8444,7 +8541,7 @@ static void dispatch(App *ap, Key *k) {
                     case K_ESC:
                         ap->resume_rename_active = 0;
                         break;
-                    default: break;
+                    default: line_key(re, k); break;
                 }
                 ap->dirty = 1;
                 break;

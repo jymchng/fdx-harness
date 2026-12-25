@@ -38,14 +38,6 @@ typedef struct SessClient {
     long last_seq;         /* last event the client confirmed */
 } SessClient;
 
-/* rewind checkpoint: one per accepted user message of this process. It ties a
- * conversation position to the file-change count at that moment, so a rewind
- * can restore the code as well as the conversation. */
-typedef struct {
-    int msg_id;      /* id of the user message that opened the turn */
-    size_t nch;      /* agent->nch before that turn ran */
-} SessCheckpoint;
-
 typedef struct FdxSession {
     char id[FDX_SESSION_ID_LEN + 1];
     char project[1024];
@@ -86,10 +78,6 @@ typedef struct FdxSession {
     int leaving;                       /* /clear left it: it stops when its work is done */
     int print_mode;            /* started for one `fdx -p`: ends when that is gone */
     int64_t print_gone;        /* since when it is */
-
-    /* rewind checkpoints (this process only; the conversation itself is
-     * persisted, so a restarted session can still rewind the conversation) */
-    SessCheckpoint *ckpt; size_t nckpt, ckptcap;
 } FdxSession;
 
 /* prepare (no side effects yet); returns 0 ok */
@@ -137,6 +125,7 @@ int  sagent_rename(FdxSession *s, const char *name);
 void sagent_status_facts(FdxSession *s, JVal *out);
 void sagent_interrupt(FdxSession *s);
 #define FDX_INTERRUPTED_NOTE "Interrupted — completed work is kept."
+#define FDX_SUMMARIZED_BEFORE "Summarized conversation up to the prompt you chose (ctrl+o to see the summary)."
 #define FDX_COMPACTED_NOTE   "Compacted (ctrl+o to see full summary)."
 void sagent_notice(FdxSession *s, const char *text, const char *detail);
 char *sagent_history_json(FdxSession *s);      /* malloc'd JVal-ready JSON array */
@@ -156,11 +145,19 @@ void sagent_mark_published(FdxSession *s);
 Agent *sagent_asking(FdxSession *s);
 /* The unanswered permission request or question, or NULL; owned payload. */
 JVal *sagent_pending_approval_json(FdxSession *s);
-/* Rewind to the checkpoint opened by user message to_msg_id: drops that
- * message and everything after it, and (code) reverts the file changes made
- * since. *nrev receives the reverted change count. Returns 0 ok,
- * -1 no such checkpoint, -2 the agent is busy. */
-int  sagent_rewind(FdxSession *s, int to_msg_id, int code, int *nrev);
+/* The prompts of the conversation that /rewind can go back to, newest last:
+ * {msg_id, turn: it has a checkpoint of its own, files: changed by its turn};
+ * for msg_id also what going back there does to the files. */
+JVal *sagent_rewind_points(FdxSession *s, int msg_id);
+#define REWIND_CONVERSATION 1    /* drop that message and everything after it */
+#define REWIND_CODE         2    /* take back what was done to files since */
+/* Go back to before the user message to_msg_id; `out` is told how many files
+ * were put back (code_reverted) and which were not (skipped). Returns 0 ok,
+ * -1 no such message, -2 the agent is busy, -3 no checkpoint for the files. */
+int  sagent_rewind(FdxSession *s, int to_msg_id, int what, JVal *out);
+#define FDX_SUMMARIZED_NOTE  "Summarized conversation (ctrl+o to see the summary)."
+/* The messages from to_msg_id on became `summary`, which the model has. */
+void sagent_summarized(FdxSession *s, int to_msg_id, const char *summary);
 /* engine internal-event bridge: publishes engine events via sess_publish */
 void sess_engine_bridge(void *ud, const char *event, JVal *payload);
 

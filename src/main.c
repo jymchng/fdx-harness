@@ -1149,6 +1149,7 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
     ed_init(&ap.team_note_ed);
     ed_init(&ap.resume_ed);
     ed_init(&ap.resume_rename_ed);
+    ed_init(&ap.rewind_ed);
     sb_init(&ap.stash);
     sb_init(&ap.appr_comment);
     sb_init(&ap.search_query);
@@ -1382,6 +1383,8 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
     ed_free(&ap.team_note_ed);
     ed_free(&ap.resume_ed);
     ed_free(&ap.resume_rename_ed);
+    ed_free(&ap.rewind_ed);
+    j_free(ap.rewind_files);
     free(ap.resume_v);
     free(ap.resume_idx);
     free(ap.rewind_v);

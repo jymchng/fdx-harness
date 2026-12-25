@@ -59,6 +59,11 @@ JVal *provider_structured(Provider *p);
  * messages and shortened tool results. Returns 0, or -1 when the provider
  * keeps no compactable history. The caller must ensure the agent is idle. */
 int provider_compact(Provider *p, const char *focus, JVal *out);
+/* The same for what is before the conversation message `at`, or (later) for it
+ * and all that follows; at 0 = provider_compact(). */
+int provider_summarize(Provider *p, const char *focus, int at, int later, JVal *out);
+/* The last entry of the history is the conversation message `id`. */
+void provider_mark_last(Provider *p, int id);
 
 /* Drop the provider history (/clear). Returns 0 on success. */
 int provider_reset(Provider *p);

@@ -2285,6 +2285,11 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
         }
         eng_lock(a);
         agent_changes_add(a, p, before, before_len, after, after_len);
+        if (!a->parent_id && p) {
+            char *abs = p[0] == '/' ? xstrdup(p) : path_join(root, p);
+            steps_add(&a->steps, abs, before, before_len, after, after_len);
+            free(abs);
+        }
         eng_unlock(a);
         /* Show what changed inline: numbered content for a whole-file write,
          * a red/green diff for edits and deletes. */
@@ -3762,6 +3767,7 @@ next_prompt:
         eng_unlock(c.a);
         goto next_prompt;
     }
+    steps_sync(&c.a->steps, 0);
     free(c.a->op); c.a->op = NULL;
     AgentStatus st;
     if (c.a->cancel) st = AG_STOPPED;
@@ -3795,6 +3801,7 @@ next_prompt:
 void engine_start(AgentMgr *m, Agent *a) {
     eng_lock(a);
     if (a->thread_state == 1) { eng_unlock(a); return; }
+    steps_sync(&a->steps, 1);
     a->thread_state = 1;        /* before the thread is there: a short turn is over at once, and says 2 */
     a->cancel = 0;
     free(a->last_error); a->last_error = NULL;

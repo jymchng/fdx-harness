@@ -57,11 +57,10 @@ Visible commands (menu order):
 /tasks       Show the agent task board
 /files       List project files
 /diff        Review working-tree changes
-/undo        Undo the last file change
 /memory      Show memory files and session notes
 /rename <name>           Rename this session
 /resume [id|name]        Open an earlier conversation, or the picker
-/rewind      Restore conversation/code to a checkpoint
+/rewind      Go back to a prompt: code, conversation, or a summary
 /plan [open|task]        Turn plan mode on, or open the plan in the editor
 /branch [name]           Go on in a copy of this conversation
 /fork [prompt]           Start a copy of this conversation in the background
@@ -104,7 +103,7 @@ filtering (`/res` finds `/clear (reset)`) `[OBSERVED]`; `/help` appends
 | `/cd <path>` | supported by the session runtime (project root switching) | Equivalent |
 | `/vim [on\|off]` | editor vim layer: counts, `r/c/o/O/gg/G`, char/line visual with `o` swap, registers (`"a`-`"z`, `"+`/`"*`), `.` repeat, text objects (`iw`, `aw`, `i"`, `a(`, …), motions, `x`, `dd`/`dw`, `yy`/`yw`, `p`, `u`, `i`/`a` | Equivalent (subset) |
 | `/clear [name]`, `/resume [id\|name]` | a new conversation as a new session, and the way back ([details](claude-code-session-lifecycle.md#a-new-conversation)) | Equivalent |
-| `/rewind` | checkpoint picker over user messages: restores the conversation and (toggle) the file changes made since; also opened by fast double Esc on empty input. Code restore covers checkpoints of the running session process | Equivalent |
+| `/rewind`, `/undo` | menu of your prompts: restore code, conversation or both, or summarize from there or up to there; also Esc twice on an empty input ([details](claude-code-session-lifecycle.md#going-back-to-a-prompt)) | Equivalent (a file changed outside of fdx is left alone) |
 | `/plan [open\|task]` | turns plan mode on; a task starts at once, also when the mode was on already. `/plan open` opens the plan presented last in `$VISUAL`/`$EDITOR`; a changed plan comes back as a draft in the prompt | Equivalent (no plan file) |
 | `/branch [name]` | goes on in a copy of the conversation; the original stays in `/resume` ([details](claude-code-session-lifecycle.md#copies-of-a-conversation)) | Equivalent |
 | `/fork [prompt]` | a copy as a session in the background: with a prompt it begins, without one it waits | Equivalent (no worktree of its own) |
@@ -118,7 +117,7 @@ filtering (`/res` finds `/clear (reset)`) `[OBSERVED]`; `/help` appends
 | `/todos` `/output-style` `/keybindings` `/loop` `/fork` `/branch` `/notifications` `/bug` `/init` `/import` `/reload-*` | not implemented; tracked in roadmap with notes (`/list-agents`, `/peers` and other CC aliases resolve to their fdx target) | Unsupported |
 
 `[FDX]` fdx additionally registers session-runtime commands the reference
-gains from its background-session CLI: `/files`, `/undo` —
+gains from its background-session CLI: `/files` —
 invoked with the same slash UX.
 
 ## Command execution semantics `[FDX]`

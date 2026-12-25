@@ -1886,6 +1886,9 @@ static JVal *compact_request(HttpCtx *h, const JVal *old, const char *focus) {
     return req;
 }
 
+/* in front of a summary that follows the messages it does not cover */
+#define LATER_SUMMARY "[Summary of the part of our conversation that came next; its messages are gone]\n"
+
 static int plain_user_msg(const JVal *m) {
     if (!m || m->t != J_OBJ) return 0;
     if (strcmp(j_as_str(j_obj_get(m, "role"), ""), "user")) return 0;
@@ -1896,10 +1899,12 @@ static int plain_user_msg(const JVal *m) {
 /* Ask the model for a summary of the oldest part of the history and, only on
  * success, replace the history with that summary plus the newest complete
  * turns. A failed, cancelled or empty summary leaves h->msgs untouched.
+ * at: a conversation message; what is before it is summarized, or (later) it
+ * and all that follows, 0 = the oldest part.
  * Returns 0 when the operation ran (see `out` for the outcome), -1 when the
  * provider has no history to compact. */
-static int compact_with_summary(HttpCtx *h, const char *focus, JVal *out,
-                                AgentOps *ops) {
+static int compact_with_summary(HttpCtx *h, const char *focus, int at, int later,
+                                JVal *out, AgentOps *ops) {
     pthread_mutex_lock(&h->hx);
     if (h->compacting) {
         pthread_mutex_unlock(&h->hx);
@@ -1907,7 +1912,11 @@ static int compact_with_summary(HttpCtx *h, const char *focus, JVal *out,
         j_obj_set(out, "error", j_str("a compaction is already running"));
         return 0;
     }
-    if (!h->msgs || h->msgs->n < 3) {
+    size_t at_index = 0;
+    int marked = 0;
+    for (size_t i = 0; at && i < h->nmarks && !marked; i++)
+        if (h->marks[i].id >= at) { at_index = h->marks[i].at; marked = 1; }
+    if (!h->msgs || (at ? !marked || (!later && !at_index) : h->msgs->n < 3)) {
         pthread_mutex_unlock(&h->hx);
         j_obj_set(out, "compacted", j_bool(0));
         j_obj_set(out, "error", j_str("nothing to compact yet"));
@@ -1924,21 +1933,21 @@ static int compact_with_summary(HttpCtx *h, const char *focus, JVal *out,
     long keep = window > 0 ? window / 4 : before / 4;
     if (keep < 1000) keep = 1000;
     if (keep > 32000) keep = 32000;
-    size_t cut = compact_cut_index(snap, keep);
+    size_t cut = at ? at_index : compact_cut_index(snap, keep), last = later ? snap->n : cut;
     /* below the keep budget nothing would be dropped: cut at the second
      * plain user message so at least the opening turn is summarized */
-    if (cut == 0) {
+    if (cut == 0 && !at) {
         for (size_t i = 1; i < snap->n; i++)
-            if (plain_user_msg(snap->items[i])) { cut = i; break; }
+            if (plain_user_msg(snap->items[i])) { cut = last = i; break; }
     }
 
     JVal *old = j_arr();
-    for (size_t i = 0; i < cut; i++) j_arr_add(old, prompt_cache_clone(snap->items[i]));
+    for (size_t i = later ? cut : 0; i < last; i++) j_arr_add(old, prompt_cache_clone(snap->items[i]));
     thinking_strip(old);            /* this request offers no tools: another prefix */
 
     char *summary = NULL;
     char err[256] = "";
-    if (cut == 0) {
+    if (last == 0) {
         snprintf(err, sizeof err, "nothing to compact yet");
     } else {
         const char *turn_model = h->turn_model;
@@ -2015,7 +2024,7 @@ static int compact_with_summary(HttpCtx *h, const char *focus, JVal *out,
             while (st.text.len && isspace((unsigned char)st.text.s[st.text.len - 1]))
                 st.text.s[--st.text.len] = 0;
             if (!st.text.len) snprintf(err, sizeof err, "the model returned an empty summary");
-            else summary = xstrdup(st.text.s);
+            else summary = xstrdupf("%s%s", later ? LATER_SUMMARY : "", st.text.s);
         }
         stream_free(&st);
         sb_free(&cap.text);
@@ -2034,23 +2043,26 @@ static int compact_with_summary(HttpCtx *h, const char *focus, JVal *out,
             snprintf(err, sizeof err, "history changed during compaction");
         } else {
             JVal *nh = j_arr();
+            for (size_t i = 0; later && i < cut; i++)
+                j_arr_add(nh, prompt_cache_clone(snap->items[i]));
             j_arr_add(nh, message("user", j_str(summary)));
-            for (size_t i = cut; i < snap->n; i++)
+            for (size_t i = last; i < snap->n; i++)
                 j_arr_add(nh, prompt_cache_clone(snap->items[i]));
             thinking_strip(nh);
             j_free(h->msgs);
             h->msgs = nh;
-            from = marks_compacted(h, cut);
+            if (!later) from = marks_compacted(h, cut);
+            else while (h->nmarks && h->marks[h->nmarks - 1].at >= cut) h->nmarks--;
             h->hist_gen++;
             h->compactions++;
             if (!h->subagent) run_prompt_renew();
             free(h->skills_told);      /* it may have been in what is gone */
             h->skills_told = NULL;
             if (h->plan_told != PLAN_OFF) h->plan_told = -1;     /* the summary may name it */
-            h->last_dropped = cut;
+            h->last_dropped = later ? last - cut : cut;
             h->last_shortened = 0;
             h->last_input_tokens = 0;  /* stale: the next prompt is smaller */
-            dropped = cut;
+            dropped = h->last_dropped;
             summarized = 1;
             after = sys + tools + compact_estimate_messages(h->msgs);
         }
@@ -2090,7 +2102,7 @@ static void maybe_autocompact(HttpCtx *h, AgentOps *ops) {
     if (ops->before_compact && ops->before_compact(ops->ud, &instructions)) return;
 
     JVal *stats = j_obj();
-    compact_with_summary(h, instructions, stats, ops);
+    compact_with_summary(h, instructions, 0, 0, stats, ops);
     free(instructions);
     if (j_as_bool(j_obj_get(stats, "compacted"), 0)) {
         if (ops->compacted)
@@ -2641,7 +2653,21 @@ JVal *provider_usage(Provider *p) {
 int provider_compact(Provider *p, const char *focus, JVal *out) {
     HttpCtx *h = http_ctx(p);
     if (!h) return -1;
-    return compact_with_summary(h, focus, out, NULL);
+    return compact_with_summary(h, focus, 0, 0, out, NULL);
+}
+
+int provider_summarize(Provider *p, const char *focus, int at, int later, JVal *out) {
+    HttpCtx *h = http_ctx(p);
+    if (!h) return -1;
+    return compact_with_summary(h, focus, at, at && later, out, NULL);
+}
+
+void provider_mark_last(Provider *p, int id) {
+    HttpCtx *h = http_ctx(p);
+    if (!h) return;
+    pthread_mutex_lock(&h->hx);
+    if (h->msgs && h->msgs->n) mark_next(h, h->msgs->n - 1, id);
+    pthread_mutex_unlock(&h->hx);
 }
 
 int provider_reset(Provider *p) {

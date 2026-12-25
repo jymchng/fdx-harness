@@ -9,6 +9,7 @@
 #include "input.h"
 #include "permissions.h"
 #include "agents.h"
+#include "checkpoint.h"
 
 typedef enum { AG_IDLE, AG_WORKING, AG_WAITING, AG_DONE, AG_FAILED, AG_STOPPED } AgentStatus;
 
@@ -104,6 +105,7 @@ typedef struct Agent {
     int turn_limit;        /* the limit that ended that prompt (TurnLimit) */
     char *summary;         /* what the model knows of the conversation before message */
     int summary_from;      /* summary_from, after a compaction (or NULL) */
+    FileSteps steps;       /* what its turns did to files, for /rewind (guarded by mx) */
 
     /* ---- execution engine extensions (Phase 3) ---- */
     char *root;            /* workspace root override (NULL = project root) */
