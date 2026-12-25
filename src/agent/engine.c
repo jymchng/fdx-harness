@@ -448,7 +448,6 @@ static void show_lines(EngCtx *c, int final, int raw) {
         agent_hook_set(&h, "index", j_num(c->shown_n++));
         agent_hook_set(&h, "final", j_bool(final));
         agent_hook_str(&h, "delta", delta);
-        h.hushed = c->shown_n > 1;          /* one word about a hook that fails is enough */
         agent_hook_fire(&h);
         put = j_obj_get(h.o.specific, "displayContent");
         if (put && put->t != J_STR) put = NULL;
