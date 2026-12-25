@@ -252,7 +252,7 @@ def debug(w):
     f = w.d + "/new/log.txt"
     rc, out, err = w.run(*args, "--debug-file", f)
     text = read(f)
-    for want in ("startup: settings files: ~/.config/fdx/settings.json", "hooks: PreToolUse:Bash [echo HOOK-SAYS ******",
+    for want in ("startup: settings files: ", "~/.config/fdx/settings.json\n", "hooks: PreToolUse:Bash [echo HOOK-SAYS ******",
                  "ended with 0 after", "HOOK-SAYS ******", "SERVER-SAYS", "mcp: 'filed': connected", "mcp: 'lost'",
                  "api: ", ": HTTP 200 after "):
         check(want in text, "the log has %r" % want, text[-3000:], err)

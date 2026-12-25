@@ -15,8 +15,8 @@
   Type /diff to review the change, or ask me to edit it further.
 > hi
 
-● Hi — I'm an fdx agent working in t
-✻ Thinking… (Ns) · ↓ 9 tokens
+● Hi — I'm an fdx agent working in this project.
+✻ Thinking… (Ns) · ↓ 13 tokens
 ────────────────────────────────────────────────────────────────────────────────
 > Try "how does this project work?"
 ────────────────────────────────────────────────────────────────────────────────
