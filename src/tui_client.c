@@ -126,6 +126,14 @@ static void approval_show(TuiSession *t, JVal *pl) {
     if (!j_as_bool(j_obj_get(pl, "worker"), 0)) t->status = AG_WAITING;
 }
 
+static void mirror_goal(TuiSession *t, const JVal *o) {
+    free(t->goal);
+    t->goal = NULL;
+    if (!j_as_bool(j_obj_get(o, "active"), 0)) return;
+    t->goal = xstrdup(j_as_str(j_obj_get(o, "condition"), ""));
+    t->goal_since = now_ms() - j_as_long(j_obj_get(o, "seconds"), 0) * 1000;
+}
+
 static void mirror_tree(TuiSession *t, const char *tree) {
     if (!strcmp(t->tree ? t->tree : "", tree)) return;
     free(t->tree);
@@ -300,6 +308,7 @@ int tui_attach(TuiSession *t, const char *socket_path, char *err, size_t errn) {
     mirror_tree(t, j_as_str(j_obj_get(hello, "tree"), ""));
     j_free(t->todos);
     t->todos = j_obj_take(hello, "todos");
+    mirror_goal(t, j_obj_get(hello, "goal"));
     if (hello_model && hello_model[0]) snprintf(t->model, sizeof t->model, "%s", hello_model);
     long hello_window = j_as_long(j_obj_get(hello, "context_window"), 0);
     if (hello_window > 0) {
@@ -528,6 +537,9 @@ int tui_pump(TuiSession *t, int timeout_ms) {
         } else if (!strcmp(ev, "agent.report")) {       /* of /btw or /subtask */
             conv_add_system(&t->conv, j_as_str(j_obj_get(pl, "text"), ""))->mirrored = 1;
             changed = 1;
+        } else if (!strcmp(ev, "goal.changed")) {
+            mirror_goal(t, pl);
+            changed = 1;
         } else if (!strcmp(ev, "agent.notice")) {
             conv_add_system(&t->conv, j_as_str(j_obj_get(pl, "text"), ""))->mirrored = 1;
             changed = 1;
@@ -614,7 +626,6 @@ int tui_send(TuiSession *t, const char *text, JVal *attachments, int *queued) {
     if (!t->cl || !t->attached || !t->is_controller) return -1;
     JVal *pl = j_obj();
     j_obj_set(pl, "text", j_str(text));
-    if (t->goal) j_obj_set(pl, "goal", j_str(t->goal));
     if (t->max_turns > 0) j_obj_set(pl, "max_turns", j_num(t->max_turns));
     if (attachments && j_arr_len(attachments) > 0)
         j_obj_set(pl, "attachments", attachments);   /* consumed */
@@ -638,7 +649,6 @@ int tui_run_skill(TuiSession *t, const char *name, const char *args, char *err, 
     JVal *pl = j_obj(), *resp = NULL;
     j_obj_set(pl, "name", j_str(name));
     j_obj_set(pl, "args", j_str(args ? args : ""));
-    if (t->goal) j_obj_set(pl, "goal", j_str(t->goal));
     int ok = 0;
     int rc = ipc_client_request(t->cl, "agent.run_skill", pl, 3000, &ok, &resp);
     if (rc != 0 || !ok) {
@@ -995,6 +1005,29 @@ int tui_scheduled(TuiSession *t, int *background) {
     }
     j_free(resp);
     return n;
+}
+
+JVal *tui_goal(TuiSession *t, const char *method, const char *text, char *err, size_t errn) {
+    if (!t || !t->cl || !t->attached) { snprintf(err, errn, "no session attached"); return NULL; }
+    JVal *pl = j_obj(), *resp = NULL;
+    int ok = 0;
+    if (text) j_obj_set(pl, "text", j_str(text));
+    int rc = ipc_client_request(t->cl, text ? "goal.set" : method, pl, 3000, &ok, &resp);
+    if (rc == 0 && ok) {
+        if (text) {
+            char *shown = xstrdupf("/goal %s", text);
+            conv_add_user(&t->conv, shown, NULL, 0);
+            if (!t->task[0]) snprintf(t->task, sizeof t->task, "%s", shown);
+            free(shown);
+        }
+        return resp;
+    }
+    int old = !rc && !strcmp(j_as_str(j_obj_get(resp, "error"), ""), "unknown_method");
+    snprintf(err, errn, "%s", rc ? "the session does not answer"
+             : old ? "This session was started by an earlier fdx; end it with /stop and open it again to use /goal."
+                   : j_as_str(j_obj_get(resp, "message"), "refused"));
+    j_free(resp);
+    return NULL;
 }
 
 JVal *tui_loop(TuiSession *t, TuiLoop what, long seconds, const char *prompt, char *err, size_t errn) {

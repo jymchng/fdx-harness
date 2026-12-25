@@ -110,6 +110,7 @@ typedef struct {
     pthread_mutex_t hx;
     PromptCacheUsage last_cache;
     long last_input_tokens;  /* real input tokens of the last completed request */
+    double undercount;       /* how many times more that was than fdx had estimated, 0 = not more */
     UsageSum used;           /* of all requests of this agent */
     long system_tokens;
     long tools_tokens;
@@ -2225,11 +2226,7 @@ static long autocompact_window(const HttpCtx *h) {
 
 /* The size at which it compacts. */
 static long autocompact_at(const HttpCtx *h) {
-    const Config *c = &h->cfg;
-    long window = autocompact_window(h);
-    if (!c->context_window_set && !compact_window_of(c, h->turn_model ? h->turn_model : c->default_model))
-        return compact_auto_point(window, c->autocompact_pct);
-    return (long)((long long)window * c->autocompact_pct / 100);
+    return compact_point(autocompact_window(h), h->cfg.autocompact_pct);
 }
 
 /* Auto-compact before a request when the history has reached the configured
@@ -2240,6 +2237,7 @@ static void maybe_autocompact(HttpCtx *h, AgentOps *ops) {
     pthread_mutex_lock(&h->hx);
     long sys = h->system_tokens, tools = h->tools_tokens;
     long total = sys + tools + compact_estimate_messages(h->msgs);
+    if (h->undercount > 1) total = (long)((double)total * h->undercount);
     int over = compact_over_budget(total, autocompact_at(h), 100);
     pthread_mutex_unlock(&h->hx);
     if (!over) return;
@@ -2830,7 +2828,12 @@ static int http_run(AgentOps *ops, const char *prompt) {
 
         pthread_mutex_lock(&h->hx);
         h->last_cache = s.cache;
-        if (s.cache.prompt_tokens > 0) h->last_input_tokens = s.cache.prompt_tokens;
+        if (s.cache.prompt_tokens > 0) {
+            h->last_input_tokens = s.cache.prompt_tokens;
+            long est = h->system_tokens + h->tools_tokens + compact_estimate_messages(h->msgs);
+            double more = est > 1000 ? (double)s.cache.prompt_tokens / (double)est : 0;
+            h->undercount = more > 3 ? 3 : more;
+        }
         pthread_mutex_unlock(&h->hx);
         if (s.cache.prompt_tokens || s.cache.cached_tokens ||
             s.cache.cache_write_tokens)
@@ -2967,6 +2970,53 @@ static long memory_tokens(const char *system) {
 static HttpCtx *http_ctx(Provider *p) {
     if (!p || !p->ctx || strcmp(p->name, "http")) return NULL;
     return p->ctx;
+}
+
+static void add_part(Sb *b, const char *who, const char *text) {
+    if (text && *text) sb_addf(b, "[%s]\n%s\n\n", who, text);
+}
+
+static void add_block(Sb *b, const char *role, const JVal *c) {
+    const char *type = j_as_str(j_obj_get(c, "type"), "");
+    const JVal *in = j_obj_get(c, "content");
+    if (!strcmp(type, "text")) add_part(b, role, j_as_str(j_obj_get(c, "text"), ""));
+    else if (!strcmp(type, "tool_use")) {
+        char *args = j_dump(j_obj_get(c, "input"));
+        sb_addf(b, "[tool call]\n%s %s\n\n", j_as_str(j_obj_get(c, "name"), "?"), args ? args : "");
+        free(args);
+    } else if (!strcmp(type, "tool_result")) {
+        add_part(b, "tool result", j_as_str(in, NULL));
+        for (size_t i = 0; i < j_arr_len(in); i++) add_block(b, "tool result", j_arr_get(in, i));
+    }
+}
+
+char *provider_transcript(Provider *p, size_t max) {
+    HttpCtx *h = http_ctx(p);
+    if (!h) return NULL;
+    Sb b;
+    sb_init(&b);
+    pthread_mutex_lock(&h->hx);
+    for (size_t i = 0; i < j_arr_len(h->msgs); i++) {
+        const JVal *m = j_arr_get(h->msgs, i), *c = j_obj_get(m, "content"), *calls = j_obj_get(m, "tool_calls");
+        const char *role = j_as_str(j_obj_get(m, "role"), "?");
+        if (!strcmp(role, "system")) continue;
+        if (!strcmp(role, "tool")) role = "tool result";
+        add_part(&b, role, j_as_str(c, NULL));
+        for (size_t k = 0; k < j_arr_len(c); k++) add_block(&b, role, j_arr_get(c, k));
+        for (size_t k = 0; k < j_arr_len(calls); k++) {
+            const JVal *f = j_obj_get(j_arr_get(calls, k), "function");
+            sb_addf(&b, "[tool call]\n%s %s\n\n", j_as_str(j_obj_get(f, "name"), "?"), j_as_str(j_obj_get(f, "arguments"), ""));
+        }
+    }
+    pthread_mutex_unlock(&h->hx);
+    if (b.len > max) {
+        const char *from = b.s + b.len - max;
+        while (((unsigned char)*from & 0xC0) == 0x80) from++;
+        char *end = xstrdupf("[The beginning of the conversation is left out.]\n%s", from);
+        sb_free(&b);
+        return end;
+    }
+    return b.s ? b.s : xstrdup("");
 }
 
 void provider_context_stats(Provider *p, JVal *out) {

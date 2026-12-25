@@ -733,10 +733,20 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
     r->stopped = NULL;
     r->stopped_early = 0;
     t->status = AG_IDLE;             /* the end of an earlier turn is not the end of this one */
-    char *init = !run_options()->no_commands && !strncmp(prompt, "/init", 5) && (!prompt[5] || isspace((unsigned char)prompt[5]))
-               ? ux_init_prompt(r->project, prompt + 5 + strspn(prompt + 5, " \t\r\n")) : NULL;
-    int send_rc = tui_send(t, init ? init : prompt, NULL, &queued);
-    free(init);
+    int send_rc;
+    const char *goal = !run_options()->no_commands && !strncmp(prompt, "/goal ", 6) ? prompt + 6 + strspn(prompt + 6, " ") : "";
+    if (*goal && !ux_goal_clears(goal)) {       /* the turns toward it are one run */
+        char why[256] = "";
+        JVal *set = tui_goal(t, NULL, goal, why, sizeof why);
+        send_rc = set ? 0 : -1;
+        if (!set) fprintf(stderr, "fdx: /goal: %s\n", why);
+        j_free(set);
+    } else {
+        char *init = !run_options()->no_commands && !strncmp(prompt, "/init", 5) && (!prompt[5] || isspace((unsigned char)prompt[5]))
+                   ? ux_init_prompt(r->project, prompt + 5 + strspn(prompt + 5, " \t\r\n")) : NULL;
+        send_rc = tui_send(t, init ? init : prompt, NULL, &queued);
+        free(init);
+    }
 
     int done = 0, failed = 0, interrupted = 0, timed_out = 0, lost = 0;
     if (send_rc != 0) {

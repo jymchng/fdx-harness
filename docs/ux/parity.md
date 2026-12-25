@@ -31,7 +31,7 @@ events `src/engine/hooks.c`. What is still open stands in
 | --- | --- | --- |
 | `/add-dir` | partly | adds a folder to the session, also `remove <path>`; no panel, no trust question, does not write the settings; `test_added_folder`, `docs/evidence/card-370` |
 | `/agents` | partly | opens the Agents Hub; own subagents are files, `/doctor` lists them |
-| `/autocompact` | same | besides on, off and a percentage; `auto` compacts the models with 1M at 367,000 tokens, as documented; a window that is set is compacted at 85 % (documented for 1M: about 967,000); not saved to an account (`pty_context`, `test_config`) |
+| `/autocompact` | same | besides on, off and a percentage; `auto` compacts the models with 1M at 367,000 tokens, as documented; one that is set to 1M at 967,000, as documented; for windows below 400,000 nothing is documented, fdx takes 85 %; not saved to an account (`pty_context`, `test_config`) |
 | `/background` | partly | goes to the hub, the session keeps running; takes no prompt (`app_do_command()` in `src/app.c`) |
 | `/branch` | partly | a copy of the conversation, you are in it; work in the background stays with the original, as its turn does (`pty_branch_fork`, `docs/evidence/card-377`) |
 | `/btw` | partly | a subagent that only reads answers from a copy of the conversation text (`cmd_side_agent()` in `src/app.c`) |
@@ -54,7 +54,7 @@ events `src/engine/hooks.c`. What is still open stands in
 | `/fewer-permission-prompts` | missing | |
 | `/focus` | same | `app_do_command()` in `src/app.c` |
 | `/fork` | partly | a copy as a session in the background; it is not told to make a worktree of its own (`pty_branch_fork`, `docs/evidence/card-377`) |
-| `/goal` | partly | the text goes along with every message; the model does not go on by itself until it is met (`app_do_command()` in `src/app.c`) |
+| `/goal` | same | also with `-p`; the judging model gets the newest 300,000 bytes of the conversation; when it cannot be asked, the goal waits for your next message; `test_goal`, `pty_goal`, `docs/evidence/goal` |
 | `/heapdump` | not for fdx | no JavaScript heap; the command says so |
 | `/help` | same | golden 14 |
 | `/hooks` | partly | a list, no menu |
@@ -416,7 +416,7 @@ managed settings, and `/doctor` names the keys without effect.
 | `subagentPromptCacheTtl` | missing | |
 | `worktree.baseRef`, `worktree.symlinkDirectories`, and the file `.worktreeinclude` | same | `test_worktree` |
 | `worktree.sparsePaths`, `worktree.bgIsolation`, `worktree.location` | missing | |
-| `autoCompactEnabled`, `autoCompactWindow` | partly | also for one model in `modelSettings`; fdx compacts at 85 % of the window (`/autocompact` changes that); no row in `/config` |
+| `autoCompactEnabled`, `autoCompactWindow` | partly | also for one model in `modelSettings`; fdx compacts 33,000 tokens below a window of 400,000 or more, else at 85 % (`/autocompact` changes that); no row in `/config` |
 | `autoScrollEnabled` | partly | `autoScroll` |
 | `editorMode` | same | `test_documented_settings.py` screen |
 | `prefersReducedMotion` | same | `test_config` |
@@ -512,7 +512,6 @@ Each line is one pull request.
 | --- | --- |
 | Commands, skills and prompts of MCP servers in `fdx -p` | Output of -p |
 | Rest of the options and messages of `-p`: hook events, replayed messages, the permission tool | Command line, Output of -p |
-| `/goal` goes on by itself until the goal is met | Slash commands |
 | A command at its time limit goes on in the background | Tools |
 | Managed settings | Settings |
 | `Agent` with `model` and `isolation` for one call, messages to a running subagent | Tools, Subagents |

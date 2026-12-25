@@ -1234,6 +1234,16 @@ static void draw_footer(App *ap, int y0) {
             snprintf(line, sizeof line, "%s", vline);
         }
     }
+    if (ap->state == ST_CONVERSATION && ap->cur && ap->cur->goal) {
+        char took[32];
+        long s = (long)((now_ms() - ap->cur->goal_since) / 1000);
+        if (s < 60) snprintf(took, sizeof took, "%lds", s < 0 ? 0 : s);
+        else if (s < 3600) snprintf(took, sizeof took, "%ldm", s / 60);
+        else snprintf(took, sizeof took, "%ldh %ldm", s / 3600, s / 60 % 60);
+        char *rest = xstrdup(line);
+        snprintf(line, sizeof line, "  ◎ /goal active %s · %s", took, rest[0] ? rest + 2 : "");
+        free(rest);
+    }
     /* background work counters (reference: "N background task(s)",
      * "M shell(s)"): sessions still working plus a session being created,
      * and the local shell command running in its worker thread. */

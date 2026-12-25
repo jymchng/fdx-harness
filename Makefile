@@ -43,7 +43,7 @@ CORE = src/util.c src/runopts.c src/text.c src/conversation.c src/contextview.c 
        src/agent/model_discovery.c \
        src/agent/prompt_cache.c src/agent/compact.c src/agent/usage.c src/agent/json_schema.c src/agent/effort.c src/agent/sysprompt.c src/agent/memory.c src/agent/automem.c src/agent/tasks.c src/agent/tool_schema.c src/agent/tool_search.c \
        src/engine/task_board.c src/engine/workspace.c src/engine/toolreg.c \
-       src/engine/procmgr.c src/engine/schedule.c src/engine/codeintel.c src/engine/approvals.c \
+       src/engine/procmgr.c src/engine/schedule.c src/engine/goal.c src/engine/codeintel.c src/engine/approvals.c \
        src/engine/hooks.c src/trust.c src/worktree.c \
        src/engine/comm.c src/engine/review.c src/engine/integration.c \
        src/engine/persist.c src/engine/core.c src/engine/orchestrator.c \
@@ -97,7 +97,7 @@ TESTS = tests/test_util tests/test_text tests/test_diff tests/test_config \
 	tests/test_prompt_cache tests/test_mcp tests/test_hooks tests/test_provider_retry \
 	tests/test_tools_exec tests/test_media tests/test_fileindex tests/test_sweep tests/test_headless tests/test_agent_loop \
 	tests/test_resume tests/test_rewind tests/test_checkpoint tests/test_contextview tests/test_tool_search tests/test_auth tests/test_model_discovery \
-	tests/test_notebook tests/test_trust tests/test_update tests/test_cli tests/test_agents tests/test_plugins tests/test_effort tests/test_statusline tests/test_keymap tests/test_form tests/test_memory tests/test_worktree tests/test_tasks tests/test_schedule tests/test_sandbox tests/test_boxnet tests/test_automem
+	tests/test_notebook tests/test_trust tests/test_update tests/test_cli tests/test_agents tests/test_plugins tests/test_effort tests/test_goal tests/test_statusline tests/test_keymap tests/test_form tests/test_memory tests/test_worktree tests/test_tasks tests/test_schedule tests/test_sandbox tests/test_boxnet tests/test_automem
 
 tests: $(TESTS)
 
@@ -256,6 +256,8 @@ AUTOMEM_SRC = src/agent/automem.c src/config.c src/permissions.c src/shellwords.
 	src/trust.c src/ux.c src/text.c src/util.c src/runopts.c src/ipc/json.c
 tests/test_automem: tests/test_automem.c $(AUTOMEM_SRC)
 	$(CC) $(CFLAGS) -o $@ tests/test_automem.c $(AUTOMEM_SRC) $(LDLIBS)
+tests/test_goal: tests/test_goal.c src/engine/goal.c src/util.c src/log.c src/ipc/json.c
+	$(CC) $(CFLAGS) -o $@ tests/test_goal.c src/engine/goal.c src/util.c src/log.c src/ipc/json.c $(LDLIBS)
 tests/test_schedule: tests/test_schedule.c src/engine/schedule.c src/util.c src/log.c src/ipc/json.c
 	$(CC) $(CFLAGS) -o $@ tests/test_schedule.c src/engine/schedule.c src/util.c src/log.c src/ipc/json.c $(LDLIBS)
 tests/test_plugins: tests/test_plugins.c $(AGENTS_SRC)
@@ -298,6 +300,7 @@ SMOKE = tests/pty_smoke.py \
         tests/pty_new_conversation.py \
         tests/pty_rewind.py \
         tests/pty_context.py \
+        tests/pty_goal.py \
         tests/pty_output_style.py \
         tests/pty_mcp_json.py \
         tests/pty_thinking.py \
