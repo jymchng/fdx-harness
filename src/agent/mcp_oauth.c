@@ -322,6 +322,14 @@ static int register_client(McpSignIn *in, const JVal *meta, const char *url, vol
     return rc;
 }
 
+/* An address of the metadata that is shown on the terminal and given to the
+ * browser: no byte that acts there, and as safe as one that gets credentials. */
+int mcp_oauth_may_open(const char *url) {
+    for (const char *p = url; p && *p; p++)
+        if ((unsigned char)*p <= 0x20 || (unsigned char)*p >= 0x7f || *p == '#') return 0;
+    return mcp_oauth_may_send(url);
+}
+
 int mcp_oauth_begin(McpSignIn *in, const McpServerCfg *c, int port, volatile int *stop, char *err, size_t errn) {
     memset(in, 0, sizeof *in);
     err[0] = 0;
@@ -387,15 +395,18 @@ int mcp_oauth_begin(McpSignIn *in, const McpServerCfg *c, int port, volatile int
             free(o);
         }
         const JVal *pkce = j_obj_get(meta, "code_challenge_methods_supported");
-        char *a = mcp_http_origin(authorize), *t = mcp_http_origin(in->token_url);
-        if (!a || !t || strpbrk(authorize, "# \r\n\t")) {
+        char *t = mcp_http_origin(in->token_url);
+        if (!*authorize || !t) {
             snprintf(err, errn, "The metadata of the authorization server has no usable addresses");
+            rc = -1;
+        } else if (!mcp_oauth_may_open(authorize)) {
+            said(err, errn, "Refusing to open the address of the authorization server: it must use https (or this machine) "
+                 "and have only plain characters", authorize);
             rc = -1;
         } else if (pkce && !in_list(pkce, "S256")) {
             snprintf(err, errn, "Incompatible auth server: does not support PKCE with S256");
             rc = -1;
         }
-        free(a);
         free(t);
     }
     if (rc == 0) {

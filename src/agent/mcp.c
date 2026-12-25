@@ -1544,6 +1544,8 @@ static void refused(McpServer *s) {
     int st = mcp_http_status(s->http);
     const char *head = mcp_http_challenge(s->http);
     char *error = mcp_oauth_challenge(head, "error"), *scope = mcp_oauth_challenge(head, "scope");
+    char name[64];
+    mcp_sanitize_name(s->cfg.name, name, sizeof name);
     if (s->own_auth) {
         snprintf(s->err, sizeof s->err, "HTTP %d: the server refused the Authorization header of its %s", st,
                  s->cfg.helper ? "headersHelper or its entry" : "entry");
@@ -1555,12 +1557,12 @@ static void refused(McpServer *s) {
         if (st == 403 && error && !strcmp(error, "insufficient_scope")) {
             char *shown = utf8_visible(scope ? scope : "?");
             snprintf(s->err, sizeof s->err, "needs additional permissions (scope: \"%.100s\"); "
-                     "/mcp login %.60s signs in again", shown, s->cfg.name);
+                     "/mcp login %.60s signs in again", shown, name);
             free(shown);
             if (scope && *scope) mcp_oauth_wants(&s->cfg, scope);
         } else
             snprintf(s->err, sizeof s->err, "needs you to sign in%s (HTTP %d): /mcp login %.60s, or `fdx mcp login %.60s`",
-                     s->token || s->rejected ? " again" : "", st, s->cfg.name, s->cfg.name);
+                     s->token || s->rejected ? " again" : "", st, name, name);
     }
     log_msg(LOG_WARN, "mcp: '%s': %s", s->cfg.name, s->err);
     free(error);
@@ -2485,11 +2487,17 @@ char *mcp_tell_auth(McpSet *m) {
     for (int i = 0; m && i < m->n; i++) {
         McpServer *s = &m->srv[i];
         if (pthread_mutex_trylock(&s->io) != 0) continue;       /* it connects now: the next time */
-        if (s->tell_auth && s->needs_auth && !mcp_oauth_told(&s->cfg, 1)) sb_addf(&b, "%s%s", b.len ? ", " : "", s->cfg.name);
+        if (s->tell_auth && s->needs_auth && !mcp_oauth_told(&s->cfg, 1)) {
+            char name[64];
+            mcp_sanitize_name(s->cfg.name, name, sizeof name);
+            sb_addf(&b, "%s%s", b.len ? ", " : "", name);
+        }
         s->tell_auth = 0;
         pthread_mutex_unlock(&s->io);
     }
-    return b.s;
+    if (b.len) return b.s;
+    sb_free(&b);
+    return NULL;
 }
 
 /* ---- lifecycle ------------------------------------------------------ */

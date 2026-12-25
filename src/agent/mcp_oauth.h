@@ -40,6 +40,8 @@ int mcp_oauth_told(const McpServerCfg *c, int set);
 char *mcp_oauth_challenge(const char *header, const char *name);
 /* Credentials go only over TLS or to this machine. */
 int mcp_oauth_may_send(const char *url);
+/* The same for the page of a sign-in, which must also be harmless to print. */
+int mcp_oauth_may_open(const char *url);
 
 /* ---- one sign-in ---- */
 typedef struct McpSignIn {

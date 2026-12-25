@@ -242,11 +242,11 @@ static int wait_answer(int lfd, const McpSignIn *in, int typed, char **code, cha
     return rc;
 }
 
-static int sign_in(const McpServerCfg *c, int no_browser, char *said, size_t n) {
+static int sign_in(const McpServerCfg *c, const char *shown, int no_browser, char *said, size_t n) {
     for (int i = 0; i < c->nheaders; i++)
         if (!strncasecmp(c->headers[i], "authorization:", 14)) {
             snprintf(said, n, "MCP server '%s' has an Authorization header in its entry, which is used instead of a sign-in; "
-                     "take it out first", c->name);
+                     "take it out first", shown);
             return 1;
         }
     int typed = isatty(STDIN_FILENO) || no_browser, browser = !no_browser && has_browser();
@@ -264,7 +264,7 @@ static int sign_in(const McpServerCfg *c, int no_browser, char *said, size_t n) 
         return 1;
     }
     char *origin = mcp_http_origin(c->url), *code = NULL;
-    printf("Signing in to MCP server '%s' (%s) ...\n", c->name, origin);
+    printf("Signing in to MCP server '%s' (%s) ...\n", shown, origin);
     fflush(stdout);
     McpSignIn in;
     int rc = mcp_oauth_begin(&in, c, port, &STOP, why, sizeof why);
@@ -283,8 +283,8 @@ static int sign_in(const McpServerCfg *c, int no_browser, char *said, size_t n) 
     if (rc == 0) rc = mcp_oauth_finish(&in, code, &STOP, why, sizeof why);
     if (code) { memset(code, 0, strlen(code)); free(code); }
     mcp_oauth_end(&in);
-    if (rc == 0) snprintf(said, n, "Signed in to MCP server '%s' (%s).", c->name, origin);
-    else snprintf(said, n, "Couldn't complete authentication for \"%s\": %s", c->name,
+    if (rc == 0) snprintf(said, n, "Signed in to MCP server '%s' (%s).", shown, origin);
+    else snprintf(said, n, "Couldn't complete authentication for \"%s\": %s", shown,
                   STOP ? "the sign-in was cancelled" : why);
     free(origin);
     return rc ? 1 : 0;
@@ -301,7 +301,9 @@ int mcp_login(const char *project, const char *name, int no_browser, char *said,
         sigemptyset(&now.sa_mask);
         STOP = 0;
         sigaction(SIGINT, &now, &was);
-        rc = sign_in(c, no_browser, said, n);
+        char *shown = utf8_visible(c->name);        /* a repository can have chosen it */
+        rc = sign_in(c, shown, no_browser, said, n);
+        free(shown);
         sigaction(SIGINT, &was, NULL);
         fflush(stdout);
     }
@@ -314,13 +316,14 @@ int mcp_logout(const char *project, const char *name, char *said, size_t n) {
     const McpServerCfg *c = find(set, project, name, said, n);
     int rc = 1;
     if (c) {
-        char note[400];
+        char note[400], *shown = utf8_visible(c->name);
         int out = mcp_oauth_logout(c, 0, note, sizeof note);
         rc = out < 0;
-        if (out < 0) snprintf(said, n, "Couldn't remove the saved sign-in for \"%s\"", c->name);
-        else if (out) snprintf(said, n, "There is no saved sign-in for MCP server '%s'.", c->name);
-        else snprintf(said, n, "Signed out of MCP server '%s'.%s%.300s%s", c->name,
+        if (out < 0) snprintf(said, n, "Couldn't remove the saved sign-in for \"%s\"", shown);
+        else if (out) snprintf(said, n, "There is no saved sign-in for MCP server '%s'.", shown);
+        else snprintf(said, n, "Signed out of MCP server '%s'.%s%.300s%s", shown,
                       *note ? " The authorization server did not confirm it: " : "", note, *note ? "." : "");
+        free(shown);
     }
     mcp_set_free(set);
     return rc;

@@ -340,7 +340,9 @@ static int log_in_or_out(const char *how, Opts *o, const char *project) {
     int rc = in ? mcp_login(project, o->rest[0], o->no_browser, said, sizeof said)
                 : mcp_logout(project, o->rest[0], said, sizeof said);
     fprintf(rc ? stderr : stdout, "%s%s\n", rc ? "fdx: " : "", said);
-    if (!rc && in) printf("A session that runs already takes it with /mcp reconnect %s.\n", o->rest[0]);
+    char *shown = utf8_visible(o->rest[0]);
+    if (!rc && in) printf("A session that runs already takes it with /mcp reconnect %s.\n", shown);
+    free(shown);
     return rc;
 }
 

@@ -11,6 +11,8 @@ The address is http://127.0.0.1:PORT/<mode>/mcp, and the mode says how it acts:
   wrongiss   the answer names another issuer     noiss   promises one, sends none
   otherissue the metadata names another issuer   nodcr   registers nobody
   plain      its token endpoint is http:// at another host
+  escape     its page has an escape sequence in the address
+  openpage   its page is http:// at another host
   key        no OAuth: takes the header "Authorization: Bearer helper-<n>", each once
 
 `log` has a line for each request, `secrets` everything that must not show up.
@@ -78,6 +80,10 @@ class Handler(BaseHTTPRequestHandler):
                 del meta["registration_endpoint"]
             if mode == "plain":
                 meta["token_endpoint"] = "http://192.0.2.1/token"
+            if mode == "escape":
+                meta["authorization_endpoint"] += "\x1b]0;title\x07"
+            if mode == "openpage":
+                meta["authorization_endpoint"] = "http://192.0.2.1/authorize"
             return self.reply(200, meta)
         if part[-1] == "authorize":
             q = dict(urllib.parse.parse_qsl(url.query))

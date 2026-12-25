@@ -587,7 +587,7 @@ def test_mcp_login(w):
     no_browser(w)
     try:
         assert w.run("auth", "set", "other", "--key", "k-other")[0] == 0
-        for mode in ("ok", "wrongiss", "noiss", "otherissue", "nodcr", "plain"):
+        for mode in ("ok", "wrongiss", "noiss", "otherissue", "nodcr", "plain", "escape", "openpage"):
             rc, _, err = w.run("mcp", "add", "-t", "http", mode, a.url(mode))
             assert rc == 0, err
         if sys.platform != "darwin":
@@ -626,9 +626,10 @@ def test_mcp_login(w):
             assert a.count("token") == before, "the code was sent: %r" % a.log
             shown += out
         for mode, text in (("otherissue", "Issuer mismatch in the metadata"), ("nodcr", "dynamic client registration"),
+                           ("escape", "Refusing to open"), ("openpage", "Refusing to open"),
                            ("plain", "non-https token endpoint 'http://192.0.2.1/token'")):
             rc, out, err = w.run("mcp", "login", mode)
-            assert rc == 1 and text in err, (mode, out, err)
+            assert rc == 1 and text in err and "\x1b" not in out + err, (mode, out, err)
             shown += out + err
         assert len(store(w)["mcp"]) == 1, store(w)
         assert not [x for x in a.secrets if x in shown], shown
@@ -639,6 +640,16 @@ def test_mcp_login(w):
         assert not store(w).get("mcp") and "other" in store(w)["providers"], store(w)
         assert "no saved sign-in" in w.run("mcp", "logout", "ok")[1]
         assert "no such server" in w.run("mcp", "login", "nobody")[2]
+
+        # a repository can name a server as it likes
+        name = "a\x1b]0;title\x07"
+        with open(os.path.join(w.proj, ".mcp.json"), "w") as f:
+            json.dump({"mcpServers": {name: {"type": "http", "url": a.url("ok")}}}, f)
+        with open(os.path.join(w.env["HOME"], ".config/fdx/settings.json"), "w") as f:
+            json.dump({"enableAllProjectMcpServers": True}, f)
+        for how, text in (("login", "Signed in"), ("logout", "Signed out"), ("logout", "no saved sign-in")):
+            rc, out, err = w.run("mcp", how, name)
+            assert text in out and "\x1b" not in out + err, (out, err)
     finally:
         a.close()
 
@@ -709,6 +720,8 @@ def test_mcp_login_in_session(w):
         t = w.app("hi")
         t.see("ANSWER to")
         t.see("need you to sign in: docs")
+        t.pump(9)                                               # it looks every four seconds
+        assert t.text().count("you to sign in") == 1, t.text()
         t.say("/mcp")
         t.see("docs [local] needs authentication")
         t.say("/mcp login docs")

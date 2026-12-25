@@ -1359,6 +1359,11 @@ static void test_oauth_parts(void) {
     CHECK(!mcp_oauth_may_send("http://localhost.example/t") && !mcp_oauth_may_send("http://127.0.0.1@a.example/t"));
     CHECK(!mcp_oauth_may_send("ftp://localhost/t") && !mcp_oauth_may_send(NULL));
 
+    CHECK(mcp_oauth_may_open("https://a.example/authorize?x=1") && mcp_oauth_may_open("http://127.0.0.1:1/a"));
+    CHECK(!mcp_oauth_may_open("http://a.example/authorize") && !mcp_oauth_may_open("javascript:alert(1)"));
+    CHECK(!mcp_oauth_may_open("https://a.example/\033]0;x\007") && !mcp_oauth_may_open("https://a.example/\302\233m"));
+    CHECK(!mcp_oauth_may_open("https://a.example/a b") && !mcp_oauth_may_open("https://a.example/\177"));
+
     McpSignIn in = { .state = (char *)"st", .issuer = (char *)"https://as.example", .iss_promised = 1 };
     static const struct { const char *answer; int want; } A[] = {
         { "http://localhost:1/callback?code=c%2F1+2&state=st&iss=https%3A%2F%2Fas.example", 0 },
