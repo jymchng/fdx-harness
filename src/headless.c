@@ -1472,6 +1472,8 @@ int headless_main(const char *project, const char *prompt_arg,
             rules_free(r.deny, r.ndeny);
             return 1;
         }
+        if (!strcmp(model.provider, "mock"))
+            fprintf(stderr, "fdx: the built-in simulator answers, not a model.\n");
     }
     managed_rules(&r);
     SessionManager mgr;

@@ -248,6 +248,7 @@ typedef struct {
     char trustm_ask;                 /* 'r' revoke one / 'R' reset all waits for ctrl+x */
     StopConfirm hub_agent_ask;       /* stop of one agent in the details pane */
     int64_t hub_quit_ms;             /* first Ctrl+C in the hub */
+    char *first_message;             /* sent while `opening`; what is typed after it stays in new_ed */
     int send_on_open;                /* Enter came while the session was starting */
     char unopened[16];               /* started here, runs, but did not open yet: what is
                                         typed next is meant for it */

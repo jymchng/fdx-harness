@@ -345,6 +345,8 @@ static void apply_env_overrides(Config *c) {
                                           : !strcmp(aw, "narrow") ? 1 : 0; }
     c->discover_models = env_bool(getenv("FDX_DISCOVER_MODELS"), c->discover_models);
     c->auto_respawn = env_bool(getenv("FDX_AUTO_RESPAWN"), c->auto_respawn);
+    { const char *view = getenv("FDX_START_VIEW");
+      if (view && *view) c->start_agents = !strcmp(view, "agents"); }
     { const char *is = getenv("FDX_IDLE_STOP_SECONDS");
       if (is && *is) c->idle_stop_seconds = atoi(is) > 0 ? atoi(is) : 0; }
     const char *pme = getenv("FDX_PERMISSION_MODE");
@@ -1959,7 +1961,7 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     c->managed_again = 0;
     snprintf(c->box_root, sizeof c->box_root, "%s", project_root ? project_root : "");
     c->claude_model[0] = c->unused_keys[0] = 0;
-    c->settings_read = 0;
+    c->settings_read = c->start_agents = 0;
     c->nunread = c->nrates = c->nfallback = 0;
     c->nefforts = c->thinking_off = c->thinking_summaries = 0;
     c->rate_multiplier = 0;

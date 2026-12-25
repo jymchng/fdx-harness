@@ -7072,6 +7072,15 @@ static int open_started(App *ap, TuiSession *t) {
 }
 
 static void send_waiting(App *ap) {
+    if (ap->first_message && ap->cur) {
+        char *later = xstrdup(ap->cur->ed.buf.s ? ap->cur->ed.buf.s : "");
+        ed_set_text(&ap->cur->ed, ap->first_message);
+        free(ap->first_message);
+        ap->first_message = NULL;
+        submit_input(ap);
+        if (ap->cur && *later) ed_set_text(&ap->cur->ed, later);
+        free(later);
+    }
     if (ap->send_on_open && !ap->resend) submit_input(ap);
     ap->send_on_open = 0;
 }
@@ -7191,7 +7200,12 @@ static void finish_session_create(App *ap) {
             else if (ap->copy.kind == COPY_CLEAR) clear_started(ap, t, opened);
             if (opened) app_report_rules(ap, t->project);
             if (opened) send_waiting(ap);
-            else ap->send_on_open = 0;
+            else {
+                ap->send_on_open = 0;
+                if (ap->first_message && !ap->new_ed.buf.len) ed_set_text(&ap->new_ed, ap->first_message);
+                free(ap->first_message);
+                ap->first_message = NULL;
+            }
             if (!was_resume)
                 snprintf(t->task, sizeof t->task, "%.511s",
                          ap->create_task ? ap->create_task : "");
@@ -7207,6 +7221,11 @@ static void finish_session_create(App *ap) {
     } else {
         const char *err = ap->create_err[0] ? ap->create_err : "Session creation failed.";
         ap->send_on_open = 0;
+        if (ap->first_message) {
+            ed_set_text(&ap->new_ed, ap->first_message);
+            free(ap->first_message);
+            ap->first_message = NULL;
+        }
         if (ap->copy.kind == COPY_CLEAR) clear_failed(ap);
         copy_forget(ap);                          /* it is saved, and /resume opens it */
         if (ap->cur) sys_msg_error(ap, err);
@@ -10518,7 +10537,8 @@ static void dispatch_key(App *ap, Key *k) {
                 case K_ENTER: {
                     if (ed_backslash_newline(e)) break;
                     if (ap->pending_create) {   /* a session is just starting: send it there */
-                        ap->send_on_open = e->buf.len > 0;
+                        if (ap->opening && !ap->first_message && !ap->create_task) ap->first_message = ed_submit(e);
+                        else ap->send_on_open = e->buf.len > 0;
                         break;
                     }
                     if (send_to_unopened(ap)) break;
