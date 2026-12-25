@@ -16,6 +16,7 @@
 #define _GNU_SOURCE
 #endif
 #include "agent/sandbox.h"
+#include "session/sidecar.h"
 #include "agents.h"
 #include "cmdtext.h"
 #include "managed.h"
@@ -37,6 +38,7 @@
 #include "diffutil.h"
 #include "shellstate.h"
 #include "agent/provider_registry.h"
+#include "account.h"
 #include "mcp_login.h"
 #include "form.h"
 #include "keymap.h"
@@ -316,6 +318,10 @@ void app_sync_sessions(App *ap) {
 
 /* ---- persisted-conversation picker (--resume, /resume) ---- */
 
+static StoredSession *resume_at(App *ap) {
+    return ap->resume_m ? &ap->resume_v[ap->resume_idx[ap->resume_sel]] : NULL;
+}
+
 static void resume_filter(App *ap) {
     free(ap->resume_idx);
     ap->resume_idx = NULL;
@@ -324,13 +330,12 @@ static void resume_filter(App *ap) {
     size_t cap = 0;
     for (size_t i = 0; i < ap->resume_n; i++) {
         StoredSession *s = &ap->resume_v[i];
-        int match = 1;
+        if (ap->resume_branch[0] && strcmp(s->branch, ap->resume_branch)) continue;
         if (q[0]) {
             char hay[640];
             snprintf(hay, sizeof hay, "%s %s", s->id, s->title);
-            match = fuzzy_match(q, hay) || strcasestr(hay, q) != NULL;
+            if (!fuzzy_match(q, hay) && !strcasestr(hay, q) && !strcasestr(s->branch, q)) continue;
         }
-        if (!match) continue;
         if (ap->resume_m == cap) {
             cap = cap ? cap * 2 : 16;
             ap->resume_idx = xrealloc(ap->resume_idx, cap * sizeof *ap->resume_idx);
@@ -343,12 +348,46 @@ static void resume_filter(App *ap) {
 }
 
 static void resume_reload(App *ap) {
+    char id[64] = "", project[PATH_MAX] = "";
+    const StoredSession *was = resume_at(ap);
+    if (was) {                                   /* the same row stays chosen */
+        snprintf(id, sizeof id, "%s", was->id);
+        snprintf(project, sizeof project, "%s", was->project);
+    }
     free(ap->resume_v);
     ap->resume_v = NULL;
     ap->resume_n = 0;
-    smgr_list_persisted_ex(&ap->smgr, ap->root, ap->resume_show_archived,
-                           &ap->resume_v, &ap->resume_n);
+    if (ap->resume_scope == RESUME_TREES)
+        smgr_list_worktrees(ap->root, ap->resume_show_archived, &ap->resume_v, &ap->resume_n);
+    else
+        smgr_list_persisted_ex(&ap->smgr, ap->resume_scope == RESUME_ALL ? NULL : ap->root, ap->resume_show_archived,
+                               &ap->resume_v, &ap->resume_n);
     resume_filter(ap);
+    for (size_t i = 0; id[0] && i < ap->resume_m; i++) {
+        const StoredSession *s = &ap->resume_v[ap->resume_idx[i]];
+        if (!strcmp(s->id, id) && !strcmp(s->project, project)) ap->resume_sel = (int)i;
+    }
+}
+
+static void resume_show(App *ap, char *text, const char *title) {
+    free(ap->resume_text);
+    ap->resume_text = text;
+    ap->resume_text_top = ap->resume_text_talk = 0;
+    char *shown = utf8_visible(title);
+    snprintf(ap->resume_text_title, sizeof ap->resume_text_title, "%s", shown);
+    free(shown);
+}
+
+/* 1 when the repository of path has worktrees beside its main checkout */
+static int has_worktrees(const char *path) {
+    WtPlace at;
+    if (wt_place(path, &at) != 0) return 0;
+    if (at.linked) return 1;
+    size_t n = 0;
+    char *dir = path_join(at.gitdir, "worktrees"), **names = fs_list_dir(dir, &n);
+    if (names) fs_free_list(names, n);
+    free(dir);
+    return n > 0;
 }
 
 void app_open_resume_picker(App *ap) {
@@ -357,6 +396,15 @@ void app_open_resume_picker(App *ap) {
     ap->resume_note[0] = 0;
     ap->resume_rename_active = 0;
     ap->resume_show_archived = 0;
+    ap->resume_searching = 0;
+    ap->resume_scope = RESUME_HERE;
+    ap->resume_trees = has_worktrees(ap->root);
+    ap->resume_branch[0] = 0;
+    free(ap->resume_text);
+    ap->resume_text = NULL;
+    free(ap->resume_v);
+    ap->resume_v = NULL;
+    ap->resume_n = ap->resume_m = 0;
     resume_reload(ap);
     ap->state = ST_RESUME;
     ap->dirty = 1;
@@ -365,8 +413,10 @@ void app_open_resume_picker(App *ap) {
 void app_open_resume_picker_for(App *ap, const char *name) {
     app_open_resume_picker(ap);
     if (!name) return;
+    ap->resume_searching = 1;
+    if (ap->resume_trees) ap->resume_scope = RESUME_TREES;     /* where a name is looked for */
     ed_set_text(&ap->resume_ed, name);
-    resume_filter(ap);
+    resume_reload(ap);
 }
 
 static void cmd_resume(App *ap, const char *ref);
@@ -1603,7 +1653,7 @@ static void app_build_model_popup_ex(App *ap, int with_default) {
      * goes wrong is reported and the static catalog is shown instead. */
     char **live = NULL;
     size_t nlive = 0;
-    if (ap->cfg.discover_models) {
+    if (ap->cfg.discover_models || provider_dialect_resolve(ap->cfg.provider, ap->cfg.default_model, ap->cfg.dialect) == PROV_DIALECT_CODEX) {
         char err[160];
         if (model_discovery_fetch(&ap->cfg, &live, &nlive, err, sizeof err) != 0) {
             if (ap->cur)
@@ -4410,8 +4460,11 @@ static void persist_approval_rule(App *ap, TuiSession *t) {
     config_perm_add(&ap->cfg.perm_allow, rule, PERM_SRC_RUNTIME);
     char path[1024];
     perm_scope_path(ap, "local", path, sizeof path);
-    if (config_perm_settings_add(path, "allow", rule) == 0)
-        sys_msg(ap, xstrdupf("Saved permission rule %s to %s", rule, path_tilde(path)));
+    if (config_perm_settings_add(path, "allow", rule) == 0) {
+        char *seen = plain_sight(rule, 1);
+        sys_msg(ap, xstrdupf("Saved permission rule %s to %s", seen, path_tilde(path)));
+        free(seen);
+    }
 }
 
 /* Resolve one approval with the chosen option. The scope matters: the
@@ -6174,6 +6227,16 @@ static void run_command(App *ap, const char *line) {
                 }
             sys_msg_error(ap, "Unknown theme — try /theme for the list.");
         } else app_open_theme_popup(ap);
+    } else if (!strcmp(cmd, "/login") || !strcmp(cmd, "/logout")) {
+        char said[900] = "";
+        int bad;
+        if (!strcmp(cmd, "/login")) {
+            term_suspend();                 /* as an editor: the address must be easy to copy */
+            bad = account_login(said, sizeof said);
+            term_resume();
+        } else bad = account_logout(said, sizeof said);
+        if (bad) sys_msg_error(ap, said);
+        else sys_msg(ap, said);
     } else if (!strcmp(cmd, "/status")) {
         TuiSession *t = ap->cur;
         if (!t) { sys_msg(ap, "No session attached."); return; }
@@ -6195,6 +6258,7 @@ static void run_command(App *ap, const char *line) {
         const char *key = j_as_str(j_obj_get(about, "key_from"), ""), *at = j_as_str(j_obj_get(about, "address"), "");
         const char *model = j_as_str(j_obj_get(about, "model"), ""), *kind = j_as_bool(j_obj_get(about, "background"), 0)
             ? "background job · attached" : "interactive";
+        char *account = account_status();
         Sb msg; sb_init(&msg);
         sb_addf(&msg, "Version: %s\nSession kind: %s\n", j_as_str(j_obj_get(about, "version"), FDX_VERSION), kind);
         if (about)
@@ -6202,12 +6266,13 @@ static void run_command(App *ap, const char *line) {
                     j_as_str(j_obj_get(about, "provider"), ""), *at ? " · " : "", at, *key ? key : "none found");
         j_free(about);
         sb_addf(&msg,
-                 "session-%.8s · %s %s\nTask: %.300s\nCurrent: %.200s\nSession state: %.23s\nProject: %.300s\nMode: %s\nSettings files: %s",
-                 t->id, agent_status_sym(t->status), agent_status_str(t->status),
+                 "session-%.8s · %s %s\nAccount: %.300s\nTask: %.300s\nCurrent: %.200s\nSession state: %.23s\nProject: %.300s\nMode: %s\nSettings files: %s",
+                 t->id, agent_status_sym(t->status), agent_status_str(t->status), account,
                  t->task[0] ? t->task : "(none)",
                  t->op[0] ? t->op : "-",
                  t->state, t->project, ux_mode_label(ap->mode), files.s);
         sb_free(&files);
+        free(account);
         show_text(ap, POPUP_STATUS, msg.s);
     } else if (!strcmp(cmd, "/permissions")) cmd_permissions(ap, arg);
     else if (!strcmp(cmd, "/hooks")) cmd_hooks(ap);
@@ -8139,32 +8204,201 @@ static void maybe_respawn(App *ap) {
 
 /* Enter in the picker: attach when live, otherwise reopen the persisted id */
 static void resume_restore(App *ap) {
-    if (ap->resume_m == 0) return;
-    StoredSession *s = &ap->resume_v[ap->resume_idx[ap->resume_sel]];
-    if (ap->start_fork) {
-        char copy[FDX_SESSION_ID_LEN + 1];
-        int rc = smgr_fork(ap->root, s->id, ap->root, ap->start_id, copy);
-        if (rc != SMGR_OK) {
-            snprintf(ap->resume_note, sizeof ap->resume_note, "%s", smgr_strerror(rc));
-            ap->dirty = 1;
-            return;
-        }
-        epersist_copy_terms(ap->root, s->id, copy);
-        ap->start_fork = 0;
-        ap->start_id = NULL;
-        ap->resume_note[0] = 0;
-        start_session_resume(ap, ap->root, copy);
-        ap->dirty = 1;
-        return;
-    }
-    TuiSession *t = app_session_by_id(ap, s->id);
-    if (t && t->responds) {
+    StoredSession *s = resume_at(ap);
+    if (!s) return;
+    char home[PATH_MAX], id[FDX_SESSION_ID_LEN + 1];
+    snprintf(home, sizeof home, "%s", s->project);
+    snprintf(id, sizeof id, "%.8s", s->id);
+    ap->dirty = 1;
+    ap->resume_note[0] = 0;
+    TuiSession *t = ap->start_fork ? NULL : app_session_by_id(ap, id);
+    if (t && t->responds && !strcmp(t->project, home)) {
         attach_and_open(ap, t);
         return;
     }
-    ap->resume_note[0] = 0;
-    start_session_resume(ap, ap->root, s->id);
+    if (strcmp(home, ap->root)) {                       /* a conversation of another folder */
+        if (!fs_is_dir(home)) {
+            int rc = smgr_bring(home, id, ap->root);
+            if (rc != SMGR_OK) {
+                snprintf(ap->resume_note, sizeof ap->resume_note, "%s", smgr_strerror(rc));
+                return;
+            }
+            char *said = xstrdupf("The session's folder is gone: continued here (it was %s)", home);
+            toast(ap, UX_TOAST_ERROR, said);
+            free(said);
+            snprintf(home, sizeof home, "%s", ap->root);
+        } else if (!smgr_same_repository(ap->root, home) || (!ap->start_fork && !trust_is_trusted(home))) {
+            char *q = bash_quote(home);
+            char *cmd = xstrdupf("cd %s && fdx --resume %s%s", q, id, ap->start_fork ? " --fork-session" : "");
+            int sent = ux_clip_mode(ap->cfg.clipboard, term_osc52_enabled()) == UX_CLIP_OSC52;
+            if (sent) term_copy(cmd);
+            char *shown = utf8_visible(cmd);
+            resume_show(ap, xstrdupf("This conversation belongs to %s. In a shell, this opens it%s:\n\n%s\n",
+                                     smgr_same_repository(ap->root, home) ? "a worktree that you have not trusted" : "another project",
+                                     sent ? ", and it is sent to the clipboard" : "", shown), s->title);
+            free(shown);
+            free(cmd);
+            free(q);
+            return;
+        }
+    }
+    if (ap->start_fork) {
+        char copy[FDX_SESSION_ID_LEN + 1];
+        int rc = smgr_fork(home, id, ap->root, ap->start_id, copy);
+        if (rc != SMGR_OK) {
+            snprintf(ap->resume_note, sizeof ap->resume_note, "%s", smgr_strerror(rc));
+            return;
+        }
+        epersist_copy_terms(ap->root, id, copy);
+        ap->start_fork = 0;
+        ap->start_id = NULL;
+        start_session_resume(ap, ap->root, copy);
+        return;
+    }
+    start_session_resume(ap, home, id);
+}
+
+/* Space: the conversation itself, over the list */
+static void resume_preview(App *ap) {
+    const StoredSession *s = resume_at(ap);
+    if (!s) return;
+    char *text = storage_read_text(s->project, s->id, 200000);
+    resume_show(ap, text ? text : xstrdup("Nothing was said in this conversation."), s->title);
+    ap->resume_text_talk = 1;
+    ap->resume_text_top = INT_MAX;               /* its end */
+}
+
+static void resume_text_key(App *ap, const Key *k) {
+    int page = term_h() > 10 ? term_h() - 8 : 2, *top = &ap->resume_text_top;
+    if (k->code == K_ENTER) {
+        free(ap->resume_text);
+        ap->resume_text = NULL;
+        if (ap->resume_text_talk) resume_restore(ap);
+    } else if (k->code == K_UP || (k->code == K_CHAR && k->cp == 'k')) --*top;
+    else if (k->code == K_DOWN || (k->code == K_CHAR && k->cp == 'j')) ++*top;
+    else if (k->code == K_PGUP) *top -= page;
+    else if (k->code == K_PGDN) *top += page;
+    else if (k->code == K_HOME) *top = 0;
+    else if (k->code == K_END) *top = INT_MAX - page - 1;
+    else if (k->code == K_ESC || k->code == CTRL_KEY('c') || k->code == CTRL_KEY('g') || k->code == CTRL_KEY('v') ||
+             (k->code == K_CHAR && (k->cp == ' ' || k->cp == 'q'))) {
+        free(ap->resume_text);
+        ap->resume_text = NULL;
+    }
+    if (*top < 0) *top = 0;
+}
+
+static void resume_key(App *ap, const Key *k) {
+    Editor *e = &ap->resume_ed;
+    StoredSession *s = resume_at(ap);
     ap->dirty = 1;
+    if (ap->resume_text) { resume_text_key(ap, k); return; }
+    if (ap->resume_rename_active) {              /* Ctrl+R prompt owns the keys */
+        if (k->code == K_ENTER) {
+            char *name = name_clean(ap->resume_rename_ed.buf.s);
+            TuiSession *t = s ? app_session_by_id(ap, s->id) : NULL;
+            int rc = 0;
+            if (s && *name) {
+                rc = t && t->attached ? rename_session(ap, t, name) : smgr_rename_persisted(s->project, s->id, name);
+                if (rc != 0) snprintf(ap->resume_note, sizeof ap->resume_note, "The name was not saved.");
+            }
+            free(name);
+            ap->resume_rename_active = 0;
+            resume_reload(ap);
+        } else if (k->code == K_ESC) ap->resume_rename_active = 0;
+        else line_key(&ap->resume_rename_ed, k);
+        return;
+    }
+    ap->resume_note[0] = 0;
+    switch (k->code) {
+        case K_CHAR:
+            if (!ap->resume_searching) {
+                if (k->cp == ' ') { resume_preview(ap); return; }
+                if (k->cp == 'k' || k->cp == 'j') {
+                    ap->resume_sel += k->cp == 'j' ? 1 : -1;
+                    break;
+                }
+                ap->resume_searching = 1;
+                if (k->cp == '/') return;
+            }
+            ap->resume_sel = 0;
+            ed_insert_cp(e, k->cp);
+            resume_filter(ap);
+            break;
+        case K_PASTE:
+            ap->resume_searching = 1;
+            ap->resume_sel = 0;
+            line_key(e, k);
+            resume_filter(ap);
+            break;
+        case K_BSP:
+            if (!e->buf.len) ap->resume_searching = 0;
+            ed_backspace(e);
+            resume_filter(ap);
+            break;
+        case K_DEL: case K_LEFT: case K_RIGHT: case K_HOME: case K_END:
+        case CTRL_KEY('u'): case CTRL_KEY('k'): case CTRL_KEY('y'):
+            line_key(e, k);
+            resume_filter(ap);
+            break;
+        case CTRL_KEY('v'): resume_preview(ap); break;
+        case CTRL_KEY('a'):
+            ap->resume_scope = ap->resume_scope == RESUME_ALL ? RESUME_HERE : RESUME_ALL;
+            resume_reload(ap);
+            break;
+        case CTRL_KEY('w'):
+            if (!ap->resume_trees) break;
+            ap->resume_scope = ap->resume_scope == RESUME_TREES ? RESUME_HERE : RESUME_TREES;
+            resume_reload(ap);
+            break;
+        case CTRL_KEY('b'):
+            if (ap->resume_branch[0]) ap->resume_branch[0] = 0;
+            else {
+                smgr_branch_of(ap->root, ap->resume_branch, sizeof ap->resume_branch);
+                if (!ap->resume_branch[0]) snprintf(ap->resume_note, sizeof ap->resume_note, "This folder is on no git branch.");
+            }
+            resume_reload(ap);
+            break;
+        case CTRL_KEY('s'):
+            ap->resume_show_archived = !ap->resume_show_archived;
+            resume_reload(ap);
+            break;
+        case CTRL_KEY('e'):
+            if (!s) break;
+            if (smgr_archive_persisted(s->project, s->id, !s->archived) != 0)
+                snprintf(ap->resume_note, sizeof ap->resume_note, "The conversation could not be %s.",
+                         s->archived ? "brought back" : "archived");
+            resume_reload(ap);
+            break;
+        case CTRL_KEY('r'):
+            if (!s) break;
+            ap->resume_rename_active = 1;
+            ed_set_text(&ap->resume_rename_ed, s->title);
+            break;
+        case K_UP: ap->resume_sel--; break;
+        case K_DOWN: ap->resume_sel++; break;
+        case K_PGUP: ap->resume_sel -= 10; break;
+        case K_PGDN: ap->resume_sel += 10; break;
+        case K_ENTER: resume_restore(ap); return;
+        case K_TAB:                 /* the live Agents Hub stays reachable */
+            app_sync_sessions(ap);
+            ap->state = ST_AGENTS_HUB;
+            ap->hub_sel = 0;
+            return;
+        case K_ESC:
+            if (ap->resume_searching) {
+                ap->resume_searching = 0;
+                ed_clear(e);
+                resume_filter(ap);
+                break;
+            }   /* fall through */
+        case CTRL_KEY('c'): case CTRL_KEY('g'):
+            ap->state = ap->cur ? ST_CONVERSATION : ST_AGENTS_HUB;
+            return;
+        default: break;
+    }
+    if (ap->resume_sel >= (int)ap->resume_m) ap->resume_sel = (int)ap->resume_m - 1;
+    if (ap->resume_sel < 0) ap->resume_sel = 0;
 }
 
 /* ---- background task manager ---- */
@@ -9826,6 +10060,9 @@ static void dispatch_key(App *ap, Key *k) {
             if (ap->hub_sel >= (int)ap->hub_rows_n)
                 ap->hub_sel = ap->hub_rows_n ? (int)ap->hub_rows_n - 1 : 0;
             if (ap->hub_details) hub_fetch_agents(ap);
+        } else if (ap->state == ST_RESUME && ap->resume_text) {
+            ap->resume_text_top -= 3 * dir;
+            if (ap->resume_text_top < 0) ap->resume_text_top = 0;
         } else if (ap->state == ST_RESUME) {
             ap->resume_sel -= dir;
             if (ap->resume_sel < 0) ap->resume_sel = 0;
@@ -10173,89 +10410,7 @@ static void dispatch_key(App *ap, Key *k) {
         case ST_REWIND:
             rewind_key(ap, k);
             break;
-        case ST_RESUME: {
-            if (ap->resume_rename_active) {      /* Ctrl+R prompt owns the keys */
-                Editor *re = &ap->resume_rename_ed;
-                switch (k->code) {
-                    case K_ENTER:
-                        if (ap->resume_m > 0 && re->buf.len) {
-                            StoredSession *s = &ap->resume_v[ap->resume_idx[ap->resume_sel]];
-                            smgr_rename_persisted(ap->root, s->id, re->buf.s);
-                        }
-                        ap->resume_rename_active = 0;
-                        resume_reload(ap);
-                        break;
-                    case K_ESC:
-                        ap->resume_rename_active = 0;
-                        break;
-                    default: line_key(re, k); break;
-                }
-                ap->dirty = 1;
-                break;
-            }
-            Editor *e = &ap->resume_ed;
-            switch (k->code) {
-                case K_CHAR: ed_insert_cp(e, k->cp); resume_filter(ap); break;
-                case K_BSP: ed_backspace(e); resume_filter(ap); break;
-                case K_DEL: ed_delete(e); resume_filter(ap); break;
-                case K_LEFT: ed_left(e); break;
-                case K_RIGHT: ed_right(e); break;
-                case K_HOME: ed_home(e); break;
-                case K_END: ed_end(e); break;
-                case CTRL_KEY('a'):
-                    ap->resume_show_archived = !ap->resume_show_archived;
-                    resume_reload(ap);
-                    break;
-                case CTRL_KEY('e'): ed_end(e); break;
-                case CTRL_KEY('u'): ed_kill_home(e); resume_filter(ap); break;
-                case CTRL_KEY('k'): ed_kill_end(e); resume_filter(ap); break;
-                case CTRL_KEY('w'): ed_kill_word(e); resume_filter(ap); break;
-                case CTRL_KEY('y'): ed_yank(e); resume_filter(ap); break;
-                case CTRL_KEY('r'):
-                    if (ap->resume_m > 0) {
-                        StoredSession *s = &ap->resume_v[ap->resume_idx[ap->resume_sel]];
-                        ap->resume_rename_active = 1;
-                        ed_set_text(&ap->resume_rename_ed, s->title);
-                    }
-                    break;
-                case CTRL_KEY('d'):
-                    if (ap->resume_m > 0) {
-                        StoredSession *s = &ap->resume_v[ap->resume_idx[ap->resume_sel]];
-                        smgr_archive_persisted(ap->root, s->id, !s->archived);
-                        resume_reload(ap);
-                    }
-                    break;
-                case K_UP:
-                    if (ap->resume_sel > 0) ap->resume_sel--;
-                    break;
-                case K_DOWN:
-                    if (ap->resume_sel < (int)ap->resume_m - 1) ap->resume_sel++;
-                    break;
-                case K_PGUP:
-                    ap->resume_sel -= 10;
-                    if (ap->resume_sel < 0) ap->resume_sel = 0;
-                    break;
-                case K_PGDN:
-                    ap->resume_sel += 10;
-                    if (ap->resume_sel >= (int)ap->resume_m)
-                        ap->resume_sel = ap->resume_m ? (int)ap->resume_m - 1 : 0;
-                    break;
-                case K_ENTER:
-                    resume_restore(ap);
-                    break;
-                case K_TAB:                 /* the live Agents Hub stays reachable */
-                    app_sync_sessions(ap);
-                    ap->state = ST_AGENTS_HUB;
-                    ap->hub_sel = 0;
-                    break;
-                case K_ESC: case CTRL_KEY('c'): case CTRL_KEY('g'):
-                    ap->state = ap->cur ? ST_CONVERSATION : ST_AGENTS_HUB;
-                    break;
-                default: break;
-            }
-            ap->dirty = 1;
-            break;
-        }
+        case ST_RESUME: resume_key(ap, k); break;
         case ST_TEAM: {
             team_refresh_view(ap);
             size_t n = ap->team_view_n;

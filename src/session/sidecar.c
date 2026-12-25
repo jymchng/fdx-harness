@@ -39,6 +39,8 @@ int sidecar_read(const char *project, const char *id, Sidecar *sc) {
             snprintf(sc->uuid, sizeof sc->uuid, "%.39s", line + 5);
         else if (strncmp(line, "tree=", 5) == 0)
             snprintf(sc->tree, sizeof sc->tree, "%.*s", (int)sizeof sc->tree - 1, line + 5);
+        else if (strncmp(line, "branch=", 7) == 0)
+            snprintf(sc->branch, sizeof sc->branch, "%.127s", line + 7);
         else if (strncmp(line, "archived=", 9) == 0)
             sc->archived = atoi(line + 9) != 0;
     }
@@ -61,8 +63,40 @@ int sidecar_write(const char *project, const char *id, const Sidecar *sc) {
     fprintf(f, "\narchived=%d\n", sc->archived ? 1 : 0);
     if (sc->uuid[0]) fprintf(f, "uuid=%s\n", sc->uuid);
     if (sc->tree[0]) fprintf(f, "tree=%s\n", sc->tree);
+    if (sc->branch[0]) fprintf(f, "branch=%s\n", sc->branch);
     if (fclose(f) != 0) { unlink(tmp); return -1; }
     return rename(tmp, path) == 0 ? 0 : -1;
+}
+
+/* ---- what a prompt changes ---- */
+
+void smgr_branch_of(const char *path, char *out, size_t n) {
+    WtPlace at;
+    out[0] = 0;
+    if (wt_place(path, &at) != 0) return;
+    char *head = path_join(at.gitdir, "HEAD"), line[300];
+    FILE *f = at.gitdir[0] ? fopen(head, "re") : NULL;
+    free(head);
+    if (!f) return;
+    if (fgets(line, sizeof line, f) && !strncmp(line, "ref: refs/heads/", 16)) {
+        line[strcspn(line, "\r\n")] = 0;
+        char *shown = utf8_visible(line + 16);
+        if (strlen(shown) < n) snprintf(out, n, "%s", shown);
+        free(shown);
+    }
+    fclose(f);
+}
+
+int smgr_note_prompt(const char *project, const char *id) {
+    char branch[128];
+    Sidecar sc;
+    if (!project || !session_id_valid(id)) return -1;
+    sidecar_read(project, id, &sc);
+    smgr_branch_of(sc.tree[0] ? sc.tree : project, branch, sizeof branch);
+    if (!strcmp(sc.branch, branch) && !sc.archived) return 0;
+    snprintf(sc.branch, sizeof sc.branch, "%s", branch);
+    sc.archived = 0;
+    return sidecar_write(project, id, &sc);
 }
 
 /* ---- the worktree a session is in ---- */

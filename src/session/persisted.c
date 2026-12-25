@@ -42,30 +42,38 @@ int smgr_archive_persisted(const char *project, const char *id, int archived) {
     return sidecar_write(project, id, &sc);
 }
 
+int smgr_delete_persisted(const FdxRuntimeDir *rt, const char *project, const char *id,
+                          void (*gone)(const char *id)) {
+    if (!project || !session_id_valid(id)) return SMGR_ERR_NOTFOUND;
+    int fd = session_lock_acquire(rt, id);
+    if (fd < 0) return SMGR_ERR_RUNTIME;        /* it runs, or starts just now */
+    int rc = storage_delete_session(project, id) == 0 ? SMGR_OK : SMGR_ERR_GENERIC;
+    if (rc == SMGR_OK) {
+        char path[1300];
+        sidecar_path(project, id, path, sizeof path);
+        unlink(path);
+        run_prompt_path(project, id, path, sizeof path);
+        unlink(path);
+        run_tools_path(project, id, path, sizeof path);
+        unlink(path);
+        if (gone) gone(id);
+    }
+    session_lock_release(fd);
+    return rc;
+}
+
 int smgr_cleanup(const FdxRuntimeDir *rt, const char *project, int days, const char *keep,
                  void (*gone)(const char *id)) {
     StoredSession *v = NULL;
     size_t n = 0;
     int count = 0;
+    if (!project) return 0;
     long before = (long)time(NULL) - (long)days * 24 * 60 * 60;
     if (days < 1 || smgr_list_persisted_ex(NULL, project, 1, &v, &n) < 0) return 0;
     for (size_t i = 0; i < n; i++) {
         /* no time: nothing says that it is old */
         if (v[i].last_active <= 0 || v[i].last_active >= before || (keep && !strcmp(v[i].id, keep))) continue;
-        int fd = session_lock_acquire(rt, v[i].id);
-        if (fd < 0) continue;                   /* it runs, or starts just now */
-        if (storage_delete_session(project, v[i].id) == 0) {
-            char path[1300];
-            sidecar_path(project, v[i].id, path, sizeof path);
-            unlink(path);
-            run_prompt_path(project, v[i].id, path, sizeof path);
-            unlink(path);
-            run_tools_path(project, v[i].id, path, sizeof path);
-            unlink(path);
-            if (gone) gone(v[i].id);
-            count++;
-        }
-        session_lock_release(fd);
+        count += smgr_delete_persisted(rt, project, v[i].id, gone) == SMGR_OK;
     }
     free(v);
     return count;
@@ -127,7 +135,36 @@ int smgr_has_persisted(const char *project, const char *id) {
     return found;
 }
 
+/* The file of a conversation: its project and id */
+static int ref_of_path(const char *path, char *project, size_t n, char *id) {
+    char *home = fs_home_dir(), *dir = path_join(home, ".local/share/fdx/sessions"), real[PATH_MAX], ours[PATH_MAX];
+    free(home);
+    int rc = SMGR_ERR_NOTFOUND;
+    char *slash = path[0] == '/' && realpath(path, real) ? strrchr(real, '/') : NULL;
+    if (slash && realpath(dir, ours) && strlen(ours) == (size_t)(slash - real) && !strncmp(real, ours, (size_t)(slash - real)) &&
+        strlen(slash) == 1 + 17 + FDX_SESSION_ID_LEN + 4 && !strcmp(slash + 1 + 17 + FDX_SESSION_ID_LEN, ".fdx")) {
+        StoredSession *v = NULL;
+        size_t nv = 0;
+        char hash[18];
+        snprintf(id, FDX_SESSION_ID_LEN + 1, "%s", slash + 18);
+        storage_list_sessions(NULL, &v, &nv);
+        for (size_t i = 0; i < nv && rc != SMGR_OK; i++) {
+            snprintf(hash, sizeof hash, "%016llx-", (unsigned long long)hash_str(v[i].project));
+            if (strcmp(v[i].id, id) || strncmp(slash + 1, hash, 17)) continue;
+            snprintf(project, n, "%s", v[i].project);
+            rc = SMGR_OK;
+        }
+        free(v);
+    }
+    free(dir);
+    return rc;
+}
+
 int smgr_find_ref(SessionManager *m, const char *project, const char *ref, char *id_out) {
+    if (ref[0] == '/') {
+        char home[PATH_MAX];
+        if (ref_of_path(ref, home, sizeof home, id_out) == SMGR_OK && smgr_has_persisted(project, id_out)) return SMGR_OK;
+    }
     int rc = smgr_id_from_text(project, ref, id_out);
     if (rc != SMGR_ERR_NOTFOUND) return rc;
     StoredSession *v = NULL;
@@ -186,6 +223,50 @@ static void repository_of(const char *path, char *out, size_t n) {
     }
 }
 
+int smgr_same_repository(const char *a, const char *b) {
+    char one[PATH_MAX], other[PATH_MAX];
+    repository_of(a, one, sizeof one);
+    if (!one[0]) return 0;
+    repository_of(b, other, sizeof other);
+    return !strcmp(one, other);
+}
+
+int smgr_list_worktrees(const char *project, int include_archived, StoredSession **out, size_t *n) {
+    int rc = smgr_list_persisted_ex(NULL, NULL, include_archived, out, n);
+    size_t keep = 0;
+    char last[PATH_MAX] = "";
+    int same = 0;
+    for (size_t i = 0; rc >= 0 && i < *n; i++) {
+        StoredSession *s = &(*out)[i];
+        if (!last[0] || strcmp(last, s->project)) {
+            snprintf(last, sizeof last, "%s", s->project);
+            same = !strcmp(s->project, project) || smgr_same_repository(project, s->project);
+        }
+        if (same) (*out)[keep++] = *s;
+    }
+    *n = keep;
+    return rc < 0 ? rc : (int)keep;
+}
+
+/* A name: in this folder first, and in the other worktrees of its repository.
+ * One conversation has to have it. */
+static int locate_name(SessionManager *m, const char *project, const char *name, char *home, size_t n) {
+    char id[FDX_SESSION_ID_LEN + 1], repo[PATH_MAX];
+    int here = smgr_find_ref(m, project, name, id);
+    repository_of(project, repo, sizeof repo);
+    if (here == SMGR_ERR_AMBIGUOUS || !repo[0]) return here == SMGR_ERR_AMBIGUOUS ? here : SMGR_OK;
+    StoredSession *v = NULL;
+    size_t nv = 0;
+    int hits = here == SMGR_OK;
+    smgr_list_persisted_ex(m, NULL, 0, &v, &nv);
+    for (size_t i = 0; i < nv; i++) {
+        if (strcmp(v[i].title, name) || !strcmp(v[i].project, project) || !smgr_same_repository(project, v[i].project)) continue;
+        if (++hits == 1) snprintf(home, n, "%s", v[i].project);
+    }
+    free(v);
+    return hits > 1 ? SMGR_ERR_AMBIGUOUS : SMGR_OK;
+}
+
 /* 1 when the session id of project is the one that ref names */
 static int same_session(const char *project, const char *id, const char *uuid) {
     Sidecar sc;
@@ -197,7 +278,8 @@ static int same_session(const char *project, const char *id, const char *uuid) {
 int smgr_locate(SessionManager *m, const char *project, const char *ref, char *home, size_t n) {
     char id[FDX_SESSION_ID_LEN + 1] = "", uuid[37] = "", repo[PATH_MAX], other[PATH_MAX];
     snprintf(home, n, "%s", project);
-    if (!session_id_valid(ref) && !uuid_parse(ref, uuid)) return SMGR_OK;    /* a name */
+    if (ref[0] == '/' && ref_of_path(ref, home, n, id) == SMGR_OK) return SMGR_OK;
+    if (!session_id_valid(ref) && !uuid_parse(ref, uuid)) return locate_name(m, project, ref, home, n);
     snprintf(id, sizeof id, "%.8s", uuid[0] ? uuid : ref);
     if (smgr_has_persisted(project, id) && same_session(project, id, uuid)) return SMGR_OK;
     smgr_discover(m);                    /* one that runs may have saved nothing */
@@ -231,9 +313,22 @@ int smgr_locate(SessionManager *m, const char *project, const char *ref, char *h
 }
 
 int smgr_bring(const char *from_project, const char *ref, const char *project) {
-    char id[FDX_SESSION_ID_LEN + 1];
-    snprintf(id, sizeof id, "%.8s", ref);
-    for (char *p = id; *p; p++) *p = (char)tolower((unsigned char)*p);
+    char id[FDX_SESSION_ID_LEN + 1], uuid[37], home[PATH_MAX];
+    if (ref[0] == '/') {
+        if (ref_of_path(ref, home, sizeof home, id) != SMGR_OK) return SMGR_ERR_NOTFOUND;
+    } else if (!session_id_valid(ref) && !uuid_parse(ref, uuid)) {          /* a name */
+        StoredSession *v = NULL;
+        size_t n = 0;
+        id[0] = 0;
+        smgr_list_persisted(NULL, from_project, &v, &n);
+        for (size_t i = 0; i < n && !id[0]; i++)
+            if (!strcmp(v[i].title, ref)) snprintf(id, sizeof id, "%.8s", v[i].id);
+        free(v);
+        if (!id[0]) return SMGR_ERR_NOTFOUND;
+    } else {
+        snprintf(id, sizeof id, "%.8s", ref);
+        for (char *p = id; *p; p++) *p = (char)tolower((unsigned char)*p);
+    }
     if (!session_id_valid(id) || smgr_has_persisted(project, id)) return SMGR_ERR_ID_TAKEN;
     if (storage_copy_session(from_project, id, project, id) != 0) return SMGR_ERR_GENERIC;
     Sidecar sc;
@@ -345,7 +440,7 @@ int smgr_list_persisted_ex(SessionManager *m, const char *project,
     (void)m;
     if (out) *out = NULL;
     if (n) *n = 0;
-    if (!project || !out || !n) return -1;
+    if (!out || !n) return -1;
     StoredSession *v = NULL;
     size_t nv = 0;
     int rc = storage_list_sessions(project, &v, &nv);
@@ -356,9 +451,10 @@ int smgr_list_persisted_ex(SessionManager *m, const char *project,
     for (size_t i = 0; i < nv; i++) {
         if (!session_id_valid(v[i].id)) continue;
         Sidecar sc;
-        sidecar_read(project, v[i].id, &sc);
+        sidecar_read(v[i].project, v[i].id, &sc);
         if (sc.archived && !include_archived) continue;
         if (sc.title[0]) snprintf(v[i].title, sizeof v[i].title, "%s", sc.title);
+        snprintf(v[i].branch, sizeof v[i].branch, "%s", sc.branch);
         v[i].archived = sc.archived;
         v[keep++] = v[i];
     }

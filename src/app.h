@@ -517,9 +517,17 @@ typedef struct {
     int *resume_idx; size_t resume_m;/* filtered view into resume_v */
     int resume_sel;
     char resume_note[256];
+    int resume_searching;           /* the keys go to resume_ed */
+    int resume_scope;               /* RESUME_HERE, RESUME_TREES (Ctrl+W), RESUME_ALL (Ctrl+A) */
+    int resume_trees;               /* the repository has other worktrees */
+    char resume_branch[128];        /* Ctrl+B: only conversations of this branch; "" all */
+    char *resume_text;              /* Space: what is shown over the list, or NULL */
+    char resume_text_title[600];
+    int resume_text_talk;           /* it is the conversation, not a command */
+    int resume_text_top;            /* first line shown; draw_resume keeps it in range */
     int resume_rename_active;       /* Ctrl+R prompt in the picker */
     Editor resume_rename_ed;
-    int resume_show_archived;       /* Ctrl+A toggles archived entries */
+    int resume_show_archived;       /* Ctrl+S shows the archived ones, too */
 
     /* rewind menu: checkpoints captured from the attached conversation */
     RewindItem *rewind_v; size_t rewind_n;
@@ -588,6 +596,7 @@ void app_popup_accept(App *ap);
 Attachment *app_add_attachment(App *ap, const char *content);
 void app_start_shell(App *ap, TuiSession *t, const char *cmd);  /* `!` shell mode */
 void app_show_help(App *ap);
+enum { RESUME_HERE, RESUME_TREES, RESUME_ALL };
 void app_open_resume_picker(App *ap);   /* persisted conversations of ap->root */
 const char *app_rewind_action(int act);
 char *app_rewind_file(const App *ap, const JVal *f);   /* one file of rewind_files, for the menu; owned */

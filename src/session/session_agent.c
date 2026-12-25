@@ -12,6 +12,7 @@
 #include "../agent/classifier.h"
 #include "session.h"
 #include "sidecar.h"
+#include "../runopts.h"
 #include "titles.h"
 #include "../engine/goal.h"
 #include "../agent/sysprompt.h"
@@ -578,7 +579,7 @@ int sagent_run_skill(FdxSession *s, const char *name, const char *args,
     j_obj_set(item, "skill", j_str(name));
     j_obj_set(item, "args", j_str(args ? args : ""));
     accept_prompt(s, text, NULL, item, text, NULL, NULL, queued);
-    titles_prompt(s, text);
+    sagent_prompted(s, text);
     j_free(item);
     free(text);
     return 0;
@@ -628,7 +629,7 @@ int sagent_send_message(FdxSession *s, const char *text, JVal *attachments,
     }
 
     accept_prompt(s, display.s ? display.s : "", prompt.s, NULL, text, from, reply_to, queued);
-    if (!from || !*from) titles_prompt(s, text);
+    if (!from || !*from) sagent_prompted(s, text);
     sb_free(&prompt);
     sb_free(&display);
     return 0;
@@ -643,8 +644,13 @@ void sagent_monitors(FdxSession *s) {
     if (busy) return;                                  /* the turn takes them, or its end */
     if (!s->print_mode && !sess_attended(s)) return;   /* they wait for a window, as scheduled prompts do */
     char *shown = NULL, *context = NULL, *text = pm_watch_take(s->eng->pm, a->name, 1, &shown);
-    if (!text) return;
     engine_monitor_note(a, text, shown, &context);
+    if (s->print_mode) {
+        shown = NULL;
+        text = engine_agents_report(s->eng, &shown);
+        engine_report_note(a, text, shown, &context);
+    }
+    if (!context) return;
     pthread_mutex_lock(&a->mx);
     char *all = a->hook_context ? xstrdupf("%s\n\n%s", a->hook_context, context) : xstrdup(context);
     free(a->hook_context);
@@ -776,6 +782,12 @@ void sagent_scheduled(FdxSession *s) {
     } else sagent_send_message(s, prompt, NULL, NULL, NULL, &queued);
     free(text);
     free(prompt);
+}
+
+void sagent_prompted(FdxSession *s, const char *text) {
+    if (!run_options()->no_save && smgr_note_prompt(s->project, s->id) != 0)
+        log_msg(LOG_WARN, "the branch of this prompt could not be noted");
+    titles_prompt(s, text);
 }
 
 int sagent_rename(FdxSession *s, const char *name) {
@@ -1255,8 +1267,9 @@ static void pump_worker_status(FdxSession *s) {
         AgentStatus st = a->status;
         int ended = st == AG_DONE || st == AG_FAILED || st == AG_STOPPED;
         int due = a->report_due;
+        if (due == REPORT_AT_END) due = 0;                  /* sagent_monitors() */
+        else if (ended) a->report_due = 0;
         char *report = ended && due ? side_report(a) : NULL;
-        if (ended) a->report_due = 0;
         pthread_mutex_unlock(&a->mx);
         const char *ev = NULL;
         if ((int)st != last_seen[i]) switch (st) {

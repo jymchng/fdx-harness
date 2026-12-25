@@ -23,6 +23,7 @@ void ac_init(ApprovalCenter *c) {
 }
 
 void ac_free(ApprovalCenter *c) {
+    for (size_t i = 0; i < c->n; i++) { free(c->r[i].target); free(c->r[i].reason); }
     free(c->r);
     pthread_mutex_destroy(&c->mx);
     memset(c, 0, sizeof *c);
@@ -59,8 +60,8 @@ ApprovalRec *ac_raise(struct Engine *e, Agent *a, const char *action,
     snprintf(r->agent, sizeof r->agent, "%s", a ? a->name : "?");
     r->agent_id = a ? a->id : -1;
     snprintf(r->action, sizeof r->action, "%s", action ? action : "operation");
-    snprintf(r->target, sizeof r->target, "%s", target ? target : "");
-    snprintf(r->reason, sizeof r->reason, "%s", reason ? reason : "");
+    r->target = xstrdup(target ? target : "");
+    r->reason = xstrdup(reason ? reason : "");
     r->risk = risk;
     r->state = AR_PENDING;
     r->created = time(NULL);

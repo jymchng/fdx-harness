@@ -1,0 +1,13 @@
+Purge plan for /tmp/demo/proj:
+
+  conversations: /tmp/demo/home/.local/share/fdx
+      2 conversations, with the names, notes, tool results and logs
+  trust: /tmp/demo/rt/trust.json
+      that you trust this folder
+
+This stays:
+  1 conversation of folders in /tmp/demo/proj, or of its other worktrees: fdx purge <tha
+t folder>
+
+The usage by day (/usage), your settings and what Claude Code keeps are not touched.
+Delete 2 item(s) for /tmp/demo/proj from this computer? This can't be undone. [y/N]

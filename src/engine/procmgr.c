@@ -454,6 +454,19 @@ int pm_owes(ProcMgr *m, const char *agent, int *moved, int *watches) {
     return n;
 }
 
+void pm_owed_names(ProcMgr *m, const char *agent, Sb *names) {
+    pthread_mutex_lock(&m->mx);
+    for (int i = 0; i < m->n; i++) {
+        const BgProc *p = &m->p[i];
+        int watch = p->watch && !p->watch->told;
+        if (strcmp(p->agent, agent) || !(p->tell_end || watch)) continue;
+        char *cut = one_line(watch ? p->watch->desc : p->cmd, 60);
+        sb_addf(names, "%s%s `%s`", names->len ? ", " : "", watch ? "Monitor" : "command", cut);
+        free(cut);
+    }
+    pthread_mutex_unlock(&m->mx);
+}
+
 int pm_call(ProcMgr *m, const char *label, const char *agent, volatile int *cancel) {
     char err[80];
     pthread_mutex_lock(&m->mx);

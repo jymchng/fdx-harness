@@ -133,6 +133,14 @@ int main(void) {
     CHECK(trust_hooks(dirA) == TRUST_HOOKS_NOT_ASKED && trust_is_trusted(dirA) == 0);
     CHECK(trust_set(dirB, 1) == 0 && has(path, "\"later\""));
 
+    /* fdx purge: a yes is forgotten, a no stays, also to a part */
+    put(path, "{\"version\":1,\"trusted\":[\"%s\"],\"claude\":[\"%s\"]}", dirA);
+    CHECK(trust_forget(dirA, 0) == 1 && trust_is_trusted(dirA) == 1);
+    CHECK(trust_forget(dirA, 1) == 1 && trust_is_trusted(dirA) == 0 && trust_refused(dirA) == 0);
+    CHECK(trust_forget(dirA, 1) == 0);
+    put(path, "{\"version\":1,\"trusted\":[\"%s\"],\"hooksOff\":[\"%s\"]}", dirA);
+    CHECK(trust_forget(dirA, 1) == 0 && trust_hooks(dirA) == TRUST_HOOKS_OFF);
+
     unlink(path);
     rmdir(dirA); rmdir(dirB);
     if (fails) { fprintf(stderr, "%d check(s) failed\n", fails); return 1; }

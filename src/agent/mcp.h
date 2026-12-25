@@ -321,10 +321,6 @@ void mcp_take_whole(int on);
 typedef JVal *(*McpAsk)(void *ud, const char *server, const JVal *params, volatile int *cancel);
 void mcp_take_questions(McpAsk ask, void *ud);
 
-/* Bounded one-line argument preview for the approval card (malloc'd; UTF-8
- * safe cut with an ellipsis and the original byte count). */
-char *mcp_preview_args(const char *args, size_t max);
-
 /* write() to a pipe that never lets a closed one kill the caller, and gives up
  * after timeout_ms or a cancel. 0 = all written; `done` counts the bytes. */
 int mcp_pipe_write(int fd, const char *buf, size_t n, int timeout_ms,

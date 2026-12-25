@@ -24,7 +24,7 @@
  * catalog. */
 void cmdtext_model_config(Config *c, const char *prov, const char *model) {
     char p[sizeof c->provider], m[sizeof c->default_model];
-    snprintf(p, sizeof p, "%s", prov);
+    snprintf(p, sizeof p, "%s", provider_own_name(prov));
     snprintf(m, sizeof m, "%s", model);
     if (strcmp(c->provider, p) != 0 || !c->provider_base_url[0]) {
         const CustomProvider *cp = config_provider_find(c, p);
@@ -37,8 +37,7 @@ void cmdtext_model_config(Config *c, const char *prov, const char *model) {
             snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", base);
         snprintf(c->dialect, sizeof c->dialect, "%s",
                  cp && cp->dialect[0] ? cp->dialect
-                 : provider_dialect_resolve(p, m, NULL) == PROV_DIALECT_ANTHROPIC
-                 ? "anthropic" : "openai");
+                 : provider_dialect_name(provider_dialect_resolve(p, m, NULL)));
         if (cp && cp->api_key_env[0])
             snprintf(c->api_key_env, sizeof c->api_key_env, "%s", cp->api_key_env);
         else if (pm && pm->key_env)

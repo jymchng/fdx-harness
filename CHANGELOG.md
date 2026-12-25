@@ -22,6 +22,10 @@ Every merge is a release of its own; the number in brackets is the pull request.
   new sessions from the start.
 - The footer says `manual mode on` without a key, and no hint about the agents
   view while an answer is written.
+- Other keys in the list of past conversations, as in Claude Code: Ctrl+E archives
+  (was Ctrl+D), Ctrl+S shows the archived ones (was Ctrl+A). `j` and `k` move;
+  any other letter, or `/`, begins a search, and Esc ends it first.
+- A prompt to an archived conversation brings it back into the list.
 - `/export <file>` refuses a file that exists already instead of replacing it.
 - `WebFetch` answers the question it was called with: the small fast model reads
   the page and only its answer goes into the conversation. A long page is read in
@@ -34,6 +38,15 @@ Every merge is a release of its own; the number in brackets is the pull request.
   model, and no file of the project chooses it. An `allow` rule with a wildcard
   counts in this mode only for a plain program such as `ls` or `grep`. Before,
   everything ran that was not destructive.
+- **API keys are in `~/.fdx/auth.json`, in OnlyBash's form, and `fdx auth` has
+  OnlyBash's commands**: `login`, `logout`, `status`. Your keys are taken over from
+  `~/.fdx/auth/credentials.json` once; that file stays as it is. `set`, `remove`
+  and `refresh` still work. `fdx auth login PROVIDER` stores an API key;
+  `fdx auth login codex` signs in to ChatGPT in the browser or with a code.
+- **fdx answers over a ChatGPT subscription**
+  after `fdx auth login codex`, with the models of your plan: tools, pictures,
+  `/compact` and the prompt cache work as with an API key. When the limit of the
+  plan is reached fdx says when it ends.
 - **`fdx` opens a new conversation with its prompt**, no longer the agents view.
   `fdx agents`, `←` on an empty prompt and `/agents` show all sessions.
   `"startView": "agents"` or `FDX_START_VIEW=agents` keeps the old start. A
@@ -114,6 +127,17 @@ Every merge is a release of its own; the number in brackets is the pull request.
   the last change at once. (#357)
 
 ### Added
+- The list of past conversations (`/resume`, `fdx --resume`): Space shows a
+  conversation, Ctrl+A widens the list to all projects, Ctrl+W to the other
+  worktrees of the repository, Ctrl+B narrows it to the current git branch. A
+  conversation of another project puts the command that opens it into the
+  clipboard.
+- `--resume` and `/resume` find a name in the other worktrees of the repository,
+  too. `--resume` takes the path of a conversation's file (without SQLite).
+- `fdx purge [path]` deletes what fdx keeps about a project on this computer:
+  conversations with their notes, tool results and logs, typed prompts, auto
+  memory, trust. It shows a plan and asks. `--dry-run`, `--yes`,
+  `--interactive`, `--all`. A session that runs keeps its files.
 - A conversation gets a title from its first prompt, by the small fast model, so
   that `/resume` and the Agents Hub show what it is about. A name you gave stays;
   `/rename` without a name makes one from the conversation.
@@ -129,6 +153,10 @@ Every merge is a release of its own; the number in brackets is the pull request.
   and a search. Rules can be deleted there, folders added and removed, and each MCP
   server has a page of its own. `/permissions allow ...` refuses a rule that would do
   nothing, and no rule is written over a settings file that cannot be read.
+- `fdx login`, `fdx logout`, `/login` and `/logout`: your OnlyBash account, with
+  Google or GitHub. It is optional: fdx asks for it nowhere and works the same
+  without it. `fdx setup-token` makes a token for scripts, and `/status` shows
+  who is signed in ([auth.md](docs/ux/auth.md#your-onlybash-account-fdx-login)).
 - MCP servers that speak only protocol revision 2026-07-28, which has no
   handshake: tools, questions, prompts, resources and changed lists, over stdio
   and HTTP. fdx asks each server first and uses the handshake with the others;
@@ -279,6 +307,17 @@ Every merge is a release of its own; the number in brackets is the pull request.
 ### Fixed
 - `/background` says so when the session does not answer and it is not known
   whether its scheduled prompts go on.
+- A damaged or unreadable file with credentials is reported and never written over.
+  Before, the next stored key replaced it, and all others were lost.
+- A stored key or token with more than 2047 characters is no longer cut off.
+- Commands in the sandbox cannot read a key that is stored while they run, and a
+  project's settings cannot set an `FDX_AUTH_...` variable.
+- `fdx -p` waits for subagents in the background, up to 10 minutes after the last
+  answer (`CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS`), and the main agent answers with
+  their results. What they said after its turn was lost.
+- The database of the engine keeps at most about 4096 events for each conversation, as
+  it was meant to; it grew without end. A long conversation from before loses only the
+  oldest ones when it is opened, not its messages.
 - The question for an edit shows the change as the file will have it: with line
   numbers and the lines around it. A line that stays is no longer shown as removed
   and added.
@@ -315,6 +354,10 @@ Every merge is a release of its own; the number in brackets is the pull request.
   1024 now. (#357)
 
 ### Security
+- Questions for approval show more exactly what they are about, and all of it can
+  be read: new files, subagents, the rules of a project's skill, the command of a
+  project's MCP server. `↳` marks a row that only the width of the window broke.
+  `fdx approval list` prints the whole operation.
 - `deny` and `ask` rules such as `Bash(rm *)` missed the command behind `doas`,
   `watch`, `ionice`, `flock`, `eval` and `find -exec`, and behind options with a
   value of their own (`sudo -u bob rm`, `xargs -n 1 rm`, `env -u X rm`). They
