@@ -28,6 +28,15 @@ Every merge is a release of its own; the number in brackets is the pull request.
   turn of its own, also one that Ctrl+B moved there or that you stopped in
   `/tasks`.
 - `~/.claude/keybindings.json` changes keys, and `/keybindings` opens it.
+- Sandbox for commands: `/sandbox` or `sandbox.enabled` keeps the commands of the
+  model, also `Monitor` and those in the background, inside the project, with
+  bubblewrap on Linux and `sandbox-exec` on macOS. They write only there and in
+  the folders you add, and do not read saved credentials. It is off by default.
+  `enableWeakerNestedSandbox`, for containers, protects less. (#355)
+- Commands in the sandbox reach the network through a proxy that checks the host:
+  `sandbox.network.allowedDomains` and `deniedDomains`, and a question for every
+  other host, which `strictAllowlist` refuses instead. It filters by name and does
+  not look into TLS.
 
 ### Changed
 - Keys as Claude Code documents them: Ctrl+B sends what runs to the background,
