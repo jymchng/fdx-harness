@@ -98,7 +98,7 @@ static void start_debug_log(const char *id) {
     else {
         int fd = open(path, O_WRONLY | O_APPEND | O_CLOEXEC);
         if (fd >= 0) { dup2(fd, STDERR_FILENO); close(fd); }
-        hooks_tell = hook_line;
+        hooks_debug_line = hook_line;
         log_msg(LOG_DEBUG, "startup: fdx %s, session %s", FDX_VERSION, id);
     }
     free(dir);

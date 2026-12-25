@@ -69,7 +69,7 @@ Print mode in detail: `headless-sdk-reference.md`.
 | `--init-only` | run the `Setup` and `SessionStart` [hooks](hooks-reference.md#events) and end, without a conversation |
 | `-v`, `--version`; `-h`, `--help` | |
 | `--verbose` | tool calls with all their input and output, as the setting `verbose`; with `-p` accepted, `stream-json` output is complete without it |
-| `--output-format`, `--input-format`, `--max-turns`, `--allowed-tools`, `--disallowed-tools`, `--max-budget-usd`, `--json-schema`, `--include-partial-messages`, `--permission-prompt-tool`, `--permission-prompts`, `--no-session-persistence`, `--init`, `--maintenance` | only with `-p` ([print mode](headless-sdk-reference.md)): an error in the TUI, where they would do nothing |
+| `--output-format`, `--input-format`, `--max-turns`, `--allowed-tools`, `--disallowed-tools`, `--max-budget-usd`, `--json-schema`, `--include-partial-messages`, `--include-hook-events`, `--forward-subagent-text`, `--replay-user-messages`, `--permission-prompt-tool`, `--permission-prompts`, `--no-session-persistence`, `--init`, `--maintenance` | only with `-p` ([print mode](headless-sdk-reference.md)): an error in the TUI, where they would do nothing |
 
 `--option value` and `--option=value` are the same.
 

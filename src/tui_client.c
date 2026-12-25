@@ -39,9 +39,8 @@ void tui_free(TuiSession *t) {
     conv_free(&t->conv);
     ed_free(&t->ed);
     free(t->terminal_sequence);
-    j_free(t->run_calls);
     j_free(t->run_retries);
-    j_free(t->run_denied);
+    j_free(t->run_told);
     free(t->appr_tool);
     free(t->appr_title);
     free(t->appr_target);
@@ -585,20 +584,20 @@ int tui_pump(TuiSession *t, int timeout_ms) {
             if (strcmp(t->mode, mode)) t->mode_moved = 1;
             snprintf(t->mode, sizeof t->mode, "%s", mode);
             changed = 1;
-        } else if (t->run_calls && !strcmp(ev, "agent.spawned")) {
+        } else if (t->run_told && !strcmp(ev, "agent.spawned")) {
             const char *said = j_as_str(j_obj_get(pl, "passed_over"), "");
             if (*said) fprintf(stderr, "fdx: warning: %s\n", said);        /* nobody sees the row */
-        } else if (t->run_calls && (!strcmp(ev, "agent.tool_call") || !strcmp(ev, "agent.hook_stopped"))) {
-            j_arr_add(t->run_calls, pl);
-            pl = NULL;
-            changed = 1;
-        } else if (t->run_calls && !strcmp(ev, "agent.api_retry")) {
+        } else if (t->run_told && !strcmp(ev, "agent.api_retry")) {
             if (!t->run_retries) t->run_retries = j_arr();
             j_arr_add(t->run_retries, pl);
             pl = NULL;
             changed = 1;
-        } else if (t->run_denied && !strcmp(ev, "agent.tool_denied")) {
-            j_arr_add(t->run_denied, pl);
+        } else if (t->run_told && (!strcmp(ev, "agent.told") || !strcmp(ev, "agent.tool_denied") ||
+                                   !strcmp(ev, "agent.hook_told") || !strcmp(ev, "agent.hook_stopped"))) {
+            JVal *told = j_obj();
+            j_obj_set(told, "event", j_str(ev));
+            j_obj_set(told, "payload", pl);
+            j_arr_add(t->run_told, told);
             pl = NULL;
             changed = 1;
         } else if (!strcmp(ev, "hook.terminal")) {

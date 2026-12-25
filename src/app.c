@@ -1160,8 +1160,6 @@ static int run_mcp_prompt(App *ap, const char *cmd, const char *arg) {
     return found;
 }
 
-#define IMAGES_MESSAGE_MAX 7000000
-
 /* What goes to the model for text and its attachments: prompt gets the pasted
  * texts (PRD 14.1), the result is the list of the attachments. *images: the
  * pictures that are only named. */

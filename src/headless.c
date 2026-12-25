@@ -38,6 +38,7 @@
 #include "agent/effort.h"
 #include "agent/tool_search.h"
 #include "agent/mcp.h"
+#include "agent/media.h"
 #include "agent/provider.h"
 #include "engine/engine.h"
 #include "engine/hooks.h"
@@ -88,8 +89,12 @@ typedef struct {
     int part;                /* --include-partial-messages: messages of this turn begun, */
     int part_open;           /* the last of them is not closed */
     char *part_said;         /* and what of it has been given out, or NULL */
-    size_t calls_out;        /* tool calls of this turn that have been given out */
+    const char *parent;      /* of the messages given out now: the call that started their agent, or NULL */
+    int said;                /* messages of the main agent up to this one have been given out, */
+    int texts, thoughts;     /* and of this turn so many */
+    JVal *forked;            /* what a skill in an agent did, while it runs, or NULL */
     char *stopped;           /* what a hook said that ended this turn, or NULL */
+    JVal *stop;              /* the same as the session told it, until the line for it is out */
     int stopped_early;       /* and it was not at its end */
     int by_itself;           /* this turn began because a command in the background ended, */
     unsigned begun;          /* after so many turns */
@@ -98,6 +103,7 @@ typedef struct {
     JVal *held;              /* the last result, while another may follow, or NULL */
     JVal *earlier;           /* and what the ones before said */
     int no_host;             /* the tool `host` is not there: the run has ended */
+    JVal *pictures;          /* of the message that is about to be sent, or NULL */
     int out_lost;            /* nobody can read the output any more */
     char session_id[FDX_SESSION_ID_LEN + 1];
     char *allow[HEADLESS_MAX_RULES]; size_t nallow;
@@ -395,11 +401,13 @@ static void part_pump(Run *r, size_t base) {
 
 /* One line around a message, or a system line. Takes `o`. */
 static void emit_line(Run *r, JVal *o, int parent) {
-    if (parent) j_obj_set(o, "parent_tool_use_id", j_null());
+    if (parent) j_obj_set(o, "parent_tool_use_id", r->parent ? j_str(r->parent) : j_null());
     j_obj_set(o, "session_id", j_str(r->session_id));
-    char u[48];
-    uuid_for(r, u, sizeof u);
-    j_obj_set(o, "uuid", j_str(u));
+    if (!j_obj_get(o, "uuid")) {        /* a replay has that of the message */
+        char u[48];
+        uuid_for(r, u, sizeof u);
+        j_obj_set(o, "uuid", j_str(u));
+    }
     out_line(r, o);
 }
 
@@ -455,31 +463,15 @@ static void emit_assistant(Run *r, const char *text, int idx, const char *kind) 
     emit_block(r, block, mid, "end_turn");
 }
 
-/* A tool call and its result, as documented one message each. */
-static void emit_call(Run *r, JVal *call) {
-    const char *id = j_as_str(j_obj_get(call, "id"), ""), *name = j_as_str(j_obj_get(call, "name"), "");
-    JVal *input = j_obj_take(call, "input");
-    if (!input) input = j_obj();
-    if (j_as_bool(j_obj_get(call, "refused"), 0) && r->ndenial < HEADLESS_MAX_DENIALS) {
-        char *text = j_dump(input);
-        r->denials[r->ndenial++] = (Denial){ .tool = xstrdup(name), .id = xstrdup(id),
-                                             .input = j_parse(text, strlen(text)) };
-        free(text);
-    }
-    if (!r->stream_out) { j_free(input); return; }
-    JVal *use = j_obj(), *res = j_obj(), *msg = j_obj(), *content = j_arr(), *o = j_obj();
-    j_obj_set(use, "type", j_str("tool_use"));
-    j_obj_set(use, "id", j_str(id));
-    j_obj_set(use, "name", j_str(name));
-    j_obj_set(use, "input", input);
-    char mid[120];
-    snprintf(mid, sizeof mid, "msg_%s_%s", r->session_id, id);
-    emit_block(r, use, mid, "tool_use");
-    j_obj_set(res, "type", j_str("tool_result"));
-    j_obj_set(res, "tool_use_id", j_str(id));
-    j_obj_set(res, "content", j_str(j_as_str(j_obj_get(call, "output"), "")));
-    j_obj_set(res, "is_error", j_bool(j_as_bool(j_obj_get(call, "is_error"), 0)));
-    j_arr_add(content, res);
+static void add_denial(Run *r, const char *name, const char *id, JVal *input) {
+    if (r->ndenial < HEADLESS_MAX_DENIALS)
+        r->denials[r->ndenial++] = (Denial){ .tool = xstrdup(name), .id = xstrdup(id), .input = input };
+    else j_free(input);
+}
+
+/* One user message. Takes `content`. */
+static void emit_user(Run *r, JVal *content) {
+    JVal *msg = j_obj(), *o = j_obj();
     j_obj_set(msg, "role", j_str("user"));
     j_obj_set(msg, "content", content);
     j_obj_set(o, "type", j_str("user"));
@@ -487,24 +479,85 @@ static void emit_call(Run *r, JVal *call) {
     emit_line(r, o, 1);
 }
 
-/* The calls that came before message `id` of the session, 0 = all that are
- * left; then the hook that ended the turn. */
-static void emit_calls(Run *r, int id) {
-    JVal *all = r->t->run_calls, *stop = NULL;
-    for (; r->calls_out < j_arr_len(all); r->calls_out++) {
-        JVal *call = j_arr_get(all, r->calls_out);
-        if (j_obj_get(call, "content")) { stop = call; if (id) return; continue; }
-        if (id && j_as_long(j_obj_get(call, "after"), 0) >= id) return;
-        emit_call(r, call);
+static void emit_use(Run *r, JVal *call) {
+    const char *id = j_as_str(j_obj_get(call, "id"), "");
+    JVal *use = j_obj(), *input = j_obj_take(call, "input");
+    j_obj_set(use, "type", j_str("tool_use"));
+    j_obj_set(use, "id", j_str(id));
+    j_obj_set(use, "name", j_str(j_as_str(j_obj_get(call, "name"), "")));
+    j_obj_set(use, "input", input ? input : j_obj());
+    char mid[120];
+    snprintf(mid, sizeof mid, "msg_%s_%s", r->session_id, id);
+    emit_block(r, use, mid, "tool_use");
+}
+
+static void emit_tool_result(Run *r, JVal *call) {
+    JVal *res = j_obj(), *content = j_arr();
+    j_obj_set(res, "type", j_str("tool_result"));
+    j_obj_set(res, "tool_use_id", j_str(j_as_str(j_obj_get(call, "id"), "")));
+    j_obj_set(res, "content", j_str(j_as_str(j_obj_get(call, "output"), "")));
+    j_obj_set(res, "is_error", j_bool(j_as_bool(j_obj_get(call, "is_error"), 0)));
+    j_arr_add(content, res);
+    emit_user(r, content);
+}
+
+/* What the main agent said or thought, each once: message `id` of the session. */
+static void emit_said(Run *r, int id, const char *text, int thought) {
+    if (id <= r->said || !text || !*text) return;
+    r->said = id;
+    if (thought) { emit_assistant(r, text, ++r->thoughts, "thinking"); return; }
+    part_text(r, ++r->texts, text, 1);
+    emit_assistant(r, text, r->texts, "text");
+}
+
+/* What an agent did: `parent` is the call that started it, NULL = the main one. */
+static void emit_told(Run *r, JVal *d, const char *parent) {
+    const char *kind = j_as_str(j_obj_get(d, "kind"), ""), *text = j_as_str(j_obj_get(d, "text"), "");
+    int thought = j_as_bool(j_obj_get(d, "thinking"), 0);
+    if (!parent && !strcmp(kind, "result") && j_as_bool(j_obj_get(d, "refused"), 0)) {
+        JVal *input = j_obj_take(d, "input");
+        add_denial(r, j_as_str(j_obj_get(d, "name"), ""), j_as_str(j_obj_get(d, "id"), ""), input ? input : j_obj());
     }
-    for (size_t i = 0; !id && !stop && i < j_arr_len(all); i++)
-        if (j_obj_get(j_arr_get(all, i), "content")) stop = j_arr_get(all, i);
-    if (id || !stop) return;
-    const char *text = j_as_str(j_obj_get(stop, "content"), "");
-    r->stopped = xstrdup(text);
-    const char *ev = j_as_str(j_obj_get(stop, "event"), "");
-    r->stopped_early = strcmp(ev, "Stop") != 0;
+    if (!parent && !strcmp(kind, "said")) { emit_said(r, (int)j_as_long(j_obj_get(d, "id"), 0), text, thought); return; }
     if (!r->stream_out) return;
+    r->parent = parent;
+    if (!strcmp(kind, "use")) emit_use(r, d);
+    else if (!strcmp(kind, "result")) emit_tool_result(r, d);
+    else if (!strcmp(kind, "said")) emit_assistant(r, text, (int)++r->uuid_seq, thought ? "thinking" : "text");
+    else if (!strcmp(kind, "prompt")) {
+        JVal *content = j_arr(), *b = j_obj();
+        j_obj_set(b, "type", j_str("text"));
+        j_obj_set(b, "text", j_str(text));
+        j_arr_add(content, b);
+        emit_user(r, content);
+    }
+    r->parent = NULL;
+}
+
+/* A skill that the prompt itself started in an agent: as documented its
+ * messages come together, after it has ended. */
+static void emit_forked(Run *r) {
+    JVal *all = r->forked;
+    r->forked = NULL;
+    for (size_t i = 0; i < j_arr_len(all); i++) {
+        JVal *d = j_arr_get(all, i);
+        char *parent = xstrdup(j_as_str(j_obj_get(d, "parent"), ""));
+        emit_told(r, d, parent);
+        free(parent);
+    }
+    j_free(all);
+}
+
+/* The hook that ended the turn: the last line before the result. */
+static void emit_stopped(Run *r) {
+    JVal *stop = r->stop;
+    if (!stop) return;
+    const char *text = j_as_str(j_obj_get(stop, "content"), "");
+    free(r->stopped);
+    r->stopped = xstrdup(text);
+    r->stopped_early = strcmp(j_as_str(j_obj_get(stop, "event"), ""), "Stop") != 0;
+    r->stop = NULL;
+    if (!r->stream_out) { j_free(stop); return; }
     JVal *o = j_obj(), *use = j_obj_get(stop, "id");
     j_obj_set(o, "type", j_str("system"));
     j_obj_set(o, "subtype", j_str("informational"));
@@ -512,41 +565,71 @@ static void emit_calls(Run *r, int id) {
     j_obj_set(o, "level", j_str("warning"));
     if (use) j_obj_set(o, "tool_use_id", j_str(j_as_str(use, "")));
     j_obj_set(o, "prevent_continuation", j_bool(1));
+    j_free(stop);
     emit_line(r, o, 0);
+}
+
+static void emit_hook(Run *r, JVal *d) {
+    static const char *const KEYS[] = { "hook_id", "hook_name", "hook_event", "output", "stdout", "stderr", "exit_code",
+                                        "outcome" };
+    if (!r->stream_out) return;
+    char sub[40];
+    snprintf(sub, sizeof sub, "hook_%s", j_as_str(j_obj_get(d, "what"), ""));
+    JVal *o = j_obj();
+    j_obj_set(o, "type", j_str("system"));
+    j_obj_set(o, "subtype", j_str(sub));
+    for (size_t i = 0; i < sizeof KEYS / sizeof *KEYS; i++) {
+        JVal *v = j_obj_take(d, KEYS[i]);
+        if (v) j_obj_set(o, KEYS[i], v);
+    }
+    emit_line(r, o, 0);
+}
+
+/* A call that was not allowed: it is in the result and, as documented, a line
+ * of its own, though not with a --permission-prompt-tool. */
+static void emit_denied(Run *r, JVal *d) {
+    const char *id = j_as_str(j_obj_get(d, "id"), ""), *name = j_as_str(j_obj_get(d, "name"), "");
+    const char *agent = j_as_str(j_obj_get(d, "agent_id"), ""), *why = j_as_str(j_obj_get(d, "reason"), "");
+    add_denial(r, name, id, j_obj_take(d, "input"));
+    if (!r->stream_out || r->host || j_as_bool(j_obj_get(d, "by_hook"), 0)) return;
+    JVal *o = j_obj();
+    j_obj_set(o, "type", j_str("system"));
+    j_obj_set(o, "subtype", j_str("permission_denied"));
+    j_obj_set(o, "tool_name", j_str(name));
+    j_obj_set(o, "tool_use_id", j_str(id));
+    if (*agent) j_obj_set(o, "agent_id", j_str(agent));
+    j_obj_set(o, "decision_reason_type", j_str(j_as_str(j_obj_get(d, "type"), "other")));
+    if (*why) j_obj_set(o, "decision_reason", j_str(why));
+    j_obj_set(o, "message", j_str(j_as_str(j_obj_get(d, "message"), "")));
+    emit_line(r, o, 0);
+}
+
+/* What the session has told of the run since the last time, in its order. */
+static void take_told(Run *r) {
+    JVal *all = r->t->run_told;
+    if (!j_arr_len(all)) return;
+    r->t->run_told = j_arr();
+    for (size_t i = 0; i < j_arr_len(all); i++) {
+        JVal *one = j_arr_get(all, i), *d = j_obj_get(one, "payload");
+        const char *ev = j_as_str(j_obj_get(one, "event"), "");
+        if (!strcmp(ev, "agent.hook_told")) { emit_hook(r, d); continue; }
+        if (!strcmp(ev, "agent.tool_denied")) { emit_denied(r, d); continue; }
+        if (!strcmp(ev, "agent.hook_stopped")) { j_free(r->stop); r->stop = j_obj_take(one, "payload"); continue; }
+        const char *parent = j_as_str(j_obj_get(d, "parent"), NULL);
+        if (parent && (r->forked || !strncmp(parent, "forked-command-", 15))) {
+            if (!r->forked) r->forked = j_arr();
+            j_arr_add(r->forked, j_obj_take(one, "payload"));
+            continue;
+        }
+        if (!parent) emit_forked(r);
+        emit_told(r, d, parent);
+    }
+    j_free(all);
 }
 
 /* ------------------------------------------------------------------ */
 /* questions                                                           */
 /* ------------------------------------------------------------------ */
-
-/* The calls that were not allowed, as the session tells of them: each is in
- * the result and, as documented, a line of its own, though not with a
- * --permission-prompt-tool. */
-static void take_denials(Run *r) {
-    JVal *all = r->t->run_denied;
-    if (!j_arr_len(all)) return;
-    r->t->run_denied = j_arr();
-    for (size_t i = 0; i < j_arr_len(all); i++) {
-        JVal *d = j_arr_get(all, i), *input = j_obj_take(d, "input");
-        const char *id = j_as_str(j_obj_get(d, "id"), ""), *name = j_as_str(j_obj_get(d, "name"), "");
-        const char *agent = j_as_str(j_obj_get(d, "agent_id"), ""), *why = j_as_str(j_obj_get(d, "reason"), "");
-        if (r->ndenial < HEADLESS_MAX_DENIALS)
-            r->denials[r->ndenial++] = (Denial){ .tool = xstrdup(name), .id = xstrdup(id), .input = input };
-        else j_free(input);
-        if (!r->stream_out || r->host || j_as_bool(j_obj_get(d, "by_hook"), 0)) continue;
-        JVal *o = j_obj();
-        j_obj_set(o, "type", j_str("system"));
-        j_obj_set(o, "subtype", j_str("permission_denied"));
-        j_obj_set(o, "tool_name", j_str(name));
-        j_obj_set(o, "tool_use_id", j_str(id));
-        if (*agent) j_obj_set(o, "agent_id", j_str(agent));
-        j_obj_set(o, "decision_reason_type", j_str(j_as_str(j_obj_get(d, "type"), "other")));
-        if (*why) j_obj_set(o, "decision_reason", j_str(why));
-        j_obj_set(o, "message", j_str(j_as_str(j_obj_get(d, "message"), "")));
-        emit_line(r, o, 0);
-    }
-    j_free(all);
-}
 
 /* Nobody sits here: the tool of --permission-prompt-tool is asked, or the
  * answer is no. 1 = the tool is asked, -1 = there is no such tool. */
@@ -638,7 +721,7 @@ static void add_usage(Run *r, JVal *o) {
 
 static void emit_result(Run *r, const char *subtype, const char *text,
                         int is_error, int num_turns) {
-    take_denials(r);
+    take_told(r);
     if (run_options()->init_only) return;
     if (!strcmp(r->o->format, "text")) {
         if (text && *text) {
@@ -753,11 +836,40 @@ static char *read_stdin_all(int have_prompt) {
     return sb.s;   /* caller frees; Sb buffer is a plain malloc'd string */
 }
 
-/* Extract a user prompt from one stream-json input line.
- * 1 = user message (*out owned), 0 = valid JSON but not a user message,
- * -1 = invalid JSON. */
-static int user_text_from_line(const char *line, char **out) {
-    *out = NULL;
+/* A picture of a message, as an attachment of the session (see tui_send). Its
+ * bytes decide what it is. NULL, with the reason in `why`: it cannot be sent. */
+static JVal *picture(JVal *block, size_t *sent, char *why, size_t whyn) {
+    JVal *src = j_obj_get(block, "source");
+    const char *data = j_as_str(j_obj_get(src, "data"), "");
+    if (strcmp(j_as_str(j_obj_get(src, "type"), ""), "base64")) {
+        snprintf(why, whyn, "its source is not of the type base64");
+        return NULL;
+    }
+    const char *type = NULL;
+    char *b64 = media_check_image(data, &type, why, whyn);
+    if (b64 && *sent + strlen(b64) > IMAGES_MESSAGE_MAX) {
+        snprintf(why, whyn, "the pictures of one message are too large together; send it with the next one");
+        free(b64);
+        b64 = NULL;
+    }
+    if (!b64) return NULL;
+    *sent += strlen(b64);
+    JVal *o = j_obj();
+    j_obj_set(o, "name", j_str("image"));
+    j_obj_set(o, "kind", j_str("image"));
+    j_obj_set(o, "media_type", j_str(type));
+    j_obj_set(o, "data", j_str(b64));
+    free(b64);
+    return o;
+}
+
+/* A user message of stream-json input. */
+typedef struct { char *text; JVal *pictures; JVal *replay; } UserLine;
+
+/* Reads one line. 1 = user message (*out owned), 0 = valid JSON but not a user
+ * message, -1 = invalid JSON. */
+static int user_line(Run *r, const char *line, UserLine *out) {
+    memset(out, 0, sizeof *out);
     JVal *o = j_parse(line, strlen(line));
     if (!o) return -1;
     if (o->t != J_OBJ) { j_free(o); return 0; }
@@ -766,29 +878,47 @@ static int user_text_from_line(const char *line, char **out) {
     JVal *content = msg ? j_obj_get(msg, "content") : j_obj_get(o, "content");
     const char *type = j_as_str(j_obj_get(o, "type"), "");
     if (!*type && msg) type = j_as_str(j_obj_get(msg, "role"), "");
-    if (strcmp(type, "user") != 0 && strcmp(type, "human") != 0) {
+    if ((strcmp(type, "user") != 0 && strcmp(type, "human") != 0) || !content) {
         j_free(o);
         return 0;
     }
-    if (!content) { j_free(o); return 0; }
 
     Sb sb;
     sb_init(&sb);
-    if (content->t == J_STR) {
-        sb_add(&sb, j_as_str(content, ""));
-    } else if (content->t == J_ARR) {
-        size_t n = j_arr_len(content);
-        for (size_t i = 0; i < n; i++) {
-            JVal *b = j_arr_get(content, i);
-            if (b->t == J_STR) { sb_add(&sb, j_as_str(b, "")); continue; }
-            if (b->t != J_OBJ) continue;
-            if (strcmp(j_as_str(j_obj_get(b, "type"), ""), "text") != 0) continue;
-            sb_add(&sb, j_as_str(j_obj_get(b, "text"), ""));
-        }
+    size_t sent = 0;
+    int images_ok = config_supports_images(r->cfg);
+    if (content->t == J_STR) sb_add(&sb, j_as_str(content, ""));
+    for (size_t i = 0; content->t == J_ARR && i < j_arr_len(content); i++) {
+        JVal *b = j_arr_get(content, i);
+        const char *kind = j_as_str(j_obj_get(b, "type"), "");
+        if (b->t == J_STR) sb_add(&sb, j_as_str(b, ""));
+        else if (!strcmp(kind, "text")) sb_add(&sb, j_as_str(j_obj_get(b, "text"), ""));
+        else if (!strcmp(kind, "image")) {
+            char why[400] = "the current provider does not support image input";
+            JVal *at = images_ok ? picture(b, &sent, why, sizeof why) : NULL;
+            if (at) {
+                if (!out->pictures) out->pictures = j_arr();
+                j_arr_add(out->pictures, at);
+                continue;
+            }
+            fprintf(stderr, "fdx: warning: a picture was not sent: %s\n", why);
+            sb_addf(&sb, "\n\n[Image: not sent: %s]", why);
+        } else fprintf(stderr, "fdx: warning: a block of the type '%.40s' in a message was left out\n", kind);
+    }
+    if (r->o->replay && !j_as_bool(j_obj_get(o, "isSynthetic"), 0)) {
+        JVal *same = msg ? j_obj_take(o, "message") : j_obj(), *uuid = j_obj_take(o, "uuid");
+        if (!msg) j_obj_set(same, "content", j_obj_take(o, "content"));
+        if (!j_obj_get(same, "role")) j_obj_set(same, "role", j_str("user"));
+        out->replay = j_obj();
+        j_obj_set(out->replay, "type", j_str("user"));
+        j_obj_set(out->replay, "message", same);
+        j_obj_set(out->replay, "isReplay", j_bool(1));
+        if (uuid && uuid->t == J_STR) j_obj_set(out->replay, "uuid", uuid);
+        else j_free(uuid);
     }
     j_free(o);
     if (!sb.s) sb_add(&sb, "");
-    *out = sb.s;
+    out->text = sb.s;
     return 1;
 }
 
@@ -832,6 +962,8 @@ static char *collect_answer(Run *r, size_t base) {
     if (t->cl &&
         ipc_client_request(t->cl, "agent.get_history", j_obj(), 3000, &ok, &hist) == 0 && ok) {
         tui_pump(t, 0);             /* what the session told before that answer */
+        take_told(r);
+        emit_forked(r);
         size_t n = j_arr_len(hist), start = 0;
         for (size_t i = 0; i < n; i++) {
             JVal *m = j_arr_get(hist, i);
@@ -843,7 +975,7 @@ static char *collect_answer(Run *r, size_t base) {
          * the tool calls is in the assistant events */
         Sb last;
         sb_init(&last);
-        int idx = 0, after_tool = 0, thoughts = 0;
+        int after_tool = 0;
         for (size_t i = start; i < n; i++) {
             JVal *m = j_arr_get(hist, i);
             const char *type = j_as_str(j_obj_get(m, "type"), "");
@@ -854,23 +986,20 @@ static char *collect_answer(Run *r, size_t base) {
             }
             int thought = !strcmp(type, "thinking");
             if (!thought && strcmp(type, "agent")) continue;
-            emit_calls(r, (int)j_as_long(j_obj_get(m, "id"), 0));   /* those before it */
             const char *text = j_as_str(j_obj_get(m, "text"), "");
-            if (thought) {
-                emit_assistant(r, text, ++thoughts, "thinking");
-                continue;
-            }
-            add_answer(&last, strcmp(r->o->format, "text") ? text : j_as_str(j_obj_get(m, "shown"), text), &after_tool);
-            part_text(r, ++idx, text, 1);
-            emit_assistant(r, text, idx, "text");
+            if (!thought) 
+                add_answer(&last, strcmp(r->o->format, "text") ? text : j_as_str(j_obj_get(m, "shown"), text), &after_tool);
+            emit_said(r, (int)j_as_long(j_obj_get(m, "id"), 0), text, thought);     /* what it did not tell */
         }
-        emit_calls(r, 0);
+        emit_stopped(r);
         j_free(hist);
         if (!last.s) sb_add(&last, "");
         return last.s;
     }
     j_free(hist);
-    emit_calls(r, 0);
+    take_told(r);
+    emit_forked(r);
+    emit_stopped(r);
     return collect_answer_mirror(t, base);
 }
 
@@ -919,11 +1048,7 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
     free(r->part_said);
     r->part_said = NULL;
     r->error = NULL;
-    if (prompt) {
-        j_free(t->run_calls);
-        t->run_calls = j_arr();
-        r->calls_out = 0;
-    }
+    r->texts = r->thoughts = 0;
     free(r->stopped);
     r->stopped = NULL;
     r->stopped_early = 0;
@@ -943,8 +1068,11 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
             JVal *set = tui_goal(t, NULL, cmd.text, refused, sizeof refused);
             send_rc = set ? 0 : -1;
             j_free(set);
-        } else send_rc = tui_send(t, cmd.text ? cmd.text : prompt, NULL, &queued);
+        } else { send_rc = tui_send(t, cmd.text ? cmd.text : prompt, r->pictures, &queued); r->pictures = NULL; }
         headless_command_free(&cmd);
+        if (r->pictures) fprintf(stderr, "fdx: warning: a command takes no pictures: those of this message were not sent\n");
+        j_free(r->pictures);
+        r->pictures = NULL;
     }
 
     int done = 0, failed = 0, interrupted = 0, timed_out = 0, lost = 0, no_host = 0;
@@ -972,7 +1100,7 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
                 if (told < 0) { no_host = 1; tui_interrupt(t); break; }
                 if (told && !limit) deadline = INT64_MAX;       /* a person may take their time */
             }
-            take_denials(r);
+            take_told(r);
             /* until ours has begun, an end is that of the turn before: a
              * resumed session still reports how it was left */
             if (t->turns_begun == begun && !queued && t->responds) continue;
@@ -1061,12 +1189,13 @@ static int run_turn(Run *r, const char *prompt, int turn_no) {
 static int look_after(Run *r, int ms) {
     tui_pump(r->t, ms);
     if (r->t->appr_pending && answer_question(r) < 0) r->no_host = 1;
-    take_denials(r);
+    if (r->t->turns_begun == r->begun) take_told(r);    /* else it belongs to the turn that began */
     return r->no_host ? -1 : 0;
 }
 
 /* The next line of stdin (malloc'd) without its end; NULL: there is none. */
 static char *next_line(Run *r, Sb *in) {
+    r->begun = r->t->turns_begun;
     for (int over = 0; !g_interrupted; ) {
         char *nl = in->len ? memchr(in->s, '\n', in->len) : NULL;
         if (nl || (over && in->len)) {
@@ -1665,7 +1794,7 @@ int headless_main(const char *project, const char *prompt_arg,
     }
 
     r.t->max_turns = opts->max_turns;
-    r.t->run_denied = j_arr();
+    r.t->run_told = j_arr();
     emit_init(&r);
 
     if (g_interrupted) {
@@ -1685,19 +1814,21 @@ int headless_main(const char *project, const char *prompt_arg,
             size_t len = strlen(line);
             while (len > 0 && line[len - 1] == '\r') line[--len] = 0;
             if (len == 0) continue;
-            char *text = NULL;
-            int kind = user_text_from_line(line, &text);
+            UserLine msg;
+            int kind = user_line(&r, line, &msg);
             if (kind < 0) {
                 fprintf(stderr, "fdx: invalid stream-json input line\n");
-                free(text);
                 rc = 2;
                 break;
             }
             if (kind == 0) continue;   /* control/other message: ignore */
             turns++;
             r.turns = turns;
-            rc = run_turn(&r, text, turns);
-            free(text);
+            if (msg.replay) emit_line(&r, msg.replay, 1);
+            j_free(r.pictures);
+            r.pictures = msg.pictures;
+            rc = run_turn(&r, msg.text, turns);
+            free(msg.text);
             /* the limit is that of one message: the next one has its own */
             if (rc != 0 && !r.limited) break;
             limited |= r.limited;
@@ -1721,6 +1852,9 @@ int headless_main(const char *project, const char *prompt_arg,
     j_free(r.used);
     j_free(r.held);
     j_free(r.earlier);
+    j_free(r.forked);
+    j_free(r.stop);
+    j_free(r.pictures);
     free(r.stopped);
     free(r.part_said);
     rules_free(r.allow, r.nallow);

@@ -46,8 +46,8 @@ typedef struct TuiSession {
     char *appr_tool, *appr_title, *appr_target, *appr_reason, *appr_preview, *appr_about;
     int appr_destructive;
     char *terminal_sequence;  /* a hook's, to be written to the terminal */
-    JVal *run_denied;         /* the same: agent.tool_denied */
-    JVal *run_calls;          /* for `fdx -p`: agent.tool_call and agent.hook_stopped */
+    JVal *run_told;           /* for `fdx -p`, which sets it: what the session tells of the run, in its order;
+                               * each has "event", such as "agent.told" */
     JVal *run_retries;        /* and agent.api_retry, until it has been given out */
     int appr_by_rule;          /* an ask rule wants the person's own answer */
     int appr_once;            /* no "don't ask again" */

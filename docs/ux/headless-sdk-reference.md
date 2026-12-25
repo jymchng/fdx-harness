@@ -199,7 +199,15 @@ has ended:
 ```
 
 (`id`, `model`, `session_id`, `uuid` and `parent_tool_use_id` are left out here.) A text of
-more than 64 KB in them is cut and says so. The calls of subagents are not shown.
+more than 64 KB in them is cut and says so. Each line comes when it happens: a call when it
+begins, its result when it has ended.
+
+What a subagent does, or a skill that runs in one, comes the same way, with the id of the
+`Agent` or `Skill` call that started it as `parent_tool_use_id`: first a user event with its
+prompt, then its tool calls and their results. With `--forward-subagent-text`, or
+`CLAUDE_CODE_FORWARD_SUBAGENT_TEXT=1`, also its text and thinking, and the agents that it
+starts itself. A skill in an agent that the prompt itself began (`/<skill>`) has no call:
+its messages carry `forked-command-<skill>` and come together after it has ended.
 
 When a hook ends the turn, a system event says why, and the result has
 `"terminal_reason":"hook_stopped"`:
@@ -220,8 +228,20 @@ With `--include-partial-messages` the text also comes while it is written, as
 `content_block_start`, `content_block_delta` (`text_delta`),
 `content_block_stop`, `message_stop`. Only text; not the input of tools.
 
-Not emitted yet: hook lifecycle events (`--include-hook-events`) and per-message token usage (`usage` is in the
-result only).
+Hooks tell of themselves, those of `SessionStart` always, the others with `--include-hook-events`:
+
+```json
+{"type":"system","subtype":"hook_started","hook_id":"...","hook_name":"PreToolUse:Bash","hook_event":"PreToolUse"}
+{"type":"system","subtype":"hook_response","hook_id":"...","hook_name":"PreToolUse:Bash","hook_event":"PreToolUse",
+ "output":"...","stdout":"...","stderr":"","exit_code":0,"outcome":"success"}
+```
+
+`outcome` is `success`, `error` or `cancelled`. While a command runs for more than a second
+and prints, `hook_progress` lines have what it printed so far. `Notification`, `SessionEnd`,
+`PreCompact` and `PostCompact` have no `hook_started`, and a `hook_response` only from a hook
+that runs in the background. The lines of `SessionStart` come after `system/init`.
+
+Not emitted yet: per-message token usage (`usage` is in the result only).
 
 ## 3. Input formats (`--input-format`)
 
@@ -240,7 +260,12 @@ line is parsed independently. Accepted user-message shapes:
 {"type":"user","content":"hello"}
 ```
 
-- content may be a string or an array of blocks; only `text` blocks are used;
+- content may be a string or an array of blocks: `text` and `image`. A picture has a
+  `source` of the type `base64` and is a PNG, JPEG, GIF or WebP of at most 3.75 MB, about
+  5 MB for all of one message; one that cannot be sent is named on stderr and to the model;
+- with `--replay-user-messages` (needs `stream-json` in and out) each message comes back on
+  stdout before its turn, with `"isReplay":true` and its own `uuid` if it had one, except
+  one with `"isSynthetic":true`;
 - lines whose `type` is not `user`/`human` (control messages, results) are
   ignored;
 - blank lines are ignored;
@@ -512,16 +537,16 @@ whole table; `tests/test_unknown_project.py` tries each item.
 | --- | --- | --- |
 | `-p/--print`, prompt from stdin | `-p`, `-`, piped stdin, both together | Match |
 | `--output-format text/json` | same result fields (`type`, `subtype`, `result`, `session_id`, `is_error`, `usage`, `modelUsage`, `total_cost_usd`, `num_turns`) | Match; `null` for what is not known |
-| `--output-format stream-json` | `system/init`, `assistant`, `result` events | Adapted (no hook events yet) |
+| `--output-format stream-json` | `system/init`, `assistant`, `result` events | Match |
 | `/skill` and commands as a prompt | same | Match; `/fast` and `/color` are not in fdx |
-| `--input-format text/stream-json` | same, multi-turn | Match for user text messages |
+| `--input-format text/stream-json` | same, multi-turn | Match for text and pictures |
 | `--max-turns` | same: answers of the model to one message, `error_max_turns` result | Match |
 | `--allowed-tools/--disallowed-tools` | same rule syntax, both name spellings | Adapted (no wildcard MCP server rules beyond glob) |
 | `--permission-mode`, `--dangerously-skip-permissions` | all six modes and `manual` | Same |
 | `--session-id`, `--resume`, `--continue`, `--fork-session`, `--name`, `--model` | same; UUIDs map to 8-hex ids | Adapted (output shows the 8-hex id) |
 | `--include-partial-messages` | text only | Adapted |
 | `--permission-prompt-tool`, `--permission-prompts` | same | Match |
-| `--include-hook-events`, `--replay-user-messages` | - | Missing |
+| `--include-hook-events`, `--replay-user-messages`, `--forward-subagent-text` | same | Match; the `SessionStart` lines come after `init` |
 | `--json-schema`, `--max-budget-usd`, `--fallback-model`, `--no-session-persistence` | same | Adapted (no `pattern` in a schema; a budget needs a known price) |
 | IDE extension / `--ide` | protocol only | Missing |
 | MCP servers | local and remote ones | Adapted (a large result is cut, not saved to a file; `--mcp-config` takes local servers only) |

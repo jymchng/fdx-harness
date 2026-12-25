@@ -664,7 +664,7 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         const char *from = j_as_str(fv, NULL), *reply_to = j_as_str(rv, NULL);
         int bad_sender = (fv && !(from && from[0] && sagent_sender_valid(from))) ||
                          (rv && !(from && reply_to && sagent_sender_valid(reply_to)));
-        if (!text[0]) {
+        if (!text[0] && !j_arr_len(j_obj_get(pl, "attachments"))) {
             ok = 0;
             j_free(resp);
             resp = NULL;

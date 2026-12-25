@@ -588,7 +588,122 @@ def commands(w):
           "--disable-slash-commands", rc, res, err)
 
 
-TESTS = [arguments, piped, resume, commands, compaction, still_ending, live_session, signals, neighbours, failures, lost_output, mcp, host]
+def told(w):
+    """What a program that reads stream-json sees beside the answer."""
+    hooks = {"SessionStart": [{"hooks": [{"type": "command", "command": "echo one; sleep 2.3; echo two"}]}],
+             "PreToolUse": [{"hooks": [{"type": "command", "command": "echo so >&2; exit 3"}]}],
+             "Setup": [{"hooks": [{"type": "command", "command": "echo set up"}]}],
+             "Stop": [{"hooks": [{"type": "command", "command": "exit 0"}]}]}
+    with open(w.d + "/hooks.json", "w") as f:
+        json.dump({"hooks": hooks}, f)
+
+    def stream(*args, **kw):
+        rc, out, err = w.run(*args, "--output-format", "stream-json", **kw)
+        return rc, [json.loads(ln) for ln in out.splitlines()], err
+
+    def blocks(lines, kind):
+        """(position, parent, block) of every message with such a block"""
+        return [(i, e["parent_tool_use_id"], b) for i, e in enumerate(lines) if e["type"] in ("assistant", "user")
+                for b in e["message"]["content"] if isinstance(b, dict) and b["type"] == kind]
+
+    def bash(cmd):
+        return "call: Bash " + json.dumps({"command": cmd})
+
+    # hooks
+    rc, lines, err = stream("-p", bash("true"), "--settings", w.d + "/hooks.json")
+    seen_by = [e for e in lines if e.get("subtype", "").startswith("hook_")]
+    check(rc == 0 and [e["subtype"] for e in seen_by if e["subtype"] != "hook_progress"] == ["hook_started", "hook_response"] and
+          {e["hook_event"] for e in seen_by} == {"SessionStart"} and len({e["hook_id"] for e in seen_by}) == 1, "SessionStart always", seen_by, err)
+    mid = [e for e in seen_by if e["subtype"] == "hook_progress"]
+    check(mid and mid[0]["stdout"] == "one\n", "progress", seen_by)
+    end = seen_by[-1]
+    check(end["stdout"] == "one\ntwo\n" and end["output"] == end["stdout"] and end["exit_code"] == 0 and end["outcome"] == "success" and
+          end["uuid"] and end["session_id"], "its end", end)
+    rc, lines, err = stream("-p", bash("true"), "--settings", w.d + "/hooks.json", "--include-hook-events")
+    pre = [e for e in lines if e.get("hook_event") == "PreToolUse"]
+    check([e["subtype"] for e in pre] == ["hook_started", "hook_response"] and pre[0]["hook_name"] == "PreToolUse:Bash" and
+          pre[1]["stderr"] == "so\n" and pre[1]["exit_code"] == 3 and pre[1]["outcome"] == "error", "--include-hook-events", pre, err)
+    check([e["subtype"] for e in lines if e.get("hook_event") == "Stop"] == ["hook_started", "hook_response"], "Stop", lines)
+    use, res = blocks(lines, "tool_use")[0][0], blocks(lines, "tool_result")[0][0]
+    check(use < lines.index(pre[0]) < lines.index(pre[1]) < res, "the lines come in their order", [e.get("subtype", e["type"]) for e in lines])
+
+    rc, lines, err = stream("-p", "hello", "--init", "--settings", w.d + "/hooks.json")
+    check([e["stdout"] for e in lines if e.get("subtype") == "hook_response" and e["hook_event"] == "Setup"] == ["set up\n"], "Setup always", lines, err)
+
+    # agents
+    ask = "call: Agent " + json.dumps({"description": "d", "prompt": bash("echo inner")})
+    for more, env in (([], {}), (["--forward-subagent-text"], {}), ([], {"CLAUDE_CODE_FORWARD_SUBAGENT_TEXT": "1"})):
+        rc, lines, err = stream("-p", ask, "--dangerously-skip-permissions", *more, **env)
+        call = [b["id"] for _, up, b in blocks(lines, "tool_use") if b["name"] == "Agent" and up is None]
+        inner = [e for e in lines if e.get("parent_tool_use_id")]
+        check(rc == 0 and len(call) == 1 and inner and {e["parent_tool_use_id"] for e in inner} == set(call), "whose messages", call, inner, err)
+        check(inner and inner[0]["type"] == "user" and "echo inner" in inner[0]["message"]["content"][0]["text"], "first the prompt", inner[:1])
+        check([b["name"] for _, up, b in blocks(lines, "tool_use") if up] == ["Bash"] and
+              ["inner" in b["content"] for _, up, b in blocks(lines, "tool_result") if up] == [True], "its calls", inner)
+        texts = [b["text"] for _, up, b in blocks(inner, "text")][1:]
+        check(any(t.startswith("answer to <inner") for t in texts) if more or env else not texts, "its text only when asked for", more, env, texts)
+
+    top = w.home + "/.claude/skills/forky"
+    os.makedirs(top, exist_ok=True)
+    with open(top + "/SKILL.md", "w") as f:
+        f.write("---\nname: forky\ndescription: d\ncontext: fork\n---\n" + bash("echo forked"))
+    rc, lines, err = stream("-p", 'call: Skill {"skill": "forky"}', "--dangerously-skip-permissions")
+    up = [b["id"] for _, p, b in blocks(lines, "tool_use") if b["name"] == "Skill"]
+    check(up and [p for _, p, b in blocks(lines, "tool_use") if b["name"] == "Bash"] == up, "a skill in an agent", lines, err)
+    rc, lines, err = stream("-p", "/forky", "--dangerously-skip-permissions", "--forward-subagent-text")
+    inner = [i for i, e in enumerate(lines) if (e.get("parent_tool_use_id") or "").startswith("forked-command-")]
+    check(len(inner) >= 4 and inner == list(range(inner[0], inner[0] + len(inner))) and lines[inner[0]]["type"] == "user",
+          "a skill in an agent that the prompt began", lines, err)
+    shutil.rmtree(top)
+
+    # the messages of the program
+    def message(content, **more):
+        return json.dumps(dict({"type": "user", "message": {"role": "user", "content": content}}, **more)) + "\n"
+    both = ["-p", "--input-format", "stream-json"]
+    feed = message("one", uuid="11111111-2222-4333-8444-555555555555") + message("two", isSynthetic=True) + message([{"type": "text", "text": "three"}])
+    rc, lines, err = stream(*both, "--replay-user-messages", feed=feed)
+    back = [e for e in lines if e.get("isReplay")]
+    check(rc == 0 and [e["message"]["content"] for e in back] == ["one", [{"type": "text", "text": "three"}]] and
+          back[0]["uuid"] == "11111111-2222-4333-8444-555555555555" and back[1]["uuid"] and back[0]["parent_tool_use_id"] is None and
+          back[0]["session_id"] == lines[-1]["session_id"], "--replay-user-messages", back, err)
+    rc, lines, err = stream(*both, feed=feed)
+    check(not [e for e in lines if e.get("isReplay")], "not without it")
+    for bad in (["--replay-user-messages", "--output-format", "stream-json"], ["--include-hook-events"], ["--forward-subagent-text", "--output-format", "json"]):
+        rc, out, err = w.run("-p", "x", *bad)
+        check(rc == 2 and "needs --" in err and not out, "needs stream-json: %s" % bad, rc, err)
+
+    # pictures
+    dot = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="
+    def shot(data, **more):
+        return {"type": "image", "source": dict({"type": "base64", "media_type": "image/png", "data": data}, **more)}
+    def got():
+        c = seen[-1]["messages"][-1]["content"]
+        return [p["image_url"]["url"] for p in c if p.get("type") == "image_url"] if isinstance(c, list) else []
+    rc, lines, err = stream(*both, feed=message([{"type": "text", "text": "look"}, shot(dot)]))
+    check(rc == 0 and got() == ["data:image/png;base64," + dot] and "answer to <look" in lines[-1]["result"], "a picture", got(), lines[-1], err)
+    rc, lines, err = stream(*both, feed=message([shot(dot)]))
+    check(rc == 0 and got() == ["data:image/png;base64," + dot], "a picture alone", rc, lines[-1], err)
+    for b in (shot("aGVsbG8gd29ybGQgYW5kIG1vcmU="), shot(dot, type="url")):
+        rc, lines, err = stream(*both, feed=message([{"type": "text", "text": "look"}, b]))
+        check(rc == 0 and not got() and "a picture was not sent" in err and "not sent" in str(seen[-1]["messages"][-1]["content"]), "no picture", rc, err)
+
+    # live
+    p = w.start(*both, "--output-format", "stream-json", "--dangerously-skip-permissions", stdin=subprocess.PIPE)
+    p.stdin.write(message(bash("sleep 3")))
+    p.stdin.flush()
+    at = {}
+    for ln in p.stdout:
+        e = json.loads(ln)
+        for b in e["message"]["content"] if e["type"] in ("assistant", "user") else ():
+            at[b["type"]] = time.time()
+        if e["type"] == "result":
+            break
+    check(at["tool_result"] - at["tool_use"] > 1.5, "a call is told when it begins", at)
+    out, err = p.communicate(timeout=60)
+    check(p.returncode == 0, "and the run ends", p.returncode, out[-600:], err)
+
+
+TESTS = [arguments, piped, resume, commands, compaction, still_ending, live_session, signals, neighbours, failures, lost_output, mcp, host, told]
 
 
 def main():
