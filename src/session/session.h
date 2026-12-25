@@ -83,6 +83,9 @@ typedef struct FdxSession {
     int print_mode;            /* started for one `fdx -p`: ends when that is gone */
     int print_waits;           /* its work is done but for commands in the background */
     int64_t print_gone;        /* since when it is */
+    struct Titles *titles;     /* the title that is being made (titles.h), or NULL */
+    int titled, title_asked;   /* the first prompt has been here; /rename waits for a name */
+    unsigned names;            /* names given so far */
 } FdxSession;
 
 /* prepare (no side effects yet); returns 0 ok */
@@ -132,6 +135,10 @@ int  sagent_send_message(FdxSession *s, const char *text, JVal *attachments,
 /* What a status line shows and the provider does not know, into out. */
 void sagent_status_facts(FdxSession *s, JVal *out);
 int  sagent_rename(FdxSession *s, const char *name);
+/* The same for a title that fdx made; `chosen`: the person asked for one, so
+ * it stays. The clients hear of it. */
+int  sagent_title(FdxSession *s, const char *name, int chosen);
+void sagent_keep_title(FdxSession *s);      /* beside the saved conversation */
 /* What a status line shows and the provider does not know, into out. */
 void sagent_status_facts(FdxSession *s, JVal *out);
 void sagent_interrupt(FdxSession *s);

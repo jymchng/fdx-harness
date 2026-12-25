@@ -655,6 +655,8 @@ static void handle_anthropic_event(Stream *s, JVal *v) {
             }
         } else if (!strcmp(bt, "thinking") || !strcmp(bt, "redacted_thinking")) {
             thought_add(s, j_as_long(j_obj_get(v, "index"), 0), cb);
+        } else if (str_ends_with(bt, "_tool_result") && s->ops->server_result) {
+            s->ops->server_result(s->ops->ud, cb);
         }
     } else if (!strcmp(type, "content_block_stop")) {
         StreamThought *t = thought_at(s, j_as_long(j_obj_get(v, "index"), 0));
@@ -2688,6 +2690,8 @@ static void refresh_tools(HttpCtx *h, AgentOps *ops, int within) {
     if (kinds) tool_schema_set_agents(ntools, kinds, anthropic);
     j_free(kinds);
     if (!h->subagent) tool_schema_add_output(ntools, run_options()->schema, anthropic);
+    for (size_t i = 0; anthropic && i < j_arr_len(ops->server_tools); i++)
+        j_arr_add(ntools, prompt_cache_clone(j_arr_get(ops->server_tools, i)));
     declare_mcp(h, ops, ntools, mcp);       /* last: what is loaded later goes behind it */
     j_free(mcp);
     char *now = j_dump(ntools);

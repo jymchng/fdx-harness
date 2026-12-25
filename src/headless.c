@@ -1808,11 +1808,12 @@ int headless_main(const char *project, const char *prompt_arg,
     }
 
     if (opts->name) {
-        char sock[700] = "";
+        char sock[700] = "", *name = name_clean(opts->name);
         smgr_socket_path(&mgr, r.session_id, sock, sizeof sock);
-        if (tui_rename(r.t, sock, opts->name) != 0 ||
-            (!run_options()->no_save && smgr_rename_persisted(r.project, r.session_id, opts->name) != 0))
+        if (tui_rename(r.t, sock, name) != 0 ||
+            (!run_options()->no_save && smgr_rename_persisted(r.project, r.session_id, name) != 0))
             fprintf(stderr, "fdx: warning: the session could not be named\n");
+        free(name);
     }
 
     r.t->max_turns = opts->max_turns;

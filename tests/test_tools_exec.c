@@ -321,12 +321,12 @@ static void test_web_long(void) {
     CHECK(fs_write_file(curl, sh, strlen(sh)) == 0 && chmod(curl, 0700) == 0);
     char *path = xstrdupf("%s:%s", bin, old);
     setenv("PATH", path, 1);
-    for (size_t n = 3900; n < 4100; n += 1 + (n % 7)) {
+    for (size_t n = 1900; n < 2020; n += 1 + (n % 7)) {
         Sb u; sb_init(&u);
         sb_add(&u, "https://example.com/");
         while (u.len < n) sb_addch(&u, u.len % 2 ? '\'' : 'a');
-        ToolResult t = tool_web_fetch(u.s);
-        CHECK(t.ok && t.out && !strcmp(t.out, u.s));
+        ToolResult t = tool_web_fetch(u.s, NULL);
+        CHECK(n > 2000 ? t.err && strstr(t.err, "longer than 2000") : t.ok && t.out && !strcmp(t.out, u.s));
         tr_free(&t);
         sb_free(&u);
     }
@@ -354,7 +354,7 @@ static ToolResult fetch(const char *log, const char *url, char **args) {
     size_t n = 0;
     unlink(log);
     web_fetch_cache_clear();
-    ToolResult t = tool_web_fetch(url);
+    ToolResult t = tool_web_fetch(url, NULL);
     *args = NULL;
     if (fs_read_file(log, args, &n) != 0) *args = xstrdup("");
     return t;
@@ -518,13 +518,13 @@ static void test_web_real_curl(void) {
     snprintf(proxy, sizeof proxy, "http://127.0.0.1:%d", atoi(line));
     setenv("http_proxy", proxy, 1);
     web_fetch_cache_clear();
-    ToolResult t = tool_web_fetch("http://93.184.216.34/go");
+    ToolResult t = tool_web_fetch("http://93.184.216.34/go", NULL);
     CHECK(t.out && !strcmp(t.out, "asked http://93.184.216.34/end"));
     tr_free(&t);
-    t = tool_web_fetch("http://example.com/a?b={c,d}[1-2]");
+    t = tool_web_fetch("http://example.com/a?b={c,d}[1-2]", NULL);
     CHECK(t.out && !strcmp(t.out, "asked http://example.com/a?b={c,d}[1-2]"));
     tr_free(&t);
-    t = tool_web_fetch("http://example.com/endless");
+    t = tool_web_fetch("http://example.com/endless", NULL);
     CHECK(t.err && strstr(t.err, "larger than 2 MB"));
     tr_free(&t);
     unsetenv("http_proxy");
@@ -943,10 +943,10 @@ int main(void) {
     test_bash();
     {
         /* web.fetch validates before any network use */
-        ToolResult w = tool_web_fetch("ftp://example.com");
+        ToolResult w = tool_web_fetch("ftp://example.com", NULL);
         CHECK(w.err != NULL);
         tr_free(&w);
-        w = tool_web_fetch("");
+        w = tool_web_fetch("", NULL);
         CHECK(w.err != NULL);
         tr_free(&w);
 

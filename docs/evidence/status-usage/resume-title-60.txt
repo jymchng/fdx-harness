@@ -1,0 +1,40 @@
+✻ fdx / Resume a conversation                        2 saved
+  ❯ session-fd238f6f
+      lead-1                               just now · 0 msgs
+    session-fe24cce2
+      Repair the login form                just now · 2 msgs
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  ⎿ (no messages yet)
+Filter:
+enter resume · ctrl+r rename · ctrl+d archive · ctrl+a archi
+
+  type to filter · ↑↓ select · enter resume · ctrl+r rename…

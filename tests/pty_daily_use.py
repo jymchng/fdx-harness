@@ -210,6 +210,8 @@ class World:
             FDX_START_VIEW="agents", FDX_PROVIDER="openai", FDX_MODEL="stand-in", OPENAI_API_KEY="none",
             FDX_BASE_URL="http://127.0.0.1:%d/v1" % self.server.server_port,
             **extra)
+        # one more request beside the first prompt; tests/pty_status_usage.py is about it
+        self.env.setdefault("CLAUDE_CODE_DISABLE_TERMINAL_TITLE", "1")
         self.apps = []
 
     def app(self, *args):
@@ -664,7 +666,7 @@ def test_interrupted_answer(w):
                                           (before.decode(), new.decode())).rowcount
                 db.close()
             elif data.startswith(b"FDXSESSION1"):       # each text has its length before it
-                data, n = re.subn(rb"(M \d+ \d+ \d+ )%d( \d+\n)%s" % (len(new), re.escape(new)),
+                data, n = re.subn(rb"(M \d+ \d+ \d+ )%d( -?\d+\n)%s" % (len(new), re.escape(new)),
                                   lambda m: m[1] + b"%d" % len(before) + m[2] + before, data, count=1)
                 if n:
                     open(path, "wb").write(data)

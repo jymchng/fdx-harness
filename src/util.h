@@ -49,6 +49,9 @@ char *utf8_sanitize(const char *s, size_t n);
 /* text that somebody else wrote, for a terminal: control and invisible
  * characters become <XXXX> */
 char *utf8_visible(const char *s);
+/* the name of a session: control and invisible characters are spaces, at most
+ * 200 characters, "" when nothing is left */
+char *name_clean(const char *s);
 /* A control character, or one that takes no room or changes the direction. */
 int utf8_invisible(unsigned cp);
 

@@ -3066,10 +3066,14 @@ static int draw_picker(App *ap) {
         { POPUP_STYLE, "Output style", NULL, NULL },
         { POPUP_MEMORY, "Memory", NULL, NULL },
         { POPUP_JOB_OUTPUT, "Shell output", NULL, "(no output)" },
+        { POPUP_COPY, "Copy", NULL, NULL },
+        { POPUP_EXPORT, "Export the conversation", NULL, NULL },
+        { POPUP_STATUS, "Status", NULL, NULL },
+        { POPUP_USAGE, "Usage", NULL, NULL },
     };
     Popup *p = &ap->popup;
     int W = term_w(), widest = 0, model = p->kind == POPUP_MODEL;
-    int gallery = p->kind == POPUP_THEME && p->theme_mode != 1, output = p->kind == POPUP_JOB_OUTPUT;
+    int gallery = p->kind == POPUP_THEME && p->theme_mode != 1, output = popup_is_text(p);
     const char *title = "", *about = NULL, *none = NULL;
     for (size_t i = 0; i < sizeof HEAD / sizeof *HEAD; i++)
         if (HEAD[i].kind == p->kind) { title = HEAD[i].title; about = HEAD[i].about; none = HEAD[i].none; }

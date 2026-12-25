@@ -50,8 +50,10 @@
 #include "agent/sysprompt.h"
 #include "agent/media.h"
 #include "permissions.h"
+#include "copyblocks.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <limits.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1287,6 +1289,7 @@ void app_popup_close(App *ap) {
     }
     fs_free_list(p->all_items, p->nall);
     fs_free_list(p->all_descs, p->nall);
+    fs_free_list(p->payload, p->npayload);
     if (p->files) fileindex_release(ap->files, p->files);
     mention_list_free(&p->mentions);
     mention_extra_free(p->extras, p->nextra);
@@ -2054,6 +2057,7 @@ static void app_open_styles(App *ap) {
 }
 
 static void app_accept_memory(App *ap);
+static void app_accept_text(App *ap, int to_file);
 
 static void app_accept_style(App *ap) {
     char *name = xstrdup(ap->popup.items[ap->popup.sel]);
@@ -2806,6 +2810,7 @@ void app_popup_accept(App *ap) {
     }
     if (ap->popup.kind == POPUP_STYLE) { app_accept_style(ap); return; }
     if (ap->popup.kind == POPUP_MEMORY) { app_accept_memory(ap); return; }
+    if (ap->popup.kind == POPUP_COPY || ap->popup.kind == POPUP_EXPORT) { app_accept_text(ap, 0); return; }
     if (ap->popup.kind == POPUP_MODEL) {
         app_accept_model_popup(ap, 0);
         return;
@@ -4113,27 +4118,220 @@ static void cmd_mcp(App *ap, const char *arg) {
     say(ap, cmdtext_mcp(t, &bad), bad);
 }
 
-static void cmd_export(App *ap, const char *arg) {
-    TuiSession *t = ap->cur;
-    if (!t) { sys_msg(ap, "No session attached."); return; }
-    char def[600];
-    if (arg && *arg) snprintf(def, sizeof def, "%s", arg);
-    else snprintf(def, sizeof def, "%s/fdx-session-%s.txt", ap->root, t->id);
-    FILE *fp = fopen(def, "w");
-    if (!fp) { sys_msg_error(ap, "Could not open the export file."); return; }
-    for (size_t i = 0; i < t->conv.n; i++) {
-        Msg *m = t->conv.msgs[i];
+/* ---- /export and /copy: a text for the clipboard or a file ---- */
+
+static size_t utf8_len(const char *s) {
+    size_t n = 0;
+    for (; *s; s++) n += ((unsigned char)*s & 0xC0) != 0x80;
+    return n;
+}
+
+/* The text goes into a file that does not exist yet. 0, or errno. */
+static int new_file(const char *path, const char *text) {
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600), bad = 0;
+    if (fd < 0) return errno;
+    for (size_t left = strlen(text); left && !bad; ) {
+        ssize_t n = write(fd, text, left);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) bad = n < 0 ? errno : EIO;
+        else text += n, left -= (size_t)n;
+    }
+    if (close(fd) != 0 && !bad) bad = errno;
+    if (bad) unlink(path);
+    return bad;
+}
+
+/* The same as `name` in the project, or with a number when that is taken. */
+static void text_to_new_file(App *ap, const char *name, const char *text) {
+    char *path = NULL;
+    int rc = EEXIST;
+    for (int i = 1; i < 1000 && rc == EEXIST; i++) {
+        const char *dot = strrchr(name, '.');
+        char *file = i == 1 ? xstrdup(name) : xstrdupf("%.*s-%d%s", (int)(dot - name), name, i, dot);
+        free(path);
+        path = path_join(ap->cur->project, file);
+        free(file);
+        rc = new_file(path, text);
+    }
+    char *shown = path_tilde(path);
+    if (rc == 0) sys_msg_owned(ap, xstrdupf("Saved %zu characters in %s", utf8_len(text), shown));
+    else {
+        char *said = xstrdupf("Could not write %s: %s", shown, strerror(rc));
+        sys_msg_error(ap, said);
+        free(said);
+    }
+    free(shown);
+    free(path);
+}
+
+/* A terminal does not say whether it took the text. Here on this computer that
+ * is nearly sure; through SSH it depends on the terminal at the other end. */
+static void text_to_clipboard(App *ap, const char *what, const char *text) {
+    UxClipMode mode = ux_clip_mode(ap->cfg.clipboard, term_osc52_enabled());
+    ux_yank_push(&ap->yank, text, what);
+    if (mode != UX_CLIP_OSC52) {
+        char *said = xstrdupf("Nothing was sent to the clipboard: it is off here, or the terminal cannot do it. ctrl+y inserts the %s.", what);
+        sys_msg_error(ap, said);
+        free(said);
+        return;
+    }
+    term_copy(text);
+    const char *ssh = getenv("SSH_CONNECTION"), *tty = getenv("SSH_TTY");
+    int remote = (ssh && *ssh) || (tty && *tty);
+    sys_msg_owned(ap, xstrdupf(remote ? "Sent the %s (%zu characters) to your terminal for its clipboard. If it is not there, /copy with w or /export saves a file."
+                                      : "Copied the %s (%zu characters) to the clipboard.", what, utf8_len(text)));
+}
+
+static char *export_text(const Conv *c) {
+    Sb b; sb_init(&b);
+    for (size_t i = 0; i < c->n; i++) {
+        const Msg *m = c->msgs[i];
         const char *who = m->type == MSG_USER ? "You" :
                           m->type == MSG_AGENT ? "fdx" :
                           m->type == MSG_ACTIVITY ? "tool" :
                           m->type == MSG_ERROR ? "error" : "system";
-        fprintf(fp, "[%s]\n%s%s\n\n", who,
+        sb_addf(&b, "[%s]\n%s%s\n\n", who,
                 m->act.summary && m->type == MSG_ACTIVITY ? m->act.summary : "",
                 m->type == MSG_ACTIVITY && m->act.detail ? m->act.detail :
                 (m->text ? m->text : ""));
     }
-    fclose(fp);
-    sys_msg(ap, xstrdupf("Conversation exported to %s", path_tilde(def)));
+    return b.s ? b.s : xstrdup("");
+}
+
+/* Rows of a picker, each with the text it stands for. */
+typedef struct { char **items, **descs, **texts; size_t n; } TextRows;
+
+static void text_row(TextRows *r, char *item, char *desc, char *text) {
+    r->items = xrealloc(r->items, (r->n + 1) * sizeof *r->items);
+    r->descs = xrealloc(r->descs, (r->n + 1) * sizeof *r->descs);
+    r->texts = xrealloc(r->texts, (r->n + 1) * sizeof *r->texts);
+    r->items[r->n] = item;
+    r->descs[r->n] = desc;
+    r->texts[r->n++] = text;
+}
+
+/* A text to read in the place of the prompt. Takes it. */
+static void show_text(App *ap, int kind, char *text) {
+    char **items = NULL, **descs = NULL;
+    size_t n = 0;
+    for (char *p = text, *end; p; p = end ? end + 1 : NULL) {
+        end = strchr(p, '\n');
+        items = xrealloc(items, (n + 1) * sizeof *items);
+        descs = xrealloc(descs, (n + 1) * sizeof *descs);
+        items[n] = end ? xstrndup(p, (size_t)(end - p)) : xstrdup(p);
+        descs[n++] = xstrdup("");
+    }
+    free(text);
+    popup_set_owned(ap, kind, items, descs, n);
+    snprintf(ap->popup.notice, sizeof ap->popup.notice, "↑/↓ to scroll · Esc to close");
+    ap->dirty = 1;
+}
+
+static void open_text_popup(App *ap, int kind, TextRows *r, const char *notice) {
+    popup_set_owned(ap, kind, r->items, r->descs, r->n);
+    ap->popup.payload = r->texts;
+    ap->popup.npayload = r->n;
+    snprintf(ap->popup.notice, sizeof ap->popup.notice, "%s", notice);
+    ap->dirty = 1;
+}
+
+/* Enter on a row, or `w`: into a file. */
+static void app_accept_text(App *ap, int to_file) {
+    Popup *p = &ap->popup;
+    if (!ap->cur || p->sel < 0 || (size_t)p->sel >= p->npayload) { app_popup_close(ap); return; }
+    int export = p->kind == POPUP_EXPORT;
+    char *text = p->payload[p->sel], *item = xstrdup(p->items[p->sel]);
+    p->payload[p->sel] = NULL;
+    if (export) to_file |= p->sel == 1;
+    app_popup_close(ap);
+    char name[80];
+    if (export) snprintf(name, sizeof name, "fdx-session-%.40s.txt", ap->cur->id);
+    else snprintf(name, sizeof name, "fdx-reply.%s", !strncmp(item, "Full", 4) ? "md" : "txt");
+    if (to_file) text_to_new_file(ap, name, text);
+    else text_to_clipboard(ap, export ? "conversation" : !strncmp(item, "Full", 4) ? "reply" : !strncmp(item, "Quote", 5) ? "quote" : "code", text);
+    free(item);
+    free(text);
+}
+
+static void copy_reply(App *ap, const char *arg) {
+    if (!ap->cur) { sys_msg_error(ap, "No session attached."); return; }
+    int which = 1;
+    if (arg[0]) {
+        char *end = NULL;
+        long value = strtol(arg, &end, 10);
+        while (end && (*end == ' ' || *end == '\t')) end++;
+        if (value < 1 || value > 1000000 || (end && *end)) {
+            sys_msg_error(ap, "Usage: /copy [N] (1 = latest reply)");
+            return;
+        }
+        which = (int)value;
+    }
+    Msg *reply = conv_nth_agent_reply(&ap->cur->conv, which);
+    if (!reply) {
+        char *said = xstrdupf("No reply #%d to copy.", which);
+        sys_msg_error(ap, said);
+        free(said);
+        return;
+    }
+    char *text = conv_copy_block(reply, NULL);
+    if (!text || !text[0]) { free(text); sys_msg_error(ap, "That reply has no text to copy."); return; }
+    CopyBlock *v = NULL;
+    size_t n = copy_blocks(text, &v);
+    if (!n) text_to_clipboard(ap, "reply", text);
+    else {
+        TextRows rows = { 0 };
+        text_row(&rows, xstrdup("Full response"), xstrdupf("%zu characters", utf8_len(text)), text);
+        text = NULL;
+        for (size_t i = 0; i < n; i++) {
+            size_t lines = 1;
+            for (const char *p = v[i].text; *p; p++) lines += *p == '\n';
+            const char *line = v[i].text + strspn(v[i].text, " \t\n");
+            char *first = xstrndup(line, strcspn(line, "\n")), *safe = utf8_visible(first);
+            text_row(&rows, xstrdupf("%s · %zu line%s", v[i].quote ? "Quote" : v[i].lang[0] ? v[i].lang : "Code", lines, lines == 1 ? "" : "s"),
+                     safe, v[i].text);
+            v[i].text = NULL;
+            free(first);
+        }
+        open_text_popup(ap, POPUP_COPY, &rows, "Enter to copy · w to write a file · Esc to cancel");
+    }
+    copy_blocks_free(v, n);
+    free(text);
+}
+
+static void cmd_export(App *ap, const char *arg) {
+    TuiSession *t = ap->cur;
+    if (!t) { sys_msg(ap, "No session attached."); return; }
+    char *name = str_trim(xstrdup(arg)), *text = export_text(&t->conv);
+    size_t n = strlen(name);
+    if (n > 1 && (name[0] == '"' || name[0] == '\'') && name[n - 1] == name[0]) {
+        name[n - 1] = 0;
+        memmove(name, name + 1, n - 1);
+    }
+    if (!name[0]) {
+        TextRows rows = { 0 };
+        text_row(&rows, xstrdup("Copy to clipboard"), xstrdupf("%zu characters", utf8_len(text)), xstrdup(text));
+        text_row(&rows, xstrdup("Save to a file"), xstrdupf("fdx-session-%.40s.txt in the project", t->id), text);
+        open_text_popup(ap, POPUP_EXPORT, &rows, "Enter to select · /export <file> names it · Esc to cancel");
+        free(name);
+        return;
+    }
+    char *home = fs_home_dir();
+    char *path = !strncmp(name, "~/", 2) ? path_join(home, name + 2)
+               : name[0] == '/' ? xstrdup(name) : path_join(t->project, name);
+    int rc = new_file(path, text);
+    char *shown = path_tilde(path);
+    if (rc == 0) sys_msg_owned(ap, xstrdupf("Conversation exported to %s", shown));
+    else {
+        char *said = rc == EEXIST ? xstrdupf("%s exists already and was not changed. Choose another name, or run /export.", shown)
+                                  : xstrdupf("Could not write %s: %s", shown, strerror(rc));
+        sys_msg_error(ap, said);
+        free(said);
+    }
+    free(shown);
+    free(path);
+    free(home);
+    free(text);
+    free(name);
 }
 
 /* settings file for a /permissions scope: user | project | local */
@@ -4291,15 +4489,22 @@ static void plan_approval_mode(App *ap, TuiSession *t, int accept_edits) {
 
 /* /rename, the hub and --name: the running session and its saved conversation
  * get the name, so that --resume <name> finds it. */
-static int rename_session(App *ap, TuiSession *t, const char *name) {
-    char sock[700];
+#define NAME_EMPTY (-2)
+static int rename_session(App *ap, TuiSession *t, const char *given) {
+    char sock[700], *name = name_clean(given);
+    if (!name[0]) { free(name); return NAME_EMPTY; }
     pthread_mutex_lock(&ap->smgr_mx);
     session_socket_path(&ap->smgr.rt, t->id, sock, sizeof sock);
     pthread_mutex_unlock(&ap->smgr_mx);
-    if (tui_rename(t, sock, name) != 0) return -1;
-    snprintf(t->task, sizeof t->task, "%.511s", name);
-    smgr_rename_persisted(t->project, t->id, name);
-    return 0;
+    int rc = tui_rename(t, sock, name) == 0 ? 0 : -1;
+    if (rc == 0) {
+        char *fits = xstrncut(name, sizeof t->task - 1);
+        snprintf(t->task, sizeof t->task, "%s", fits);
+        free(fits);
+        smgr_rename_persisted(t->project, t->id, t->task);
+    }
+    free(name);
+    return rc;
 }
 
 /* Every mode-changing path goes through here: the session owns the mode, so
@@ -5533,15 +5738,24 @@ void app_do_command(App *ap, const char *line) {
         sb_add(&files, "\nSandbox: ");
         sandbox_report(rules, &files);
         free(rules);
-        char msg[4000];
-        snprintf(msg, sizeof msg,
-                 "session-%.8s · %s %s\nTask: %.300s\nCurrent: %.200s\nSession state: %.23s\nProject: %.300s\nMode: %s\nSetting sources: %s",
+        JVal *about = tui_about(t);         /* it answers while the model works, too */
+        const char *key = j_as_str(j_obj_get(about, "key_from"), ""), *at = j_as_str(j_obj_get(about, "address"), "");
+        const char *model = j_as_str(j_obj_get(about, "model"), ""), *kind = j_as_bool(j_obj_get(about, "background"), 0)
+            ? "background job · attached" : "interactive";
+        Sb msg; sb_init(&msg);
+        sb_addf(&msg, "Version: %s\nSession kind: %s\n", j_as_str(j_obj_get(about, "version"), FDX_VERSION), kind);
+        if (about)
+            sb_addf(&msg, "Model: %s\nProvider: %s%s%s\nKey: %s\n", *model ? model : "(none)",
+                    j_as_str(j_obj_get(about, "provider"), ""), *at ? " · " : "", at, *key ? key : "none found");
+        j_free(about);
+        sb_addf(&msg,
+                 "session-%.8s · %s %s\nTask: %.300s\nCurrent: %.200s\nSession state: %.23s\nProject: %.300s\nMode: %s\nSettings files: %s",
                  t->id, agent_status_sym(t->status), agent_status_str(t->status),
                  t->task[0] ? t->task : "(none)",
                  t->op[0] ? t->op : "-",
                  t->state, t->project, ux_mode_label(ap->mode), files.s);
         sb_free(&files);
-        sys_msg(ap, msg);
+        show_text(ap, POPUP_STATUS, msg.s);
     } else if (!strcmp(cmd, "/permissions")) cmd_permissions(ap, arg);
     else if (!strcmp(cmd, "/hooks")) cmd_hooks(ap);
     else if (!strcmp(cmd, "/sandbox")) cmd_sandbox(ap, arg);
@@ -5836,11 +6050,11 @@ void app_do_command(App *ap, const char *line) {
         else sys_msg(ap, clear ? "Status line removed." : "Status line updated.");
         ap->dirty = 1;
     }
-    else if (!strcmp(cmd, "/cost")) {
-        int bad = 0;
+    else if (!strcmp(cmd, "/usage")) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
-        char *text = cmdtext_cost(ap->cur, &bad);
-        say(ap, text, 0);
+        char *text = cmdtext_usage(ap->cur);
+        if (!strncmp(text, "Usage\n", 6)) memmove(text, text + 6, strlen(text + 6) + 1);     /* the title says it */
+        show_text(ap, POPUP_USAGE, text);
     }
     else if (!strcmp(cmd, "/bg")) send_to_background(ap);
     else if (!strcmp(cmd, "/recap")) {
@@ -5862,7 +6076,13 @@ void app_do_command(App *ap, const char *line) {
     }
     else if (!strcmp(cmd, "/rename")) {
         if (!ap->cur) { sys_msg(ap, "No session attached."); return; }
-        if (!arg[0]) { sys_msg_error(ap, CMDTEXT_NAME_USAGE); return; }
+        if (!arg[0]) {
+            char err[200], *said = NULL;
+            if (tui_make_name(ap->cur, err, sizeof err) == 0) sys_msg(ap, "Making a name from the conversation…");
+            else sys_msg_error(ap, said = xstrdupf("No name was made: %s", err));
+            free(said);
+            return;
+        }
         char *name = cmdtext_name(arg);
         if (!name) sys_msg_error(ap, CMDTEXT_NAME_EMPTY);
         else if (rename_session(ap, ap->cur, name) == 0) sys_msg_owned(ap, xstrdupf("Session renamed to: %s", name));
@@ -5874,27 +6094,7 @@ void app_do_command(App *ap, const char *line) {
     } else if (!strcmp(cmd, "/rewind")) {
         app_open_rewind(ap);
     } else if (!strcmp(cmd, "/copy")) {
-        if (!ap->cur) { sys_msg_error(ap, "No session attached."); return; }
-        int which = 1;
-        if (arg[0]) {
-            char *end = NULL;
-            long value = strtol(arg, &end, 10);
-            while (end && (*end == ' ' || *end == '\t')) end++;
-            if (value < 1 || (end && *end)) {
-                sys_msg_error(ap, "Usage: /copy [N] (1 = latest reply)");
-                return;
-            }
-            which = (int)value;
-        }
-        Msg *reply = conv_nth_agent_reply(&ap->cur->conv, which);
-        if (!reply) { sys_msg_error(ap, xstrdupf("No reply #%d to copy.", which)); return; }
-        const char *kind = NULL;
-        char *text = conv_copy_block(reply, &kind);
-        if (!text || !text[0]) { free(text); sys_msg_error(ap, "That reply has no text to copy."); return; }
-        term_copy(text);
-        sys_msg(ap, xstrdupf("Copied reply %d (%s, %zu chars) to the clipboard.",
-                             which, kind ? kind : "text", strlen(text)));
-        free(text);
+        copy_reply(ap, arg);
     } else if (!strcmp(cmd, "/export")) cmd_export(ap, arg);
     else if (!strcmp(cmd, "/doctor")) cmd_doctor(ap);
     else if (!strcmp(cmd, "/bug")) cmd_bug(ap, arg);
@@ -6425,7 +6625,7 @@ static void dispatch_conversation(App *ap, Key *k) {
                 return;
             case K_PGUP: case K_PGDN: case K_HOME: case K_END: {
                 if (popup_over_prompt(&ap->popup)) break;       /* the text is what they move in */
-                int page = ap->popup.kind == POPUP_JOB_OUTPUT ? 15 : 8;
+                int page = popup_is_text(&ap->popup) ? 15 : 8;
                 popup_move(ap, k->code == K_PGUP ? -page : k->code == K_PGDN ? page
                              : k->code == K_HOME ? -(int)ap->popup.n : (int)ap->popup.n);
                 return;
@@ -6455,7 +6655,7 @@ static void dispatch_conversation(App *ap, Key *k) {
                 }
                 break;
             case K_ENTER:
-                if (ap->popup.kind == POPUP_JOB_OUTPUT) { app_popup_close(ap); return; }
+                if (popup_is_text(&ap->popup)) { app_popup_close(ap); return; }
                 if (ap->popup.kind == POPUP_THEME) {
                     if (ap->popup.theme_mode == 1) {
                         int role = ap->popup.theme_role;
@@ -6557,6 +6757,10 @@ static void dispatch_conversation(App *ap, Key *k) {
                 if (k->cp == 'y') { ed_yank_pop(e); popup_after_edit(ap); }
                 return;
             case K_CHAR: {
+                if (ap->popup.kind == POPUP_COPY || ap->popup.kind == POPUP_EXPORT) {
+                    if (k->cp == 'w') app_accept_text(ap, 1);
+                    return;
+                }
                 if (ap->popup.kind == POPUP_EFFORT) {
                     if (k->cp == 's') app_accept_effort(ap, 1);
                     return;
@@ -7225,7 +7429,7 @@ static void finish_session_create(App *ap) {
                 free(ap->first_message);
                 ap->first_message = NULL;
             }
-            if (!was_resume)
+            if (!was_resume && !t->task[0])     /* it may have got a title already */
                 snprintf(t->task, sizeof t->task, "%.511s",
                          ap->create_task ? ap->create_task : "");
             if (was_resume) {

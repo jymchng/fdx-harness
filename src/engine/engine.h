@@ -568,6 +568,24 @@ char *engine_model_for(const Config *cfg, const char *spec, char *why, size_t wh
  * or NULL), its definition, CLAUDE_CODE_SUBAGENT_MODEL, the parent. */
 char *engine_subagent_model(const Config *cfg, const struct AgentDef *def, const char *asked, const char *parent,
                             char *why, size_t whyn);
+/* A question to a model beside the conversation, with no history. The usage
+ * counts for the session. */
+typedef struct {
+    const char *name;           /* for the log */
+    const char *model;          /* NULL: the small fast one */
+    const char *system, *prompt;
+    const char *cwd;            /* NULL: the project */
+    const char *const *tools;   /* NULL-terminated; it may only look */
+    int steps;                  /* answers at most */
+    const JVal *server_tools;   /* tools that the provider runs itself, or NULL */
+    JVal *found;                /* an array that gets the blocks of their results, or NULL */
+    volatile int *stop;
+    int *complete;              /* or NULL: gets 1 when the answer was not cut off. With it the
+                                   model is asked as it is named, and no other in its place */
+} SideAsk;
+#define SIDE_NO_MODEL (-3)      /* there is no provider to ask */
+/* 0 and *out (malloc'd), or an error. */
+int engine_side_answer(AgentMgr *m, const SideAsk *q, char **out, char *err, size_t errn);
 /* The small fast model (malloc'd): Haiku at Anthropic's own address or as set in
  * ANTHROPIC_DEFAULT_HAIKU_MODEL, else the model of the session. */
 char *engine_small_model(const Config *cfg);

@@ -1216,7 +1216,7 @@ int engine_tool_execute(Engine *e, const char *agent_name, const char *tool,
     else if (!strcmp(tool, "ci.definition")) tr = ci_definition(root, p);
     else if (!strcmp(tool, "ci.references")) tr = ci_references(root, p);
     else if (!strcmp(tool, "git")) tr = tool_git(root, p ? p : "status");
-    else if (!strcmp(tool, "web.fetch")) tr = tool_web_fetch(p);
+    else if (!strcmp(tool, "web.fetch")) tr = tool_web_fetch(p, NULL);
     else if (!strcmp(tool, "web.search")) tr = tool_web_search(e->cfg->web_search_url, p, e->cfg->web_search_allow, e->cfg->web_search_deny);
     else if (!strncmp(tool, "git.", 4)) tr = tool_git_ext(root, tool + 4, p);
     else if (!strcmp(tool, "spawn_agent")) {

@@ -9,6 +9,11 @@ Every merge is a release of its own; the number in brackets is the pull request.
 ## Unreleased
 
 ### Changed
+- `/export <file>` refuses a file that exists already instead of replacing it.
+- `WebFetch` answers the question it was called with: the small fast model reads
+  the page and only its answer goes into the conversation. A long page is read in
+  parts of 100,000 characters, a page is kept for 15 minutes, and Esc ends a
+  download.
 - Auto mode asks another model before a call runs that no rule covers and that
   does more than read or change a file of the project. It sees your messages and
   the calls, not what they returned; without an answer the call does not run.
@@ -91,6 +96,17 @@ Every merge is a release of its own; the number in brackets is the pull request.
   the last change at once. (#357)
 
 ### Added
+- A conversation gets a title from its first prompt, by the small fast model, so
+  that `/resume` and the Agents Hub show what it is about. A name you gave stays;
+  `/rename` without a name makes one from the conversation.
+  `CLAUDE_CODE_DISABLE_TERMINAL_TITLE=1` turns titles off.
+- `/usage`, with `/cost` and `/stats` as other names, also shows tokens and cost
+  by day for all sessions on this computer, up to 30 days back, from this version
+  on.
+- `/status` shows the version, the model, the provider, where the key comes from
+  and the kind of the session.
+- `/copy` offers the code blocks and quotes of a reply one by one; `w` writes the
+  choice into a file. `/export` without a name asks: clipboard or file.
 - MCP servers that speak only protocol revision 2026-07-28, which has no
   handshake: tools, questions, prompts, resources and changed lists, over stdio
   and HTTP. fdx asks each server first and uses the handshake with the others;
@@ -160,6 +176,11 @@ Every merge is a release of its own; the number in brackets is the pull request.
   `sandbox.network.allowedDomains` and `deniedDomains`, and a question for every
   other host, which `strictAllowlist` refuses instead. It filters by name and does
   not look into TLS.
+- `WebSearch` works without a search address when the provider is `anthropic` at
+  Anthropic's own address: it uses the search tool of the API (10 USD for 1,000
+  searches, counted in `/cost`), at most 200 calls a session, and takes
+  `allowed_domains` or `blocked_domains`. Where nothing can search, the tool is
+  no longer offered.
 - An answer survives a bad network: a request that fails on the way or finds no
   room is sent again up to 10 times instead of 2, with growing waits
   (`CLAUDE_CODE_MAX_RETRIES`, `CLAUDE_CODE_RETRY_WATCHDOG`). When the connection

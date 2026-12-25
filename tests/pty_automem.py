@@ -152,6 +152,8 @@ def test_over_the_limit(w):
     assert "- line 200\n" in first and "- line 201\n" not in first
     b.say("/clear")
     b.say("/status")
+    b.see("Session kind")
+    b.keys("\x1b[F")
     b.see("MEMORY.md is over its limit")
 
 
