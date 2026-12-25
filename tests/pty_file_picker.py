@@ -6,7 +6,7 @@
 
 Drives the real binary (override with FDX_BIN) in a throwaway project. Every
 session runs on its own runtime dir and is killed by that path at the end."""
-import os, pty, sys, time, select, subprocess, tempfile, shutil, fcntl, termios, struct, signal, statistics
+import os, pty, re, sys, time, select, subprocess, tempfile, shutil, fcntl, termios, struct, signal, statistics
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -233,7 +233,7 @@ def behaviour():
         # The first window is now full of the many registered commands, so
         # assert that the 5-row menu filled up again instead of naming rows.
         check("Backspace widens the command menu",
-              app.wait(lambda t: t.count("\n    /") >= 4, 3), app)
+              app.wait(lambda t: len(re.findall(r"(?m)^  [❯ ] /\S+ {3,}\S", t)) >= 4, 3), app)
         # the window is 5 rows: keep scrolling until /help enters it (the
         # exact number depends on how many commands exist, so a fixed count
         # breaks every time a command is added)
