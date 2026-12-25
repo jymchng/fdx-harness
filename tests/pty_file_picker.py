@@ -73,7 +73,7 @@ class App:
         line = rows[rules[-2] + 1].rstrip() if len(rules) >= 2 else ""
         # An empty prompt shows a dim "Try ..." hint after the caret. It is
         # a placeholder, not typed input, so report the logical empty line.
-        if line == '❯ Try "how does this project work?"':
+        if line.startswith('❯ Try "how does '):
             return "❯"
         return line
 

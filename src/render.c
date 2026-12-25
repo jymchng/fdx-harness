@@ -22,6 +22,7 @@
 #include <ctype.h>
 #include <stdlib.h>
 #include <string.h>
+#include <dirent.h>
 #include <stdio.h>
 #include <time.h>
 
@@ -138,6 +139,9 @@ static const char *header_billing(const App *ap, const char *provider) {
 }
 
 #define HEADER_MAX 7
+/* The details of a session need the room of a small screen */
+static int header_little(const App *ap) { return is_hub(ap) && ap->hub_details && term_h() < 22; }
+
 static int header_lines(App *ap, SegLine *out, int max) {
     int W = term_w(), hub = is_hub(ap), n = 0, nt = 0, logo = W >= (hub ? 70 : 50);
     char text[4][400], model[160], prov[FDX_PROVIDER_ID_MAX];
@@ -165,7 +169,7 @@ static int header_lines(App *ap, SegLine *out, int max) {
         }
         snprintf(text[nt++], sizeof text[0], "%s", ap->root_label);
     }
-    int little = hub && ap->hub_details && term_h() < 22;      /* the room is for the details */
+    int little = header_little(ap);
     int air = term_h() >= 14 && !little;
     if (little) nt = 1, logo = 0;
 #define ROW() (memset(&out[n], 0, sizeof out[n]), &out[n++])
@@ -191,6 +195,7 @@ static int header_lines(App *ap, SegLine *out, int max) {
 
 int ui_header_rows(App *ap) {
     if (!is_hub(ap) && !is_talk(ap)) return 1;
+    if (header_little(ap)) return 1;
     return (term_w() >= 50 ? 3 : 4) + (term_h() >= 14 ? 2 : 0);
 }
 
@@ -812,6 +817,36 @@ static void render_input_content(Editor *e, int width, InputRender *ir) {
 }
 
 /* What the person types in: the agents view has a prompt of its own. */
+static int hint_name(const char *n) {
+    static const char *const EXT[] = { ".c", ".cc", ".cpp", ".cs", ".ex", ".go", ".java", ".js", ".jsx", ".kt", ".php", ".py",
+                                       ".rb", ".rs", ".scala", ".sh", ".swift", ".ts", ".tsx", ".zig" };
+    const char *dot = strrchr(n, '.');
+    if (!dot || dot == n || strlen(n) > 40) return 0;
+    for (const char *p = n; *p; p++) if (!isalnum((unsigned char)*p) && !strchr("._-", *p)) return 0;
+    for (size_t i = 0; i < sizeof EXT / sizeof *EXT; i++) if (!strcmp(dot, EXT[i])) return 1;
+    return 0;
+}
+
+/* The empty prompt asks about a real file, as far as one look into two folders finds it. */
+static const char *try_hint(const App *ap) {
+    static char hint[96], of[1024];
+    if (hint[0] && ap->root && !strcmp(of, ap->root)) return hint;
+    snprintf(of, sizeof of, "%s", ap->root ? ap->root : "");
+    char best[64] = "";
+    for (int i = 0; i < 2 && !best[0] && of[0]; i++) {
+        char *dir = path_join(of, i ? "." : "src");
+        DIR *d = opendir(dir);
+        struct dirent *e;
+        for (int n = 0; d && n < 1000 && (e = readdir(d)); n++)
+            if (hint_name(e->d_name) && (!best[0] || strcmp(e->d_name, best) < 0)) snprintf(best, sizeof best, "%s", e->d_name);
+        if (d) closedir(d);
+        free(dir);
+        if (best[0]) snprintf(hint, sizeof hint, "Try \"how does %s%s work?\"", i ? "" : "src/", best);
+    }
+    if (!best[0]) snprintf(hint, sizeof hint, "Try \"how does this project work?\"");
+    return hint;
+}
+
 static Editor *front_editor(App *ap) { return is_talk(ap) && ap->cur && !ap->opening ? &ap->cur->ed : &ap->new_ed; }
 
 static void draw_input(App *ap, int y0, int rows) {
@@ -889,7 +924,7 @@ static void draw_input(App *ap, int y0, int rows) {
          * glyph, like the reference's rotating "Try ..." hint. */
         if (r == 0 && idx == ir.cur_row && e->buf.len == 0 && !ap->search_active &&
             (is_hub(ap) || !(ap->cur && ap->cur->conv.n))) {
-            const char *ph = is_hub(ap) ? "describe a task for a new session" : "Try \"how does this project work?\"";
+            const char *ph = is_hub(ap) ? "describe a task for a new session" : try_hint(ap);
             char *cut = ellipsize(ph, W - 2);
             put_text(2, y0, cut, FG_GRAY, AT_DIM, W - 2);
             size_t ci = 0; int cw = 0;
