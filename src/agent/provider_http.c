@@ -2908,6 +2908,7 @@ static int http_run(AgentOps *ops, const char *prompt) {
     h->asked_effort = ops->effort;
     h->ultra = ops->ultrathink > 1;
     set_terms(h);
+    ops->complete = 0;
     ops->turn_limit = budget_limit(h, model_now(h));
     if (ops->turn_limit) return -1;
     pthread_mutex_lock(&h->hx);
@@ -3095,6 +3096,7 @@ static int http_run(AgentOps *ops, const char *prompt) {
         int had_tools = s.ntool > 0;
         int cut_off = !strcmp(s.stop, "max_tokens") || !strcmp(s.stop, "length") ||
                       !strcmp(s.stop, "model_context_window_exceeded");
+        ops->complete = !s.ntool && (!strcmp(s.stop, "stop") || !strcmp(s.stop, "end_turn") || !strcmp(s.stop, "stop_sequence"));
         stream_free(&s);
 
         if (interrupted || (ops->cancel && *ops->cancel)) return -1;

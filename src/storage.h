@@ -57,6 +57,7 @@ void storage_save_message(Agent *a, Msg *m);        /* insert or update message 
 void storage_note_activity(Agent *a, Msg *m);       /* activity message upsert   */
 void storage_save_attachment(Agent *a, Msg *m, Attachment *at);
 void storage_save_summary(Agent *a);                /* its compaction, or none   */
+void storage_delete_message(Agent *a, int id);      /* it left the conversation  */
 void storage_clear_agent(Agent *a);                 /* remove all its messages   */
 void storage_flush(void);                           /* flat backend: persist now */
 int  storage_load(AgentMgr *m);                     /* returns number of agents restored */

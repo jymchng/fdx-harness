@@ -49,12 +49,12 @@ Verdict legend for the tables:
 
 | Surface | Claude Code (observed) | fdx (current) | Verdict |
 |---|---|---|---|
-| First-run flow | Theme picker (7 styles, live diff preview) → login method (3 options) → API-key confirmation → 2 security notes → main UI; later launches skip them **[O]** (captures 01, 03, 22, 23) | No onboarding: starts directly in the Agents Hub. Theme/model come from config, `/theme` and `/model` **[F]** (`src/app.c`) | Different |
-| Landing screen | Main conversation: logo header, `▎` startup notice, effort line, rule-framed `❯` input with a rotating `Try "…"` placeholder, footer pill + `← for agents` **[O]** (24) | Agents Hub list or its empty state (default launch); `--attach` opens the conversation directly. The hub has no input; `N` opens a separate `✻ fdx / New Session` page **[F]** (golden 01; `main.c`, `draw_hub`) | Different |
-| Empty state | Empty hub: three sections with explanatory subtitles + a tagline. Empty conversation: input placeholder only **[O]** (17, 18) | Hub: `No live sessions discovered.` / `Press N to create one…` / detach tip. Empty conversation: centred `✻ Welcome to fdx` + 5 tips **[F]** (`draw_welcome`) | Close |
+| First-run flow | Theme picker (7 styles, live diff preview) → login method (3 options) → API-key confirmation → 2 security notes → main UI; later launches skip them **[O]** (captures 01, 03, 22, 23) | Login method (3 options) → key → trust → main UI; a key in the environment is asked about once **[F]** (`login_prompt` in `src/main.c`, `draw_sign_in`). No theme picker: the theme follows the terminal, `/theme` changes it. No Claude subscription: only Claude Code may use that login; a ChatGPT account takes its place | Close |
+| Landing screen | Main conversation: logo header, `▎` startup notice, effort line, rule-framed `❯` input with a rotating `Try "…"` placeholder, footer pill + `← for agents` **[O]** (24) | The same conversation, from the first frame on; what is typed while the session starts goes with it **[F]** (golden 02). `startView: "agents"` opens the agents view | Match |
+| Empty state | Empty hub: three sections with explanatory subtitles + a tagline. Empty conversation: input placeholder only **[O]** (17, 18) | The same sections and tagline, without "New ones default to a git worktree", which is not so in fdx; an empty conversation has only the placeholder **[F]** (`draw_hub_empty`, golden 01) | Match |
 | Startup notices / effort | `▎`-gutter notice (auto-mode explanation) and right-aligned `◐ medium · /effort` above the top rule **[O]** (24) | The effort line at the same place, until a turn has ended **[F]** (`draw_effort_row`). No startup notice: fdx has nothing to announce there | Close |
-| New-session entry | Type a task into the hub's dispatch input; Enter creates **[O]** (07/17/18 agents captures) | `N` → `✻ fdx / New Session` page with `❯` input, footer `↵ create · esc back` **[F]** (golden 02) | Close |
-| Responsive | Logo art dropped below ~70 columns; sections dropped as height shrinks; input always kept **[O]** (17/18 series) | 3-row logo at ≥60 columns, 1-row below; hub sections at H≥18, subtitles at H≥22; input only on conversation/new-session screens **[F]** (`logo_header`, `draw_hub`) | Close |
+| New-session entry | Type a task into the hub's dispatch input; Enter creates **[O]** (07/17/18 agents captures) | The same **[F]** (golden 30) | Match |
+| Responsive | Logo art dropped below ~70 columns; sections dropped as height shrinks; input always kept **[O]** (17/18 series) | Logo from 70 columns on in the agents view and from 50 in a conversation; sections go as the height shrinks, the input stays **[F]** (`header_lines`, `draw_hub_empty`) | Match |
 | Placeholder rendering | Placeholder fully visible: `❯ Try "how does <filepath> work?"` **[O]** (24) | Placeholder fully visible; the cursor is a reverse-video first hint cell, not a blank over it **[F]** (`draw_new_agent`) | Match |
 
 ## 2. Header
@@ -62,10 +62,10 @@ Verdict legend for the tables:
 | Surface | Claude Code (observed) | fdx (current) | Verdict |
 |---|---|---|---|
 | Brand block | 3-row mascot, left margins 1/0/1; text column at column 11 **[O]** (24) | 3-row `▟██████▙ / █ ✻ █ / ▜██████▛`; text column at column 11 **[F]** (`logo_header`) | Close |
-| Identity lines | `Claude Code v2.1.336` / `Opus 5.5 · API Usage Billing` / `~/fdx`; agents view: `New sessions: Opus 5.5 · medium effort · ~/fdx` + `nothing running` **[O]** (24, 07) | `fdx 4.0` / `Agents Hub · N sessions` or `session-<id> ✓` / project root **[F]** (golden 01, 25) | Close |
-| Conversation header | Content, not chrome: it scrolls away with the transcript **[O]** (first-screen doc) | Same: `draw_header` returns early once `conv.n > 0`; header lines are prepended to the transcript **[F]** (`build_header_lines`; golden 03 shows the logo partly scrolled off) | Match |
-| Narrow widths | Art dropped at 68 columns in the agents view; 3 text rows remain; text wraps at 40x16 **[O]** (17/18 series; first-screen doc) | Art kept down to 60 columns, then a 1-row `✻ fdx · session … /root` header **[F]** (`logo_header`) | Close |
-| Secondary screens | No separate chrome header: menus and dialogs overlay the transcript, whose header may still be visible above **[O]** (menus/04, 05) | Every state gets a header: `✻ fdx / Transcript`, `/Keyboard shortcuts`, `/New Session`, `/Agents Hub` **[F]** (`draw_header`) | Different |
+| Identity lines | `Claude Code v2.1.336` / `Opus 5.5 · API Usage Billing` / `~/fdx`; agents view: `New sessions: Opus 5.5 · medium effort · ~/fdx` + `nothing running` **[O]** (24, 07) | `fdx v4.0.x` / `Opus 5.6 · API Usage Billing` / folder; agents view: `New sessions: Opus 5.6 · medium effort · folder` + the count. The effort is named when a session of this window knows it **[F]** (`header_lines`) | Match |
+| Conversation header | Content, not chrome: it scrolls away with the transcript **[O]** (first-screen doc) | Same: once there are messages the header lines are part of the transcript **[F]** (`build_header_lines`) | Match |
+| Narrow widths | Art dropped at 68 columns in the agents view; 3 text rows remain; text wraps at 40x16 **[O]** (17/18 series; first-screen doc) | The same three rows of text without the art; below 50 columns one item to a row **[F]** (`header_lines`) | Match |
+| Secondary screens | No separate chrome header: menus and dialogs overlay the transcript, whose header may still be visible above **[O]** (menus/04, 05) | No brand header: dialogs stand below the conversation; screens that need the height (`/tasks`, `/agents`, `/rewind`, `/skills`, `/trust`, diff) open with the `▔` rule and a title, but cover the conversation **[F]** (`draw_header`) | Close |
 
 ## 3. Conversation message markers
 
@@ -76,7 +76,7 @@ Verdict legend for the tables:
 | Tool block | Consolidated summary line, 2-space indent, no bullet: `Read 1 file` **[O]** (33) | The same **[F]** (`fold_lines`) | Match |
 | Turn completion | `✻ Cogitated for 2s · done 8:27 AM` **[O]** (29/32) | The same line with five verbs; not under one second, as before **[F]** (`note_turn_time`) | Match |
 | Interrupt | Partial text kept, then `  ⎿ Interrupted · What should Claude do instead?` **[O]** (37/40) | `  ⎿  Interrupted · What should fdx do instead?`; Ctrl+C the same **[F]** (`FDX_INTERRUPTED_NOTE`) | Match |
-| Queued message | `  ⎿ Queued · ctrl+x ctrl+s to send now`; input `Press up to edit queued messages` **[O]** (27) | `  ⎿  Queued · ctrl+x ctrl+s to send now`, gone when the turn ends. Up recalls the last prompt but does not take it out of the queue, so the input does not say `Press up to edit queued messages` **[F]** (`src/tui_client.c`) | Close |
+| Queued message | `  ⎿ Queued · ctrl+x ctrl+s to send now`; input `Press up to edit queued messages` **[O]** (27) | The same row and the same words in the input. The messages that wait stand below what the agent adds, and the row goes as soon as the agent has read its message **[F]** (`mirror_queue`) | Match |
 | System notices | Not captured inside the conversation **[U]** | `  ⎿  ` + grey text **[F]** | UNKNOWN |
 | Error | Not observed in a conversation **[U]** | `  ⎿  ` + red text **[F]** (`MSG_ERROR`) | UNKNOWN |
 | Spacing | Blank line between user message and reply, and before the completion line **[O]** (28/29) | One empty row between message, answer, tool, completion line and next message **[F]** (`blank_before`) | Match |
@@ -152,6 +152,18 @@ Reference sample: `MARKDOWN` prompt, capture 50. fdx: `docs/evidence/ui-1/50-mar
 | Layout | 3 grouped columns **[O]** (03-help) | 3 columns, 2 below 80 and 1 below 60 **[F]** | Match |
 | Close | `?` again **[O]** (03-help) | `?`, Esc, or any other key, which then does its own work **[F]** | Match |
 
+### `/help`, `/permissions` and `/mcp`
+
+There is no capture of these three screens; what is known of them comes from the
+public documentation and changelog **[D]**. So the wording and the colours are fdx's.
+Before and now: [`docs/evidence/ui-2-panels`](../evidence/ui-2-panels/README.md).
+
+| Surface | Claude Code (documented) | fdx (current) | Verdict |
+|---|---|---|---|
+| `/help` | Tabs with general help, commands and custom commands; a search in the lists **[D]** | The same three tabs **[F]** (`draw_panel_dialog`) | Close |
+| `/permissions` | Tabs Allow, Ask, Deny, Workspace, Recently blocked, Auto mode; rules added and removed, No chosen first when one is deleted **[D]** | The first four **[F]** (`perm_fill`) | Close |
+| `/mcp` | Servers in groups (Plugin MCPs, Other MCPs, ...), a page for each that ends in Back **[D]** | The same; a server that waits for approval has no button for it **[F]** (`mcp_fill`) | Close |
+
 ## 9. Modes
 
 | Surface | Claude Code (observed) | fdx (current) | Verdict |
@@ -160,7 +172,7 @@ Reference sample: `MARKDOWN` prompt, capture 50. fdx: `docs/evidence/ui-1/50-mar
 | Default | auto in this build **[O]** (24) | manual **[F]** (`UX_MODE_MANUAL`) | Different |
 | Pill set | `⏵⏵ auto mode on`, `⏸ manual mode on`, `⏵⏵ accept edits on`, `⏸ plan mode on` **[O]** (mode captures) | `⏸ manual mode on`, `⏵⏵ accept edits on`, `⏸ plan mode on`, `⏵⏵ auto mode on`, `⏵⏵⏵ bypass permissions on`, `⏵⏵ don't ask mode on` **[F]** (`ux_mode_pill`) | Close |
 | Placement | Footer, pill first, hints after **[O]** (24) | Footer, pill first, hints after **[F]** (`draw_footer`) | Match |
-| Auto mode | Risk classifier that blocks unsafe calls **[O]** (docs + notices) | `auto` mode exists (non-destructive calls run, destructive ones prompt) but there is no classifier **[F]** (`ux_mode_decide`) | Partial |
+| Auto mode | Risk classifier that blocks unsafe calls **[O]** (docs + notices) | another model checks what no rule covers, destructive calls prompt ([auto mode](auto-mode.md)) **[F]** | Same, not the default |
 | Hub pill | Shortened to `⏵⏵ auto mode` **[O]** (41) | Full pill + hub hints **[F]** (golden 25) | Close |
 
 ## 10. Model / theme selectors
@@ -190,7 +202,7 @@ Reference sample: `MARKDOWN` prompt, capture 50. fdx: `docs/evidence/ui-1/50-mar
 | Turn completion | `✻ {Verb} for {n}s · done {h:mm AM/PM}` **[O]** (29/32) | The same **[F]** (`note_turn_time`) | Match |
 | Interrupt | Partial text + `⎿ Interrupted · What should Claude do instead?` **[O]** (37/40) | The same **[F]** | Match |
 | Waiting / retry | `✻ Waiting for API response · will retry in 3m 37s · check your network` **[O]** (27) | The same words; between two tries the verb and `retrying in 8s · attempt 4/10 · HTTP 529` **[F]** (`ux_countdown`) | Close |
-| Queued message | `⎿ Queued · ctrl+x ctrl+s to send now` **[O]** (27) | The same row; no edit with Up **[F]** | Close |
+| Queued message | `⎿ Queued · ctrl+x ctrl+s to send now` **[O]** (27) | The same row; Up takes the messages back into the input **[F]** (`take_queued`) | Match |
 | Resize mid-stream | Re-wraps, work continues **[O]** (39) | Same; visual screen 21-part-B asserts `esc to interrupt` and live content after a resize **[F]** | Match |
 
 ## 12. Tool call / result
@@ -220,21 +232,21 @@ Reference sample: `MARKDOWN` prompt, capture 50. fdx: `docs/evidence/ui-1/50-mar
 | Footer | `Esc to cancel · Tab to amend · ctrl+x r to report unwanted prompt` **[O]** (47) | `Esc to cancel · Tab to amend` **[F]**; there is nobody to report an unwanted prompt to | Close |
 | Tab / comment | Tab amends / opens a comment field **[O]** (docs; footer) | Tab writes a note into the chosen answer **[F]** (golden 10b) | Match |
 
-## 14. Agents Hub
+## 14. Agents view
 
 | Surface | Claude Code (observed) | fdx (current) | Verdict |
 |---|---|---|---|
-| Entry | `claude agents`, or Left arrow backgrounds the session and opens the view **[O]** (41); Ctrl+G is `$EDITOR` in Claude | Starts in the hub; `Ctrl+G` toggles hub ↔ conversation; `/agents`, `/resume` also reach it **[F]** (`src/app.c`) | Close |
-| Header | 3-row logo; `New sessions: Opus 5.5 · medium effort · ~/fdx`; `nothing running` / `1 completed` **[O]** (07/41) | 3-row logo; `Agents Hub · N sessions`; project root **[F]** (golden 01/25) | Close |
-| Sections | Needs input / Working / Completed, each with a subtitle; shown at normal heights and dropped as height shrinks **[O]** (17/18 series) | Needs input / Working / Ready / Completed / Stopped with subtitles; shown only when sessions exist **[F]** (`hub_section_name`) | Close |
-| Row | `∙ <title> … 0s` with a right-aligned age **[O]** (41) | `❯ ✓ session-<id> … DONE` + task line at column 6 **[F]** (golden 25) | Different |
+| Entry | `claude agents`, or Left arrow backgrounds the session and opens the view **[O]** (41); Ctrl+G is `$EDITOR` in Claude | `fdx agents`, `←` on an empty prompt, `/agents` **[F]** (`src/main.c`, `src/app.c`) | Match |
+| Header | 3-row logo; `New sessions: Opus 5.5 · medium effort · ~/fdx`; `nothing running` / `1 completed` **[O]** (07/41) | The same lines with the logo of fdx **[F]** (goldens 01, 25) | Match |
+| Sections | Needs input / Working / Completed, each with a subtitle; shown at normal heights and dropped as height shrinks **[O]** (17/18 series) | Needs input / Working / Completed, a section only when it has sessions **[F]** (`hub_section_name`) | Match |
+| Row | `∙ <title> … 0s` with a right-aligned age **[O]** (41) | `∙ <title>  <what it said last>  … 0s`; for a session this window has not opened the name of its folder stands in the middle. The age counts from when this window saw the change **[F]** (`draw_hub_row`) | Close |
 | Selection marker | `❯` **[O]** (07/41) | `❯` **[F]** (`draw_hub_row`) | Match |
-| Dispatch input | Rule-framed `❯ describe a task for a new session` + `? for shortcuts` **[O]** (07/17/18) | No visible field; the first character typed opens `✻ fdx / New Session` with it **[F]** (golden 02) | Close |
+| Dispatch input | Rule-framed `❯ describe a task for a new session` + `? for shortcuts` **[O]** (07/17/18) | The same field and placeholder **[F]** (golden 01) | Match |
 | Actions | Enter open/resume, Space reply, Ctrl+S switch views, Ctrl+F find, Alt+↑/↓ groups, `?` help, Esc quit/return (the header says `esc returns`, the sandbox did not), Ctrl+C twice exits **[O]** (08; lifecycle notes) | Enter/→ attach, Space reply, Ctrl+R rename, Tab details, Alt+A spawn, Ctrl+N new, Alt+D detach, Ctrl+C twice quit, Ctrl+G toggle, `?` shortcuts **[F]** (`agents-hub-reference.md`) | Close |
 | Details | No details pane observed **[U]** | Details pane with project/task/status/agents; Tab toggles; Alt+A spawns a subagent **[F]** (goldens 25/26) | UNKNOWN |
-| Empty state | Sections + subtitles + tagline **[O]** (17) | `No live sessions discovered.` + `Press N…` + detach tip **[F]** (golden 01) | Close |
-| Status vocabulary | Implied by section; elapsed time on the row **[O]** (41) | Explicit READY / RUNNING / WAITING / DONE / FAILED / STOPPED + `dead` **[F]** (`hub_status_str`) | Different |
-| Responsive | Logo dropped at 68 columns; sections 3 → 2 → 0 with height; input kept **[O]** (17/18 series) | Logo ≥60 columns; sections at H≥18; subtitles at H≥22; flat windowed fallback with `↓ N more` **[F]** (`draw_hub`) | Close |
+| Empty state | Sections + subtitles + tagline **[O]** (17) | Sections + subtitles + tagline **[F]** (golden 01) | Match |
+| Status vocabulary | Implied by section; elapsed time on the row **[O]** (41) | The section and the sign say it; a word only for `failed`, `stopped` and a session that does not answer **[F]** (`hub_status_str`) | Close |
+| Responsive | Logo dropped at 68 columns; sections 3 → 2 → 0 with height; input kept **[O]** (17/18 series) | As in the reference; a long list is a window around the selection with `↓ N more` **[F]** (`draw_hub`) | Match |
 
 ## 15. Footer
 
@@ -243,7 +255,7 @@ Reference sample: `MARKDOWN` prompt, capture 50. fdx: `docs/evidence/ui-1/50-mar
 | Idle conversation | `  ⏵⏵ auto mode on (shift+tab to cycle) · ← for agents` **[O]** (24) | The same, with `← for agents` until a turn has ended **[F]** (`draw_footer`) | Match |
 | Working | Mode pill + `esc to interrupt` **[O]** (25) | `  ⏵⏵ auto mode on (shift+tab to cycle) · esc to interrupt`; no empty row below **[F]** | Match |
 | Manual wording | `⏸ manual mode on · ? for shortcuts` **[O]** (10-modes) | `⏸ manual mode on (shift+tab to cycle) · ? for shortcuts` **[F]** | Close |
-| Agents view | `  ? for shortcuts` **[O]** (17) | Pill + `enter to resume · space to reply · tab details · ? for shortcuts · ctrl+r rename` **[F]** (golden 25, truncated at width) | Different |
+| Agents view | `  ? for shortcuts` **[O]** (17) | `  ? for shortcuts`, and with sessions in the list also `enter to open · space to reply` **[F]** (`ux_hub_hints`) | Close |
 | Help open | Footer is replaced by the key panel **[O]** (03-help) | The key panel replaces it **[F]** (golden 14) | Match |
 | Popup open | Mode pill kept **[O]** (01-slash-menu) | Mode pill kept under the slash and file menus; other pickers are dialogs with keys of their own **[F]** (golden 11) | Match |
 | Background work | Not observed **[U]** | Counts other sessions that work and shells, not the turn on the screen **[F]** (`draw_footer`) | UNKNOWN |
@@ -304,24 +316,9 @@ export stay clean. Add a golden and an invariant.
 (message kind), `src/ux.c` (verb table), `src/render.c`,
 `tests/visual/golden/`, `tests/test_conversation.c`.
 
-### 3. The Agents Hub shows no dispatch input
+### 3. The agents view had no input
 
-Since card 346 text typed in the hub is a task (it opens the New Session
-prompt with it), so only the visible field is still missing. As first seen:
-
-The hub is the landing screen, but you cannot start a task from it: `N`
-opens a separate page. The reference lets you type a task directly in the
-agents view and press Enter, which is the primary entry point of that
-screen.
-
-**Fix:** add a rule-framed input to the hub (reuse the `Editor` and
-`draw_input` path), with Enter creating and attaching a session, `N` kept as
-the expanded form, and the reference placeholder `describe a task for a new
-session` plus `? for shortcuts`.
-
-**Files:** `src/render.c` (`draw_hub`, `ui_render`), `src/app.c` (hub key
-dispatch, new-session path), `tests/visual/golden/01`, `25`,
-`docs/ux/agents-hub-reference.md`.
+Done: the field, its placeholder and the keys are those of the reference.
 
 ### 4. Mention menu lists files only
 
@@ -413,8 +410,6 @@ fdx still clears silently.
   `ctrl+x r to report unwanted prompt`; "don't ask again" is session-scoped
   for file edits (matching the reference docs) and persists a project rule
   for Bash (`src/render.c` `draw_approval`, `src/app.c`).
-- **Queued messages** — no editing of a queued message with Up
-  (`src/app.c`, `src/tui_client.c`).
 - **Startup notices** — the `▎` notice has no fdx equivalent.
 - **Model dialog depth** — no prices, no short names for models
   (`src/agent/model_discovery.c`).

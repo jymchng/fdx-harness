@@ -237,7 +237,7 @@ def works_in(w, mode, args, typed):
         message, made = message % i, os.path.join(w.proj, "made%d" % i)
         a = w.app(*(args if typed else args + [message]))
         if typed:
-            a.see("Agents Hub")
+            a.see("a new session")
             a.say(message)
         if asks and not done:
             a.see(CARD)
@@ -305,7 +305,7 @@ def test_other_options_from_the_start_screen(w):
         f.write("FROM-THE-LIBRARY")
     a = w.app("--model", "gpt-5-large", "--effort", "low", "--add-dir", lib, "--append-system-prompt", "RULE-ONE",
               "--tools", "Read", "--settings", '{"permissions": {"deny": ["Read(notes/**)"]}}')
-    a.see("Agents Hub")
+    a.see("a new session")
     a.say("read: " + os.path.join(lib, "note"))
     a.see("FROM-THE-LIBRARY")
     assert Model.models[-1] == "gpt-5-large" and Model.tools[-1] == ["Read"], (Model.models, Model.tools)
@@ -512,8 +512,9 @@ def test_project_mcp_server(w):
         a.keys("\x1b")
         a.see("ANSWER to")
         a.say("/mcp")
-        a.see("docs [project] pending approval")
-        a.see("NPM_TOKEN is not sent to remote servers")
+        a.see("docs · … pending approval")
+        a.keys("\r")
+        a.see("NPM_TOKEN is not sent")
         assert "NPM_TOKEN is not sent" in w.cli("mcp", "list")
         assert not os.path.getsize(log), "contacted without approval"
         a.close()
@@ -529,7 +530,7 @@ def test_project_mcp_server(w):
                     break
             time.sleep(0.01)
         a.say("/mcp")
-        a.see("docs [project] connected")
+        a.see("docs · ✔ connected")
         with open(log) as f:
             assert "hunter2" in f.read() and "hunter2" not in a.text()
     finally:
@@ -768,17 +769,19 @@ def test_mcp_login_in_session(w):
         t.pump(9)                                               # it looks every four seconds
         assert t.text().count("you to sign in") == 1, t.text()
         t.say("/mcp")
-        t.see("docs [local] needs authentication")
+        t.see("docs · ! needs authentication")
+        t.keys("\x1b")
         t.say("/mcp login docs")
         t.see("Signed in to MCP server 'docs'")
         t.see("MCP reconnect: reconnected")
         t.say("/mcp")
-        t.see("docs [local] connected · 1 tools")
+        t.see("docs · ✔ connected · 1 tool")
+        t.keys("\x1b")
         t.say("/mcp logout docs")
         t.see("Signed out of MCP server 'docs'")
         t.say("/mcp")
         t.until("no tools", lambda: a.log[-1] == "mcp server/discover without")
-        t.see("docs [local] needs authentication · 0 tools")
+        t.see("docs · ! needs authentication")
         for folder, _, files in os.walk(w.base):
             for name in files:
                 if not os.path.isfile(os.path.join(folder, name)):
@@ -832,7 +835,8 @@ def test_mcp_in_the_prompt(w):
     prompt_with('"topic": "again"')
     # a command that is typed out wins over a prompt and a skill with its name inside
     a.say("/mcp")
-    a.see("box-mcp [local] connected")
+    a.see("box-mcp · ✔ connected")
+    a.keys("\x1b")
     a.keys("/mcp")
     a.see("/box-mcp:prompt_0 (MCP)")
     a.keys("\x15")

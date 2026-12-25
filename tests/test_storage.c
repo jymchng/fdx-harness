@@ -116,6 +116,10 @@ int main(void) {
     storage_clear_agent(lng);
     storage_save_agent(lng);
     storage_save_message(lng, conv_add_user(&lng->conv, prompt, NULL, 0));
+    int gone = conv_add_user(&lng->conv, "taken back", NULL, 0)->id;
+    storage_save_message(lng, lng->conv.msgs[lng->conv.n - 1]);
+    conv_remove(&lng->conv, gone);
+    storage_delete_message(lng, gone);
     storage_flush();
     storage_close();
     mgr_init(&m5, "/tmp/fdx_test_project_long", &cfg);

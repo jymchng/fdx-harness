@@ -13,7 +13,7 @@ from pty_exit_semantics import App
 def main():
     app = App()
     try:
-        assert app.wait_for("Agents Hub", 10) or app.wait_for("No live sessions", 5), app.screen.text()
+        assert app.wait_for("Try "), app.screen.text()
         os.kill(app.p.pid, signal.SIGTERM)
         rc = app.wait_exit(timeout=5)
         assert rc == -signal.SIGTERM, "exit code = %r, want SIGTERM" % (rc,)

@@ -1,0 +1,36 @@
+[1m[36m ▟██████▙  [39mfdx 4.0.171[0m
+[1m[36m █  ✻   █  [0m[90msession-b9a4659c ✓ · stand-in[39m
+[1m[36m ▜██████▛  [0;2m[90m/tmp/demo[0m
+
+[1m> [0mrun: sh -c 'echo built'
+[1m[36m⏺ [39mRan `sh -c 'echo built'`[0;2m[32m  ✓[0m
+
+[1m[36m● [0mANSWER to built
+[1m> [0mrun: ./deploy.sh production
+[1m[31m⏺ Denied Execute command · ./deploy.sh production (blocked by auto mode)  ✗[0m
+[31m  ⎿ Production: say that you want this deployed to production.[39m
+
+[1m[36m● [0mANSWER to  user can allow it by naming the action.
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏵⏵ auto mode on (shift+tab to cycle)[0m

@@ -138,6 +138,7 @@ void storage_save_attachment(Agent *a, Msg *m, Attachment *at) {
     pthread_mutex_unlock(&MX);
 }
 void storage_save_summary(Agent *a) { storage_save_agent(a); }   /* the file is written in one go */
+void storage_delete_message(Agent *a, int id) { (void)id; storage_save_agent(a); }
 void storage_clear_agent(Agent *a) {
     if (a && a->mgr) G_MGR = a->mgr;
     pthread_mutex_lock(&MX);

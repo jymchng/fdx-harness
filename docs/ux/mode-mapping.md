@@ -43,7 +43,7 @@ like the reference's non-cycled modes; reach them with
 | accept edits | accept edits | yes - same label and behaviour |
 | plan | plan | yes - same label |
 | bypassPermissions (a real Claude mode, not in the observed cycle) | bypass permissions | partly - in fdx destructive commands still ask |
-| auto (risk classifier) | auto | partial - fdx has the mode but no classifier; destructive calls still prompt |
+| auto (risk classifier) | auto | yes - a model checks what the rules leave open; destructive calls and protected files still ask |
 | dontAsk | don't ask | yes - both decline whatever would prompt (allow rules still run) |
 
 The mode is not TUI-only: the session owns it (`session.set_mode`, echoed in
@@ -62,12 +62,10 @@ Nothing that was sent before changes, so the prompt cache stays valid.
 
 ## Why `bypass permissions` and `auto` stay distinct
 
-Claude's auto mode runs a classifier that assesses each tool call and
-blocks risky ones. fdx has both names, but neither has a classifier:
-`auto` and `bypass` both run non-destructive calls and still force a
-prompt for destructive operations. Keeping them separate preserves the
-reference vocabulary while fdx's security guard stays in place. fdx's
-default is `manual`.
+In `auto` another model decides about each call that no rule covers and that does
+more than read or change a file of the project ([auto mode](auto-mode.md)).
+`bypass` runs them unchecked. Both still ask before a destructive command. fdx's
+default is `manual`: auto mode has not been tried with a real model yet.
 
 ## Footer format
 

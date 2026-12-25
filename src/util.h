@@ -61,6 +61,12 @@ int  fs_is_dir(const char *path);
 long fs_size(const char *path);
 int  fs_read_file(const char *path, char **out, size_t *len);   /* 0 = ok, NUL terminated */
 int  fs_write_file(const char *path, const char *data, size_t len);
+/* From here on this thread opens `path`, a real path, and what is below it
+ * without following any link: whoever puts one there after the path was looked
+ * at gets nothing. The caller keeps the string; NULL ends it. */
+void fs_no_links(const char *path);
+/* open() that keeps to it */
+int  fs_open(const char *path, int flags, int mode);
 int  fs_mkdir_p(const char *path);
 /* Delete dir/name, a folder with all that is in it. name is one name, no path;
  * no link is followed. 0 also when it is not there. errno says why not. */

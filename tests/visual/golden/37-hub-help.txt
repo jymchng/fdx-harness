@@ -1,4 +1,6 @@
-✻ fdx / Keyboard shortcuts
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Keyboard shortcuts
+
 
   any text     a task for a new session
   Up/Down      move the session selection
@@ -17,8 +19,6 @@
   Alt+T        trusted directories (also /trust)
   Alt+D        detach (the session keeps running)
   Ctrl+C       quit the TUI (press twice)
-  Ctrl+G       write the task in your editor
-  Esc          back to the conversation
-↑↓ PgUp/PgDn scroll · rows 1-19 of 20 · ? close                 notices paused
+↑↓ PgUp/PgDn scroll · rows 1-17 of 20 · ? close                 notices paused
 
   ? or esc close

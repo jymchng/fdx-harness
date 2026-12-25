@@ -122,6 +122,8 @@ int ux_help_start_row(int off, int nrows, int maxrows);
 /* Register a command at runtime (name includes the leading '/'). Rejected
  * when the name already exists - built-ins always win - or when the name is
  * malformed. Returns 0 on success. The registry owns copies of the strings. */
+/* So many of them are built in; those behind them came from files. */
+size_t ux_command_builtin(void);
 int ux_command_add_dynamic(const char *name, const char *args, const char *desc);
 /* Drop every dynamic command (skills are re-discovered per app run). */
 void ux_command_clear_dynamic(void);
@@ -247,10 +249,12 @@ char *ux_roster_diff_fmt(const UxTeamAgent *cur, size_t ncur,
  * Actions, in priority order, cover attach, reply, details, help, select,
  * new session, rename, compact and (with the details pane) agent select and
  * stop. Returns how many were included; out is always NUL-terminated. */
-int ux_hub_hints(int width, int details, char *out, size_t n);
+int ux_hub_hints(int width, int details, int sessions, char *out, size_t n);
 /* One-line session summary for the Agents Hub header, e.g.
  * "1 waiting · 3 working · 2 completed"; zero counts are omitted. */
-void ux_hub_count_line(int waiting, int working, int ready, int completed,
+/* "claude-opus-5-6" is "Opus 5.6"; a name it does not know stays */
+void ux_model_label(const char *id, char *out, size_t n);
+void ux_hub_count_line(int waiting, int working, int completed,
                        char *out, size_t n);
 
 /* Plan approval choices, in display order: the safe default first. */

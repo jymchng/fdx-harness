@@ -1,16 +1,16 @@
-✻ fdx                          1 session
+fdx vX.Y.Z
   Completed
-  ❯ ✓ session-XXXXXXXX              DONE
-      hello
-
+❯ ∙ hello         I'll keep plann…  Ns
 
 
 
 Details · session-XXXXXXXX
   proj /tmp/fdx_vis_TMP
   task hello
-  stat DONE · proc READY
+  stat done · proc READY
   agents · 1
 ❯ lead-1 lead Completed
-
+────────────────────────────────────────
+❯ describe a task for a new session
+────────────────────────────────────────
   ↑↓ session · ? help · tab close

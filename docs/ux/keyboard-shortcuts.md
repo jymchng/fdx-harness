@@ -26,10 +26,10 @@ minor difference · **Adapted** = fdx-architecture variant ·
 | Ctrl+S | stash/restore prompt (incl. mode + pastes) | stash text | Equivalent |
 | Ctrl+Z | suspend process (Unix) | same | Exact |
 | Ctrl+G / Ctrl+X Ctrl+E | open prompt in `$EDITOR` | the draft in `$VISUAL`/`$EDITOR` (fallback `vi`); in the hub the task for a new session | Exact |
-| Left on an empty prompt | agent view | Agents Hub; asks for a second press within 2 s of a deletion or of a walk through the history. Right does the same | Equivalent |
+| Left on an empty prompt | agents view | the same; asks for a second press within 2 s of a deletion or of a walk through the history. Right does the same | Equivalent |
 | Left/Right in dialogs | cycle dialog tabs | permission dialog tabs | Equivalent |
 | Tab | accept autocomplete; on permission prompt opens comment field | same | Exact |
-| Up/Down (Ctrl+P/N) | cursor in wrapped/multiline first, then history; Up takes back queued messages | same (multi-row aware, column kept; history persists per project directory) | Exact |
+| Up/Down (Ctrl+P/N) | cursor in wrapped/multiline first, then history; Up takes back queued messages | same (multi-row aware, column kept; history persists per project directory). Queued messages come back one per line, ahead of the draft; a `/command` comes back alone, into an empty input | Exact |
 | Esc | interrupt mid-turn (work kept); close dialogs; on permission prompt = No; deselect footer items | same | Exact |
 | Esc Esc | clear draft (saved to history, Up recalls); empty input → rewind menu | same: the menu of [/rewind](claude-code-session-lifecycle.md#going-back-to-a-prompt) | Exact |
 | Ctrl+Enter / Ctrl+X Ctrl+S | send queued messages now | what runs goes to the background and the model reads them in this turn; an answer that is being written ends. Ctrl+Enter needs a terminal that reports it | Exact |
@@ -109,7 +109,7 @@ In a conversation:
 | `Alt+L` | paste from the texts you cut; `Alt+Shift+L` forgets them |
 | `Alt+X` | dismiss the notices |
 
-In the Agents Hub. Any other text you type is the task for a new session:
+In the agents view. Any other text you type is the task for a new session:
 
 | Key | |
 | --- | --- |

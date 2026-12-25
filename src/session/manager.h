@@ -30,6 +30,7 @@ typedef struct {
     const Config *cfg;
     int print_mode;        /* sessions are for `fdx -p` (see PROJECT_PRINT) */
     int print_wait_ms;     /* what their MCP servers may need to start, more than the usual */
+    const struct JVal *unjudged;  /* rules of `fdx -p` for the sessions it starts (RunOptions.unjudged), or NULL */
     const volatile sig_atomic_t *stop;   /* not 0: give up waiting for a session to start */
 } SessionManager;
 

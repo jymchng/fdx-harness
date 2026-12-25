@@ -53,7 +53,7 @@ Claude Code, `[FDX]` how fdx does it.
 | `/model [name]` | the picker, or switch: a model id, `provider/model`, `opus`, `sonnet`, `haiku`, `fable`, `best`, `default` |
 | `/effort [level\|auto\|status]` | how much the model thinks ([details](cli-reference.md#thinking-and-effort)) |
 | `/output-style [style]` | list the output styles, or switch from the next message on ([details](output-styles.md)) |
-| `/permissions` | rules and mode; `/permissions mode <name>`, `/permissions allow\|deny\|ask [user\|project\|local] <rule>` ([rules](../permissions.md)) |
+| `/permissions` | a dialog: allow, ask and deny rules and the folders of the workspace, to look at, add and remove; `/permissions mode <name>`, `/permissions allow\|deny\|ask [user\|project\|local] <rule>` ([rules](../permissions.md)) |
 | `/sandbox [auto-allow\|regular\|off\|strict\|retry\|status]` | the sandbox for commands, without a word a list ([details](../sandbox.md)) |
 | `/add-dir [path]` | one more folder for the tools; `/add-dir remove <path>` ([details](permission-dialogs.md#added-folders)) |
 | `/trust` | trusted folders: show, trust, revoke |
@@ -88,7 +88,7 @@ Claude Code, `[FDX]` how fdx does it.
 
 | Command | |
 | --- | --- |
-| `/agents` | the Agents Hub |
+| `/agents` | the agents view |
 | `/background` | go to the hub; the session keeps running. `/bg` is the same |
 | `/cd [dir]` | another project folder for the terminal program; the open session keeps its own |
 | `/exit` | leave fdx; the session keeps running |
@@ -100,7 +100,7 @@ Claude Code, `[FDX]` how fdx does it.
 | `/debug [what goes wrong]` | the model looks for the fault in the log of this session |
 | `/bug [description]` | write a report to a local file; nothing is sent |
 | `/changelog [N]` | the `CHANGELOG.md` of your project |
-| `/help` | all commands |
+| `/help` | a dialog: the keys, the commands with a search, your own commands and skills |
 
 `/code-review`, `/security-review`, `/simplify`, `/verify`, `/run`, `/debug` and
 `/fewer-permission-prompts` are skills that come with fdx; yours of the same name

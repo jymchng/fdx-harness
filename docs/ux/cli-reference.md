@@ -14,9 +14,10 @@ Print mode in detail: `headless-sdk-reference.md`.
 
 | Command | What happens |
 | --- | --- |
-| `fdx` | the Agents Hub |
+| `fdx` | a new conversation with its prompt |
+| `fdx agents` | the agents view: all sessions. Piped, or with `--json`, it prints them |
 | `fdx "fix the login bug"` | a new session starts with that message |
-| `fdx ~/code` | the hub, with `~/code` as the project (a form of fdx's own) |
+| `fdx ~/code` | a new conversation in `~/code` (a form of fdx's own) |
 | `fdx ~/code "fix the login bug"` | both |
 | `fdx -c "and the tests?"` | the latest conversation here goes on with that message |
 | `fdx -r <id or name> "and the tests?"` | the same for a chosen conversation |
@@ -31,6 +32,13 @@ Print mode in detail: `headless-sdk-reference.md`.
   piped in is added to it.
 - A folder that is not trusted is asked about first. The prompt is sent after
   the answer Yes.
+- Those who want the agents view at the start set `"startView": "agents"` or
+  `FDX_START_VIEW=agents`.
+- A conversation in which nothing was sent leaves no session behind.
+- **Login.** Without any provider fdx asks which one to use, and `fdx -p` ends with
+  `Not logged in` and code 1. For `ANTHROPIC_API_KEY` in the environment the
+  terminal asks once and keeps the answer, never the key, in
+  `~/.local/state/fdx/env-keys`; `fdx -p` uses the key without asking.
 - `/command` and `!command` work as a first message as they do in the input.
 
 ## Options

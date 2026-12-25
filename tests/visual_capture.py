@@ -67,7 +67,7 @@ class StreamScreen(Screen):
             super().feed(text.encode("utf-8"))
 
 
-def start_app(cols, rows, trusted=True, mcp=False):
+def start_app(cols, rows, trusted=True, mcp=False, view="agents"):
     proj = tempfile.mkdtemp(prefix="fdx_vis_")
     rtdir = tempfile.mkdtemp(prefix="fdx_vis_rt_")
     trust_file = os.path.join(rtdir, "trust.json")
@@ -105,7 +105,7 @@ def start_app(cols, rows, trusted=True, mcp=False):
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
     env = dict(os.environ, TERM="xterm-256color", FDX_CONFIG=cfg.name,
-               FDX_PROVIDER="mock",
+               FDX_PROVIDER="mock", FDX_START_VIEW=view,
                HOME=rtdir, FDX_RUNTIME_DIR=rtdir, FDX_TRUST_FILE=trust_file,
                FDX_SESSION_BIN=os.environ.get("FDX_SESSION_BIN_OVERRIDE")
                or os.path.abspath(BIN + "-session"))
@@ -267,10 +267,10 @@ def approve_all(app, seconds=60.0):
 
 
 def new_session(app):
-    """From the first screen to the empty New Session prompt."""
-    see(app, "type a task to start")
+    """From the agents view to its empty prompt for a new session."""
+    see(app, "a new session")
     send(app, "\x0e", 0.1)
-    see(app, "what should the agent do?")
+    see(app, "a new session")
 
 
 def send(app, keys, wait=0.4):
@@ -349,7 +349,7 @@ def invariant_seen(app, name, needles, samples=6, gap=0.25):
 def normalize(text):
     t = "\n".join("".join(r).rstrip() for r in text) + "\n" if isinstance(text, list) else text
     t = re.sub(r"session-[0-9a-f]{8}", "session-XXXXXXXX", t)
-    t = re.sub(r"\bfdx \d+\.\d+(?:\.\d+)?\b", "fdx X.Y.Z", t)
+    t = re.sub(r"\bfdx v?\d+\.\d+(?:\.\d+)?\b", "fdx vX.Y.Z", t)
     # the cwd line is padded to the panel border: the real temp path length
     # differs between machines, so rebuild it with a fixed token before the
     # generic path normalization, keeping the box border at the same width
@@ -377,6 +377,7 @@ def normalize(text):
     t = re.sub(r"\d+s\)", "Ns)", t)                 # elapsed seconds
     t = re.sub(r"([✓✗]) \d+s\b", r"\1", t)         # tool elapsed suffix is timing-dependent
     t = re.sub(r"\b(running|done)\s+\d+s\b", r"\1 Ns", t)  # task-manager runtime
+    t = re.sub(r"(?m) {2,}\d+[smhd]$", "  Ns", t)   # agents view: age at the right
     t = re.sub(r"\b\d+s\b", "Ns", t)                # remaining elapsed/runtime counters
     t = re.sub(r"\b(Running|Completed|Failed|Stopped|Waiting|Idle)\s+\d+s\b", r"\1 Ns", t)  # team elapsed
     t = re.sub(r"(?m)([ \t]{2,})\d+s$", r"\1Ns", t)  # right-aligned elapsed (team/tasks)
@@ -417,12 +418,10 @@ def render_main():
         see(app, "❯ Yes, I trust this folder")
         send(app, "\r", 0.1)                            # trust this folder
 
-        # 01 initial application screen (Agents Hub, empty)
-        shot(app, goldens, "01-initial-screen", "type a task to start")
+        # 01 initial application screen (agents view, empty)
+        shot(app, goldens, "01-initial-screen", "a new session")
 
-        # 02 empty conversation (new-session form)
         send(app, "\x0e", 0.1)
-        shot(app, goldens, "02-empty-conversation", "what should the agent do?")
 
         # 30 new-session prompt with typed text (caret follows the text)
         send(app, "refactor the parser", 0.1)
@@ -434,14 +433,14 @@ def render_main():
         send(app, "?", 0.4)
         see(app, "Keyboard shortcuts")
         send(app, "?", 0.4)
-        see(app, "Welcome to fdx!")
+        gone(app, "Keyboard shortcuts")
 
         # 03 user message + full reply (long streamed greeting)
         send(app, "hello\r", 0.5)
         assert wait_for(app, "On the simulated backend", 30.0), "greet response"
         assert wait_for(app, "Ctrl+C interrupts me at any time.", 30.0), "greet complete"
         assert wait_idle(app), "greet turn ended"
-        shot(app, goldens, "03-user-message", "✓")
+        shot(app, goldens, "03-user-message", "at any time.")
 
         # 04 assistant streaming — tight window inside the second greeting
         prompt(app, "hi")
@@ -648,18 +647,19 @@ def render_main():
         send(app, "\x15", 0.3)
         send(app, "add a comment to @src/main.c\r", 0.6)
         assert wait_for(app, "Do you want to proceed?", 30.0), "approval for edit"
+        settle(app)                                     # an answer typed ahead does not count
         send(app, "\r", 2.0)
         assert wait_for(app, "Update(src/main.c)", 30.0), "edit done"
         assert wait_idle(app), "idle after edit"
         settle(app)
         goldens["34-edit-diff"] = frame(app)
 
-        # 25 Agents Hub details pane (Tab) for the selected session
+        # 25 agents view details pane (Tab) for the selected session
         send(app, "\x1b[D", 0.8)                        # ← hub
         send(app, "\x13", 0.5)                          # Ctrl+S compact view
-        shot(app, goldens, "35-hub-compact", "Agents Hub", "DONE · hello")
+        shot(app, goldens, "35-hub-compact", "hello", "a new session")
         send(app, "\x13", 0.1)                          # Ctrl+S back to sections
-        see(app, "Finished sessions wait here")
+        see(app, "Completed")
         send(app, " ", 0.1)                             # Space opens the reply composer
         see(app, "space close")
         send(app, "one more question", 0.1)
@@ -667,9 +667,9 @@ def render_main():
         send(app, "\x1b", 0.1)                          # cancel the composer
         gone(app, "space close")
         send(app, "\x1bp", 0.1)                         # hub model picker
-        shot(app, goldens, "38-hub-model-picker", "Reset to configured default")
+        shot(app, goldens, "38-hub-model-picker", "mock/default ✔")
         send(app, "\x1b", 0.1)                          # close the picker
-        gone(app, "Reset to configured default")
+        gone(app, "mock/default ✔")
         send(app, "\x06", 0.1)                          # Ctrl+F filter
         send(app, "zzz", 0.1)
         see(app, 'No sessions match "zzz"')
@@ -699,11 +699,11 @@ def render_main():
         send(app, "\t", 0.1)                            # close details
         gone(app, "❯ lead-1")
         send(app, "?", 0.1)                             # width-aware hub help
-        shot(app, goldens, "37-hub-help", "/ Keyboard shortcuts")
+        shot(app, goldens, "37-hub-help", "Keyboard shortcuts")
         send(app, "?", 0.1)                             # close help
-        gone(app, "/ Keyboard shortcuts")
+        gone(app, "Keyboard shortcuts")
         send(app, "\x1b", 0.1)                          # back to conversation
-        gone(app, "Agents Hub")
+        gone(app, "a new session")
 
         # 43 trusted-directory settings view (/trust): list, revoke, reset.
         send(app, "/trust\r\r", 0.8)
@@ -757,9 +757,10 @@ def render_model():
     leaves the process default (used by new sessions) alone. A fresh app keeps
     the frame deterministic."""
     goldens = {}
-    app = start_app(MAIN_COLS, MAIN_ROWS)
+    app = start_app(MAIN_COLS, MAIN_ROWS, view="conversation")
     try:
-        new_session(app)
+        # 02 the start: an empty conversation
+        shot(app, goldens, "02-empty-conversation", 'Try "', "for agents")
         send(app, "hello\r", 0.5)
         assert wait_for(app, "Anything else becomes a plan", 30.0), "greet model run"
         assert wait_idle(app), "idle model run"
@@ -781,7 +782,7 @@ def render_narrow():
     app = start_app(NARROW_COLS, NARROW_ROWS)
     try:
         new_session(app)
-        shot(app, goldens, "31-new-session-narrow", "what should the agent do?")
+        shot(app, goldens, "31-new-session-narrow", "a new session")
         send(app, "hello\r", 0.5)
         assert wait_for(app, "Anything else becomes a plan", 30.0), "greet narrow"
         assert wait_idle(app), "idle narrow"
@@ -893,8 +894,7 @@ def render_tiny():
     try:
         new_session(app)
         tiny = app["scr"].text()
-        assert "Welcome to fdx!" in tiny, "tiny welcome panel"
-        assert "what should the agent do?" in tiny, "tiny placeholder not clipped"
+        assert "a new session" in tiny, "tiny placeholder not clipped"
         send(app, "hello\r", 0.5)
         assert wait_for(app, "Anything else becomes a plan", 30.0), "greet tiny"
         assert wait_idle(app), "idle tiny"
@@ -945,10 +945,11 @@ def render_mcp():
         assert wait_for(app, "Anything else becomes a plan", 20.0), "greet mcp run"
         assert wait_idle(app), "idle mcp run"
         settle(app)
-        send(app, "/mcp\r\r", 1.0)
+        send(app, "/mcp\r", 1.0)
         assert wait_for(app, "visual-mcp", 30.0), "mcp status lists the server"
         settle(app)
         goldens["41-mcp-status"] = frame(app)
+        send(app, "\x1b", 0.6)
         send(app, "/mcp disable visual-mcp\r\r", 1.0)
         assert wait_for(app, "MCP disable: disabled", 30.0), "mcp disabled"
         settle(app)
@@ -987,7 +988,7 @@ def render_subagent():
         send(app, "\x1b", 0.1)                          # close details
         gone(app, "agents · 2")
         send(app, "\x1b", 0.1)                          # back to conversation
-        gone(app, "Agents Hub")
+        gone(app, "a new session")
         send(app, "/tasks\r", 0.6)                      # team panel
         assert wait_for(app, "coder-2", 30.0), "team panel lists the subagent"
         send(app, "/", 0.3)                             # team search

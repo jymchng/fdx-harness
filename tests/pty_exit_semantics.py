@@ -143,11 +143,9 @@ def hint_from(raw):
 
 
 def start_session(app):
-    assert app.wait_for("Agents Hub") or app.wait_for("No live sessions"), app.screen.text()
-    app.send("\x0e", 1.0)
-    assert app.wait_for("what should the agent do?", 10), app.screen.text()
-    app.send("say hello\r", 1.5)  # create the session and attach to it
-    assert app.wait_for("session-", 10), app.screen.text()
+    assert app.wait_for("Try "), app.screen.text()
+    app.send("say hello\r", 1.5)
+    assert app.wait_for("backend"), app.screen.text()
     assert app.wait_idle(), app.screen.text()
 
 
@@ -156,7 +154,7 @@ def test_detach_keeps_session():
     try:
         start_session(app)
         app.send("\x1b[D", 1.0)  # Ctrl+G -> hub
-        assert app.wait_for("Agents Hub", 10), app.screen.text()
+        assert app.wait_for("a new session", 10), app.screen.text()
         app.send("\x03", 0.2)
         app.send("\x03", 0.5)
         rc = app.wait_exit()

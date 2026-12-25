@@ -372,15 +372,10 @@ static void test_permissions_and_modes(void) {
 
     /* hub footer hints fill with width, widest first */
     char hints[256];
-    CHECK(ux_hub_hints(200, 0, hints, sizeof hints) >= 9);
-    CHECK(strstr(hints, "enter attach") && strstr(hints, "space reply") &&
-          strstr(hints, "tab details") && strstr(hints, "? help") &&
-          strstr(hints, "↑↓ select") && strstr(hints, "type a task") &&
-          strstr(hints, "ctrl+r rename") && strstr(hints, "ctrl+s compact"));
-    CHECK(ux_hub_hints(40, 0, hints, sizeof hints) >= 2);
-    CHECK(strstr(hints, "enter attach") && strstr(hints, "? help"));
-    CHECK(!strstr(hints, "rename"));
-    CHECK(ux_hub_hints(200, 1, hints, sizeof hints) >= 6);
+    CHECK(ux_hub_hints(200, 0, 1, hints, sizeof hints) == 3 && !strcmp(hints, "? for shortcuts · enter to open · space to reply"));
+    CHECK(ux_hub_hints(200, 0, 0, hints, sizeof hints) == 1 && !strcmp(hints, "? for shortcuts"));
+    CHECK(ux_hub_hints(40, 0, 1, hints, sizeof hints) == 2);
+    CHECK(ux_hub_hints(200, 1, 1, hints, sizeof hints) >= 6);
     CHECK(strstr(hints, "alt+s stop") && strstr(hints, "alt+a spawn") &&
           strstr(hints, "alt+j/k agent") && strstr(hints, "? help"));
 
@@ -963,10 +958,16 @@ static void test_permissions_and_modes(void) {
 
     /* hub header summary: nonzero sections only, in urgency order */
     char summary[96];
-    ux_hub_count_line(1, 3, 0, 2, summary, sizeof summary);
-    CHECK(strcmp(summary, "1 waiting · 3 working · 2 completed") == 0);
-    ux_hub_count_line(0, 0, 0, 0, summary, sizeof summary);
-    CHECK(strcmp(summary, "no sessions") == 0);
+    ux_hub_count_line(1, 3, 2, summary, sizeof summary);
+    CHECK(strcmp(summary, "1 awaiting input · 3 working · 2 completed") == 0);
+    ux_hub_count_line(0, 0, 0, summary, sizeof summary);
+    CHECK(strcmp(summary, "nothing running") == 0);
+    static const char *const LABEL[][2] = { { "claude-opus-5-6", "Opus 5.6" }, { "claude-sonnet-5", "Sonnet 5" },
+        { "claude-opus-4-20250514", "Opus 4" }, { "gpt-5", "gpt-5" }, { "claude-3-opus-x", "claude-3-opus-x" }, { "claude-", "claude-" } };
+    for (size_t i = 0; i < sizeof LABEL / sizeof *LABEL; i++) {
+        ux_model_label(LABEL[i][0], summary, sizeof summary);
+        CHECK(!strcmp(summary, LABEL[i][1]));
+    }
 
     /* Claude Code mode names parse (and unknown names are rejected) */
     CHECK(ux_mode_from_name("default") == UX_MODE_MANUAL);

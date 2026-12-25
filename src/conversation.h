@@ -115,6 +115,11 @@ Msg *conv_add_thinking(Conv *c, const char *text);
 #define FDX_QUEUED_NOTE "Queued · ctrl+x ctrl+s to send now"
 void conv_drop_system(Conv *c, const char *text);      /* take these notices away again */
 void conv_before_queued(Conv *c);      /* the last message goes above those that wait */
+size_t conv_queued(const Conv *c);      /* how many wait */
+/* The nth of them, counted from the last one (0), waits no more: its notice
+ * goes, and with `row` the message too. */
+void conv_unqueue(Conv *c, size_t nth, int row);
+void conv_remove(Conv *c, int id);
 Msg *conv_add_system(Conv *c, const char *text);
 void msg_append(Msg *m, const char *text, size_t n);
 /* Its text is void and begins anew. */

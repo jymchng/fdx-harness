@@ -16,7 +16,7 @@
 
   On the simulated backend you can ask me to:
 
-                                                  ↑ 8 lines above · End = latest
+                                                  ↑ 9 lines above · End = latest
 
 ────────────────────────────────────────────────────────────────────────────────
 ❯

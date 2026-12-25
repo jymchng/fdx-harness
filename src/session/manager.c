@@ -11,6 +11,7 @@
 #endif
 #include "manager.h"
 #include "../runopts.h"
+#include "../ipc/json.h"
 #include "../log.h"
 #include "../util.h"
 
@@ -403,6 +404,20 @@ static int spawn_session(SessionManager *m, const char *id, const char *project,
     return SMGR_OK;
 }
 
+/* With the options of this run, and what only a session that begins now gets. */
+static int spawn_with_options(SessionManager *m, const char *id, const char *project, const char *task, char *id_out) {
+    const char *mine = run_options()->text;
+    if (!j_arr_len(m->unjudged)) return spawn_session(m, id, project, task, mine, id_out);
+    JVal *doc = mine ? j_parse(mine, strlen(mine)) : j_obj(), *rules = j_arr();
+    for (size_t i = 0; i < j_arr_len(m->unjudged); i++) j_arr_add(rules, j_str(j_as_str(j_arr_get(m->unjudged, i), "")));
+    j_obj_set(doc, "unjudged", rules);
+    char *text = j_dump(doc);
+    int rc = spawn_session(m, id, project, task, text, id_out);
+    free(text);
+    j_free(doc);
+    return rc;
+}
+
 int smgr_create(SessionManager *m, const char *project, const char *task,
                 char *id_out) {
     if (id_out) id_out[0] = 0;
@@ -427,7 +442,7 @@ int smgr_create(SessionManager *m, const char *project, const char *task,
     do { session_id_new(id); tries++; } while (id_in_use(m, id) && tries < 64);
     if (id_in_use(m, id)) return SMGR_ERR_GENERIC;
 
-    return spawn_session(m, id, project, task, run_options()->text, id_out);
+    return spawn_with_options(m, id, project, task, id_out);
 }
 
 int smgr_start_id(SessionManager *m, const char *project, const char *task,
@@ -445,7 +460,7 @@ int smgr_start_id(SessionManager *m, const char *project, const char *task,
     }
     /* same id => the session process reopens its storage namespace and
      * restores the conversation (identity + history preserved) */
-    return spawn_session(m, id, project, task, run_options()->text, id_out);
+    return spawn_with_options(m, id, project, task, id_out);
 }
 
 static int discover(SessionManager *m, int ask) {

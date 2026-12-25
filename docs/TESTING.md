@@ -3,10 +3,10 @@
 ## Unit / integration suites
 
 ```sh
-make test          # all 70 suites
+make test          # all 72 suites
 ```
 
-The suite list is the `TESTS` variable in the `Makefile` (70 entries).
+The suite list is the `TESTS` variable in the `Makefile` (72 entries).
 
 `make docs-check` verifies that the suite and visual-screen counts quoted in
 the docs match the `Makefile` and `tests/visual_capture.py`.
@@ -34,6 +34,7 @@ the docs match the `Makefile` and `tests/visual_capture.py`.
 | test_recovery / test_recovery2 | crash recovery, disconnect-during-mission |
 | test_persist | engine state in the database and in the files of releases without it: the newer one counts, damaged ones, old states that must not act |
 | test_security | permission enforcement, path boundaries |
+| pty_queue.py | messages that wait, and Up, which takes them back: never sent twice, never lost |
 | test_stress | bounded queues under load |
 | test_tools_exec | command tool: 4 MB throughput, 256 KB cap + truncation line, background children, timeout/cancel, exit codes, fd leaks; search outside the cwd |
 | test_media | what `Read` makes of pictures, PDF files (stand-ins for `pdftoppm` and `pdfinfo`), notebooks and other binary files; which answers of a provider mean that a model takes no pictures |
@@ -71,7 +72,8 @@ refuses, and the memory figure of `pty_file_picker.py --bench`, read from `/proc
 ```sh
 make -j3 -k -Otarget smoke      # as CI runs it: three scripts at a time, goes on after a failure
 make smoke      # one after the other: PTY-driven UI flow with on-screen assertions, then @ picker, ! shell-mode, exit and theme hot-reload tests
-python3 tests/pty_hub_typing.py [name…]  # typed text is never lost or a shortcut; cut and simulated answers say so (part of smoke)
+python3 tests/pty_hub_typing.py [name…]  # typed text is never lost or a shortcut; cut answers say so (part of smoke)
+python3 tests/pty_start.py [name…]       # start in a conversation, API key question, sign-in, `fdx agents` (part of smoke)
 python3 tests/pty_command_line.py [name…]  # fdx "do this", -c/-r with a prompt, names, forks, models; no option is ignored (part of smoke)
 python3 tests/test_documented_settings.py [name…]  # keys and variables under Claude Code's names: address, token, headers, apiKeyHelper, proxy, screen, cleanup (part of mock-check)
 python3 tests/test_sandbox_run.py [name…]  # the sandbox in the real program: what runs where, who is asked, /sandbox (part of mock-check)

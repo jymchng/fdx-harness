@@ -341,6 +341,7 @@ static void test_session_crash(void) {
 }
 
 int main(void) {
+    setenv("FDX_PROVIDER", "mock", 0);
     signal(SIGPIPE, SIG_IGN);
     test_agent_restart();
     test_persistence();

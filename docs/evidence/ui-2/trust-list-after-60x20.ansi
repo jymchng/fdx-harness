@@ -1,0 +1,20 @@
+[38;5;147m▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+[39m  [1m[38;5;147mWorkspace trust[0m                                           
+                                                            
+  [90mCurrent project:[39m                                          
+    [38;5;173m/work/demo[39m           
+    [32mtrusted[39m                                                 
+  [90mTrust is for one directory, not for the projects in it.[39m   
+                                                            
+  [1mTrusted directories:[0m                                      
+  [38;5;147m❯ /work/demo[39m           
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+                                                            
+[90m  ↑↓ select · r revoke · R reset all · g trust current · es…

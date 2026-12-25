@@ -2,7 +2,7 @@
 """fdx - headless PTY smoke test.
 
 Runs the fdx binary in a pseudo-terminal, drives a scripted session (slash
-commands, agent runs, the Agents Hub, file creation with approval, change
+commands, agent runs, the agents view, file creation with approval, change
 review), reconstructs the visible screen from the ANSI stream after every
 step and asserts key UI invariants.
 """
@@ -116,7 +116,7 @@ def run_session(steps, final_wait=1.5):
 
     master, slave = pty.openpty()
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
-    env = dict(os.environ, TERM="xterm-256color", FDX_PROVIDER="mock", FDX_CONFIG=cfg.name,
+    env = dict(os.environ, TERM="xterm-256color", FDX_PROVIDER="mock", FDX_START_VIEW="agents", FDX_CONFIG=cfg.name,
                FDX_RUNTIME_DIR=rtdir, FDX_TRUST_FILE=trust_env(proj, rtdir),
                VISUAL="", EDITOR=edpath,
                FDX_SESSION_BIN=os.environ.get("FDX_SESSION_BIN_OVERRIDE") or os.path.abspath(BIN + "-session"))
@@ -163,7 +163,7 @@ def run_session(steps, final_wait=1.5):
         "permplan":    "plan mode on",
         "planblocked": "(plan mode)",
         "permmanual":  "manual mode on",
-        "help":       "independent processes",
+        "help":       "understands your project",
         "list":       "README.md",
         "read":       "README.md",
         "approval":   "Do you want to proceed?",
@@ -174,8 +174,8 @@ def run_session(steps, final_wait=1.5):
         "hugeapproval": "Do you want to proceed?",
         "bang":       "\u23bf  hi there",
         "bangpipe":   "X  Y",
-        "agent2":     "session-",
-        "hub2":       "2 sessions",
+        "agent2":     "check the todo items",
+        "hub2":       "Completed",
         "diff":       "Modified files:",
         "status":     "Session state:",
     }
@@ -233,13 +233,14 @@ def run_session(steps, final_wait=1.5):
 
 def main():
     steps = [
-        ("\x0e", 0.5, "newsession"),                     # hub -> New Session screen
+        ("\x0e", 0.5, "newsession"),                     # the prompt for a new session
         ("review the project\r", 6.0, "created"),     # create session + attach + task runs
         ("/permissions mode plan\r\r", 1.5, "permplan"),
         # a write is refused by the ENGINE only if /permissions reached it
         ("create planned.txt\r\r", 4.0, "planblocked"),
         ("/permissions mode manual\r\r", 1.5, "permmanual"),
         ("/help\r", 1.5, "help"),
+        ("\x1b", 0.8, "helpgone"),
         ("list the files\r", 4.5, "list"),
         ("read @README.md\r\r", 4.5, "read"),
         ("create notes.txt\r\r", 3.2, "approval"),    # approval screen (over IPC)
@@ -253,7 +254,7 @@ def main():
         ("\x1b", 2.0, "hugedenied"),
         ("!echo hi there\r", 1.0, "bang"),            # shell mode: full command line
         ("!echo 'x  y' | tr xy XY; echo oops >&2\r", 1.0, "bangpipe"),
-        ("\x1b[D", 0.8, "hub1"),                      # left arrow -> Agents Hub of live sessions
+        ("\x1b[D", 0.8, "hub1"),                      # left arrow -> agents view of live sessions
         ("\x0e", 0.5, "newagent"),
         ("check the todo items\r", 6.0, "agent2"),    # second independent session
         ("\x1b", 0.4, "back1"),
@@ -278,12 +279,12 @@ def main():
         if needle not in t:
             failures.append("step %r missing %r" % (tag, needle))
 
-    expect("newsession", "New Session")
-    expect("created", "session-")
+    expect("newsession", "a new session")
+    expect("created", "review the project")
     expect("permplan", "plan mode on")
     expect("planblocked", "(plan mode)")
     expect("permmanual", "manual mode on")
-    expect("help", "Sessions are independent processes")
+    expect("help", "understands your project")
     expect("list", "README.md")
     expect("approval", "Create file")
     expect("created2", "Write(notes.txt)")
@@ -297,11 +298,11 @@ def main():
     expect("bang", "\u23bf  hi there")
     expect("bangpipe", "X  Y")                      # quotes and pipe intact
     expect("bangpipe", "oops")                      # stderr is captured
-    expect("hub1", "sessions")
-    expect("hub1", "session-")
-    expect("newagent", "New Session")
-    expect("agent2", "session-")
-    expect("hub2", "2 sessions")
+    expect("hub1", "Completed")
+    expect("hub1", "review the project")
+    expect("newagent", "a new session")
+    expect("agent2", "check the todo items")
+    expect("hub2", "check the todo items")
     expect("diff", "Modified files:")
     expect("status", "Session state:")
     # --- Phase 4 (Claude Code UX parity) ---

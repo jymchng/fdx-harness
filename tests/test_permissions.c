@@ -282,6 +282,16 @@ static void test_unasked(void) {
     CHECK(!perm_reads_unasked(&c, root, longer));
     free(longer);
 
+    /* auto mode in `fdx -p`, where nobody has trusted the folder: not git, whose settings can start programs */
+    CHECK(perm_reads_unjudged(&c, root, "git status") && perm_reads_unjudged(&c, root, "ls | wc -l"));
+    c.project_level = PROJECT_PRINT;
+    CHECK(!perm_reads_unasked(&c, root, "ls") && perm_reads_unjudged(&c, root, "cat a.c | head -3; ls -la sub"));
+    CHECK(!perm_reads_unjudged(&c, root, "git status") && !perm_reads_unjudged(&c, root, "ls; timeout 5 git log"));
+    CHECK(!perm_reads_unjudged(&c, root, "cat ../x") && !perm_reads_unjudged(&c, root, "touch x"));
+    c.project_level = PROJECT_UNTRUSTED;
+    CHECK(!perm_reads_unjudged(&c, root, "ls"));
+    c.project_level = PROJECT_TRUSTED;
+
     /* a repository made of plain files is not the project's own */
     snprintf(cmd, sizeof cmd, "cd %s/proj && mv .git moved && touch HEAD", dir);
     CHECK(system(cmd) == 0);

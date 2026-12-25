@@ -20,6 +20,7 @@ static int fails = 0;
 #define PROJ "/tmp/fdx-test-stress-proj"
 
 int main(void) {
+    setenv("FDX_PROVIDER", "mock", 0);
     signal(SIGPIPE, SIG_IGN);
     char binpath[4096];
     if (!realpath("./fdx-session", binpath)) { fprintf(stderr, "fdx-session not built\n"); return 1; }

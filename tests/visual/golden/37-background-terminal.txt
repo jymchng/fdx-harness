@@ -8,12 +8,12 @@
 
 ● Started proc-1.
 
-● Read terminal proc-1
+● BashOutput(proc-1)
   ⎿  hello from background
 
 ● Output: hello from background
 
-● Stopped terminal proc-1
+● KillShell(proc-1)
   ⎿  status: stopped
 
 ● Stopped the background command.

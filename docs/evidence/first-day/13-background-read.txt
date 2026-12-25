@@ -1,0 +1,40 @@
+    validate numeric prices or a valid percentage discount, so bad inputs can error or yield
+    unintended totals.
+  - Lamp price: €24.50. Two lamps after 10% off: €44.10.
+
+✻ Brewed for 6s · done 12:27 PM
+
+❯ In the background run: for i in 1 2 3 4 5 6; do echo tick $i; sleep 3; done. Tell me at once that
+  it runs, and what it printed when it is done.
+
+● Bash(for i in 1 2 3 4 5 6; do echo tick $i; sleep 3; done)
+  ⎿  Running in the background (/tasks to manage)
+
+● It’s running in the background. I’ll report the output when it finishes.
+
+✻ Worked for 2s · done 12:28 PM
+
+● Background command `for i in 1 2 3 4 5 6; do echo tick $i; sleep 3; done` ended, exit 0
+  ⎿  proc-1, `for i in 1 2 3 4 5 6; do echo tick $i; sleep 3; done`: this command has ended with e…
+
+● Read terminal proc-1
+  ⎿  tick 1
+     tick 2
+     tick 3
+     … +3 lines (ctrl+o to expand)
+
+● It finished successfully and printed:
+
+  tick 1
+  tick 2
+  tick 3
+  tick 4
+  tick 5
+  tick 6
+
+✻ Cogitated for 2s · done 12:29 PM
+
+────────────────────────────────────────────────────────────────────────────────────────────────────
+❯
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts

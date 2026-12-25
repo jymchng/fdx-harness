@@ -124,6 +124,7 @@ def test_servers(w):
     a.see("1 plugin MCP server")
     a.say("/mcp")
     a.see("plugin_gamma_db")
+    a.keys("\x1b")
     a.say("/plugin uninstall gamma")
     a.see("Uninstall this plugin?")
     a.keys("\x1b[B\r")
