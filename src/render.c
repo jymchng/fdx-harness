@@ -198,7 +198,7 @@ static int draws_own_title(App *ap) {
 }
 
 int ui_header_rows(App *ap) {
-    if (!is_hub(ap) && !is_talk(ap)) return draws_own_title(ap) || term_h() < 12 ? 1 : 2;
+    if (!is_hub(ap) && !is_talk(ap)) return draws_own_title(ap) || term_h() < 12 ? 1 : term_h() < 18 ? 2 : 3;
     if (header_little(ap)) return 1;
     return (term_w() >= 50 ? 3 : 4) + (term_h() >= 14 ? 2 : 0);
 }
@@ -250,7 +250,7 @@ static void draw_header(App *ap) {
         title = "Rewind";
         snprintf(right, sizeof right, "%zu checkpoint%s", ap->rewind_n, ap->rewind_n == 1 ? "" : "s");
     }
-    int own = draws_own_title(ap), y = ui_header_rows(ap) - 1;
+    int own = draws_own_title(ap), y = ui_header_rows(ap) > 1;
     if (own || y) for (int x = 0; x < W; x++) put_cell(x, 0, 0x2594, ux_color(UXC_PERMISSION), 0);
     if (own) return;
     put_text(2, y, title, ux_color(UXC_PERMISSION), AT_BOLD, W - 2);
@@ -1465,10 +1465,10 @@ static void draw_team(App *ap, int y0, int rows) {
         int sel = (int)i == ap->team_sel;
         int marked = team_is_marked(ap, name);
         int name_x = 4 + depth * 2;
-        put_text(0, y, sel ? "› " : "  ", ux_color(UXC_ACCENT), 0, W);
+        put_text(0, y, sel ? "❯ " : "  ", ux_color(UXC_MENTION), 0, W);
         put_text(2, y, marked ? "▣" : "▢", marked ? ux_color(UXC_ACCENT) : FG_GRAY, 0, W - 2);
         if (depth) put_text(4, y, "└", FG_GRAY, AT_DIM, W - 4);
-        put_text(name_x, y, name, FG_DEFAULT, sel ? AT_REV : AT_BOLD, W - name_x);
+        put_text(name_x, y, name, sel ? ux_color(UXC_MENTION) : FG_DEFAULT, AT_BOLD, W - name_x);
         int role_x = name_x + 16;
         if (role_x < 24) role_x = 24;
         put_text(role_x, y, role, agent_color_of(a), 0, W - role_x);
@@ -1844,12 +1844,12 @@ static void draw_tasks(App *ap, int y0, int rows) {
             ap->tasks_hit_row[ap->tasks_hit_n] = (int)row;
             ap->tasks_hit_n++;
         }
-        put_text(0, y, sel ? "› " : "  ", ux_color(UXC_ACCENT), sel ? AT_BOLD : 0, W);
+        put_text(0, y, sel ? "❯ " : "  ", ux_color(UXC_MENTION), 0, W);
         char rowbuf[700];
         snprintf(rowbuf, sizeof rowbuf, "%s%s  %-12s  %s  %s", isdigit((unsigned char)*pid) ? "proc-" : "", pid, status,
                  agent[0] ? agent : "-", cmd);
         if (sel) sb_add(&ap->pane_copy, rowbuf);
-        put_text(2, y, rowbuf, running ? FG_DEFAULT : FG_GRAY, sel ? AT_REV : 0, W - 2);
+        put_text(2, y, rowbuf, sel ? ux_color(UXC_MENTION) : running ? FG_DEFAULT : FG_GRAY, 0, W - 2);
         if (!running && exitc >= 0) {
             char ec[32];
             snprintf(ec, sizeof ec, "exit %d", exitc);
@@ -2436,8 +2436,8 @@ static void draw_rewind_actions(App *ap, int y0, int rows) {
         int act = ap->rewind_act[i], sel = i == ap->rewind_at;
         char line[80];
         snprintf(line, sizeof line, "%d. %s", i + 1, app_rewind_action(act));
-        put_text(2, y, sel ? "❯" : " ", ux_color(UXC_ACCENT), 0, W);
-        put_text(4, y, line, FG_DEFAULT, sel ? AT_BOLD : 0, W - 4);
+        put_text(2, y, sel ? "❯" : " ", ux_color(UXC_MENTION), 0, W);
+        put_text(4, y, line, sel ? ux_color(UXC_MENTION) : FG_DEFAULT, 0, W - 4);
         if (act != RW_SUM_LATER && act != RW_SUM_EARLIER) continue;
         int x = 4 + str_disp_width(line) + 2;
         const char *typed = ap->rewind_ed.buf.s;
@@ -2478,9 +2478,9 @@ static void draw_rewind(App *ap, int y0, int rows) {
     for (int idx = first; idx < (int)ap->rewind_n && idx < first + cap; idx++, y += each) {
         RewindItem *it = &ap->rewind_v[idx];
         int sel = idx == ap->rewind_sel;
-        put_text(0, y, sel ? "  ❯ " : "    ", sel ? ux_color(UXC_ACCENT) : FG_GRAY, 0, W);
+        put_text(0, y, sel ? "  ❯ " : "    ", sel ? ux_color(UXC_MENTION) : FG_GRAY, 0, W);
         char *cut = ellipsize(it->label, W - 6 > 0 ? W - 6 : 1);
-        put_text(4, y, cut, FG_DEFAULT, sel ? AT_BOLD : 0, W - 4);
+        put_text(4, y, cut, sel ? ux_color(UXC_MENTION) : FG_DEFAULT, 0, W - 4);
         free(cut);
         if (each == 1) continue;
         char sub[64];
@@ -3122,8 +3122,8 @@ static void draw_diff(App *ap, int y0, int rows) {
         for (size_t i = 0; i < t->nch && y < y0 + rows; i++) {
             Change *ch = &t->changes[i];
             int sel = (int)i == ap->diff_sel;
-            put_text(0, y, sel ? "› " : "  ", ux_color(UXC_ACCENT), 0, W);
-            put_text(2, y, ch->path, FG_DEFAULT, sel ? AT_BOLD : 0, W - 20);
+            put_text(0, y, sel ? "❯ " : "  ", ux_color(UXC_MENTION), 0, W);
+            put_text(2, y, ch->path, sel ? ux_color(UXC_MENTION) : FG_DEFAULT, 0, W - 20);
             char st[40];
             snprintf(st, sizeof st, "%c +%d -%d%s", ch->status, ch->add, ch->del,
                      ch->reverted ? " (reverted)" : "");
@@ -3422,11 +3422,11 @@ static void draw_skills(App *ap, int y0, int rows) {
     for (int i = first; i < n && i < first + visible; i++, y++) {
         const Skill *sk = &ap->skills.v[i];
         int sel = i == ap->skills_sel, st = ap->skills_state[i], own = skills_can_override(sk);
-        put_text(2, y, sel ? "❯ " : "  ", ux_color(UXC_ACCENT), 0, 2);
+        put_text(2, y, sel ? "❯ " : "  ", ux_color(UXC_MENTION), 0, 2);
         put_text(4, y, own ? SHOWN[st] : "plugin", !own || st == SKILL_OFF ? FG_GRAY : ux_color(st ? UXC_WARNING : UXC_SUCCESS), 0, 10);
         char *line = xstrdupf("/%s", sk->name), *desc = xstrdupf(" · %s", *sk->desc ? sk->desc : "no description");
         int w = str_disp_width(line);
-        put_text(15, y, line, FG_DEFAULT, sel ? AT_BOLD : 0, maxw - 13);
+        put_text(15, y, line, sel ? ux_color(UXC_MENTION) : FG_DEFAULT, 0, maxw - 13);
         if (w < maxw - 13) put_text(15 + w, y, desc, FG_GRAY, AT_DIM, maxw - 13 - w);
         free(line);
         free(desc);
@@ -3463,7 +3463,7 @@ static void draw_trust_manager(App *ap, int y0, int rows) {
              off ? off : trust_is_trusted(ap->root) ? "trusted" : "not trusted");
     put_text(4, y++, state,
              trust_is_trusted(ap->root) ? ux_color(UXC_SUCCESS) : FG_GRAY, 0, maxw);
-    put_text(2, y++, "Trust is per canonical directory. A trusted parent does not trust a nested project.",
+    put_text(2, y++, "Trust is for one directory, not for the projects in it.",
              FG_GRAY, AT_DIM, maxw);
     y++;
     if (ap->trust_n == 0) {
@@ -3476,8 +3476,8 @@ static void draw_trust_manager(App *ap, int y0, int rows) {
         if (first < 0) first = 0;
         for (size_t i = (size_t)first; i < ap->trust_n && y < y0 + rows - 2; i++) {
             int sel = (int)i == ap->trustm_sel;
-            put_text(2, y, sel ? "❯ " : "  ", ux_color(UXC_ACCENT), 0, 2);
-            put_text(4, y, ap->trust_v[i], FG_DEFAULT, sel ? AT_BOLD : 0, maxw - 2);
+            put_text(2, y, sel ? "❯ " : "  ", ux_color(UXC_MENTION), 0, 2);
+            put_text(4, y, ap->trust_v[i], sel ? ux_color(UXC_MENTION) : FG_DEFAULT, 0, maxw - 2);
             y++;
         }
     }
