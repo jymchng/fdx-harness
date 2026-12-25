@@ -53,7 +53,8 @@ enum {
     PERM_SRC_LOCAL,        /* <project>/.fdx/settings.local.json */
     PERM_SRC_ENV,          /* $FDX_SETTINGS */
     PERM_SRC_FLAG,         /* --settings */
-    PERM_SRC_RUNTIME       /* added at runtime (/permissions, "don't ask again") */
+    PERM_SRC_RUNTIME,      /* added at runtime (/permissions, "don't ask again") */
+    PERM_SRC_MANAGED       /* the organization's: nobody else's outranks it (managed.h) */
 };
 
 typedef struct PermRule {
@@ -129,6 +130,9 @@ enum { BOX_ALLOW_WRITE = 1, BOX_DENY_WRITE, BOX_DENY_READ, BOX_ALLOW_READ, BOX_S
 typedef struct {
     int auto_allow, strict;        /* autoAllowBashIfSandboxed; allowUnsandboxedCommands is false */
     int strict_of_person;          /* no file of a project lifts that */
+    int managed_hosts, managed_reads;   /* only the organization opens hosts, allowManagedDomainsOnly; or what
+                                           is closed for reading, allowManagedReadPathsOnly */
+    int project_adds_none;         /* what a project opens does not count, see sandbox-admin-config */
     int weak_proc, nested_userns, unix_sockets, open_files, show_credentials;
     int only_listed;               /* strictAllowlist, of the person: no question, and no host that a project adds */
     int http_port, socks_port;     /* the person's own proxies on this computer, 0 = fdx's */
@@ -139,6 +143,7 @@ typedef struct {
     int npaths, ncommands, nvars, nhosts;
     struct { char path[400]; unsigned char what, of_project; } paths[FDX_BOX_PATHS];
     struct { char name[200]; unsigned char denies, of_project; } hosts[FDX_BOX_HOSTS];   /* allowedDomains, deniedDomains */
+    char bwrap[400];                        /* bwrapPath, of the organization only */
     char commands[FDX_BOX_COMMANDS][200];   /* excludedCommands */
     char vars[FDX_BOX_VARS][64];            /* credentials.envVars */
 } BoxSettings;
@@ -258,6 +263,9 @@ typedef struct Config {
     PermRuleSet perm_ask;              /* permissions.ask rules */
     int  nperm_refused;                /* may be more than are kept */
     PermRefused perm_refused[FDX_PERM_MAX_REFUSED];
+    int  managed_rules_only;           /* allowManagedPermissionRulesOnly: no allow rule of anybody else, and
+                                          no deny or ask rule of a file */
+    int  managed_again;                /* (config.c) its lists have been read already */
     int  restrict_only;                /* the file is left out: only what forbids counts */
     int  permissions_only;             /* config_load_settings() reads nothing else */
     int  ui_only;                      /* nothing but the documented keys, without a word: a second
@@ -308,6 +316,7 @@ enum {
     CONFIG_SCOPE_PROJECT,
     CONFIG_SCOPE_LOCAL,
     CONFIG_SCOPE_ENV,
+    CONFIG_SCOPE_MANAGED,
 };
 
 /* Name the settings that restrict something and have no effect in fdx, one

@@ -2,6 +2,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "managed.h"
 #include "agents.h"
 #include "app.h"
 #include "auth.h"
@@ -1616,6 +1617,7 @@ static int run_command(int argc, char **argv) {
         config_load(&cfg, NULL);
         return update_cli(argc - 1, argv + 1, FDX_VERSION, cfg.update_auto);
     }
+    if (!strcmp(cmd, "agents") && managed_start() != 0) return 1;
     /* `fdx agents [--json]` is the reference's machine listing of live
      * sessions; it is the session list under a friendlier name. */
     if (!strcmp(cmd, "agents")) {
@@ -1630,6 +1632,7 @@ static int run_command(int argc, char **argv) {
         if (argc > 1) { fprintf(stderr, "usage: fdx doctor\n"); return 2; }
         return cmd_doctor();
     }
+    if (managed_start() != 0) return 1;         /* doctor says it, update may mend it */
     if (!strcmp(cmd, "mcp")) return mcp_cli(argc - 1, argv + 1);
     if (!strcmp(cmd, "auth")) return auth_cli(argc, argv);     /* no session runtime needed */
     if (!strcmp(cmd, "trust")) return trust_cli(argc, argv);
@@ -1688,8 +1691,13 @@ int main(int argc, char **argv) {
     if (rc) { cli_args_free(&a); return rc; }
     if (a.help) { usage(); return 0; }
     if (a.version) { printf("fdx " FDX_VERSION "\n"); return 0; }
+    if (managed_start() != 0) { cli_args_free(&a); return 1; }
     rc = cli_run_options(&a);
     if (rc) { cli_args_free(&a); return rc; }
+    if (managed_options(run_options()->agents != NULL, run_options()->mcp != NULL, run_options()->strict_mcp && !run_options()->bare) != 0) {
+        cli_args_free(&a);
+        return 1;
+    }
     rc = agent_option(&a);
     if (rc) { cli_args_free(&a); return rc; }
     if (a.model) setenv("FDX_MODEL_ASKED", "1", 1);
