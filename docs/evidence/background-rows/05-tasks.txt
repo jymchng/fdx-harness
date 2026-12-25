@@ -1,5 +1,7 @@
 
-✻ Cogitated for 2s · done 7:43 PM
+ ▟██████▙  fdx v4.0.187
+ █  ✻   █  gpt-6-luna · API Usage Billing
+ ▜██████▛  /work/p
 
 ❯ Do three things at once: (1) start a general-purpose subagent, description 'Read hello.py', prompt
   'Run sleep 25 in Bash, then read hello.py and say in one line what it does'. (2) start an Explore
@@ -14,21 +16,19 @@
 ● Bash(for i in 1 2 3 4 5 6 7 8; do echo tick $i; sleep 5; done)
   ⎿  Running in the background (↓ to manage)
 
-● Started both subagents and launched the tick loop in the background. I’m ending the turn without
-  waiting.
+● Started both subagents and the background tick loop. I’m ending the turn without waiting for any
+  of them.
 
-✻ Crunched for 8s · done 7:52 PM
+✻ Crunched for 6s · done 7:54 PM
+
+
+
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Background
 
     Running
-  ❯ general-purpose  Read hello.py · 12s · ↓ 3.6k tokens
-    Explore  List the files · 10s · ↓ 3.3k tokens
-    for i in 1 2 3 4 5 6 7 8; do echo tick $i; sleep 5; done · running · 8s
-
-    Completed
-    ✔ general-purpose  Read hello.py · done
-    ✔ Explore  List the files · done
-    ✔ for i in 1 2 3 4 5 6 7 8; do echo tick $i; sleep 5; done · done · 40s
+  ❯ general-purpose  Read hello.py · 15s · ↓ 3.6k tokens
+    Explore  List the files · 13s · ↓ 3.3k tokens
+    for i in 1 2 3 4 5 6 7 8; do echo tick $i; sleep 5; done · running · 11s
 
   ↑/↓ to navigate · Enter to view · x to stop · a for the board of agents · Esc to close

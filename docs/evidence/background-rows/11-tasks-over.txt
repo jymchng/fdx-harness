@@ -1,34 +1,34 @@
-  subagent, description 'List the files', prompt 'Run sleep 35 in Bash, then list the files here'.
-  (3) with Bash run_in_background run: for i in 1 2 3 4 5 6 7 8; do echo tick $i; sleep 5; done .
-  Then end your turn at once, wait for nothing.
+● Agent "Read hello.py" completed
+  ⎿  agent general-purpose-2: Completed
+     result: `hello.py` defines `greet(name)`, which returns `"Helo "` plus the name, then prints …
 
-● Agent(general-purpose · Read hello.py)
+● The subagent reports that hello.py defines greet(name), returning "Helo " plus the name, and
+  prints Helo Ann.
 
-● Agent(Explore · List the files)
+✻ Worked for 1s · done 7:54 PM
 
-● Bash(for i in 1 2 3 4 5 6 7 8; do echo tick $i; sleep 5; done)
-  ⎿  Running in the background (↓ to manage)
+● Agent "List the files" completed
+  ⎿  agent Explore-3: Completed
+     result: Files here:
 
-● Started both subagents and launched the tick loop in the background. I’m ending the turn without
-  waiting.
+     … +1 lines (ctrl+o to expand)
 
-✻ Crunched for 8s · done 7:52 PM
+● The Explore subagent reports that the project contains hello.py.
+
+✻ Baked for 1s · done 7:54 PM
 
 ● Background command `for i in 1 2 3 4 5 6 7 8; do echo tick $i; sleep 5; done` completed (exit code
       0)
 
-● The tick loop completed successfully.
+● The background tick loop completed successfully (exit code 0).
 
-✻ Baked for 1s · done 7:52 PM
+✻ Worked for 1s · done 7:54 PM
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Background
 
     Completed
   ❯ ✔ general-purpose  Read hello.py · done
     ✔ Explore  List the files · done
-    ✔ general-purpose  Read hello.py · done
-    ✔ Explore  List the files · done
-    ✔ for i in 1 2 3 4 5 6 7 8; do echo tick $i; sleep 5; done · done · 40s
     ✔ for i in 1 2 3 4 5 6 7 8; do echo tick $i; sleep 5; done · done · 40s
 
   ↑/↓ to navigate · Enter to view · x to stop · a for the board of agents · Esc to close

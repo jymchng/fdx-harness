@@ -15,10 +15,10 @@
       done)
   ⎿  Running in the background (↓ to manage)
 
-● Started both subagents and launched the tick loop in the
-  background. I’m ending the turn without waiting.
+● Started both subagents and the background tick loop. I’m
+  ending the turn without waiting for any of them.
 
-✻ Crunched for 8s · done 7:52 PM
+✻ Crunched for 6s · done 7:54 PM
 
 ────────────────────────────────────────────────────────────
 ❯
@@ -26,5 +26,5 @@
   ⏵⏵⏵ bypass permissions on · 1 shell · ↓ to manage
 
   ● main
-  ◯ general-purpose  Read hello.py      15s · ↓ 3.6k tokens
-  ◯ Explore  List the files             13s · ↓ 3.3k tokens
+  ◯ general-purpose  Read hello.py      18s · ↓ 3.6k tokens
+  ◯ Explore  List the files             16s · ↓ 3.3k tokens

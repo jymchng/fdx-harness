@@ -1,3 +1,8 @@
+  subagent, description 'Read hello.py', prompt 'Run sleep
+  25 in Bash, then read hello.py and say in one line what it
+  does'. (2) start an Explore subagent, description 'List
+  the files', prompt 'Run sleep 35 in Bash, then list the
+  files here'. (3) with Bash run_in_background run: for i in
   1 2 3 4 5 6 7 8; do echo tick $i; sleep 5; done . Then end
   your turn at once, wait for nothing.
 
@@ -9,22 +14,17 @@
       done)
   ⎿  Running in the background (↓ to manage)
 
-● Started both subagents and launched the tick loop in the
-  background. I’m ending the turn without waiting.
+● Started both subagents and the background tick loop. I’m
+  ending the turn without waiting for any of them.
 
-✻ Crunched for 8s · done 7:52 PM
+✻ Crunched for 6s · done 7:54 PM
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Background
 
     Running
-  ❯ general-purpose  Read hello.py · 13s · ↓ 3.6k tokens
-    Explore  List the files · 11s · ↓ 3.3k tokens
-    for i in 1 2 3 4 5 6 7 8; do echo tick… · running · 9s
-
-    Completed
-    ✔ general-purpose  Read hello.py · done
-    ✔ Explore  List the files · done
-    ✔ for i in 1 2 3 4 5 6 7 8; do echo tick… · done · 40s
+  ❯ general-purpose  Read hello.py · 16s · ↓ 3.6k tokens
+    Explore  List the files · 14s · ↓ 3.3k tokens
+    for i in 1 2 3 4 5 6 7 8; do echo tic… · running · 12s
 
   ↑/↓ to navigate · Enter to view · x to stop · a for the
   board of agents · Esc to close

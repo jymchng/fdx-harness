@@ -1,7 +1,7 @@
 ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
   Subagent                                                                               read-only
 
-From main / lead-1 / Explore-5                                              Working · 6s · read-only
+From main / lead-1 / Explore-3                                             Working · 10s · read-only
 ⏺ Running `sleep 35`
 
 
