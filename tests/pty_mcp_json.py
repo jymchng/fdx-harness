@@ -396,6 +396,26 @@ def test_wait_for_servers(w):
     srv.server_close()
 
 
+def test_reconnect_all(w):
+    """Every server that failed is started again, the one that works is left alone."""
+    ready = os.path.join(w.base, "ready")
+    start = {"alwaysLoad": True, "command": "sh", "args": ["-c", "test -e '%s' && exec python3 '%s'" % (ready, SERVER)]}
+    w.own(mcpServers={"a1": start, "a2": start, "one": w.entry("one")}, permissions={"allow": ["mcp__a2"]})
+    a = w.app("hello")
+    a.see("ANSWER to hello", 25)
+    w.forget()
+    with open(ready, "w"):
+        pass
+    a.say("/mcp reconnect all")
+    a.see("connecting again: a1, a2")
+    a.pump(3)
+    a.say("call: mcp__a2__tool_0 {}")
+    a.until("the call", lambda: any("called tool_0" in str(m["content"]) for r in day.Model.requests for m in r), 20)
+    assert not w.started()
+    a.say("/mcp reconnect all")
+    a.see("no server has failed")
+
+
 def test_long_call(w):
     """A long call goes on in the background and tells its result there."""
     a = asks(w, {"sleep": 5, "x": "late"}, CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS="700")
