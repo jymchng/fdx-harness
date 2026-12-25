@@ -16,7 +16,8 @@ typedef enum { VERDICT_NONE = -1, VERDICT_BLOCK = 0, VERDICT_ALLOW = 1 } Verdict
 /* The system prompt: the rules built in and those of the settings. `remotes`:
  * the repository's own, one a line. */
 char   *classifier_system(const struct Config *cfg, const char *root, const char *remotes);
-/* One JSON object with one "decision"; everything else is no verdict.
+/* Exactly one JSON object with a "decision" and perhaps a "reason", all of the
+ * answer or in one code fence; everything else is no verdict.
  * *reason is malloc'd. */
 Verdict classifier_verdict(const char *answer, char **reason);
 /* The URLs of the remotes in the git config of the checkout at `root`, one a
@@ -37,6 +38,10 @@ void     autolog_call(AutoLog *l, const char *agent, const char *tool, const cha
 /* Both in the order they came, as the classifier gets them, and as they are saved. */
 JVal    *autolog_json(AutoLog *l);
 void     autolog_restore(AutoLog *l, const JVal *saved);
+/* /rewind: what the person said so far forbids, and allows nothing any more. */
+void     autolog_taken_back(AutoLog *l);
+/* /clear: nothing is left. */
+void     autolog_forget(AutoLog *l);
 /* The remotes as they were when it was first asked. malloc'd */
 char    *autolog_remotes(AutoLog *l, const char *root);
 

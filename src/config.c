@@ -1156,6 +1156,24 @@ static void note_sends(Config *c, const char *k, const char *v) {
     snprintf(c->project_sends + at, sizeof c->project_sends - at, "%s%s", at ? ", " : "", one);
 }
 
+static void note_address(Config *c, const char *key) {
+    if (!c->project_address[0]) snprintf(c->project_address, sizeof c->project_address, "%s", key);
+}
+
+/* What a project's "env" chooses about the model, for engine_classifier_model(). */
+static void note_choice(Config *c, const char *k) {
+    static const char *const BEGIN[] = { "ANTHROPIC_", "CLAUDE_CODE_USE_", "CURL_", "SSL_CERT_", NULL };
+    static const char *const OWN[] = { "FDX_PROVIDER", "FDX_BASE_URL", "FDX_DIALECT", "FDX_API_KEY_ENV", NULL };
+    size_t n = strlen(k);
+    if (!strcmp(k, "ANTHROPIC_DEFAULT_SONNET_MODEL")) { c->project_sonnet = 1; return; }
+    if (!strcmp(k, "FDX_MODEL") || !strcmp(k, "ANTHROPIC_MODEL")) { c->project_model = 2; return; }
+    if (!strncmp(k, "ANTHROPIC_DEFAULT_", 18) || !strcmp(k, "ANTHROPIC_SMALL_FAST_MODEL")) return;
+    int to = env_key_sends(k) || (n > 9 && !strcmp(k + n - 9, "_BASE_URL")) || (n > 6 && !strcasecmp(k + n - 6, "_PROXY"));
+    for (int i = 0; BEGIN[i]; i++) to |= !strncmp(k, BEGIN[i], strlen(BEGIN[i]));
+    for (int i = 0; OWN[i]; i++) to |= !strcmp(k, OWN[i]);
+    if (to) note_address(c, k);
+}
+
 /* "env" sets process environment variables for this session, exactly like
  * Claude Code's env block; FDX_* also feed the config. */
 static void settings_apply_env(Config *c, const JVal *env, int from_project) {
@@ -1169,6 +1187,7 @@ static void settings_apply_env(Config *c, const JVal *env, int from_project) {
             continue;
         }
         if (from_project && c->project_level < PROJECT_TRUSTED && env_key_sends(k)) note_sends(c, k, v);
+        if (from_project) note_choice(c, k);
         setenv(k, v, 1);
         if (!strcmp(k, "FDX_PROVIDER")) set_provider(c, v);
         else if (!strcmp(k, "FDX_MODEL")) set_text(c->default_model, sizeof c->default_model, "model", v);
@@ -1317,7 +1336,10 @@ static void settings_apply_claude(Config *c, JVal *o, const SettingsFile *file) 
     JVal *env = j_obj_get(o, "env");
     if (settings_may(c, source, PROJECT_PRINT, env)) settings_apply_env(c, env, shared);
     const char *model = j_as_str(j_obj_get(o, "model"), ""), *theme = j_as_str(j_obj_get(o, "theme"), "");
-    if (model[0]) snprintf(c->claude_model, sizeof c->claude_model, "%s", model);
+    if (model[0]) {
+        snprintf(c->claude_model, sizeof c->claude_model, "%s", model);
+        c->project_model = source == PERM_SRC_PROJECT || source == PERM_SRC_LOCAL;
+    }
     if (ux_theme_find(theme) >= 0) {        /* "auto" and "custom:..." are not fdx's */
         snprintf(c->theme, sizeof c->theme, "%s", theme);
         c->theme_source = (unsigned char)source;
@@ -1360,6 +1382,7 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     if (model[0]) {
         set_text(c->default_model, sizeof c->default_model, "model", model);
         c->claude_model[0] = 0;         /* an earlier file's */
+        c->project_model = from_project;
     }
     /* its prompt takes the place of fdx's own */
     JVal *kind = j_obj_get(o, "agent");
@@ -1369,10 +1392,12 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     JVal *to = j_obj_get(o, "provider");
     const char *prov = settings_may(c, source, PROJECT_PRINT, to) ? j_as_str(to, "") : "";
     if (prov[0]) set_provider(c, prov);
+    if (prov[0] && from_project) note_address(c, "provider");
     to = j_obj_get(o, "baseUrl");
     if (!to) to = j_obj_get(o, "base_url");
     const char *base = settings_may(c, source, PROJECT_PRINT, to) ? j_as_str(to, "") : "";
     if (base[0]) set_text(c->provider_base_url, sizeof c->provider_base_url, "base url", base);
+    if (base[0] && from_project) note_address(c, "baseUrl");
     JVal *discover = j_obj_get(o, "discoverModels");
     if (!discover) discover = j_obj_get(o, "discover_models");
     if (settings_may(c, source, PROJECT_PRINT, discover)) c->discover_models = j_as_bool(discover, c->discover_models);
@@ -1384,7 +1409,10 @@ static void settings_apply_obj(Config *c, JVal *o, int source, HookSource hook_s
     const char *kenv = settings_may(c, source, PROJECT_PRINT, to) ? j_as_str(to, "") : "";
     if (kenv[0]) set_text(c->api_key_env, sizeof c->api_key_env, "API key variable", kenv);
     JVal *provdefs = j_obj_get(o, "providers");
-    if (settings_may(c, source, PROJECT_PRINT, provdefs)) settings_apply_providers(c, provdefs);
+    if (settings_may(c, source, PROJECT_PRINT, provdefs)) {
+        settings_apply_providers(c, provdefs);
+        if (from_project && provdefs->t == J_OBJ && provdefs->n) note_address(c, "providers");
+    }
 
     JVal *env = j_obj_get(o, "env");
     if (settings_may(c, source, PROJECT_PRINT, env)) settings_apply_env(c, env, from_project);
@@ -1773,7 +1801,8 @@ JVal *config_enabled_plugins(const char *project_root, int project_counts) {
 
 void config_load_settings(Config *c, const char *project_root, int project_level) {
     c->project_held = 0;
-    c->project_sends[0] = 0;
+    c->project_sends[0] = c->project_address[0] = 0;
+    c->project_model = c->project_sonnet = 0;
     c->agent[0] = 0;
     c->output_style[0] = 0;
     c->perm_add_dirs[0] = 0;
@@ -1823,6 +1852,7 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     apply_env_overrides(c);
     const char *chosen = getenv("ANTHROPIC_MODEL");     /* before the settings, behind fdx's own name */
     if (chosen && *chosen) snprintf(c->claude_model, sizeof c->claude_model, "%s", chosen);
+    if (chosen && *chosen && c->project_model == 1) c->project_model = 0;    /* the person's environment, not the project's */
     if (c->autocompact_off || env_bool(getenv("DISABLE_AUTO_COMPACT"), 0)) c->autocompact_pct = 0;
     c->autocompact_fixed = run->compact_window;
     const char *full = getenv("CLAUDE_CODE_AUTO_COMPACT_WINDOW");
@@ -1841,6 +1871,7 @@ void config_load_settings(Config *c, const char *project_root, int project_level
     if (c->reduced_motion) c->animation = 0;
     chosen = getenv("FDX_MODEL");
     if (chosen && *chosen) c->claude_model[0] = 0;
+    if (chosen && *chosen && c->project_model == 1) c->project_model = 0;
     /* a custom provider's defaults fill whatever is still unset */
     config_apply_provider(c);
     /* theme files, lowest scope first: user themes, then project themes */

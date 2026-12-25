@@ -17,17 +17,22 @@ The first line that fits:
 
 1. `deny` and `ask` rules, and what always asks: destructive commands, protected
    files, a command outside the sandbox, a new host for a command in it.
-2. An `allow` rule, unless it lets any code run. `Bash`, `Bash(*)`,
-   `Bash(python *)`, `Bash(npm run *)`, `Bash(timeout *)`, `Agent` and `Monitor`
-   do not count in auto mode; `Bash(npm test)` does. With
+2. An `allow` rule that names what runs. A command without a wildcard,
+   `Bash(npm test)`, counts. With a wildcard only a plain program counts that
+   starts no other, such as `Bash(ls *)`, `Bash(grep *)` or `Bash(git diff *)`
+   (the list is `perm_rule_broad()` in `src/permissions.c`). `Bash`,
+   `Bash(python *)`, `Bash(make *)`, `Bash(npm run *)`, `Agent` and `Monitor` do
+   not count in auto mode, also not as `--allowed-tools`. With
    `autoMode.classifyAllShell` no rule for a command counts. The settings that
    allow all commands or the network do not count either.
 3. Reading, and changing a file of the project, runs.
-4. The classifier: every other command, web access, tools of MCP servers, files
-   elsewhere, the start of a subagent and what a subagent does, removing a
+4. The classifier: every other command, also those in a skill, web access, tools
+   and resources of MCP servers, files elsewhere, the start of a subagent and what a subagent does, removing a
    worktree with work in it.
 
-When it gives no answer, or one that fdx cannot read, the call does not run.
+Only an answer that is complete and is exactly the expected object lets the call
+run; after any other one, or none, it does not. When you change the mode while a
+call is checked, the new mode decides about it.
 After three refusals in a row, or twenty in all, fdx asks you about the call;
 with `fdx -p` there is nobody to ask, so it stays refused.
 
@@ -37,14 +42,19 @@ It gets your messages, your answers to questions, the calls so far and how they
 ended, the instruction files (`CLAUDE.md`, ...) and the call in question. It does
 not get the output of commands, the content of files or web pages: text from
 there cannot argue for a call. A prompt of another session, or of an agent that
-started this one, tells it the task and approves nothing. Text that you pipe into `fdx -p` counts as your message.
+started this one, tells it the task and approves nothing; the same goes for what an fdx
+sends that runs inside a session. Text that you pipe into `fdx -p` counts as your message.
 
 - Say "don't push" and it refuses a push until you lift that.
 - Name an action with what makes it dangerous ("force-push this branch") and it
   may run, once. "Clean up" is not enough.
 - Instruction files can forbid. To permit something for good, use `autoMode.allow`.
-- Long conversations are cut: your first message and the newest 60,000 bytes stay.
-  Use a `deny` rule for a limit that must hold.
+- After `/rewind` your earlier words still forbid, but approve nothing: say it again.
+  `/clear` begins with nothing.
+- What is too long is cut, and the classifier is told so: your first message and the
+  newest 60,000 bytes of your words, the newest 60,000 bytes of the calls (6,000 of
+  one call), 100,000 bytes of the instruction files. Use a `deny` rule for a limit
+  that must hold.
 
 ## Settings
 
@@ -78,6 +88,13 @@ command waits for it. With Anthropic's API it goes to Claude Sonnet 5, or to
 `ANTHROPIC_DEFAULT_SONNET_MODEL`; with another address or provider to the model
 of the session. `CLAUDE_CODE_AUTO_MODE_MODEL` names another one. Opus 5 and
 Sonnet 5.5 or later are not taken, as in Claude Code.
+
+No file of the project chooses who judges. When one sets the model of the session,
+fdx does not use that one: with Anthropic's API it takes Claude Sonnet 5, elsewhere
+`CLAUDE_CODE_AUTO_MODE_MODEL` has to name one. When one sets where requests go
+(`provider`, `baseUrl`, a proxy, `ANTHROPIC_BASE_URL`, ...), nothing is checked and
+fdx asks you instead; `fdx -p` refuses. The same settings in your own files or your
+environment work.
 
 ## Not done
 

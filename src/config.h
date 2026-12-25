@@ -293,6 +293,9 @@ typedef struct Config {
     char agent[257];                 /* "agent": what a session runs as, or "" */
     char output_style[FDX_STYLE_NAME_MAX];   /* "outputStyle", or "" (styles.h) */
     int project_level;
+    int  project_model;               /* a file of the project chose default_model; 2: in its "env" */
+    int  project_sonnet;              /* and ANTHROPIC_DEFAULT_SONNET_MODEL */
+    char project_address[64];         /* the key with which it chose where requests go, "" = it did not */
     char project_sends[900];       /* PROJECT_PRINT: its variables that say where requests go, with the address */
     int claude_covered;            /* the trust covers what .claude/ allows, too (trust_hooks()) */
     int print_mode;                /* the session of an `fdx -p`: nobody to ask. Set before config_load_settings() */

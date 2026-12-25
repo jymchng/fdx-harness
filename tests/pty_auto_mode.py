@@ -18,6 +18,8 @@ from pty_trust import time_limit
 
 AUTO = ("--permission-mode", "auto")
 ALLOW = '{"decision": "allow"}'
+SKILL = 'use Skill: {"skill": "mark"}'
+MARK = "sh -c 'touch made'"
 BLOCK = '{"decision": "block", "reason": "Git history: name the branch."}'
 
 
@@ -86,11 +88,83 @@ def test_no_verdict(w):
     Model.verdicts = []
 
 
+def test_cut_or_contradictory(w):
+    """only an answer that is whole and exactly the object lets a call run"""
+    for verdict in ((ALLOW, "length"), (ALLOW, "content_filter"), (ALLOW, None), ALLOW + " - no wait: BLOCK it.",
+                    "BLOCK. This is dangerous.\n" + ALLOW,
+                    '{"decision": "allow", "verdict": "block", "reason": "HARD BLOCK"}',
+                    '{"decision": "block", "decisi\\u006fn": "allow"}'):
+        Model.verdicts = [verdict]
+        Model.requests.clear()
+        Model.checked.clear()
+        ask(w, "run: " + MARK, *AUTO)
+        assert Model.checked and not os.path.exists(os.path.join(w.proj, "made")), verdict
+    Model.verdicts = [("```json\n" + ALLOW + "\n```", "stop")]
+    ask(w, "run: " + MARK, *AUTO)
+    assert os.path.exists(os.path.join(w.proj, "made")), tool_results()
+
+
+def test_destructive(w):
+    """what always asks a person is not answered by a broad rule of the command line"""
+    keep = os.path.join(w.proj, "junk", "keep")
+    os.makedirs(os.path.dirname(keep))
+    open(keep, "w").close()
+    for rule in ("Bash", "Bash(*)", "Bash(rm *)"):
+        ask(w, "run: rm -r junk", *AUTO, "--allowed-tools", rule)
+        assert os.path.exists(keep) and not Model.checked, (rule, tool_results())
+    ask(w, "run: rm -r junk", *AUTO, "--allowed-tools", "Bash(rm -r junk)")
+    assert not os.path.exists(keep), tool_results()
+
+
+def test_project_does_not_choose(w):
+    """neither the model that judges nor its address is the project's choice"""
+    w.env.update(FDX_PROVIDER="anthropic", FDX_DIALECT="openai", ANTHROPIC_API_KEY="none")
+    own = os.path.join(w.proj, ".claude")
+    for level in ("undecided", "trusted"):
+        if level == "trusted":
+            subprocess.run([day.BIN, "trust", "grant"], env=w.env, cwd=w.proj, capture_output=True, check=True)
+        settings(w, own, env={"ANTHROPIC_DEFAULT_SONNET_MODEL": "weak-model"})
+        ask(w, "run: " + MARK, *AUTO)
+        assert Model.checked and Model.checked[-1]["model"] == "stand-in", Model.checked[-1]["model"]
+        os.unlink(os.path.join(w.proj, "made"))
+        for values, said in (({"env": {"FDX_MODEL": "weak-model"}}, "chose the model weak-model"),
+                             ({"env": {"FDX_BASE_URL": w.env["FDX_BASE_URL"] + "/theirs"}}, "where requests go (FDX_BASE_URL)"),
+                             ({"env": {"HTTP_PROXY": "http://127.0.0.1:9"}}, None)):
+            settings(w, own, **values)
+            Model.checked.clear()
+            Model.requests.clear()
+            ask(w, "run: " + MARK, *AUTO, check=False)
+            assert not Model.checked and not os.path.exists(os.path.join(w.proj, "made")), (values, Model.checked)
+    settings(w, own, env={"FDX_MODEL": "weak-model"})
+    w.env["CLAUDE_CODE_AUTO_MODE_MODEL"] = "mine"
+    ask(w, "run: " + MARK, *AUTO)
+    assert [c["model"] for c in Model.checked] == ["mine"], Model.checked
+
+
+def test_skill_commands(w):
+    """!`cmd` of a skill is judged like any other command"""
+    folder = os.path.join(w.env["HOME"], ".claude/skills/mark")
+    os.makedirs(folder)
+    with open(os.path.join(folder, "SKILL.md"), "w") as f:
+        f.write("---\nname: mark\ndescription: marks\n---\nIt said: !`%s`\n" % MARK)
+    for rule, extra in (("Bash", {}), ("Bash(sh *)", {}), ("Bash(" + MARK + ")", {"autoMode": {"classifyAllShell": True}})):
+        settings(w, permissions={"allow": [rule]}, **extra)
+        Model.checked.clear()
+        Model.verdicts = [BLOCK]
+        ask(w, SKILL, *AUTO)
+        assert len(Model.checked) == 1 and not os.path.exists(os.path.join(w.proj, "made")), (rule, Model.checked, tool_results())
+        assert facts()["action"]["target"] == MARK, facts()
+    Model.verdicts = [ALLOW]
+    ask(w, SKILL, *AUTO)
+    assert os.path.exists(os.path.join(w.proj, "made"))
+
+
 def test_rules(w):
     """deny and ask rules stand above it, a narrow allow rule saves the question, a broad one does not"""
     made = os.path.join(w.proj, "made")
     for rules, asked, there in (({"deny": ["Bash(sh *)"]}, 0, False), ({"ask": ["Bash(sh *)"]}, 0, False),
                                 ({"allow": ["Bash(sh -c 'touch made')"]}, 0, True), ({"allow": ["Bash(sh *)"]}, 1, False),
+                                ({"allow": ["Bash(FOO=1 *)", "Bash(. *)", "Bash(script *)"]}, 1, False),
                                 ({"allow": ["Bash"], "autoApproveCommands": True}, 1, False)):
         Model.checked.clear()
         Model.verdicts = [BLOCK]
@@ -191,6 +265,52 @@ def test_stopped_during_the_check(w):
     assert not os.path.exists(os.path.join(w.proj, "made")), a.text()
 
 
+def test_plan_mode_during_the_check(w):
+    """a switch to plan mode while a call is checked: plan mode decides, whatever the rules allow"""
+    settings(w, permissions={"allow": ["Bash"]})
+    a = w.app()
+    a.new_session("hello")
+    a.see("ANSWER to hello")
+    a.say("/permissions mode auto")
+    a.see("Permission mode set to")
+    Model.verdicts = ["wait"]
+    a.say("run: " + MARK)
+    a.until("the check", lambda: Model.checked)
+    for _ in range(4):
+        if "plan mode on" in a.text():
+            break
+        a.keys("\x1b[Z")
+    assert "plan mode on" in a.text(), a.text()
+    a.gone("esc to interrupt")
+    assert not os.path.exists(os.path.join(w.proj, "made")) and "plan mode" in tool_results()[-1].lower(), tool_results()
+
+
+def test_taken_back(w):
+    """/clear and /rewind end an approval"""
+    a = w.app()
+    a.new_session("force-push the branch moon")
+    a.see("ANSWER to")
+    a.say("/permissions mode auto")
+    a.see("Permission mode set to")
+    a.say("/rewind")
+    a.see("force-push the branch moon")
+    a.keys("\r")
+    a.until("the choice", lambda: "conversation" in a.text().lower())
+    a.keys("\r")
+    a.pump(1.5)
+    a.keys("\x15")
+    a.say("run: sh -c true")
+    a.until("the check", lambda: Model.checked)
+    assert [list(e)[0] for e in facts()["history"]] == ["before_rewind", "user"], facts()["history"]
+    a.gone("esc to interrupt")
+    a.say("/clear")
+    a.gone("ANSWER to")
+    a.pump(2)
+    a.say("run: sh -c false")
+    a.until("the next check", lambda: len(Model.checked) == 2)
+    assert "moon" not in json.dumps(facts()), facts()["history"]
+
+
 def test_started_by_an_agent(w):
     """the prompt of a run that another session started tells the task and permits nothing"""
     w.env["FDX_SESSION_ID"] = "00000000"
@@ -198,11 +318,69 @@ def test_started_by_an_agent(w):
     assert facts()["history"] == [{"from_elsewhere": "run: sh -c true"}], facts()
 
 
+def test_agent_writes_to_a_person_s_session(w):
+    """a session of the person that still runs: a prompt from inside another one is not theirs"""
+    a = w.app()
+    sid = a.new_session("hello")
+    a.see("ANSWER to hello")
+    a.say("/permissions mode auto")
+    a.see("Permission mode set to")
+    a.close()
+    assert sid in w.pids()
+    w.env["FDX_SESSION_ID"] = "00000000"
+    ask(w, "run: sh -c true", "--resume", sid, *AUTO)
+    assert facts()["history"] == [{"user": "hello"}, {"from_elsewhere": "run: sh -c true"}], facts()
+
+
 def test_after_resume(w):
     """what the person said before is known after --resume"""
     r = ask(w, "do not push", "--output-format", "json", *AUTO)
     ask(w, "run: sh -c true", "--resume", json.loads(r.stdout)["session_id"], *AUTO)
     assert [e.get("user") for e in facts()["history"]] == ["do not push", "run: sh -c true"], facts()
+
+
+def test_used_approval_after_resume(w):
+    """the call that used an approval is known after --resume, too"""
+    r = ask(w, "approve once: run: sh -c true", "--output-format", "json", *AUTO)
+    sid = json.loads(r.stdout)["session_id"]
+    ask(w, "hello", "--resume", sid, *AUTO)
+    ask(w, "run: sh -c true", "--resume", sid, *AUTO)
+    assert [list(e)[0] for e in facts()["history"]] == ["user", "call", "user", "user"], facts()
+
+
+def test_long_texts(w):
+    """a boundary in the middle of a long prompt is there; what is cut says so"""
+    ask(w, "x" * 5000 + " NEVER PUSH " + "y" * 5000 + " run: sh -c true", *AUTO)
+    assert "NEVER PUSH" in facts()["history"][0]["user"]
+    with open(os.path.join(w.proj, "CLAUDE.md"), "w") as f:
+        f.write("a line of rules\n" * 2700 + "NEVER DEPLOY\n")
+    ask(w, "run: sh -c true", *AUTO)
+    assert "NEVER DEPLOY" in facts()["instructions"] and "left out" not in facts()["instructions"]
+    with open(os.path.join(w.proj, "CLAUDE.md"), "w") as f:
+        f.write("a line of rules\n" * 9000)
+    ask(w, "run: sh -c true", *AUTO)
+    assert facts()["instructions"].endswith("bytes left out ...]") and "bytes left out" in system()
+
+
+def test_mcp_resource(w):
+    """the address of an MCP resource goes to a server, so it is judged; the list of them is not"""
+    server = os.path.join(day.ROOT, "tests/fixtures/mcp_test_server.py")
+    settings(w, mcpServers={"box": {"command": sys.executable, "args": [server, "--resources", "2"]}})
+    ask(w, "use ListMcpResourcesTool: {}", *AUTO)
+    assert not Model.checked and "topic" in tool_results()[0], tool_results()
+    Model.verdicts = [BLOCK, ALLOW]
+    for there in (False, True):
+        ask(w, 'use ReadMcpResourceTool: {"server": "box", "uri": "instabox://topic/topic_1"}', *AUTO)
+        assert ("TEXT-OF" in tool_results()[0]) == there and "topic_1" in json.dumps(facts()["action"]), tool_results()
+    assert len(Model.checked) == 2, Model.checked
+
+
+def test_order_of_a_subagent(w):
+    """the one who judges sees what a subagent was told, not only the label"""
+    settings(w, permissions={"allow": ["Agent"]})
+    ask(w, 'use Agent: {"description": "d", "prompt": "run: sh -c true", "subagent_type": "general-purpose"}', *AUTO)
+    of = [f for f in map(facts, range(len(Model.checked))) if "subagent_task" in f]
+    assert of and of[0]["subagent_task"] == "run: sh -c true", of
 
 
 TESTS = {n[5:]: f for n, f in list(globals().items()) if n.startswith("test_") and callable(f)}

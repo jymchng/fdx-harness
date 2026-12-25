@@ -134,6 +134,7 @@ void agent_free(Agent *a) {
         a->thread_state = 0;
     }
     free(a->task);
+    free(a->order);
     free(a->op);
     free(a->root);
     for (int i = 0; i < a->ntrees; i++) free(a->trees[i]);

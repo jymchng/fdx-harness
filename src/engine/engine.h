@@ -557,7 +557,7 @@ char *engine_subagent_model(const Config *cfg, const struct AgentDef *def, const
  * ANTHROPIC_DEFAULT_HAIKU_MODEL, else the model of the session. */
 char *engine_small_model(const Config *cfg);
 /* the model that judges the calls of auto mode */
-char *engine_classifier_model(const Config *cfg);
+char *engine_classifier_model(const Config *cfg, char *why, size_t n);
 int  engine_agent_spawn(Engine *e, Agent *parent, const char *prompt,
                         const char *role, const char *label,
                         char *name_out, size_t n, char *err, size_t errn);

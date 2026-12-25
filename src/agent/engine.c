@@ -111,6 +111,7 @@ typedef struct {
     Sb *answer;                 /* a side question of a hook: the text goes here,
                                    and nobody is asked for a permission */
     int stop_rounds;            /* how often Stop hooks sent it back in a row */
+    int again;                  /* the mode changed while a call was checked: decide about it anew */
     /* the terms of the running prompt, from the skills used in it */
     TurnRules *rules;  /* or NULL */
     char *model;       /* or NULL: the session's */
@@ -587,6 +588,8 @@ static void record_tool_call(EngCtx *c, const char *tool, const char *args,
     if (c->a->mgr->eng && !looks && !c->answer)
         autolog_call(c->a->mgr->eng->autolog, is_lead(c) ? NULL : c->a->name, hooks_tool_name(tool), args,
                      status == TI_OK ? "done" : status == TI_DENIED ? "denied" : "failed");
+    /* a resumed session has to know that an approval was used */
+    if (c->a->mgr->eng && !looks && !c->answer && status != TI_DENIED) engine_terms_save(c->a->mgr->eng);
 }
 
 /* The FDXSession tool lives in the session layer (src/session/fdxsession.c).
@@ -1504,18 +1507,30 @@ static int classifier_takes(const char *model) {
     return 1;
 }
 
-char *engine_classifier_model(const Config *cfg) {
+/* Neither its model nor its address is the choice of a file of the project that
+ * it watches over. NULL with why when there is no other. */
+char *engine_classifier_model(const Config *cfg, char *why, size_t n) {
     static const char DEFAULT[] = "claude-sonnet-5";
     const char *own = getenv("CLAUDE_CODE_AUTO_MODE_MODEL"), *set = getenv("ANTHROPIC_DEFAULT_SONNET_MODEL");
     const char *base = cfg->provider_base_url;
+    if (cfg->project_address[0]) {
+        snprintf(why, n, "the project's settings choose where requests go (%s), and the check does not go there", cfg->project_address);
+        return NULL;
+    }
+    if (cfg->project_sonnet) set = NULL;
     if (own && *own) {
         if (classifier_takes(own)) return xstrdup(own);
         log_msg(LOG_WARN, "ignoring CLAUDE_CODE_AUTO_MODE_MODEL: %.80s is not used for the checks of auto mode", own);
     }
-    if (strcmp(cfg->provider, "anthropic") || strstr(cfg->default_model, "sonnet-4-6")) return xstrdup(cfg->default_model);
     if (!*base) base = provider_env_base(cfg->provider);
-    if (set && *set) return xstrdup(classifier_takes(set) ? set : DEFAULT);
-    return xstrdup(!base || anthropic_address(base) ? DEFAULT : cfg->default_model);
+    if (!strcmp(cfg->provider, "anthropic") && (cfg->project_model || !strstr(cfg->default_model, "sonnet-4-6"))) {
+        if (set && *set) return xstrdup(classifier_takes(set) ? set : DEFAULT);
+        if (!base || anthropic_address(base)) return xstrdup(DEFAULT);
+    }
+    if (!cfg->project_model) return xstrdup(cfg->default_model);
+    snprintf(why, n, "the project's settings chose the model %.80s; name one for the check in CLAUDE_CODE_AUTO_MODE_MODEL",
+             cfg->default_model);
+    return NULL;
 }
 
 static char *skill_model(EngCtx *c, const char *spec, Sb *notes) {
@@ -1630,7 +1645,12 @@ typedef struct {
     char **said;                /* for each command: what a hook that blocks it says, or NULL */
     size_t n, at;
     const JVal *in;             /* the command a hook is asked about */
+    char why[500];              /* what the classifier said against a command */
 } SkillUse;
+
+static int agent_mode_is(Agent *a, AgentMode m);
+static int narrow_rule_allows(EngCtx *c, const char *name, const char *p);
+static const char *skill_command_judged(SkillUse *u, const char *cmd);
 
 /* May !`cmd` of a skill run? There is nobody to ask while a skill is put
  * together: what would need a question is a no. Returns why not, or NULL. */
@@ -1655,7 +1675,9 @@ static const char *skill_command_refused(SkillUse *u, const char *cmd) {
     if (agent_plan_mode(c->a) && !looks &&
         !(pd == PERM_ALLOW && perm_command_read_only(cmd)))
         return "plan mode only reads";
-    if (pd == PERM_ALLOW || looks) return NULL;
+    if (looks) return NULL;
+    if (agent_mode_is(c->a, AGM_AUTO)) return narrow_rule_allows(c, "run", cmd) ? NULL : skill_command_judged(u, cmd);
+    if (pd == PERM_ALLOW) return NULL;
     eng_lock(c->a);
     int bypass = c->a->mode == AGM_BYPASS && !c->cfg->perm_disable_bypass;
     eng_unlock(c->a);
@@ -2173,7 +2195,7 @@ static void go_to_tree(EngCtx *c, const char *tree) {
 
 static int agent_mode_is(Agent *a, AgentMode m);
 static int side_ask(AgentMgr *m, const char *who, const char *model, const char *system, int looks, const char *prompt,
-                    const char *cwd, volatile int *stop, char **out, char *err, size_t errn);
+                    const char *cwd, volatile int *stop, char **out, int *complete, char *err, size_t errn);
 
 /* ---- auto mode asks a model (classifier.h) ---- */
 
@@ -2188,27 +2210,29 @@ static int narrow_rule_allows(EngCtx *c, const char *name, const char *p) {
     return n && perm_rules_allow(kept, n, a_root(c), name, p ? p : "");
 }
 
-#define INSTRUCTIONS_MAX 40000      /* bytes of the instruction files */
+#define INSTRUCTIONS_MAX 100000     /* bytes of the instruction files */
 #define ACTION_MAX       200000     /* of one call: a longer one is not cut, but refused */
 
-static char *auto_facts(EngCtx *c, const char *tool, const char *p, const char *q, const char *r) {
+static char *auto_facts(EngCtx *c, const char *tool, const JVal *input, const char *p, const char *q, const char *r) {
     JVal *all = j_obj(), *act = j_obj();
     Sb text;
     sb_init(&text);
     memory_free(memory_open(c->cfg, a_root(c), &text));
     if (text.len > INSTRUCTIONS_MAX) {
-        size_t cut = INSTRUCTIONS_MAX;
+        size_t cut = INSTRUCTIONS_MAX, before = text.len;
         while (cut && ((unsigned char)text.s[cut] & 0xC0) == 0x80) cut--;
         text.s[cut] = 0;
+        text.len = cut;
+        sb_addf(&text, "\n[... %zu bytes left out ...]", before - cut);
     }
     j_obj_set(all, "history", autolog_json(c->a->mgr->eng->autolog));
     if (text.len) j_obj_set(all, "instructions", j_str(text.s));
     sb_free(&text);
-    if (!is_lead(c)) j_obj_set(all, "subagent_task", j_str(c->a->task ? c->a->task : ""));
+    if (!is_lead(c)) j_obj_set(all, "subagent_task", j_str(c->a->order ? c->a->order : c->a->task ? c->a->task : ""));
     j_obj_set(act, "tool", j_str(tool));
     j_obj_set(act, "target", j_str(p ? p : ""));
     j_obj_set(act, "working_directory", j_str(c->a->cwd ? c->a->cwd : a_root(c)));
-    if (c->ops.input) j_obj_set(act, "input", prompt_cache_clone(c->ops.input));
+    if (input) j_obj_set(act, "input", prompt_cache_clone(input));
     else {
         if (q && *q) j_obj_set(act, "second_argument", j_str(q));
         if (r && *r) j_obj_set(act, "third_argument", j_str(r));
@@ -2223,27 +2247,60 @@ static char *auto_facts(EngCtx *c, const char *tool, const char *p, const char *
 
 typedef enum { AUTO_NOT, AUTO_GO, AUTO_ASK, AUTO_NO } AutoSays;
 
-/* May this call run? AUTO_NOT: the mode is another one by now, so that one
- * decides. AUTO_ASK: refused too often, *why (malloc'd) is for the person.
+/* One question to the classifier. *model is NULL when there is none to ask, with
+ * err; *fits is 0 when the call is too long to be judged. */
+static Verdict auto_judge(EngCtx *c, const char *tool, const JVal *input, const char *p, const char *q, const char *r,
+                          char **model, char **reason, int *fits, char *err, size_t errn) {
+    Engine *e = c->a->mgr->eng;
+    Verdict v = VERDICT_NONE;
+    *reason = NULL;
+    *fits = 1;
+    *model = engine_classifier_model(c->cfg, err, errn);
+    if (!*model) return v;
+    char *facts = e ? auto_facts(c, tool, input, p, q, r) : NULL, *said = NULL;
+    if (facts) {
+        char *remotes = autolog_remotes(e->autolog, c->mgr->root);
+        char *system = classifier_system(c->cfg, a_root(c), remotes);
+        int whole = 0;
+        eng_op(c, "Checking the action (auto mode)");
+        /* an answer that was cut off may have gone on with "but" */
+        if (side_ask(c->mgr, "auto mode", *model, system, 0, facts, a_root(c), &c->a->cancel, &said, &whole, err, errn) == 0 &&
+            whole) v = classifier_verdict(said, reason);
+        free(system);
+        free(remotes);
+        c->ran_from = now_ms();
+    } else *fits = 0;
+    free(said);
+    free(facts);
+    log_msg(LOG_INFO, "auto mode: %s by %s: %s", tool, *model, v == VERDICT_ALLOW ? "allowed" : v ? "no verdict" : "blocked");
+    return v;
+}
+
+static const char *skill_command_judged(SkillUse *u, const char *cmd) {
+    EngCtx *c = u->c;
+    char *model, *reason, err[300] = "";
+    int fits;
+    Verdict v = auto_judge(c, "Bash", NULL, cmd, NULL, NULL, &model, &reason, &fits, err, sizeof err);
+    u->why[0] = 0;
+    if (!agent_mode_is(c->a, AGM_AUTO) || c->a->cancel) snprintf(u->why, sizeof u->why, "the permission mode changed; try again");
+    else if (v == VERDICT_ALLOW) autolog_passed(c->a->mgr->eng->autolog);
+    else if (v == VERDICT_BLOCK) snprintf(u->why, sizeof u->why, "blocked by auto mode: %.400s", reason);
+    else snprintf(u->why, sizeof u->why, "auto mode could not check it%s%s", *err ? ": " : "", err);
+    free(model);
+    free(reason);
+    return u->why[0] ? u->why : NULL;
+}
+
+/* May this call run? AUTO_NOT: the mode is another one by now, so the call is
+ * decided anew in that one. AUTO_ASK: refused too often, *why (malloc'd) is for the person.
  * AUTO_NO: the call is answered. */
 static AutoSays auto_check(EngCtx *c, const char *name, const char *title, const char *p, const char *q, const char *r,
                            char **why, char **out, size_t *outlen, int *fail) {
     Engine *e = c->a->mgr->eng;
     const char *tool = c->in_call && c->call_tool ? c->call_tool : hooks_tool_name(name);
-    char *model = engine_classifier_model(c->cfg), *said = NULL, *reason = NULL, err[300] = "";
-    char *facts = e ? auto_facts(c, tool, p, q, r) : NULL;
-    Verdict v = VERDICT_NONE;
-    if (facts) {
-        char *remotes = autolog_remotes(e->autolog, c->mgr->root);
-        char *system = classifier_system(c->cfg, a_root(c), remotes);
-        eng_op(c, "Checking the action (auto mode)");
-        if (side_ask(c->mgr, "auto mode", model, system, 0, facts, a_root(c), &c->a->cancel, &said, err, sizeof err) == 0)
-            v = classifier_verdict(said, &reason);
-        free(system);
-        free(remotes);
-        c->ran_from = now_ms();
-    }
-    log_msg(LOG_INFO, "auto mode: %s by %s: %s", tool, model, v == VERDICT_ALLOW ? "allowed" : v ? "no verdict" : "blocked");
+    char *model, *reason, err[300] = "";
+    int fits;
+    Verdict v = auto_judge(c, tool, c->ops.input, p, q, r, &model, &reason, &fits, err, sizeof err);
     AutoSays says;
     if (c->a->cancel || !agent_mode_is(c->a, AGM_AUTO)) says = AUTO_NOT;       /* a stopped call ends in the caller */
     else if (v == VERDICT_ALLOW) {
@@ -2263,10 +2320,13 @@ static AutoSays auto_check(EngCtx *c, const char *name, const char *title, const
                              out, outlen, fail);
             says = AUTO_NO;
         }
+    } else if (!model) {
+        *why = xstrdupf("Auto mode cannot check this: %s. So you decide.", err);
+        says = AUTO_ASK;
     } else {
         call_refused_for(c, name, title, p, " (not checked, so not run)",
-                         !e || !facts ? "It is too long for the check of auto mode." : *err ? err : "The answer cannot be used.",
-                         !e || !facts
+                         !fits ? "It is too long for the check of auto mode." : *err ? err : "The answer cannot be used.",
+                         !fits
                          ? xstrdupf("This %s call is too long for auto mode to check, so it did not run. Split it.", tool)
                          : *err ? xstrdupf("%s gave no answer (%s), so auto mode cannot determine the safety of %s right now. "
                                            "Wait a moment and then try this action again.", model, err, tool)
@@ -2275,7 +2335,8 @@ static AutoSays auto_check(EngCtx *c, const char *name, const char *title, const
                          out, outlen, fail);
         says = AUTO_NO;
     }
-    free(model); free(said); free(reason); free(facts);
+    free(model); free(reason);
+    if (says == AUTO_NOT && !c->a->cancel) c->again = 1;
     return says;
 }
 
@@ -2384,7 +2445,7 @@ static int exit_worktree(EngCtx *c, const JVal *in, const char *args, PermDecisi
         char *deletes = xstrdupf("Removes the worktree %s and its branch %s with %s", tree, w.branch, what);
         AutoSays says = auto_check(c, NAME, "Remove worktree", deletes, NULL, NULL, &blocked, out, outlen, fail);
         free(deletes);
-        if (says == AUTO_NO || c->a->cancel) { free(tree); free(blocked); return c->a->cancel ? -2 : 0; }
+        if (says == AUTO_NO || says == AUTO_NOT) { free(tree); free(blocked); return c->a->cancel ? -2 : 0; }
         if (says == AUTO_ASK) pd = PERM_ASK;
     }
     /* With work in it somebody says yes: a person, an allow rule, or the auto
@@ -2450,8 +2511,8 @@ static int eng_worktree_tool(EngCtx *c, const char *name, const char *args, Perm
 static const char *bash_cwd(EngCtx *c);
 static ToolResult run_bash(EngCtx *c, const char *cmd, const char *ms, int boxed);
 
-static int eng_tool_inner(void *ud, const char *name, const char *p, const char *q,
-                    const char *r, char **out, size_t *outlen, int *fail) {
+static int eng_tool_once(void *ud, const char *name, const char *p, const char *q,
+                         const char *r, char **out, size_t *outlen, int *fail) {
     EngCtx *c = ud;
     Agent *a = c->a;
     *out = NULL; *outlen = 0; *fail = 0;
@@ -2596,7 +2657,7 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
             agent_mode_is(a, AGM_AUTO)) {
             AutoSays says = auto_check(c, name, title, p, q, r, &blocked, out, outlen, fail);
             if (a->cancel) { free(blocked); return -2; }
-            if (says == AUTO_NO) return 0;
+            if (says == AUTO_NO || says == AUTO_NOT) return 0;
             if (says == AUTO_ASK) {
                 int ok = request_approval(c, name, title, p ? p : "", blocked, NULL, 0, 1, NULL, &feedback);
                 c->ran_from = now_ms();
@@ -2620,7 +2681,9 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     /* enter the gate for every class that needs it: main's class policy,
      * plus any explicit permission rule (ask must prompt, allow may skip) */
     int is_web = !strcmp(name, "web.fetch") || !strcmp(name, "web.search");
-    if (cls == PC_EXEC || cls == PC_WRITE || is_web ||
+    /* the model chooses the address, and a server gets it */
+    int resource = !strcmp(name, "ReadMcpResourceTool");
+    if (cls == PC_EXEC || cls == PC_WRITE || is_web || (resource && agent_mode_is(a, AGM_AUTO)) ||
         pd == PERM_ASK || pd == PERM_ALLOW || !perm_allows(c->cfg, cls)) {
         /* autonomous-with-guardrails applies inside a worker's OWN isolated
          * workspace only (PRD 6.3 example: "Write: automatic within
@@ -2674,14 +2737,14 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
          * what the settings would run without a question. */
         int automatic = agent_mode_is(a, AGM_AUTO) && !c->answer && pd != PERM_ASK && !guarded && !destructive &&
                         !leaves_box && !always_ok;
-        if (automatic && (own_file || (cls == PC_READ && !is_web) ||
+        if (automatic && (own_file || (cls == PC_READ && !is_web && !resource) ||
                           (cls == PC_WRITE && perm_accept_edits(name, target, a_root(c))) ||
                           (!strcmp(name, "run") && perm_reads_unasked(c->cfg, a_root(c), p)) ||
                           (pd == PERM_ALLOW && (c->hook_says == HOOK_ALLOW || narrow_rule_allows(c, name, p))))) {
             judged = 1;                 /* nothing to ask the classifier */
         } else if (automatic) {
             AutoSays says = auto_check(c, name, title, p, q, r, &blocked, out, outlen, fail);
-            if (a->cancel || says == AUTO_NO) { free(remember_key); free(blocked); return a->cancel ? -2 : 0; }
+            if (a->cancel || says == AUTO_NO || says == AUTO_NOT) { free(remember_key); free(blocked); return a->cancel ? -2 : 0; }
             judged = says == AUTO_GO;
             if (judged && pd == PERM_ALLOW) allowed = 1;
             if (says == AUTO_ASK) { pd = PERM_ASK; allowed = 0; }
@@ -3202,6 +3265,17 @@ static int eng_tool_inner(void *ud, const char *name, const char *p, const char 
     *fail = !tr.ok;
     tr_free(&tr);
     return 0;
+}
+
+static int eng_tool_inner(void *ud, const char *name, const char *p, const char *q,
+                          const char *r, char **out, size_t *outlen, int *fail) {
+    EngCtx *c = ud;
+    int rc;
+    do {
+        c->again = 0;
+        rc = eng_tool_once(ud, name, p, q, r, out, outlen, fail);
+    } while (rc == 0 && c->again);
+    return rc;
 }
 
 /* ---- lifecycle hooks around prompts, tool calls and turns ---- */
@@ -4586,12 +4660,13 @@ static int side_tool_json(void *ud, const char *name, const char *args, char **o
 /* One question to a model, beside the conversation; `system` as given. `looks`:
  * with the tools that look, else with none. */
 static int side_ask(AgentMgr *m, const char *who, const char *model, const char *system, int looks, const char *prompt,
-                    const char *cwd, volatile int *stop, char **out, char *err, size_t errn) {
+                    const char *cwd, volatile int *stop, char **out, int *complete, char *err, size_t errn) {
     static const char *const NONE[] = { NULL }, *const LOOK[] = { "Read", "Grep", "Glob", "Bash", NULL };
     Config *cfg = xmalloc(sizeof *cfg);
     *cfg = *m->cfg;
     snprintf(cfg->default_model, sizeof cfg->default_model, "%s", model);
     cfg->max_iterations = looks ? 50 : 1;
+    if (complete) cfg->nfallback = 0;           /* no other model was chosen for this */
     cfg->autocompact_pct = 0;
     Provider *prov = provider_new(cfg);
     if (!prov || strcmp(prov->name, "http")) {
@@ -4627,6 +4702,7 @@ static int side_ask(AgentMgr *m, const char *who, const char *model, const char 
                         .failed = eng_failed, .media = &c.media, .cancel = stop, .root = a_root(&c), .subagent = 1,
                         .system = system, .only_tools = looks ? LOOK : NONE };
     int rc = prov->run(&c.ops, prompt);
+    if (complete) *complete = rc == 0 && c.ops.complete;
     if (rc == 0) *out = xstrdup(text.s ? text.s : "");
     else snprintf(err, errn, "%s", c.fail_text ? c.fail_text : "the model gave no answer");
     sb_free(&text);
@@ -4648,7 +4724,7 @@ int agent_hook_judge(void *ud, int agent, const char *model, const char *prompt,
                       agent ? "You check one condition for a hook of a coding agent. You may read files, "
                               "search and run commands to find out. " JUDGE_RULES
                             : "You check one condition for a hook of a coding agent. " JUDGE_RULES,
-                      agent, prompt, cwd, stop, out, err, errn);
+                      agent, prompt, cwd, stop, out, NULL, err, errn);
     free(use);
     return rc;
 }

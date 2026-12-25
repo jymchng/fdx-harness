@@ -50,7 +50,8 @@ Every merge is a release of its own; the number in brackets is the pull request.
   does more than read or change a file of the project. It sees your messages and
   the calls, not what they returned; without an answer the call does not run.
   `autoMode` in your settings adds rules, `CLAUDE_CODE_AUTO_MODE_MODEL` names the
-  model. Broad `allow` rules such as `Bash(*)` do not count in this mode. Before,
+  model, and no file of the project chooses it. An `allow` rule with a wildcard
+  counts in this mode only for a plain program such as `ls` or `grep`. Before,
   everything ran that was not destructive.
 - `/goal` works on until its condition is met: after each turn another model
   judges by the conversation, and "not yet" starts the next turn with what is

@@ -80,6 +80,7 @@ typedef struct Agent {
     int id;
     char name[32];
     char *task;
+    char *order;                /* a subagent: the whole prompt it was started with */
     char *op;              /* current operation description (may be NULL) */
     AgentStatus status;
     time_t created, updated;

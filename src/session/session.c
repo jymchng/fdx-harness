@@ -340,6 +340,7 @@ static int sess_choose_agent(FdxSession *s, int restored) {
         if (why[0]) agent_hook_note(s->agent, why, NULL, 1);
         if (model && strcmp(model, s->cfg.default_model) != 0) {
             snprintf(s->cfg.default_model, sizeof s->cfg.default_model, "%s", model);
+            s->cfg.project_model = own->source == AGENT_SRC_PROJECT;
             Provider *old = s->agent->prov;
             s->agent->prov = provider_new(&s->cfg);
             if (old && old->free) old->free(old);

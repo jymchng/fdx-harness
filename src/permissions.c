@@ -1997,24 +1997,18 @@ static int rule_word(const char **at, char *w, size_t n) {
     return len > 0;
 }
 
-/* The program a word names: "/usr/bin/python3.12" -> "python" */
-static void program_of(const char *word, char *out, size_t n) {
-    const char *base = strrchr(word, '/');
-    snprintf(out, n, "%s", base ? base + 1 : word);
-    size_t len = strlen(out);
-    while (len > 1 && strchr("0123456789.", out[len - 1])) out[--len] = 0;
-}
-
 int perm_rule_broad(const char *rule, int all_shell) {
-    static const char *const WRAPPERS[] = { "timeout", "env", "nice", "nohup", "xargs", "sudo", "doas", "time", "stdbuf",
-                                            "command", "exec", "ionice", "setsid", "watch", "builtin", NULL };
-    static const char *const RUNS[] = { "python", "pypy", "node", "deno", "bun", "ruby", "perl", "php", "lua", "sh", "bash",
-                                        "zsh", "dash", "ksh", "fish", "pwsh", "powershell", "eval", "source", "tsx", "ts-node",
-                                        "npx", "bunx", "uvx", "pipx", "ssh", "osascript", "awk", "gawk", "npm", "pnpm",
-                                        "yarn", "uv", "poetry", "cargo", "go", "docker", "podman", "kubectl", NULL };
-    /* what stands between such a program and the code */
-    static const char *const VERBS[] = { "run", "run-script", "exec", "x", "dlx", "eval", "start", "tool", NULL };
-    char pat[FDX_PERM_RULE_MAX], spec[FDX_PERM_RULE_MAX], w[FDX_PERM_RULE_MAX], prog[64];
+    /* They read, print or make an empty file or folder, and start no other
+     * program. What is not here goes to the classifier: no list of the programs
+     * that do start others would be complete. */
+    static const char *const PLAIN[] = {
+        "ls", "cat", "head", "tail", "wc", "echo", "pwd", "date", "stat", "file", "du", "df", "tree", "basename", "dirname",
+        "realpath", "readlink", "cut", "tr", "uniq", "nl", "tac", "rev", "paste", "join", "comm", "cmp", "diff", "grep",
+        "egrep", "fgrep", "mkdir", "rmdir", "touch", "seq", "sleep", "which", "whoami", "id", "uname", "ps", "md5sum",
+        "sha1sum", "sha256sum", "sha512sum", "cksum", "od", "hexdump", "xxd", "strings", "jq", "column", "fold", NULL
+    };
+    static const char *const GIT[] = { "status", "diff", "log", "show", "blame", "rev-parse", "ls-files", NULL };
+    char pat[FDX_PERM_RULE_MAX], spec[FDX_PERM_RULE_MAX], w[FDX_PERM_RULE_MAX];
     if (!rule || config_perm_split(rule, pat, sizeof pat, spec, sizeof spec) != 0) return 0;
     if (!strcasecmp(pat, "Agent") || !strcasecmp(pat, "Task") || !strcasecmp(pat, "spawn_agent") ||
         !strcasecmp(pat, "Monitor")) return 1;
@@ -2024,19 +2018,7 @@ int perm_rule_broad(const char *rule, int all_shell) {
     size_t n = strlen(spec);
     if (n > 1 && !strcmp(spec + n - 2, ":*")) spec[n - 2] = ' ';
     const char *at = spec;
-    int wrapped = 0;
-    while (rule_word(&at, w, sizeof w)) {
-        if (strchr(w, '*')) return 1;                   /* any program: "*", "python*", "$HOME/bin/ *" */
-        if (wrapped && (*w == '-' || strchr(w, '=') || (*w >= '0' && *w <= '9'))) continue;
-        program_of(w, prog, sizeof prog);
-        if (word_is(prog, WRAPPERS)) { wrapped = 1; continue; }
-        if (!word_is(prog, RUNS)) return 0;
-        while (rule_word(&at, w, sizeof w)) {
-            if (*w == '*') return 1;
-            if (*w != '-' && !word_is(w, VERBS)) return 0;
-            if (strchr(w, '*')) return 1;
-        }
-        return 0;
-    }
-    return 0;
+    if (!rule_word(&at, w, sizeof w)) return 1;
+    if (!strcmp(w, "git")) return !rule_word(&at, w, sizeof w) || !word_is(w, GIT);
+    return !word_is(w, PLAIN);
 }

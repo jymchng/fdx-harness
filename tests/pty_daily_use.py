@@ -63,11 +63,11 @@ class Model(http.server.BaseHTTPRequestHandler):
     """The last text picks the answer: `run: CMD` calls bash (`outside run: CMD`
     asks for no sandbox, `again: CMD` in
     the output of a command does it once more), `read: FILE` and
-    `write: FILE` do that, `hang` says
+    `write: FILE` do that, `use NAME: {JSON}` calls any tool, `hang` says
     nothing at all, `column` puts a number on each line, `busy` gets a 429, `slowly` streams for a while, the rest is echoed."""
     requests = []
     release = threading.Event()
-    checked = []            # what auto mode asked, and the answers: a text, {"tool", "input"} a status or "wait"; then "allow"
+    checked = []            # what auto mode asked, and the answers: a text, (text, finish reason or None), {"tool", "input"} a status or "wait"; then "allow"
     verdicts = []
 
     def verdict(self, request):
@@ -90,9 +90,12 @@ class Model(http.server.BaseHTTPRequestHandler):
             self.chunk({"role": "assistant", "tool_calls": [{"index": 0, "id": "v", "type": "function", "function": {
                 "name": say["tool"], "arguments": json.dumps(say["input"])}}]}, "tool_calls")
         else:
+            said, end = say if isinstance(say, tuple) else (say, "stop")
             try:
-                self.chunk({"content": say}, "stop")
+                self.chunk({"content": said}, end)
             except OSError:             # the turn was stopped
+                return
+            if not end:
                 return
         self.wfile.write(b"data: [DONE]\n\n")
 
@@ -130,7 +133,12 @@ class Model(http.server.BaseHTTPRequestHandler):
         self.send_header("Content-Type", "text/event-stream")
         self.end_headers()
         try:
-            if last["role"] == "user" and "run: " in text:
+            use = last["role"] == "user" and re.search(r"\buse (\w+): (\{.*\})", text)
+            if use:
+                call = {"index": 0, "id": "call_5", "type": "function",
+                        "function": {"name": use.group(1), "arguments": use.group(2)}}
+                self.chunk({"role": "assistant", "tool_calls": [call]}, "tool_calls")
+            elif last["role"] == "user" and "run: " in text:
                 args = json.dumps(dict({"command": text.split("run: ", 1)[1].split("\n")[0]},
                                        **({"dangerouslyDisableSandbox": True} if "outside" in text else {})))
                 call = {"index": 0, "id": "call_1", "type": "function",

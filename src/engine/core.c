@@ -831,6 +831,8 @@ static int agent_spawn(Engine *e, Agent *parent, const char *prompt, const JVal 
         }
         free(child->task);
         child->task = xstrdup(label && *label ? label : prompt);
+        free(child->order);
+        child->order = xstrdup(prompt ? prompt : "");
         if (item) agent_push_item(child, item);
         else agent_push_queue(child, prompt);
         pthread_mutex_unlock(&child->mx);
