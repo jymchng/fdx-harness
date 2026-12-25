@@ -143,7 +143,7 @@ int model_discovery_parse(const char *body, char ***out, size_t *n) {
 
 /* One GET request. Returns -1 when curl could not be started, otherwise 0
  * with *curl_rc and *status filled and *body owning the response text. */
-static int http_get(const char *url, const char *key, int anthropic,
+static int http_get(const char *url, const char *auth,
                     int timeout_s, char **body, int *status, int *curl_rc) {
     *body = NULL;
     *status = 0;
@@ -153,10 +153,6 @@ static int http_get(const char *url, const char *key, int anthropic,
     if (pipe(op) != 0) return -1;
     if (pipe(ap) != 0) { close(op[0]); close(op[1]); return -1; }
 
-    char auth[8300];
-    snprintf(auth, sizeof auth, anthropic ? "x-api-key: %s\n"
-                                          : "authorization: Bearer %s\n",
-             key ? key : "");
     ssize_t wrote = write(ap[1], auth, strlen(auth));
     close(ap[1]);
     if (wrote != (ssize_t)strlen(auth)) {
@@ -231,8 +227,9 @@ static const ProviderModel *catalog_for(const Config *cfg) {
 static void resolve_base(const Config *cfg, const ProviderModel *pm,
                          char *out, size_t n) {
     out[0] = 0;
+    const char *own = provider_env_base(cfg->provider);
     const char *base = cfg->provider_base_url[0] ? cfg->provider_base_url
-                       : pm && pm->base_url[0] ? pm->base_url : NULL;
+                       : own ? own : pm && pm->base_url[0] ? pm->base_url : NULL;
     if (!base) {
         size_t cn = 0;
         const ProviderModel *cat = provider_catalog(&cn);
@@ -273,8 +270,9 @@ int model_discovery_fetch(const Config *cfg, char ***out, size_t *n,
         return -1;
     }
 
-    char *key = auth_resolve_key_chain(provider_id, cfg->api_key_env, catalog_env);
-    int has_key = key && *key;
+    AuthHeaders auth;
+    auth_headers(&auth, provider_id, cfg->api_key_env, catalog_env, cfg->api_key_helper, anthropic, 0);
+    int has_key = auth.has_key && !auth.bad;
     char cache_key[600];
     snprintf(cache_key, sizeof cache_key, "%s|%d", base, has_key ? 1 : 0);
 
@@ -282,12 +280,13 @@ int model_discovery_fetch(const Config *cfg, char ***out, size_t *n,
     if (hit) {
         *out = copy_list(hit->items, hit->n);
         *n = hit->n;
-        free(key);
+        auth_headers_free(&auth);
         return 0;
     }
     if (!has_key) {
-        free(key);
-        seterr(err, errn, "no API key for %s", provider_id);
+        auth_headers_free(&auth);
+        if (auth.problem[0]) seterr(err, errn, "%s", auth.problem);
+        else seterr(err, errn, "no API key for %s", provider_id);
         return -1;
     }
 
@@ -298,8 +297,8 @@ int model_discovery_fetch(const Config *cfg, char ***out, size_t *n,
 
     char *body = NULL;
     int status = 0, curl_rc = 0;
-    int rc = http_get(url, key, anthropic, g_timeout_seconds, &body, &status, &curl_rc);
-    free(key);
+    int rc = http_get(url, auth.lines, g_timeout_seconds, &body, &status, &curl_rc);
+    auth_headers_free(&auth);
     if (rc != 0) {
         seterr(err, errn, "could not run curl");
         return -1;

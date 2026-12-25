@@ -16,7 +16,7 @@ static void sidecar_dir(char *out, size_t n) {
     free(home);
 }
 
-static void sidecar_path(const char *project, const char *id, char *out, size_t n) {
+void sidecar_path(const char *project, const char *id, char *out, size_t n) {
     char dir[1024];
     sidecar_dir(dir, sizeof dir);
     snprintf(out, n, "%s/%016llx-%s.meta", dir,

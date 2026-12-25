@@ -110,3 +110,23 @@ char *sysprompt_build(const char *root) {
 char *sysprompt_build_agent(const struct Config *cfg, const char *root, int lead, const char *prompt, int no_memory) {
     return build(cfg, root, lead, prompt, no_memory && !lead);
 }
+
+void sysprompt_settings(const Config *c, Sb *out) {
+    if (c->language[0])
+        sb_addf(out, "\n# Language\nAlways respond in %s, also in explanations and comments to the user. Keep code, "
+                     "names, commands and quoted output as they are.\n", c->language);
+    const struct { int bit; const char *text, *what; } PART[] = {
+        { ATTRIBUTION_COMMIT, c->attribution_commit, "commit messages" },
+        { ATTRIBUTION_PR, c->attribution_pr, "pull request descriptions" },
+    };
+    int old_off = c->attribution_old_off && !c->attribution_given, told = 0;
+    for (int i = 0; i < 2; i++) {
+        if (!(c->attribution_given & PART[i].bit) && !old_off) continue;
+        if (!told++)
+            sb_add(out, "\n# Attribution\nThe settings of the user say this. Other instructions of the user about "
+                        "attribution go first.\n");
+        if (PART[i].text[0] && !old_off) sb_addf(out, "End %s with:\n%s\n", PART[i].what, PART[i].text);
+        else sb_addf(out, "Add no attribution to yourself or a tool to %s, no Co-Authored-By line either.\n",
+                     PART[i].what);
+    }
+}

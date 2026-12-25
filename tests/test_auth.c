@@ -646,6 +646,27 @@ static void test_section(void) {
     close(b);
 }
 
+/* A helper that never ends must not hold every agent for ever. */
+static void test_helper_that_stays(void) {
+    AuthHeaders h;
+    char command[700], alive[600];
+    snprintf(alive, sizeof alive, "%s/alive", sandbox);
+    setenv("FDX_KEY_HELPER_TIMEOUT_MS", "400", 1);
+    snprintf(command, sizeof command, "echo key; exec >&-; sleep 2; echo x > '%s'", alive);
+    int64_t from = now_ms();
+    auth_headers(&h, "anthropic", NULL, NULL, command, 1, 1);
+    CHECK(now_ms() - from < 1800);
+    CHECK(!h.has_key && strstr(h.problem, "longer than 1 seconds"));
+    auth_headers_free(&h);
+    unsetenv("FDX_KEY_HELPER_TIMEOUT_MS");
+    /* output and end apart, but in time */
+    auth_headers(&h, "anthropic", NULL, NULL, "echo key; exec >&-; sleep 0.2", 1, 1);
+    CHECK(h.has_key && h.from_helper && strstr(h.lines, "x-api-key: key\n"));
+    auth_headers_free(&h);
+    usleep(2200 * 1000);
+    CHECK(access(alive, F_OK) != 0);        /* it was killed */
+}
+
 int main(void) {
     const char *base = getenv("TMPDIR");
     if (!base || !*base) base = access("/data/tmp", W_OK) == 0 ? "/data/tmp" : "/tmp";
@@ -666,6 +687,9 @@ int main(void) {
     test_device_login();
     test_cli_masking();
     test_section();
+    clear_env();
+    remove_store();
+    test_helper_that_stays();
 
     remove_store();
     char dir[600];

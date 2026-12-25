@@ -29,6 +29,7 @@
 #include "agent/provider_registry.h"
 #include "mcp_login.h"
 #include "auth.h"
+#include "log.h"
 #include "trust.h"
 #include "agent/model_discovery.h"
 #include "agent/effort.h"
@@ -79,6 +80,78 @@ static void toast(App *ap, UxToastKind kind, const char *text) {
 
 /* Session lifecycle -> notices. Called after every status source; the
  * seen_status field makes it idempotent across re-renders. */
+static int app_project_level(const App *ap);
+
+/* How the settings of the project want the screen: the start read only those of
+ * the person, before the question whether the project is trusted. */
+static void app_screen_settings(App *ap) {
+    Config *c = xcalloc(1, sizeof *c), *to = &ap->cfg;
+    c->ui_only = 1;
+    config_load_settings(c, ap->root, app_project_level(ap));
+    to->vim = c->vim;
+    to->hide_turn_time = c->hide_turn_time;
+    to->hide_progress = c->hide_progress;
+    to->verbose = c->verbose;
+    to->nverbs = c->nverbs;
+    to->verbs_only = c->verbs_only;
+    memcpy(to->verbs, c->verbs, sizeof to->verbs);
+    if (c->reduced_motion) to->animation = 0;
+    free(c);
+    if (ap->verbose_asked) to->verbose = 1;
+    ux_verbs_set(to->verbs, to->nverbs, to->verbs_only);
+    ap->new_ed.vim = to->vim;
+    for (size_t i = 0; i < ap->nsess; i++) ap->sess[i]->ed.vim = to->vim;
+}
+
+typedef struct { FdxRuntimeDir rt; char *project, *keep; int days; } Cleanup;
+
+static void *cleanup_main(void *arg) {
+    Cleanup *c = arg;
+    int n = smgr_cleanup(&c->rt, c->project, c->days, c->keep, epersist_forget);
+    if (n) log_msg(LOG_INFO, "cleanupPeriodDays %d: %d saved session%s of %s deleted", c->days, n,
+                   n == 1 ? "" : "s", c->project);
+    free(c->project);
+    free(c->keep);
+    free(c);
+    return NULL;
+}
+
+/* In the background; it does nothing unless the person set the key. */
+static void app_cleanup(App *ap) {
+    pthread_t th;
+    if (ap->cfg.cleanup_days < 1 || run_options()->no_save) return;
+    Cleanup *c = xcalloc(1, sizeof *c);
+    c->rt = ap->smgr.rt;
+    c->project = xstrdup(ap->root);
+    c->keep = ap->attach_id ? xstrdup(ap->attach_id) : NULL;
+    c->days = ap->cfg.cleanup_days;
+    if (pthread_create(&th, NULL, cleanup_main, c) == 0) pthread_detach(th);
+    else { free(c->project); free(c->keep); free(c); }
+}
+
+/* The mark on the tab or in the taskbar, for terminals that have one. */
+static void app_progress(App *ap, int working) {
+    int on = working && !ap->cfg.hide_progress && ux_progress_supported();
+    if (on == ap->progress_on) return;
+    ap->progress_on = on;
+    term_pass(on ? "\033]9;4;3\007" : "\033]9;4;0\007");
+}
+
+static void note_turn_time(App *ap, TuiSession *t) {
+    int64_t took = t->turn_took;
+    t->turn_took = 0;
+    if (took < 1000 || ap->cfg.hide_turn_time) return;      /* the row of a quick one says nothing */
+    char how_long[32], at[16];
+    time_t now = time(NULL);
+    struct tm tm;
+    ux_duration((long)(took / 1000), how_long, sizeof how_long);
+    strftime(at, sizeof at, "%H:%M", localtime_r(&now, &tm));
+    char *text = xstrdupf("Worked for %s · done %s", how_long, at);
+    conv_add_system(&t->conv, text);
+    free(text);
+    ap->dirty = 1;
+}
+
 static void note_session_toast(App *ap, TuiSession *t) {
     if (!t || t->status == t->seen_status) return;
     AgentStatus before = t->seen_status;
@@ -136,6 +209,7 @@ void app_sync_sessions(App *ap) {
         TuiSession *t = tui_new(r->id, r->project, r->task, r->pid);
         respawn_init(&t->respawn, ap->cfg.auto_respawn);
         if (ap->hist_path) ed_history_load(&t->ed, ap->hist_path);
+        t->ed.vim = ap->cfg.vim;
         t->ed.hist_base = t->ed.nh;   /* entries after this are session prompts */
         snprintf(t->state, sizeof t->state, "%.23s", r->state);
         if (ap->nsess == ap->sesscap) {
@@ -2046,7 +2120,8 @@ static void resolve_model_config(Config *c, const char *prov, const char *model)
         const CustomProvider *cp = config_provider_find(c, p);
         const ProviderModel *pm = provider_catalog_match(p, m);
         if (pm && strcmp(pm->provider, p) != 0) pm = NULL;
-        const char *base = cp && cp->base_url[0] ? cp->base_url
+        const char *own = provider_env_base(p);
+        const char *base = cp && cp->base_url[0] ? cp->base_url : own ? own
                          : pm ? pm->base_url : "";
         if (base[0])
             snprintf(c->provider_base_url, sizeof c->provider_base_url, "%s", base);
@@ -2080,7 +2155,10 @@ static void model_spec_split(const Config *c, const char *spec, char *prov, size
     const char *slash = strchr(spec, '/');
     *model = spec;
     snprintf(prov, pn, "%s", c->provider);
-    if (pm) {
+    const char *meant = !pm && provider_model_alias(spec) ? provider_claude_model(c->provider, spec) : NULL;
+    if (meant) {
+        *model = meant;
+    } else if (pm) {
         snprintf(prov, pn, "%s", pm->provider);
         *model = pm->model;
     } else if (slash && slash != spec) {
@@ -3273,9 +3351,9 @@ void app_doctor_text(Sb *b, const Config *c, const Config *rules, const char *pr
     free(home);
     sb_add(b, "\n· settings files: ");
     config_sources_report(rules, project, b);
-    if (rules->claude_unused[0])
-        sb_addf(b, "\n· no effect in fdx, from Claude Code's settings:\n%.*s",
-                (int)strlen(rules->claude_unused) - 1, rules->claude_unused);
+    if (rules->unused_keys[0])
+        sb_addf(b, "\n· no effect in fdx, from the settings files:\n%.*s",
+                (int)strlen(rules->unused_keys) - 1, rules->unused_keys);
     Sb unread; sb_init(&unread);
     if (config_unread_report(rules, &unread))
         sb_addf(b, "\n✗ settings that restrict something and have no effect in fdx:\n%.*s",
@@ -4667,8 +4745,10 @@ void app_do_command(App *ap, const char *line) {
         Config *rules = app_rules_of(ap, t->project);
         Sb files; sb_init(&files);
         config_sources_report(rules, t->project, &files);
+        if (rules->unused_keys[0])
+            sb_addf(&files, "\nNo effect in fdx:\n%.*s", (int)strlen(rules->unused_keys) - 1, rules->unused_keys);
         free(rules);
-        char msg[2400];
+        char msg[4000];
         snprintf(msg, sizeof msg,
                  "session-%.8s · %s %s\nTask: %.300s\nCurrent: %.200s\nSession state: %.23s\nProject: %.300s\nMode: %s\nSettings files: %s",
                  t->id, agent_status_sym(t->status), agent_status_str(t->status),
@@ -6677,7 +6757,8 @@ static void selection_begin(App *ap) {
     if (ap->state == ST_CONVERSATION && ap->cur) {
         SegLine **lines = NULL;
         size_t n = conv_build_lines(&ap->cur->conv, term_w(),
-                                   spin_frame(ap->spin, ap->cfg.animation), 0, &lines);
+                                   spin_frame(ap->spin, ap->cfg.animation),
+                                   ap->cfg.verbose ? CONV_VERBOSE : 0, &lines);
         for (size_t i = 0; i < n && ap->sel_text.len < 65536; i++)
             for (size_t q = 0; q < lines[i]->n; q++) {
                 sb_add(&ap->sel_text, lines[i]->segs[q].text);
@@ -9644,6 +9725,8 @@ TuiSession *sel = NULL;
 }
 
 int app_run(App *ap) {
+    app_screen_settings(ap);
+    app_cleanup(ap);
     skills_load(ap);
     agent_notes_load(ap);
     ap->sweeper = sweeper_new(&ap->smgr.rt);
@@ -9726,6 +9809,7 @@ int app_run(App *ap) {
         for (size_t i = 0; i < ap->nsess; i++) {
             if (tui_pump(ap->sess[i], 0)) ap->dirty = 1;
             note_session_toast(ap, ap->sess[i]);
+            if (ap->sess[i]->turn_took) note_turn_time(ap, ap->sess[i]);
         }
 
         /* The process of the open session went away: say so, once, and leave a
@@ -9817,6 +9901,7 @@ int app_run(App *ap) {
         int working = ap->shell_busy;
         for (size_t i = 0; i < ap->nsess; i++)
             if (ap->sess[i]->status == AG_WORKING || ap->sess[i]->status == AG_WAITING) working++;
+        app_progress(ap, working > 0);
         if (working > 0 && ap->cfg.animation) {
             if (now - ap->last_spin >= 240) {
                 ap->last_spin = now;
@@ -9842,6 +9927,7 @@ int app_run(App *ap) {
         }
     }
 
+    app_progress(ap, 0);
     statusbar_end(ap);
     sweeper_free(ap->sweeper);     /* cancels a probe in flight */
     ap->sweeper = NULL;

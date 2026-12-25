@@ -1427,7 +1427,7 @@ static void msg_build_cache(Msg *m, int width, const char *spin, int show_ts,
                     if (!nl) break;
                     p = nl + 1;
                 }
-                if (total > shown) {
+                if (total > shown && !expand_all) {
                     char note[96];
                     ux_collapse_note(note, sizeof note, total - shown);
                     SegLine d; memset(&d, 0, sizeof d);
@@ -1751,10 +1751,10 @@ size_t conv_build_lines(Conv *c, int width, const char *spin, int expand_all,
                   (pv->type == MSG_USER || pv->type == MSG_AGENT ||
                    pv->type == MSG_ACTIVITY || pv->type == MSG_THINKING);
         if (m->type == MSG_THINKING) sep = pv && pv->type != MSG_THINKING;
-        int ea = expand_all || m->force_expand;
+        int ea = m->force_expand ? 1 : expand_all;
         if (m->dirty || m->cache_w != width || m->act_expand != ea ||
             m->cache_cont != cont || m->cache_sep != sep) {
-            msg_build_cache(m, width, spin, ea, ea, cont, sep);
+            msg_build_cache(m, width, spin, ea == 1, ea, cont, sep);
             rebuilt = 1;
         }
         total += m->cache.n;

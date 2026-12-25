@@ -1,0 +1,44 @@
+[2m[90m    2[0m
+[2m[90m    3[0m
+[2m[90m    4[0m
+[2m[90m    5[0m
+[2m[90m    6[0m
+[2m[90m    7[0m
+[2m[90m    8[0m
+[2m[90m    9[0m
+
+[1m[36m● [0mThe command said: 1
+  2
+  3
+  4
+  5
+  6
+  7
+  8
+  9
+[2m[90m· Worked for 2s · done 02:01[0m
+[2m[90m· session-e6c47442 · ✓ Completed[0m
+[2m[90m  Task: run: seq 1 9; sleep 2[0m
+[2m[90m  Current: -[0m
+[2m[90m  Session state: READY[0m
+[2m[90m  Project: /home/user/proj[0m
+[2m[90m  Mode: manual[0m
+[2m[90m  Settings files: ~/.claude/settings.json[0m
+[2m[90m  No effect in fdx:[0m
+[2m[90m  ~/.claude/settings.json: spinnerTipsOverride[0m
+[2m[90m· ✓ fdx runtime: /home/user/rt[0m
+[2m[90m  ✓ runtime directory present[0m
+[2m[90m  · sessions discovered: 1[0m
+[2m[90m  · model: stand-in (provider: openai)[0m
+[2m[90m  · theme: dark · animation: on[0m
+[2m[90m  · config: (defaults) (none loaded)[0m
+[2m[90m  · settings files: ~/.claude/settings.json[0m
+[2m[90m  · no effect in fdx, from the settings files:[0m
+[2m[90m  ~/.claude/settings.json: spinnerTipsOverride[0m
+[2m[90m  ✗ settings that restrict something and have no effect in fdx:[0m
+[2m[90m  sandbox.enabled (~/.claude/settings.json): fdx has no sandbox, commands run without one; use deny[0m
+[2m[90m  rules, or run fdx in a container[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  -- INSERT -- · ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m
