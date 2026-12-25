@@ -100,6 +100,8 @@ typedef struct {
     long long_above;               /* a longer prompt costs long_usd, 0 = no such price */
     double long_usd[RATE_COUNT];
 } ModelRate;
+#define FDX_STYLE_NAME_MAX 100       /* bytes of the name of an output style */
+
 typedef struct {                   /* one entry of the effort settings (agent/effort.h) */
     char model[96];                /* "" = every model */
     unsigned char level, cap;      /* EFFORT_*, 0 = not given */
@@ -229,6 +231,7 @@ typedef struct Config {
     /* what the project's own settings files may do (PROJECT_*), and how many
      * of their keys were left out because of it */
     char agent[257];                 /* "agent": what a session runs as, or "" */
+    char output_style[FDX_STYLE_NAME_MAX];   /* "outputStyle", or "" (styles.h) */
     int project_level;
     int claude_covered;            /* the trust covers what .claude/ allows, too (trust_hooks()) */
     int print_mode;                /* the session of an `fdx -p`: nobody to ask. Set before config_load_settings() */
@@ -301,6 +304,13 @@ enum { PROJECT_UNTRUSTED = 0, PROJECT_PRINT, PROJECT_TRUSTED };
  * unless the user said no to it or the run is --bare. */
 int project_trust_level(const char *project, int print);
 
+/* The folders .fdx/KIND and .claude/KIND ("agents", "output-styles") from the
+ * project up to the root of its repository, the nearest first, each with what
+ * the user's trust says of it. The home folder is left out: what is there is
+ * the person's own. */
+void config_project_folders(const char *project, const char *kind, int level, int print,
+                            void (*each)(void *ud, const char *dir, int level), void *ud);
+
 /* The settings files, lowest precedence first: for each scope Claude Code's
  * file, then fdx's own, which therefore wins.
  *   user     ~/.claude/settings.json             ~/.config/fdx/settings.json
@@ -338,6 +348,7 @@ typedef struct {
     int status;                 /* status line commands */
     int skills;                 /* in .claude, that run commands or bring rules (skills.h) */
     int agents;                 /* in .claude: agents_claude_acting() */
+    int styles;                 /* output styles in .claude */
     char env_names[120];
     int waiting;                /* the project is trusted, but nobody was asked about these */
     char files[400];            /* ".claude/settings.json, .fdx/settings.json" */
@@ -387,6 +398,7 @@ int config_effort_save(const char *path, const char *model, const char *level);
 int config_theme_save(const char *path, const char *theme);
 /* Persists (or clears, when tmpl is empty) the footer status-line template,
  * atomically and preserving unknown keys. */
+int config_style_save(const char *path, const char *name);      /* "outputStyle" */
 int config_statusline_save(const char *path, const char *tmpl);
 /* Read "statusLine" from the settings files; the last one that has it and may
  * run commands counts. 1 = *to has changed. config_load_settings() leaves it

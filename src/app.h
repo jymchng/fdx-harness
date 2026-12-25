@@ -47,7 +47,7 @@ typedef enum {
     ST_EXIT
 } AppState;
 
-enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS, POPUP_PROFILES, POPUP_SHELL, POPUP_JOB_OUTPUT, POPUP_EMOJI, POPUP_AUTOCOMPACT, POPUP_EFFORT };
+enum { POPUP_NONE = 0, POPUP_COMMANDS, POPUP_FILES, POPUP_MODEL, POPUP_THEME, POPUP_SETTINGS, POPUP_PROFILES, POPUP_SHELL, POPUP_JOB_OUTPUT, POPUP_EMOJI, POPUP_AUTOCOMPACT, POPUP_EFFORT, POPUP_STYLE };
 
 /* one rewind checkpoint (a user message); the label is a one-line excerpt */
 typedef struct {
@@ -524,6 +524,7 @@ void app_doctor_text(Sb *b, const Config *c, const Config *rules, const char *pr
                      const char *runtime_dir, int sessions);
 /* The agents of a project's and the person's own files, and what is wrong with them. */
 void app_doctor_agents(Sb *b, const char *project, int level);
+void app_doctor_styles(Sb *b, const char *project, int level);
 /* the resume picker with a filter already typed */
 void app_open_resume_picker_for(App *ap, const char *name);
 enum { COPY_NONE, COPY_BRANCH, COPY_FORK, COPY_CLEAR };

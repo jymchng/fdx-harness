@@ -87,6 +87,10 @@ typedef struct TuiSession {
     int lost_told;            /* ... and the conversation says so */
 } TuiSession;
 
+/* Make `style` the output style of the attached session, from its next message
+ * on (NULL: only ask), and fill in the one that counts. -1: no answer. */
+int tui_style(TuiSession *t, const char *style, char *now, size_t n);
+
 /* what session.set_effort answers */
 typedef struct {
     char model[128];

@@ -16,6 +16,7 @@
 #define _GNU_SOURCE
 #endif
 #include "agents.h"
+#include "styles.h"
 #include "app.h"
 #include "runopts.h"
 #include "engine/engine.h"
@@ -1763,6 +1764,116 @@ static void app_theme_commit_delete(App *ap) {
 static void perm_scope_path(App *ap, const char *scope, char *buf, size_t n);
 static void profiles_path(char *buf, size_t n);
 
+/* ---- output styles ---- */
+
+#define STYLE_ROW config_setting_count()         /* the row of /config behind the settings */
+
+static const char *app_project(const App *ap) { return ap->cur ? ap->cur->project : ap->root; }
+
+static void app_styles(const App *ap, StyleSet *s) {
+    const char *project = app_project(ap);
+    styles_discover(s, project, project && trust_is_trusted(project) ? PROJECT_TRUSTED : PROJECT_UNTRUSTED, 0, NULL);
+}
+
+static void app_style_now(App *ap, char *buf, size_t n) {
+    if (ap->cur && tui_style(ap->cur, NULL, buf, n) == 0 && buf[0]) return;
+    snprintf(buf, n, "%s", ap->cfg.output_style[0] ? ap->cfg.output_style : "default");
+}
+
+/* Switch to a style, and keep it for this project. */
+static void app_set_style(App *ap, const char *name) {
+    StyleSet s;
+    app_styles(ap, &s);
+    const Style *want = styles_find(&s, name);
+    if (!want) {
+        char *why = styles_missing(&s, name);
+        char *text = styles_held(&s, name) ? xstrdupf("The style was not changed: %s", why)
+                                           : xstrdupf("There is no output style '%s'. /output-style lists them.", name);
+        sys_msg_error(ap, text);
+        free(text);
+        free(why);
+        styles_free(&s);
+        return;
+    }
+    char path[1100], now[FDX_STYLE_NAME_MAX];
+    snprintf(path, sizeof path, "%s/.fdx/settings.local.json", app_project(ap));
+    int saved = config_style_save(path, want->name) == 0;
+    int told = tui_style(ap->cur, want->name, now, sizeof now) == 0;
+    snprintf(ap->cfg.output_style, sizeof ap->cfg.output_style, "%s", want->name);
+    char *shown = utf8_visible(want->name);
+    char *text = xstrdupf("Output style: %s · %s%s", shown,
+                          told ? "from your next message on" : "this session keeps its own until it is restarted",
+                          saved ? " · saved in .fdx/settings.local.json" : " · it could not be saved in .fdx/settings.local.json");
+    if (saved || told) sys_msg(ap, text);
+    else sys_msg_error(ap, text);
+    free(text);
+    free(shown);
+    styles_free(&s);
+    ap->dirty = 1;
+}
+
+/* A style in a list: what it does, and where it comes from unless built in. */
+static char *style_about(const Style *s) {
+    char *desc = utf8_visible(s->desc);
+    char *text = s->source == STYLE_SRC_BUILTIN ? xstrdup(desc)
+               : xstrdupf("%s%s(%s)", desc, *desc ? " " : "", styles_source_label(s->source));
+    free(desc);
+    return text;
+}
+
+static void app_list_styles(App *ap) {
+    StyleSet s;
+    char now[FDX_STYLE_NAME_MAX];
+    app_styles(ap, &s);
+    app_style_now(ap, now, sizeof now);
+    const Style *cur = styles_find(&s, now);
+    Sb b;
+    sb_init(&b);
+    sb_add(&b, "Output styles (/output-style <style> switches):");
+    for (size_t i = 0; i < s.n; i++) {
+        char *name = utf8_visible(s.v[i].name), *about = style_about(&s.v[i]);
+        sb_addf(&b, "\n%s %s%s%s", &s.v[i] == cur ? "✓" : "·", name, *about ? " · " : "", about);
+        free(name);
+        free(about);
+    }
+    for (size_t i = 0; i < s.nheld; i++) {
+        char *name = utf8_visible(s.held[i].name);
+        sb_addf(&b, "\n✗ %s · waits for your trust in its folder (fdx trust grant)", name);
+        free(name);
+    }
+    sys_msg(ap, b.s);
+    sb_free(&b);
+    styles_free(&s);
+}
+
+/* The picker behind the row of /config. */
+static void app_open_styles(App *ap) {
+    StyleSet s;
+    char now[FDX_STYLE_NAME_MAX];
+    app_styles(ap, &s);
+    app_style_now(ap, now, sizeof now);
+    const Style *cur = styles_find(&s, now);
+    char **items = xmalloc(s.n * sizeof *items), **descs = xmalloc(s.n * sizeof *descs);
+    int sel = 0;
+    for (size_t i = 0; i < s.n; i++) {
+        if (&s.v[i] == cur) sel = (int)i;
+        items[i] = utf8_visible(s.v[i].name);
+        descs[i] = style_about(&s.v[i]);
+    }
+    popup_set_owned(ap, POPUP_STYLE, items, descs, s.n);
+    ap->popup.sel = sel;
+    snprintf(ap->popup.notice, sizeof ap->popup.notice, "now %.80s · enter choose · esc", cur ? items[sel] : "default");
+    ap->dirty = 1;
+    styles_free(&s);
+}
+
+static void app_accept_style(App *ap) {
+    char *name = xstrdup(ap->popup.items[ap->popup.sel]);
+    app_popup_close(ap);
+    app_set_style(ap, name);
+    free(name);
+}
+
 static int app_settings_changed_count(App *ap) {
     Popup *p = &ap->popup;
     int changed = 0;
@@ -1822,12 +1933,21 @@ void app_build_settings_popup(App *ap) {
     int confirm_leave = p->confirm_leave;
 
     int matches[16];
-    int n = config_setting_filter(&ap->cfg, query, matches, 16);
+    int n = config_setting_filter(&ap->cfg, query, matches, 15);
+    char style[FDX_STYLE_NAME_MAX], hay[FDX_STYLE_NAME_MAX + 40];
+    app_style_now(ap, style, sizeof style);
+    snprintf(hay, sizeof hay, "output_style Output style %s", style);
+    if (!query[0] || strcasestr(hay, query)) matches[n++] = STYLE_ROW;
     char **items = xmalloc((size_t)(n + 1) * sizeof *items);
     char **descs = xmalloc((size_t)(n + 1) * sizeof *descs);
     for (int i = 0; i < n; i++) {
         int row = matches[i];
         char value[64], desc[128];
+        if (row == STYLE_ROW) {         /* it has a list of its own */
+            items[i] = xstrdup("Output style");
+            descs[i] = utf8_visible(style);
+            continue;
+        }
         config_setting_value(&ap->cfg, row, value, sizeof value);
         snprintf(desc, sizeof desc, "%s · %s", value, config_setting_scope_label(&ap->cfg, row));
         items[i] = xstrdup(config_setting_label(row));
@@ -1867,6 +1987,7 @@ static void app_settings_adjust(App *ap, int delta) {
     Popup *p = &ap->popup;
     if (p->sel < 0 || p->sel >= p->settings_count) return;
     int row = p->settings_rows[p->sel];
+    if (row == STYLE_ROW) { app_open_styles(ap); return; }
     if (!config_setting_adjust(&ap->cfg, row, delta)) return;
     char path[1024], ppath[1024];
     perm_scope_path(ap, "user", path, sizeof path);
@@ -1886,7 +2007,7 @@ static void app_settings_reset(App *ap, int all) {
         config_setting_reset_all(&ap->cfg);
         (void)config_settings_save_all(&ap->cfg, path);
     } else {
-        if (row < 0) return;
+        if (row < 0 || row == STYLE_ROW) return;
         config_setting_reset(&ap->cfg, row);
         (void)config_setting_save(&ap->cfg, row, path);
     }
@@ -2500,6 +2621,7 @@ void app_popup_accept(App *ap) {
         return;
     }
     if (ap->popup.kind == POPUP_EFFORT) { app_accept_effort(ap, 0); return; }
+    if (ap->popup.kind == POPUP_STYLE) { app_accept_style(ap); return; }
     if (ap->popup.kind == POPUP_MODEL) {
         app_accept_model_popup(ap, 0);
         return;
@@ -3443,6 +3565,28 @@ void app_doctor_agents(Sb *b, const char *project, int level) {
     agents_free(&set);
 }
 
+void app_doctor_styles(Sb *b, const char *project, int level) {
+    StyleSet set;
+    Sb bad;
+    sb_init(&bad);
+    styles_discover(&set, project, level, 0, &bad);
+    int own = 0;
+    for (size_t i = 0; i < set.n; i++) {
+        if (set.v[i].source == STYLE_SRC_BUILTIN) continue;
+        char *name = utf8_visible(set.v[i].name);
+        sb_addf(b, "%s%s (%s)", own++ ? ", " : "\n· output styles: ", name, styles_source_label(set.v[i].source));
+        free(name);
+    }
+    if (bad.len) sb_add(b, "\n✗ output styles:");
+    for (char *save = NULL, *l = bad.len ? strtok_r(bad.s, "\n", &save) : NULL; l; l = strtok_r(NULL, "\n", &save)) {
+        char *shown = utf8_visible(l);
+        sb_addf(b, "\n  %s", shown);
+        free(shown);
+    }
+    sb_free(&bad);
+    styles_free(&set);
+}
+
 static void cmd_doctor(App *ap) {
     Sb b; sb_init(&b);
     Config *c = app_rules_of(ap, ap->cur ? ap->cur->project : ap->root);
@@ -3450,6 +3594,7 @@ static void cmd_doctor(App *ap) {
     app_doctor_text(&b, &ap->cfg, c, ap->cur ? ap->cur->project : ap->root, ap->smgr.rt.base, app_session_count(ap));
     pthread_mutex_unlock(&ap->smgr_mx);
     app_doctor_agents(&b, ap->cur ? ap->cur->project : ap->root, c->project_level);
+    app_doctor_styles(&b, ap->cur ? ap->cur->project : ap->root, c->project_level);
     free(c);
     sys_msg(ap, b.s);
     sb_free(&b);
@@ -4665,6 +4810,8 @@ void app_do_command(App *ap, const char *line) {
                         return;
                     }
                 sys_msg_error(ap, "Unknown theme — try /theme for the list.");
+            } else if (!strcmp(key, "output_style") || !strcmp(key, "outputStyle")) {
+                app_set_style(ap, val);
             } else if (!strcmp(key, "model")) {
                 snprintf(ap->cfg.default_model, sizeof ap->cfg.default_model, "%.63s", val);
                 sys_msg(ap, xstrdupf("model = %s", ap->cfg.default_model));
@@ -4686,7 +4833,7 @@ void app_do_command(App *ap, const char *line) {
                 } else if (err[0]) {
                     sys_msg_error(ap, err);
                 } else {
-                    sys_msg_error(ap, "Usage: /config [key=value] — animation, timestamps, auto_scroll, activity, auto_approve_reads, auto_approve_writes, auto_approve_commands, network, permission_mode, theme, model");
+                    sys_msg_error(ap, "Usage: /config [key=value] — animation, timestamps, auto_scroll, activity, auto_approve_reads, auto_approve_writes, auto_approve_commands, network, permission_mode, output_style, theme, model");
                 }
             }
         } else {
@@ -5209,6 +5356,10 @@ void app_do_command(App *ap, const char *line) {
                 j_free(resp);
             }
         }
+    }
+    else if (!strcmp(cmd, "/output-style")) {
+        if (arg[0]) app_set_style(ap, arg);
+        else app_list_styles(ap);
     }
     else if (!strcmp(cmd, "/statusline")) {
         int clear = !strcmp(arg, "clear") || !strcmp(arg, "delete") || !strcmp(arg, "remove") ||
