@@ -434,7 +434,8 @@ static void test_goes_on(void) {
     tr_free(&r);
     t = told(pm, "exit code 5");
     char *first = strstr(t, "this command has ended with exit code 5");
-    CHECK(first && !strstr(first + 1, "has ended") && there(proj, "moved") && !there(home, "out2"));
+    CHECK(first && !strstr(first + strlen("this command has ended"), "has ended"));
+    CHECK(there(proj, "moved") && !there(home, "out2"));
     CHECK(fs_read_file(file, &is, &n) == 0 && was && is && !strcmp(was, is));
     free(t); free(file); free(was); free(is);
     pm_free(pm);
