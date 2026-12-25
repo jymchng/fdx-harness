@@ -262,7 +262,7 @@ def test_shown_as_it_is(w):
     w.stop_all()
     w.share(one=w.entry("one", "x" * 9000))
     b = w.app("hello")
-    b.see("more bytes")
+    b.see("more rows")
     b.see("Use this server")
 
 

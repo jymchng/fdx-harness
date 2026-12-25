@@ -156,6 +156,7 @@ Reference sample: `MARKDOWN` prompt, capture 50. fdx: `docs/evidence/ui-1/50-mar
 
 There is no capture of these three screens; what is known of them comes from the
 public documentation and changelog **[D]**. So the wording and the colours are fdx's.
+Before and now: [`docs/evidence/ui-2-panels`](../evidence/ui-2-panels/README.md).
 
 | Surface | Claude Code (documented) | fdx (current) | Verdict |
 |---|---|---|---|
