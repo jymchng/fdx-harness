@@ -17,6 +17,8 @@
 #endif
 #include "agents.h"
 #include "pluginset.h"
+#include "plugin_panel.h"
+#include "plugin_store.h"
 #include "app.h"
 #include "runopts.h"
 #include "engine/engine.h"
@@ -3442,6 +3444,134 @@ static void cmd_context(App *ap) {
     sb_free(&b);
 }
 
+/* ---- plugins ---- */
+
+/* 1: the session has them now */
+static void reload_plugins(App *ap, int force) {
+    skills_load(ap);
+    TuiSession *t = ap->cur;
+    if (!t || !t->cl) { sys_msg(ap, "New sessions use the plugins as they are now."); return; }
+    JVal *ask = j_obj(), *r = NULL;
+    int ok = 0;
+    j_obj_set(ask, "force", j_bool(force));
+    if (ipc_client_request(t->cl, "plugins.reload", ask, 60000, &ok, &r) != 0 || !ok) {
+        sys_msg_error(ap, "The session did not reload its plugins; a new session has them.");
+        j_free(r);
+        return;
+    }
+    const char *mcp = j_as_str(j_obj_get(r, "mcp"), ""), *err = j_as_str(j_obj_get(r, "error"), "");
+    if (*err) {
+        sys_msg_error(ap, err);
+    } else if (*mcp) {
+        sys_msg_owned(ap, xstrdupf("This reload changes MCP tools (%s) — your next message will re-read the whole conversation "
+                                   "instead of using the cache. Run /reload-plugins --force to apply.", mcp));
+    } else {
+        static const char *const PARTS[][3] = { { "plugins", "plugin", "plugins" }, { "skills", "skill", "skills" },
+                                                { "agents", "agent", "agents" }, { "hooks", "hook", "hooks" },
+                                                { "servers", "plugin MCP server", "plugin MCP servers" } };
+        Sb b; sb_init(&b);
+        for (size_t i = 0; i < sizeof PARTS / sizeof *PARTS; i++) {
+            long n = j_as_long(j_obj_get(r, PARTS[i][0]), 0);
+            sb_addf(&b, "%s%ld %s", i ? " · " : "Reloaded: ", n, PARTS[i][n == 1 ? 1 : 2]);
+        }
+        long bad = j_as_long(j_obj_get(r, "errors"), 0);
+        if (bad) sb_addf(&b, "\n%ld error%s during load. Run /plugin for details.", bad, bad == 1 ? "" : "s");
+        sys_msg(ap, b.s);
+        sb_free(&b);
+    }
+    j_free(r);
+}
+
+static void dispatch_plugins(App *ap, Key *k) {
+    ap->dirty = 1;
+    if (!plugin_panel_key(ap->plugins, k)) return;
+    int changed = plugin_panel_changed(ap->plugins);
+    plugin_panel_free(ap->plugins);
+    ap->plugins = NULL;
+    ap->state = ap->cur ? ST_CONVERSATION : ST_AGENTS_HUB;
+    if (changed) reload_plugins(ap, 0);
+}
+
+static void plugins_inline(App *ap, const char *flag) {
+    PluginSet s;
+    Sb b; sb_init(&b);
+    plugins_discover(&s, ap->root);
+    for (size_t i = 0; i < s.n; i++) {
+        const PluginEntry *e = &s.v[i];
+        if ((!strcmp(flag, "--enabled") && !e->on) || (!strcmp(flag, "--disabled") && e->on)) continue;
+        sb_addf(&b, "%s%s %s (%s): %s", b.len ? "\n" : "", e->id, e->p.version ? e->p.version : "unknown",
+                e->scope ? e->scope : e->from == PLUGIN_SESSION ? "session" : e->from == PLUGIN_USER ? "user" : "project",
+                e->on ? "enabled" : e->why);
+    }
+    char *seen = utf8_visible(b.len ? b.s : "No plugins.");
+    sys_msg_owned(ap, seen);
+    sb_free(&b);
+    plugins_free(&s);
+}
+
+static void cmd_plugin(App *ap, const char *arg) {
+    char *copy = xstrdup(arg ? arg : ""), *save = NULL;
+    const char *word[4] = { "", "", "", "" };
+    int n = 0;
+    for (char *w = strtok_r(copy, " ", &save); w; w = strtok_r(NULL, " ", &save)) if (n++ < 4) word[n - 1] = w;
+    const char *what = word[0], *name = word[1];
+    int market = !strcmp(what, "marketplace") || !strcmp(what, "market");
+    if (market) { what = word[1]; name = word[2]; n--; }
+    int tab = -1, now = 0;
+    const char *does = what;
+    if (market) {
+        if (!strcmp(what, "list") && n == 1) {
+            JVal *all = store_markets();
+            Sb b; sb_init(&b);
+            for (size_t i = 0; i < all->n; i++) sb_addf(&b, "%s%s", i ? "\n" : "", all->keys[i]);
+            sys_msg(ap, b.len ? b.s : "No marketplaces configured");
+            sb_free(&b);
+            j_free(all);
+            free(copy);
+            return;
+        }
+        if (!strcmp(what, "rm")) does = "remove";
+        if (!strcmp(what, "add") && n <= 2) now = 1;
+        else if ((!strcmp(does, "update") || !strcmp(does, "remove")) && n <= 2) { tab = PANEL_MARKETS; now = *name != 0; }
+        else n = -1;
+    } else if (!n) {
+        tab = PANEL_DISCOVER;
+    } else if ((!strcmp(what, "list") || !strcmp(what, "ls")) && n <= 2) {
+        plugins_inline(ap, name);
+        free(copy);
+        return;
+    } else if ((!strcmp(what, "install") || !strcmp(what, "i")) && n <= 2) {
+        does = "install";
+        tab = PANEL_DISCOVER;
+        now = strchr(name, '@') != NULL;             /* with its marketplace: at once, for the user */
+    } else if (!strcmp(what, "manage") && n == 1) {
+        tab = PANEL_INSTALLED;
+    } else if (!strcmp(what, "errors") && n == 1) {
+        tab = PANEL_ERRORS;
+    } else if ((!strcmp(what, "enable") || !strcmp(what, "disable") || !strcmp(what, "uninstall")) && n == 2) {
+        now = 1;
+    } else {
+        n = -1;
+    }
+    if (n < 0) {
+        sys_msg(ap, "/plugin                                  the panel\n"
+                    "/plugin list [--enabled|--disabled]\n"
+                    "/plugin install [<plugin>[@<marketplace>]]\n"
+                    "/plugin enable|disable|uninstall <plugin>\n"
+                    "/plugin manage | errors\n"
+                    "/plugin marketplace add|update|remove [<source or name>]\n"
+                    "/plugin marketplace list\n"
+                    "`fdx plugin` in the shell has details, validate, update and the scopes.");
+    } else {
+        ap->plugins = plugin_panel_new(ap->root);
+        ap->state = ST_PLUGINS;
+        if (now) plugin_panel_do(ap->plugins, does, name);
+        else plugin_panel_show(ap->plugins, tab, name);
+        ap->dirty = 1;
+    }
+    free(copy);
+}
+
 static void cmd_mcp(App *ap, const char *arg) {
     TuiSession *t = ap->cur;
     if (!t || !t->cl) { sys_msg(ap, "No session attached."); return; }
@@ -4122,6 +4252,12 @@ void app_do_command(App *ap, const char *line) {
         }
     } else if (!strcmp(cmd, "/context")) cmd_context(ap);
     else if (!strcmp(cmd, "/mcp")) cmd_mcp(ap, arg);
+    else if (!strcmp(cmd, "/plugin")) cmd_plugin(ap, arg);
+    else if (!strcmp(cmd, "/reload-plugins")) {
+        int force = arg && (!strcmp(arg, "--force") || !strcmp(arg, "force"));
+        if (arg && *arg && !force) sys_msg_error(ap, "Usage: /reload-plugins [--force]");
+        else reload_plugins(ap, force);
+    }
     else if (!strcmp(cmd, "/model")) {
         if (arg[0]) {
             char prov[FDX_PROVIDER_ID_MAX];
@@ -7821,6 +7957,7 @@ static void dispatch(App *ap, Key *k) {
     switch (ap->state) {
         case ST_CONVERSATION: dispatch_conversation(ap, k); break;
         case ST_TRUST_MANAGER: dispatch_trust_manager(ap, k); break;
+        case ST_PLUGINS: dispatch_plugins(ap, k); break;
         case ST_AGENTS_HUB: {
             size_t n = ap->nsess;
             if (ap->popup.kind != POPUP_NONE) {   /* hub model modal */
@@ -9482,6 +9619,7 @@ int app_run(App *ap) {
             if (e.type == EV_SESS_CREATED) finish_session_create(ap);
             if (e.type == EV_SESS_CREATED) finish_session_respawn(ap);
             if (e.type == EV_SESS_CREATED) finish_hub_stop(ap);
+            if (plugin_panel_poll(ap->plugins)) ap->dirty = 1;
             if (e.type == EV_SHELL_DONE) finish_shell(ap);
             if (e.type == EV_FILES_INDEXED) popup_files_refreshed(ap);
             if (e.type == EV_APPROVAL && app_pending_approval_session(ap)) {

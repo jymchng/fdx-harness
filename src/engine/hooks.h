@@ -124,6 +124,9 @@ void hooks_clear(HookSet *hs);
 void hooks_parse(HookSet *hs, const JVal *hooks, HookSource src);
 /* The same for a plugin: its hooks know its folder and its data folder. */
 void hooks_parse_plugin(HookSet *hs, const JVal *hooks, const char *name, const char *root, const char *data);
+/* Take the hooks of plugins from `now` in place of those in *hs, while other
+ * threads read it. */
+void hooks_swap_plugins(HookSet *hs, const HookSet *now);
 /* The settings that limit HTTP hooks; the lists of several files add up. */
 void hooks_parse_http_limits(HookSet *hs, const JVal *urls, const JVal *env);
 int hooks_trusted(const HookSet *hs, HookSource src);

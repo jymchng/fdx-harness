@@ -99,6 +99,11 @@ int  sess_prepare(FdxSession *s, const char *id, const char *project,
 int  sess_run(FdxSession *s);
 void sess_free(FdxSession *s);
 
+/* Plugins as they are now: hooks, MCP servers and programs of this session. The
+ * answer has the counts, or "mcp": the servers that would change, when that
+ * costs the prompt cache and `force` is 0; then nothing changed. */
+JVal *sess_reload_plugins(FdxSession *s, int force);
+
 /* ---- IPC dispatch (session_ipc.c) ---- */
 void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
                         size_t len, void *ud);

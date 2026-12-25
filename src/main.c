@@ -11,6 +11,7 @@
 #include "engine/engine.h"
 #include "mcp_cli.h"
 #include "plugin_cli.h"
+#include "pluginset.h"
 #include "headless.h"
 #include "render.h"
 #include "term.h"
@@ -963,6 +964,48 @@ static int trust_prompt(App *ap, int ask) {
     }
 }
 
+/* What Claude Code has installed and enabled, and nobody has said yes or no to
+ * as it is now: one question for all of it. Esc asks again at the next start. */
+static void plugin_prompt(App *ap) {
+    PluginSet set;
+    Sb list;
+    sb_init(&list);
+    plugins_discover(&set, ap->root);
+    for (size_t i = 0; i < set.n; i++) {
+        if (!set.v[i].ask) continue;
+        char *runs = plugin_runs(&set.v[i]), *id = utf8_visible(set.v[i].id);
+        sb_addf(&list, "%s: %s\n", id, runs);
+        free(id);
+        free(runs);
+    }
+    int choice = -1, stop = !list.len, failed = 0;
+    if (!stop) {
+        ap->state = ST_PLUGIN_ASK;
+        ap->plugin_ask = list.s;
+        ap->plugin_ask_sel = 0;
+        msleep(300);                /* keys typed ahead are no answer, as for trust */
+        term_discard_input();
+    }
+    while (choice < 0 && !stop) {
+        ap->dirty = 1;
+        ui_render(ap);
+        Key k;
+        if (!term_read_key(&k, -1)) { stop = term_eof(); continue; }
+        if (k.code == K_UP || k.code == K_DOWN || k.code == K_TAB) ap->plugin_ask_sel = !ap->plugin_ask_sel;
+        else if (k.code == K_ESC || k.code == CTRL_KEY('c')) stop = 1;
+        else if (k.code == K_ENTER) choice = ap->plugin_ask_sel;
+    }
+    for (size_t i = 0; choice >= 0 && i < set.n; i++)
+        if (set.v[i].ask && plugin_claude_answer(&set.v[i], choice) != 0) failed = 1;
+    if (failed) {
+        snprintf(ap->hub_note, sizeof ap->hub_note, "your answer about the plugins could not be stored");
+        ap->hub_note_err = 1;
+    }
+    ap->plugin_ask = NULL;
+    sb_free(&list);
+    plugins_free(&set);
+}
+
 /* The servers that this project brings and nobody has said yes or no to, one
  * after the other. Esc leaves the rest open: they do not start, and the next
  * start asks again. */
@@ -1242,7 +1285,10 @@ static int tui_main(const CliArgs *args, const char *attach_id) {
     snprintf(logpath, sizeof logpath, "%s/fdx.log", ap.smgr.rt.logs);
     if (log_set_file(logpath) != 0) log_set_level(LOG_ERROR);
     app_sync_sessions(&ap);
-    if (trust_ok && !ap.attach_id) mcp_prompt(&ap);
+    if (trust_ok && !ap.attach_id) {
+        plugin_prompt(&ap);
+        mcp_prompt(&ap);
+    }
 
     /* attach to a specific session (fdx session attach <id>) */
     if (trust_ok && ap.attach_id) {

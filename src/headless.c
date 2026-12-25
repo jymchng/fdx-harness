@@ -1194,13 +1194,24 @@ int headless_main(const char *project, const char *prompt_arg,
             fprintf(stderr, "fdx: warning: %d plugin%s of this project %s not loaded: it is not trusted; see `fdx trust grant`\n",
                     ph.plugins, ph.plugins == 1 ? "" : "s", ph.plugins == 1 ? "is" : "are");
         PluginSet plugins;
+        Sb unasked;
+        sb_init(&unasked);
         plugins_discover(&plugins, proj);
         for (size_t i = 0; i < plugins.n; i++) {
             const PluginEntry *e = &plugins.v[i];
             if (e->from == PLUGIN_SESSION && e->p.errors.len)
                 fprintf(stderr, "fdx: warning: plugin %s: %.*s%s\n", e->id, (int)strcspn(e->p.errors.s, "\n"), e->p.errors.s,
                         e->on ? "" : " (not loaded)");
+            if (e->ask) {
+                char *seen = utf8_visible(e->id);
+                sb_addf(&unasked, "%s%s", unasked.len ? ", " : "", seen);
+                free(seen);
+            }
         }
+        if (unasked.len)
+            fprintf(stderr, "fdx: not used, installed in Claude Code: %s; start fdx to decide, or `fdx plugin enable <name>`\n",
+                    unasked.s);
+        sb_free(&unasked);
         plugins_free(&plugins);
         if (refused)
             fprintf(stderr, "fdx: you said no to this folder, so nothing that its files bring along is used, only what "

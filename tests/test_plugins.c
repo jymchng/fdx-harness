@@ -50,7 +50,7 @@ static void test_usual_places(void) {
     put("hooks/hooks.json", "{\"hooks\":{\"Stop\":[]}}");
     put(".mcp.json", "{\"db\":{\"command\":\"one\"}}");       /* without the wrapper */
     put("bin/tool", "x");
-    CHECK(plugin_read(&p, g_dir, NULL) == 0);
+    CHECK(plugin_read(&p, g_dir, NULL, NULL) == 0);
     CHECK(!strcmp(p.name, "tools") && p.default_enabled && !p.version);
     CHECK(p.skills.n == 1 && ends(&p.skills, 0, "/tools/skills"));
     CHECK(p.commands.n == 1 && ends(&p.commands, 0, "/tools/commands"));
@@ -61,14 +61,14 @@ static void test_usual_places(void) {
     CHECK(!p.errors.len && !p.warnings.len && !p.unsupported.len);
     plugin_free(&p);
 
-    CHECK(plugin_read(&p, g_dir, "given") == 0 && !strcmp(p.name, "given"));
+    CHECK(plugin_read(&p, g_dir, "given", NULL) == 0 && !strcmp(p.name, "given"));
     plugin_free(&p);
 
     fresh();                                                   /* one skill, nothing else */
     put("SKILL.md", "x");
-    CHECK(plugin_read(&p, g_dir, NULL) == 0 && p.skills.n == 1 && ends(&p.skills, 0, "/tools"));
+    CHECK(plugin_read(&p, g_dir, NULL, NULL) == 0 && p.skills.n == 1 && ends(&p.skills, 0, "/tools"));
     plugin_free(&p);
-    CHECK(plugin_read(&p, "/nonexistent/x", NULL) == -1 && HAS(p.errors, "no such folder"));
+    CHECK(plugin_read(&p, "/nonexistent/x", NULL, NULL) == -1 && HAS(p.errors, "no such folder"));
     plugin_free(&p);
 }
 
@@ -91,7 +91,7 @@ static void test_manifest(void) {
              "\"hooks\":[\"./more.json\",{\"PostToolUse\":[]}],"
              "\"mcpServers\":[\"./servers.json\",{\"api\":{\"command\":\"three\"}},\"./x.mcpb\"],"
              "\"experimental\":{\"monitors\":\"./m.json\"},\"lspServers\":{}}");
-    CHECK(plugin_read(&p, g_dir, "entry") == 0);
+    CHECK(plugin_read(&p, g_dir, "entry", NULL) == 0);
     CHECK(!strcmp(p.name, "deploy") && !strcmp(p.version, "1.2") && !p.default_enabled);
     CHECK(p.display && !strchr(p.display, 27));
     CHECK(p.skills.n == 2 && ends(&p.skills, 0, "/skills") && strstr(p.skills.v[1], "/extra"));   /* adds */
@@ -121,7 +121,7 @@ static void test_nothing_outside(void) {
         j_obj_set(m, "skills", list);
         char *text = j_dump(m);
         MANIFEST(text);
-        CHECK(plugin_read(&p, g_dir, NULL) == 0);
+        CHECK(plugin_read(&p, g_dir, NULL, NULL) == 0);
         if (p.skills.n || !p.errors.len) fprintf(stderr, "  with %s\n", BAD[i]);
         CHECK(p.skills.n == 0 && p.commands.n == 1 && HAS(p.errors, "skills"));
         plugin_free(&p);
@@ -143,14 +143,14 @@ static void test_nothing_outside(void) {
     }
     char *at = path_join(g_dir, ".mcp.json");
     CHECK(symlink("../out/servers.json", at) == 0);
-    CHECK(plugin_read(&p, g_dir, NULL) == 0);
+    CHECK(plugin_read(&p, g_dir, NULL, NULL) == 0);
     CHECK(!p.skills.n && !p.commands.n && !p.agents.n && !j_arr_len(p.hooks) && !p.servers->n && !p.bin);
     CHECK(!plugin_has(&p, at) && plugin_has(&p, g_dir));
     plugin_free(&p);
     free(at);
     at = path_join(g_dir, ".claude-plugin");                    /* and the manifest itself */
     CHECK(symlink("../out", at) == 0);
-    CHECK(plugin_read(&p, g_dir, NULL) == -1 && HAS(p.errors, "escapes"));
+    CHECK(plugin_read(&p, g_dir, NULL, NULL) == -1 && HAS(p.errors, "escapes"));
     plugin_free(&p);
     free(at);
 }
@@ -167,7 +167,7 @@ static void test_does_not_load(void) {
     for (size_t i = 0; i < sizeof BAD / sizeof BAD[0]; i++) {
         fresh();
         MANIFEST(BAD[i]);
-        int rc = plugin_read(&p, g_dir, NULL);
+        int rc = plugin_read(&p, g_dir, NULL, NULL);
         if (rc != -1) fprintf(stderr, "  with %s\n", BAD[i]);
         CHECK(rc == -1 && p.errors.len > 0);
         plugin_free(&p);
@@ -176,7 +176,7 @@ static void test_does_not_load(void) {
     put("commands/c.md", "x");
     put("hooks/hooks.json", "{\"Stop\":[]}");
     put(".mcp.json", "{\"mcpServers\":{\"bad\":1,\"db\":{\"command\":\"one\"}}}");
-    CHECK(plugin_read(&p, g_dir, NULL) == 0 && p.commands.n == 1 && !j_arr_len(p.hooks));
+    CHECK(plugin_read(&p, g_dir, NULL, NULL) == 0 && p.commands.n == 1 && !j_arr_len(p.hooks));
     CHECK(p.servers->n == 1 && !strcmp(server(&p, "db"), "one"));
     CHECK(HAS(p.errors, "hooks/hooks.json") && HAS(p.errors, "bad"));
     plugin_free(&p);

@@ -332,7 +332,44 @@ static int read_components(Plugin *p, const JVal *m) {
     return ok;
 }
 
-int plugin_read(Plugin *p, const char *dir, const char *name) {
+/* what a marketplace adds to a plugin that has a manifest of its own */
+static int read_entry(Plugin *p, const JVal *entry) {
+    static const char *const PARTS[] = { "commands", "agents", "skills", "hooks", "outputStyles", "themes", NULL };
+    int any = 0, ok = 1;
+    for (int i = 0; PARTS[i]; i++) any |= j_obj_get(entry, PARTS[i]) != NULL;
+    if (!any) return 1;
+    if (!j_as_bool(j_obj_get(entry, "strict"), 1)) {
+        say(&p->errors, "conflicting manifests: both plugin.json and the marketplace name components", "", NULL);
+        return 0;
+    }
+    const JVal *skills = j_obj_get(entry, "skills"), *commands = j_obj_get(entry, "commands");
+    const JVal *agents = j_obj_get(entry, "agents"), *hooks = j_obj_get(entry, "hooks");
+    if (skills) ok &= component_list(p, &p->skills, "skills", skills, WANT_DIR, NULL);
+    if (agents) ok &= component_list(p, &p->agents, "agents", agents, WANT_FILE, ".md");
+    if (commands) ok &= commands->t == J_OBJ ? command_map(p, commands)
+                      : component_list(p, &p->commands, "commands", commands, WANT_FILE | WANT_DIR, ".md");
+    if (hooks && hooks->t == J_OBJ) {               /* they replace those of the same event */
+        for (size_t i = 0; i < hooks->n; i++)
+            for (size_t k = 0; k < p->hooks->n; k++) j_free(j_obj_take(p->hooks->items[k], hooks->keys[i]));
+        JVal *copy = copy_of(hooks);
+        if (copy) j_arr_add(p->hooks, copy);
+    } else if (hooks) {
+        say(&p->errors, "\"hooks\" of a marketplace entry must be an object", "", NULL);
+    }
+    if (!ok) say(&p->errors, "a component field of the marketplace has the wrong type", "", NULL);
+    return ok;
+}
+
+/* the entry as the manifest: without what is only about the marketplace */
+static JVal *entry_manifest(const JVal *entry) {
+    static const char *const OWN[] = { "source", "category", "tags", "strict", "relevance", "headers", "headersHelper", NULL };
+    JVal *m = entry ? copy_of(entry) : NULL;
+    if (!m) return j_obj();
+    for (int i = 0; OWN[i]; i++) j_free(j_obj_take(m, OWN[i]));
+    return m;
+}
+
+int plugin_read(Plugin *p, const char *dir, const char *name, const JVal *entry) {
     memset(p, 0, sizeof *p);
     sb_init(&p->errors);
     sb_init(&p->warnings);
@@ -350,14 +387,19 @@ int plugin_read(Plugin *p, const char *dir, const char *name) {
 
     JVal *m = NULL;
     char *file = path_join(p->root, MANIFEST);
-    int ok = 1;
-    if (fs_exists(file)) {
+    int ok = 1, own_manifest = fs_exists(file);
+    if (own_manifest) {
         if (!plugin_has(p, file)) say(&p->errors, "manifest path escapes plugin directory", "", MANIFEST);
         else m = read_object(p, file, MANIFEST);
         ok = m && check_fields(p, m);
     }
     free(file);
-    if (!m) m = j_obj();
+    if (!own_manifest) {
+        m = entry_manifest(entry);
+        ok = check_fields(p, m);
+    } else if (!m) {
+        m = j_obj();
+    }
     const char *own = j_as_str(j_obj_get(m, "name"), NULL);
     p->name = xstrdup(own ? own : name ? name : path_base(p->root));
     if (!plugin_name_ok(p->name)) {
@@ -367,9 +409,10 @@ int plugin_read(Plugin *p, const char *dir, const char *name) {
     p->display = text_field(m, "displayName");
     p->version = text_field(m, "version");
     p->desc = text_field(m, "description");
-    p->default_enabled = j_as_bool(j_obj_get(m, "defaultEnabled"), 1);
+    p->default_enabled = j_as_bool(j_obj_get(entry, "defaultEnabled"), j_as_bool(j_obj_get(m, "defaultEnabled"), 1));
     if (ok) {
         ok = read_components(p, m);
+        if (ok && own_manifest && entry) ok = read_entry(p, entry);
         find_unsupported(p, m);
     }
     j_free(m);

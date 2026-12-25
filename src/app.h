@@ -30,6 +30,8 @@ typedef enum {
     ST_CONVERSATION,
     ST_TRUST,              /* workspace trust prompt (first run in a directory) */
     ST_MCP_ASK,            /* approve a server of the project's .mcp.json */
+    ST_PLUGIN_ASK,         /* plugins that Claude Code installed: use them here, too? */
+    ST_PLUGINS,            /* the /plugin panel */
     ST_TRUST_MANAGER,      /* trusted directories: revoke/reset (settings view) */
     ST_AGENTS_HUB,
     ST_TEAM,               /* in-session agents panel (PRD 15.1) */
@@ -214,6 +216,9 @@ typedef struct {
     int trust_ask;                   /* what it asks about */
     ProjectHooks trust_ph;           /* what the question says about them */
     int trust_declined;              /* the user declined the trust prompt */
+    struct PluginPanel *plugins;    /* while it is open */
+    char *plugin_ask;                /* what the question lists, a plugin on each line */
+    int plugin_ask_sel;              /* 0 = no, 1 = yes */
     const McpServerCfg *mcp_ask;     /* the project's server in question */
     char *mcp_ask_others;            /* names of those that .mcp.json has besides, or NULL */
     const char *mcp_ask_where;      /* "this machine", "the private network" or "" */

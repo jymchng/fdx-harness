@@ -75,7 +75,7 @@ static int role_allows(ClientRole role, const char *method) {
         "agent.stop",
         "task.create", "task.assign", "task.cancel", "task.priority",
         "tool.execute",
-        "mcp.reconnect", "mcp.disable", "mcp.enable",
+        "mcp.reconnect", "mcp.disable", "mcp.enable", "plugins.reload",
         "approval.respond",
         "execution.start", "execution.interrupt", "execution.resume",
         "context.publish",
@@ -1113,6 +1113,10 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         mcp_refresh(s->mcp, 1000);
         j_free(resp);
         resp = mcp_status_json(s->mcp);
+
+    } else if (!strcmp(method, "plugins.reload")) {
+        j_free(resp);
+        resp = sess_reload_plugins(s, j_as_bool(j_obj_get(pl, "force"), 0));
 
     } else if (!strcmp(method, "mcp.reconnect") || !strcmp(method, "mcp.disable") ||
                !strcmp(method, "mcp.enable")) {

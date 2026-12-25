@@ -60,6 +60,8 @@ const UxCmd UX_COMMANDS[] = {
     { "/insights",    "",          "Write an HTML report of recent sessions", 0 },
     { "/cd",          "[dir]",     "Change the project directory of this TUI", 0 },
     { "/recap",       "",          "Summarize the conversation so far", 0 },
+    { "/plugin",      "[install|marketplace|list ...]", "Install and manage plugins", 0 },
+    { "/reload-plugins", "[--force]", "Use the plugins as they are now in this session", 0 },
     { "/reload-skills", "",        "Re-scan SKILL.md files and rebuild the menu", 0 },
     { "/init",        "",          "Create a starter AGENTS.md memory file", 0 },
     { "/skills",      "",          "List available skills and their sources", 0 },
@@ -100,6 +102,8 @@ static const struct { const char *alias, *target; } COMMAND_ALIASES[] = {
     { "/allowed-tools", "/permissions" },
     { "/list-agents",   "/agents" },
     { "/peers",         "/agents" },
+    { "/plugins",       "/plugin" },
+    { "/marketplace",   "/plugin" },
     { NULL, NULL }
 };
 

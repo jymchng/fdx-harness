@@ -171,7 +171,7 @@ def command(w):
     write(at + "/.claude-plugin/plugin.json", {"name": "a b"})
     rc, out, err = w.run("plugin", "validate", at)
     check(rc == 1 and "Validation failed" in out, "a bad name", out, err)
-    check(w.run("plugin", "install", "x")[0] == 2, "what is not there yet stops")
+    check(w.run("plugin", "configure", "x")[0] == 2, "what is not there stops")
 
 
 base.TESTS = [for_one_session, bare, switches, of_ones_own, of_a_project, broken, command]

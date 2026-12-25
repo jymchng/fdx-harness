@@ -59,7 +59,7 @@ SESSION_SRC = src/session/session.c src/session/session_ipc.c \
 	      src/session/session_agent.c src/session/session_main.c
 
 # ---- TUI + manager + CLI (PRD 6, 13, 14, 20) ----
-UI_SRC = src/main.c src/cli.c src/mcp_cli.c src/plugin_cli.c src/app.c src/fileindex.c src/headless.c src/render.c src/statusbar.c src/statusline.c src/term.c src/tui_client.c src/update.c \
+UI_SRC = src/main.c src/cli.c src/mcp_cli.c src/plugin_cli.c src/plugin_store.c src/plugin_panel.c src/app.c src/fileindex.c src/headless.c src/render.c src/statusbar.c src/statusline.c src/term.c src/tui_client.c src/update.c \
 	 src/session/manager.c src/session/persisted.c src/session/sweep.c src/session/respawn.c src/session/actions.c src/session/fdxsession.c
 
 SRC = $(UI_SRC) $(CORE) $(RUNTIME) $(IPC)

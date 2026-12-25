@@ -20,10 +20,15 @@ void sb_addf(Sb *b, const char *fmt, ...);
 /* `s` as one word for the shell, in single quotes. */
 void sb_add_shell_word(Sb *b, const char *s);
 /* Folders that commands of the model find programs in, behind the PATH of the
- * person ("/a:/b" or NULL): set once at the start. shell_path_line() is the
+ * person ("/a:/b" or NULL): set at the start and by /reload-plugins; an
+ * earlier line stays allocated, since a command may be reading it. shell_path_line() is the
  * piece of shell that adds them, "" when there are none. */
 void shell_path_set(const char *dirs);
 const char *shell_path_line(void);
+
+/* Lower-case SHA-256 of a buffer or file, as 64 hex characters + NUL. */
+void sha256_hex(const void *data, size_t len, char *out);
+int sha256_file(const char *path, char *out);
 
 /* ---- allocation ---- */
 void *xmalloc(size_t n);

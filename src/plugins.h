@@ -28,11 +28,13 @@ typedef struct {
     Sb unsupported;          /* "monitors, lspServers": there, but fdx has no use for it */
 } Plugin;
 
-/* Read the plugin in `dir`. `name`: its name when no manifest gives one, NULL:
+/* `entry`: what a marketplace says about it, or NULL. Without a manifest it is
+ * the manifest, else its parts are added, unless it says "strict": false.
+ * Read the plugin in `dir`. `name`: its name when no manifest gives one, NULL:
  * the name of the folder. 0: it can be loaded, perhaps without the parts that
  * `errors` names. -1: it cannot, and `errors` says why. plugin_free() in both
  * cases. */
-int  plugin_read(Plugin *p, const char *dir, const char *name);
+int  plugin_read(Plugin *p, const char *dir, const char *name, const JVal *entry);
 void plugin_free(Plugin *p);
 
 /* A name without blanks, '@', ':', separators and invisible characters. */

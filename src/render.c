@@ -8,6 +8,7 @@
 #endif
 #include "render.h"
 #include "app.h"
+#include "plugin_panel.h"
 #include "agent/mcp_http.h"
 #include "term.h"
 #include "conversation.h"
@@ -1160,7 +1161,9 @@ static void draw_footer(App *ap, int y0) {
             hints = "↑↓ scroll · { } prompts · ? help · Q close";
         else if (ap->state == ST_HELP)
             hints = "? or esc close";
-        else if (ap->state == ST_MCP_ASK)
+        else if (ap->state == ST_PLUGINS)
+            hints = plugin_panel_hints(ap->plugins);
+        else if (ap->state == ST_MCP_ASK || ap->state == ST_PLUGIN_ASK)
             hints = "↑↓ select · enter confirm · esc ask me later";
         else if (ap->state == ST_TRUST)
             hints = "↑↓ select · enter confirm · esc cancel";
@@ -3037,6 +3040,35 @@ static void draw_mcp_ask(App *ap, int y0, int rows) {
     free(name);
 }
 
+/* Plugins that Claude Code installed and that nobody has said yes or no to */
+static void draw_plugin_ask(App *ap, int y0, int rows) {
+    int maxw = term_w() - 4, y = y0 + 1, end = y0 + rows - 7;
+    put_text(2, y++, "Plugins of Claude Code", FG_DEFAULT, AT_BOLD, maxw);
+    y++;
+    y = put_wrapped(2, y, "Claude Code has these plugins installed. Hooks, servers and programs of a plugin run with your rights:",
+                    FG_DEFAULT, 0, maxw);
+    y++;
+    for (const char *p = ap->plugin_ask ? ap->plugin_ask : ""; *p && y < end;) {
+        size_t n = strcspn(p, "\n");
+        char *line = xstrndup(p, n);
+        put_text(4, y++, line, ux_color(UXC_ACCENT), 0, maxw - 2);
+        free(line);
+        p += n + (p[n] != 0);
+        if (y == end - 1 && *p && strchr(p, '\n') != p + strlen(p) - 1) {
+            put_text(4, y++, "… and more: fdx plugin list", ux_color(UXC_WARNING), AT_BOLD, maxw - 2);
+            break;
+        }
+    }
+    y = put_wrapped(2, y + 1, "fdx changes nothing in ~/.claude. A yes holds for these files as they are now. /plugin changes it later.",
+                    FG_GRAY, AT_DIM, maxw) + 1;
+    static const char *const OPTIONS[] = { "Do not use them in fdx", "Use these plugins in fdx, too" };
+    for (int i = 0; i < 2; i++, y++) {
+        int sel = ap->plugin_ask_sel == i;
+        put_text(2, y, sel ? "❯ " : "  ", ux_color(UXC_ACCENT), 0, maxw);
+        put_text(4, y, OPTIONS[i], FG_DEFAULT, sel ? AT_BOLD : 0, maxw - 2);
+    }
+}
+
 /* Trusted-directory settings view (/trust, T in the hub): list, revoke and
  * reset. Trust entries are exact canonical directories, never prefixes. */
 static void draw_trust_manager(App *ap, int y0, int rows) {
@@ -3134,6 +3166,10 @@ void ui_render(App *ap) {
         draw_trust(ap, header, conv_rows);
     } else if (ap->state == ST_MCP_ASK) {
         draw_mcp_ask(ap, header, conv_rows);
+    } else if (ap->state == ST_PLUGIN_ASK) {
+        draw_plugin_ask(ap, header, conv_rows);
+    } else if (ap->state == ST_PLUGINS) {
+        plugin_panel_draw(ap->plugins, header, conv_rows);
     } else if (ap->state == ST_TRUST_MANAGER) {
         draw_trust_manager(ap, header, conv_rows);
     } else if (ap->state == ST_AGENTS_HUB) {

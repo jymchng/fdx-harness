@@ -559,6 +559,17 @@ static void add_limits(const char **v, int *n, int *limited, const JVal *list) {
     }
 }
 
+void hooks_swap_plugins(HookSet *hs, const HookSet *now) {
+    const HookHandler *next[FDX_HOOK_MAX];
+    size_t n = 0, had = hs->n;
+    for (size_t i = 0; i < had; i++) if (hs->h[i]->source != HOOK_SRC_PLUGIN) next[n++] = hs->h[i];
+    for (size_t i = 0; i < now->n && n < FDX_HOOK_MAX; i++) if (now->h[i]->source == HOOK_SRC_PLUGIN) next[n++] = now->h[i];
+    /* a reader never sees an entry that is not there: handlers are not freed */
+    if (n < had) __atomic_store_n(&hs->n, n, __ATOMIC_SEQ_CST);
+    for (size_t i = 0; i < n; i++) __atomic_store_n(&hs->h[i], next[i], __ATOMIC_SEQ_CST);
+    __atomic_store_n(&hs->n, n, __ATOMIC_SEQ_CST);
+}
+
 void hooks_parse_http_limits(HookSet *hs, const JVal *urls, const JVal *env) {
     add_limits(hs->http_urls, &hs->n_http_urls, &hs->http_urls_limited, urls);
     add_limits(hs->http_env, &hs->n_http_env, &hs->http_env_limited, env);
