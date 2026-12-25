@@ -293,8 +293,16 @@ static int ensure_parent_dir(const char *path) {
         memcpy(dir, path, l);
         dir[l] = 0;
     }
-    if (fs_is_dir(dir)) return 0;       /* a folder that is there is not ours to change */
-    return fs_mkdir_p(dir) != 0 || chmod(dir, 0700) != 0 ? -1 : 0;
+    int was_there = fs_is_dir(dir), own = 0;
+    if (!was_there && fs_mkdir_p(dir) != 0) return -1;
+    if (was_there) {                    /* only ~/.fdx is ours to close, not where FDX_AUTH_FILE points */
+        char *home = fs_home_dir(), *want = home ? path_join(home, ".fdx") : NULL;
+        struct stat st;
+        own = want && !strcmp(dir, want) && stat(dir, &st) == 0 && (st.st_mode & 077);
+        free(want);
+        free(home);
+    }
+    return (!was_there || own) && chmod(dir, 0700) != 0 ? -1 : 0;
 }
 
 /* Two spaces a level, as OnlyBash writes it: j_dump() with room. */
@@ -989,7 +997,7 @@ void auth_headers(AuthHeaders *out, const Config *c, int anthropic, int renew) {
     Sb b;
     sb_init(&b);
     const char *send = key ? key : "";
-    if (!out->needs_key && !*send) { }
+    if (!*send) { }                         /* no empty header, as OnlyBash */
     else if (d && *d->auth_header && !k.token) add_header(&b, d->auth_header, "", send);
     else {
         int both = k.from_helper && anthropic && !strcmp(name, "anthropic");       /* as Claude Code does */
@@ -2211,6 +2219,23 @@ static int fail_store(void) {
     return fail(why);
 }
 
+/* A key where a name belongs: it must not be printed, stored as a name or
+ * looked up. */
+static int is_key(const char *s) {
+    static const char *const BEGIN[] = { "sk-", "sk_", "xai-", "gsk_", "aiza", "pplx-", "key-", "hf_", "ghp_", "eyj" };
+    while (isspace((unsigned char)*s)) s++;
+    size_t len = strlen(s);
+    if (strlen(s) >= 8)
+        for (size_t i = 0; i < sizeof BEGIN / sizeof *BEGIN; i++) if (!strncasecmp(s, BEGIN[i], strlen(BEGIN[i]))) return 1;
+    return len >= 32 && strcspn(s, "0123456789") < len;
+}
+
+static int key_as_name(void) {
+    fprintf(stderr, "fdx: that looks like a key, not like the name of a provider. Nothing was stored.\n"
+            "Give the name, and paste the key when you are asked: fdx auth login PROVIDER\n");
+    return 2;
+}
+
 static int bad_name(const char *raw) {
     fprintf(stderr, "fdx: invalid provider id '%.80s' (expected a slug like 'gw' or 'my-gateway')\n", raw);
     return 1;
@@ -2331,10 +2356,12 @@ static int cmd_login(int argc, char **argv, int set) {
         else if (!strcmp(a, "key") && i + 1 < argc) key = argv[++i];
         else if (!strcmp(a, "h") || !strcmp(a, "help")) { puts(USAGE); return 0; }
         else if (!strcmp(a, "key")) { fprintf(stderr, "fdx: auth login: --key needs a value\n"); return 2; }
+        else if (is_key(a)) return key_as_name();
         else { fprintf(stderr, "fdx: auth login: unknown option --%.*s\n", (int)strcspn(a, "="), a); return 2; }
     }
     if (!raw) { fprintf(stderr, "fdx: auth login PROVIDER  (e.g. codex, anthropic, openai, openrouter)\n"); return 2; }
     char id[AUTH_PROVIDER_MAX];
+    if (is_key(raw)) return key_as_name();
     if (auth_provider_normalize(raw, id, sizeof id) != 0) return bad_name(raw);
     if (store_stops()) return 1;                /* before anybody signs in for nothing */
     if (!set && has_endpoints(id)) return login_by_endpoints(id);
@@ -2396,6 +2423,7 @@ static int cmd_login(int argc, char **argv, int set) {
 static int cmd_logout(int argc, char **argv) {
     if (argc != 3) { fprintf(stderr, "fdx: auth logout PROVIDER\n"); return 2; }
     char id[AUTH_PROVIDER_MAX], name[AUTH_PROVIDER_MAX], old[1024], why[1200];
+    if (is_key(argv[2])) return key_as_name();
     if (auth_provider_normalize(argv[2], id, sizeof id) != 0) return bad_name(argv[2]);
     Config *c = config_now();
     name_in_store(c, id, 1, name, sizeof name);
@@ -2419,6 +2447,7 @@ static int cmd_logout(int argc, char **argv) {
 static int cmd_refresh(int argc, char **argv) {
     if (argc != 3) { fprintf(stderr, "fdx: auth refresh PROVIDER\n"); return 2; }
     char id[AUTH_PROVIDER_MAX], msg[1200];
+    if (is_key(argv[2])) return key_as_name();
     if (auth_provider_normalize(argv[2], id, sizeof id) != 0) return bad_name(argv[2]);
     AuthCredential c;
     if (!strcmp(stored_name(id, 1), "chatgpt") && !has_endpoints(id)) {
@@ -2532,6 +2561,7 @@ int auth_cli(int argc, char **argv) {
     if (!strcmp(action, "login") || !strcmp(action, "set")) return cmd_login(argc, argv, action[0] == 's');
     if (!strcmp(action, "logout") || !strcmp(action, "remove") || !strcmp(action, "rm")) return cmd_logout(argc, argv);
     if (!strcmp(action, "refresh")) return cmd_refresh(argc, argv);
+    if (is_key(action)) return key_as_name();
     const char *near = NULL;
     for (size_t i = 0; i < sizeof KNOWN / sizeof *KNOWN; i++) if (mistakes(action, KNOWN[i]) <= 2) near = KNOWN[i];
     fprintf(stderr, "fdx: auth: unknown subcommand \"%.80s\"", action);

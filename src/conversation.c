@@ -1424,6 +1424,7 @@ static RowKind tool_row(const Activity *a, char **name, char **arg, char **note)
         { "Ran ", "Bash", ROW_SHELL }, { "Running ", "Bash", ROW_SHELL }, { "Started terminal ", "Bash", ROW_SHELL },
         { "Monitoring ", "Monitor", ROW_SHELL }, { "Modified ", "Update", ROW_EDIT }, { "Created ", "Write", ROW_WRITE },
         { "Deleted ", "Delete", ROW_PLAIN }, { "Fetched ", "Fetch", ROW_PLAIN }, { "Looked up ", "Web Search", ROW_PLAIN },
+        { "Read terminal ", "BashOutput", ROW_PLAIN }, { "Stopped terminal ", "KillShell", ROW_PLAIN },
         { "Read ", "Read", ROW_PLAIN }, { "Listed ", "List", ROW_PLAIN }, { "Searched ", "Search", ROW_PLAIN },
         { "Checked ", "Git", ROW_PLAIN }, { "Spawning subagent ", "Agent", ROW_PLAIN },
         { "Execute command · ", "Bash", ROW_SHELL }, { "Write file · ", "Write", ROW_PLAIN },
@@ -1457,6 +1458,7 @@ static RowKind tool_row(const Activity *a, char **name, char **arg, char **note)
         size_t k = 0;
         if (sscanf(rest, "%zu ", &k) == 1 && TOOL[i].kind != ROW_SHELL) break;     /* "Read 2 memories · ..." */
         if (!strncmp(rest, "terminal", 8)) break;
+        if (!strncmp(rest, "· ", strlen("· "))) rest += strlen("· ");     /* an agent without a kind */
         const char *end = NULL;
         if (*rest == '`') {                             /* `command` · exit 2 */
             for (const char *p = rest + 1; (p = strchr(p, '`')); p++) end = p;

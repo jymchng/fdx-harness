@@ -686,6 +686,14 @@ static void test_cli(void) {
     unsetenv("OPENAI_API_KEY");
     CHECK(auth_load("openai", &l) == 0 && !strcmp(l.api_key, secret));
 
+    /* a key in the place of a name: never printed, nothing stored */
+    static const char *const AS_NAME[][3] = { { "sk-ant-cli-secret-1234567890abcd" }, { "login", "sk-ant-cli-secret-1234567890abcd" }, { "logout", "sk-ant-cli-secret-1234567890abcd" }, { "refresh", "sk-ant-cli-secret-1234567890abcd" },
+        { "set", "sk-ant-cli-secret-1234567890abcd" }, { "login", "--sk-ant-cli-secret-1234567890abcd" }, { "login", "0123456789abcdef0123456789abcdef" } };
+    for (size_t i = 0; i < sizeof AS_NAME / sizeof *AS_NAME; i++) {
+        CHECK(cli(out, sizeof out, "k", AS_NAME[i][0], AS_NAME[i][1], NULL, NULL) == 2);
+        CHECK(strstr(out, "looks like a key") && !strstr(out, "secret") && !strstr(out, "abcdef"));
+    }
+
     /* nothing given, or too much */
     CHECK(cli(out, sizeof out, "", "login", "anthropic", NULL, NULL) == 2 && strstr(out, "no key given"));
     CHECK(cli(out, sizeof out, "", "login", NULL, NULL, NULL) == 2 && cli(out, sizeof out, "", "logout", NULL, NULL, NULL) == 2);
@@ -802,6 +810,9 @@ static void test_take_over(void) {
     CHECK(key_is("codex", "old-access") && key_is("chatgpt", "old-access"));
     CHECK(mcp_is("srv|1", "old-mcp") && mcp_is("srv|2", "old-mcp-2"));
     CHECK(same_file(h.old, OLD) && stat(h.new, &st) == 0 && (st.st_mode & 0777) == 0600);
+    char folder[800];
+    snprintf(folder, sizeof folder, "%s/.fdx", h.dir);
+    CHECK(stat(folder, &st) == 0 && (st.st_mode & 0777) == 0700);
     char *text = NULL;
     size_t len = 0;
     CHECK(fs_read_file(h.new, &text, &len) == 0);
