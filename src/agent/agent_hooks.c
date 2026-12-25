@@ -750,6 +750,7 @@ static void conf_folder(const char *dir, const char *end, const char *source, in
     char **names = depth < 6 && fs_is_dir(dir) ? fs_list_dir(dir, &n) : NULL;
     for (size_t i = 0; i < n; i++) {
         if (names[i][0] == '.') continue;
+        names[i][strcspn(names[i], "/")] = 0;
         char *p = path_join(dir, names[i]);
         size_t len = strlen(names[i]), el = strlen(end);
         if (len > el && !strcmp(names[i] + len - el, end)) conf_see(p, source);
