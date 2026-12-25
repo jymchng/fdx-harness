@@ -41,4 +41,9 @@ int tool_schema_check(const char *name, const JVal *input, char *err, size_t err
  * tools added. */
 int tool_schema_add_mcp(JVal *arr, const JVal *mcp, int anthropic);
 
+/* Tell the Agent tool which kinds there are: [{"name", "description"}]. */
+void tool_schema_set_agents(JVal *arr, const JVal *kinds, int anthropic);
+/* Take away what offered() does not let through. */
+void tool_schema_keep(JVal *arr, int anthropic, int (*offered)(void *ud, const char *name), void *ud);
+
 #endif

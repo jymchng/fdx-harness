@@ -219,6 +219,7 @@ typedef struct Config {
 
     /* what the project's own settings files may do (PROJECT_*), and how many
      * of their keys were left out because of it */
+    char agent[257];                 /* "agent": what a session runs as, or "" */
     int project_level;
     int claude_covered;            /* the trust covers what .claude/ allows, too (trust_hooks()) */
     int print_mode;                /* the session of an `fdx -p`: nobody to ask. Set before config_load_settings() */
@@ -313,6 +314,7 @@ typedef struct {
     int allow, dirs, mode;      /* allow rules, additionalDirectories, a defaultMode */
     int env, other;             /* variables, more settings */
     int skills;                 /* in .claude, that run commands or bring rules (skills.h) */
+    int agents;                 /* in .claude, that set a looser permission mode (agents.h) */
     char env_names[120];
     int waiting;                /* the project is trusted, but nobody was asked about these */
     char files[400];            /* ".claude/settings.json, .fdx/settings.json" */

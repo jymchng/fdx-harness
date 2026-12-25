@@ -1047,9 +1047,12 @@ void sess_on_server_msg(IpcServer *srv, IpcSrvClient *cl, char *payload,
         for (size_t i = 0; i < j_arr_len(mcp); i++)
             if (perm_evaluate(&s->cfg, j_as_str(j_obj_get(j_arr_get(mcp, i), "name"), ""), "") != PERM_DENY)
                 j_arr_add(decl, prompt_cache_clone(j_arr_get(mcp, i)));
-        tool_schema_add_output(decl, run_options()->schema, 1);
-        for (size_t i = 0; i < j_arr_len(decl); i++)
-            j_arr_add(offered, j_str(j_as_str(j_obj_get(j_arr_get(decl, i), "name"), "")));
+        const AgentDef *kind = s->agent ? s->agent->def : NULL;
+        for (size_t i = 0; i < j_arr_len(decl); i++) {
+            const char *name = j_as_str(j_obj_get(j_arr_get(decl, i), "name"), "");
+            if (!kind || agentdef_offers(kind, name)) j_arr_add(offered, j_str(name));
+        }
+        if (run_options()->schema) j_arr_add(offered, j_str(STRUCTURED_OUTPUT));
         j_free(decl);
         j_obj_set(resp, "offered", offered);
         j_obj_set(resp, "tools", arr);

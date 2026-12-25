@@ -17,6 +17,7 @@
 #ifndef _GNU_SOURCE
 #define _GNU_SOURCE
 #endif
+#include "agents.h"
 #include "headless.h"
 #include "runopts.h"
 #include "session/manager.h"
@@ -862,6 +863,22 @@ static void end_session(Run *r, SessionManager *mgr) {
     if (r->session_id[0] && !r->shared) smgr_stop(mgr, r->session_id, 5000);
 }
 
+/* The conversation ran as an agent whose limits do not hold any more: the
+ * session says it in its transcript, which nobody sees here. */
+static void warn_agent_gone(const char *project, const char *id) {
+    char *name = run_options()->agent ? NULL : epersist_agent(project, id);
+    if (!name) return;
+    AgentSet set;
+    agents_discover(&set, project, trust_is_trusted(project) ? PROJECT_TRUSTED : PROJECT_PRINT, NULL);
+    if (!agents_find(&set, name)) {
+        char *said = agents_gone_text(name, project);
+        fprintf(stderr, "fdx: warning: %s\n", said);
+        free(said);
+    }
+    agents_free(&set);
+    free(name);
+}
+
 /* Says which remote server of the project this run cannot reach, and which
  * server does not get a variable that its entry names. */
 static void tell_project_servers(TuiSession *t) {
@@ -914,6 +931,7 @@ static int open_session(Run *r, SessionManager *mgr) {
         if (src == SMGR_OK && run_prompt_kept(r->project, from))
             fprintf(stderr, "fdx: warning: this conversation keeps the system prompt it began with until "
                             "it is compacted (--system-prompt-snapshot off changes that)\n");
+        if (src == SMGR_OK && !r->shared) warn_agent_gone(r->project, from);
         if (src == SMGR_OK) src = smgr_resume(mgr, r->project, from, id);
         if (src != SMGR_OK && o->resume_id && !g_interrupted) {
             fprintf(stderr, "fdx: cannot resume '%s': %s\n", o->resume_id, smgr_strerror(src));
@@ -1174,6 +1192,7 @@ int headless_main(const char *project, const char *prompt_arg,
                             "been trusted; see `fdx trust grant`)\n", unasked);
         free(unasked);
         r.mode = run_mode(opts, &eff);
+        agents_announce(proj, eff.project_level);
         Sb bad; sb_init(&bad);
         if (perm_rules_report(&eff, &bad))
             fprintf(stderr, "fdx: warning: permission rules that are not understood:\n%s", bad.s);
@@ -1319,8 +1338,10 @@ int headless_main(const char *project, const char *prompt_arg,
 ProjectHooks project_brings(const char *project_root) {
     ProjectHooks ph = config_project_hooks(project_root);
     int trusted = trust_is_trusted(project_root), asked = trust_claude(project_root) != TRUST_HOOKS_NOT_ASKED;
-    ph.skills = trusted && asked ? 0 : skills_claude_acting(project_root);
-    if (!ph.skills) return ph;
+    if (trusted && asked) return ph;
+    ph.skills = skills_claude_acting(project_root);
+    ph.agents = agents_claude_acting(project_root);
+    if (!ph.skills && !ph.agents) return ph;
     ph.waiting |= trusted;
     size_t at = strlen(ph.files);
     snprintf(ph.files + at, sizeof ph.files - at, "%s.claude/", at ? ", " : "");

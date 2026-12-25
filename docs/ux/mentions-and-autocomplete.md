@@ -48,7 +48,8 @@ read) — the UI never fakes success.
   build directories. Directories are offered too, with a trailing `/`
   (`src/`), matching the reference's `+ src/` rows.
 - The list also carries picker-only rows, ranked together with the paths:
-  agents (`* lead (agent)` plus a description, one per `AgentRole`), skill
+  agents (`* lead (agent)` plus a description, one per `AgentRole`, and
+  the kinds of [subagents](subagents.md), own ones included), skill
   paths (`<skill dir>/` and `<skill dir>/SKILL.md` for every discovered
   skill) and MCP resource topics (`◇ <uri>` plus the resource description,
   read from the session's `resources/list`). Agents are offered only for a

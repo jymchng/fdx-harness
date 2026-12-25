@@ -7,6 +7,9 @@
 #endif
 #include "session.h"
 #include "../runopts.h"
+#include "../agents.h"
+#include "../agent/agent_hooks.h"
+#include "../skills.h"
 #include "../agent/provider_http.h"
 #include "../storage.h"
 #include "../util.h"
@@ -238,6 +241,88 @@ int sess_prepare(FdxSession *s, const char *id, const char *project,
     return 0;
 }
 
+/* What the session runs as: --agent, what it ran as before, or for a new one
+ * the setting "agent". Its prompt, tools and model then count for the main
+ * agent. -1: the one of --agent is not there, and without its limits the
+ * session must not run. */
+static int sess_choose_agent(FdxSession *s, int restored) {
+    const char *asked = run_options()->agent;
+    char *before = s->eng->agent;
+    const char *name = asked ? asked : before ? before : restored ? "" : s->cfg.agent;
+    if (!*name) return 0;
+    AgentSet set;
+    agents_discover(&set, s->project, s->cfg.project_level, NULL);
+    const AgentDef *d = agents_find(&set, name);
+    int rc = 0;
+    if (d) {
+        AgentDef *own = agentdef_copy(d);
+        char why[200] = "", *model = NULL;
+        /* --model wins over the agent's */
+        if (own->model && !getenv("FDX_MODEL_ASKED"))
+            model = engine_model_for(&s->cfg, own->model, why, sizeof why);
+        if (why[0]) agent_hook_note(s->agent, why, NULL, 1);
+        if (model && strcmp(model, s->cfg.default_model) != 0) {
+            snprintf(s->cfg.default_model, sizeof s->cfg.default_model, "%s", model);
+            Provider *old = s->agent->prov;
+            s->agent->prov = provider_new(&s->cfg);
+            if (old && old->free) old->free(old);
+        }
+        free(model);
+        s->agent->def = own;
+        s->agent->skills_due = own->skills.n > 0 && !restored;
+        char *kept = xstrdup(own->name);
+        free(before);
+        s->eng->agent = kept;
+        if (own->problems) {
+            char *row = xstrdupf("Running as agent %.60s", own->name);
+            char *said = xstrdupf("not supported, without effect: %s", own->problems);
+            agent_hook_note(s->agent, row, said, 0);
+            free(row);
+            free(said);
+        }
+        engine_terms_save(s->eng);
+        log_msg(LOG_INFO, "session runs as the agent '%s' (%s)", own->name, agents_source_label(own->source));
+    } else if (asked) {
+        log_msg(LOG_ERROR, "agent '%s' (--agent) not found", asked);
+        rc = -1;
+    } else {
+        char *said = before
+            ? agents_gone_text(name, s->project)
+            : xstrdupf("The agent '%.60s' of the setting \"agent\" does not exist: the session runs with the default "
+                       "tools and system prompt.", name);
+        log_msg(LOG_WARN, "%s", said);
+        pthread_mutex_lock(&s->agent->mx);
+        Msg *m = conv_add_error(&s->agent->conv, said);
+        pthread_mutex_unlock(&s->agent->mx);
+        storage_save_message(s->agent, m);
+        free(said);
+    }
+    agents_free(&set);
+    return rc;
+}
+
+/* initialPrompt of that agent is the first turn. With a prompt from the person
+ * it goes in front of that one. */
+static void sess_initial_prompt(FdxSession *s) {
+    const AgentDef *d = s->agent ? s->agent->def : NULL;
+    if (!d || !d->initial || !s->eng) return;
+    const char *text = d->initial;
+    int queued;
+    if (s->print_mode || s->first_prompt) {
+        s->eng->initial_prompt = xstrdup(text);
+        return;
+    }
+    if (text[0] == '/') {
+        size_t n = strcspn(text + 1, " \n");
+        char *name = xstrndup(text + 1, n), err[200];
+        const char *args = text + 1 + n;
+        int rc = sagent_run_skill(s, name, args + (*args != 0), NULL, err, sizeof err, &queued);
+        free(name);
+        if (rc == 0) return;
+    }
+    sagent_send_message(s, text, NULL, NULL, NULL, NULL, &queued);
+}
+
 static void sess_spawn_initial_task(FdxSession *s) {
     const char *text = s->first_prompt;
     if (!text || !s->agent) return;
@@ -361,6 +446,7 @@ int sess_run(FdxSession *s) {
         if (engine_restored)
             log_msg(LOG_INFO, "engine state restored: mission in progress, "
                               "unfinished tasks are re-assignable");
+        if (sess_choose_agent(s, restored) != 0) return 5;
         /* replay support across restarts (PRD 7.5): seed the in-memory
          * event log from the persistent event stream */
         if (s->eng->ep) {
@@ -452,7 +538,10 @@ int sess_run(FdxSession *s) {
 
     /* auto-start the initial task only on a fresh session; a restarted
      * session already ran it and must not duplicate it (PRD 12.7) */
-    if (!restored) sess_spawn_initial_task(s);
+    if (!restored) {
+        sess_initial_prompt(s);
+        sess_spawn_initial_task(s);
+    }
 
     log_msg(LOG_INFO, "session %s serving (%s)", s->id, s->socket_path);
 

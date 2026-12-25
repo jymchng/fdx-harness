@@ -1,0 +1,24 @@
+
+[1m> [0mcall: Agent {"description":"review it","prompt":"look at a.c","subagent_type":"code-reviewer"}
+
+[1m[36m● [0mI look first.
+[1m[36m⏺ [39mSpawning subagent code-reviewer · review it[0;2m[32m  ✓[0m
+[2m[90m  ⎿ not supported, without effect: memory[0m
+
+● answer to <spawned code-reviewer-2 (workspace shared) - running in the background; use wait_agent
+  to collect its result>
+[2m[90m· ✓ fdx runtime: /run/rt[0m
+[2m[90m  ✓ runtime directory present[0m
+[2m[90m  · sessions discovered: 1[0m
+[2m[90m  · model: stand-in-1 (provider: openai)[0m
+[2m[90m  · theme: dark · animation: on[0m
+[2m[90m  · config: (defaults) (none loaded)[0m
+[2m[90m  · settings files: none[0m
+[2m[90m  · agents: code-reviewer (project)[0m
+[2m[90m  ✗ agents:[0m
+[2m[90m  /work/.claude/agents/broken.md: it has no description[0m
+[2m[90m  code-reviewer: not supported, without effect: memory[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[1m[36m> [0;7mT[0;2m[90mry "how does this project work?"[0m
+[90m────────────────────────────────────────────────────────────────────────────────────────────────────
+[2m  ⏸ manual mode on (shift+tab to cycle) · ? for shortcuts[0m
