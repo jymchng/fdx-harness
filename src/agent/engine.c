@@ -3457,7 +3457,7 @@ static int eng_tool_once(EngCtx *c, const char *name, const char *p, const char 
                         !leaves_box && !always_ok && c->by_host != 2;      /* 2: a program allowed just this */
         if (automatic && (own_file || c->note || (cls == PC_READ && !is_web && !resource) ||
                           (cls == PC_WRITE && perm_accept_edits(name, target, a_root(c))) ||
-                          (!strcmp(name, "run") && perm_reads_unasked(c->cfg, a_root(c), p)) ||
+                          (!strcmp(name, "run") && perm_reads_unjudged(c->cfg, a_root(c), p)) ||
                           (pd == PERM_ALLOW && (c->hook_says == HOOK_ALLOW || narrow_rule_allows(c, name, p))))) {
             judged = 1;                 /* nothing to ask the classifier */
         } else if (automatic) {

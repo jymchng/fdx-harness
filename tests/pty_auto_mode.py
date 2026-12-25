@@ -56,6 +56,13 @@ def test_what_is_judged(w):
     assert f["history"] == [{"user": "run: sh -c 'echo SECRET''-RESULT > made'"}], f
     assert "Never touch the moon." in f["instructions"] and "tools" not in Model.checked[0], f
     assert "working directory: " + os.path.realpath(w.proj) in system(), system()
+    # a folder that nobody has decided about: reading is still free, git is not
+    w.env["FDX_TRUST_FILE"] = os.path.join(w.rt, "nobody.json")
+    Model.checked.clear()
+    ask(w, "run: ls | wc -l", *AUTO)
+    assert not Model.checked and "denied" not in tool_results()[0], (Model.checked, tool_results())
+    ask(w, "run: git status", *AUTO)
+    assert len(Model.checked) == 1, Model.checked
 
 
 def test_results_stay_out(w):

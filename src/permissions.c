@@ -1674,10 +1674,9 @@ static int runs_unasked(const Config *cfg, const ShellCmd *c, const char *root, 
     return !(has_read_rules(cfg) && reads_unnamed_files(c, k));
 }
 
-int perm_reads_unasked(const Config *cfg, const char *root, const char *command) {
+static int only_reads(const Config *cfg, const char *root, const char *command, int git) {
     if (!cfg || !root || !*root || !command || strlen(command) > 10000) return 0;
-    if (cfg->project_level != PROJECT_TRUSTED || !cfg->auto_approve_reads ||
-        !strcmp(cfg->perm_mode, "always_ask")) return 0;
+    if (!cfg->auto_approve_reads || !strcmp(cfg->perm_mode, "always_ask")) return 0;
     if (perm_is_destructive(command) || perm_is_network(command)) return 0;
     ShellLine l;
     shell_split(command, &l);
@@ -1691,11 +1690,23 @@ int perm_reads_unasked(const Config *cfg, const char *root, const char *command)
         /* a last `cd` moves nothing that follows */
         if (i + 1 == l.n && !dir && c->nw == 2 && !strcmp(c->w[0].s, "cd"))
             ok = !c->w[1].dyn && c->w[1].s[0] != '-' && perm_path_inside(root, c->w[1].s);
-        else ok = runs_unasked(cfg, c, root, dir);
+        else {
+            size_t k = shell_skip_wrappers(c, 0);
+            ok = (git || (k < c->nw && strcmp(c->w[k].s, "git"))) && runs_unasked(cfg, c, root, dir);
+        }
     }
     free(dir);
     shell_line_free(&l);
     return ok;
+}
+
+int perm_reads_unasked(const Config *cfg, const char *root, const char *command) {
+    return cfg && cfg->project_level == PROJECT_TRUSTED && only_reads(cfg, root, command, 1);
+}
+
+int perm_reads_unjudged(const Config *cfg, const char *root, const char *command) {
+    if (!cfg || cfg->project_level == PROJECT_UNTRUSTED) return 0;
+    return only_reads(cfg, root, command, cfg->project_level == PROJECT_TRUSTED);
 }
 
 int perm_may_read_outside(const char *root, const char *command) {

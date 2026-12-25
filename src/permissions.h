@@ -111,6 +111,10 @@ int perm_command_inside(const char *command, const char *root);
  * files of the project that are not protected, with options that are known.
  * Rules come first: ask for this only after perm_evaluate_in() found none. */
 int perm_reads_unasked(const Config *cfg, const char *root, const char *command);
+/* The same for auto mode, which has nothing to ask the classifier about such a
+ * command. In `fdx -p` it holds for a project that nobody has trusted, too, but
+ * not for git: the repository's own configuration can start programs. */
+int perm_reads_unjudged(const Config *cfg, const char *root, const char *command);
 /* Risk level recorded with an approval: 0 read-only, 1 write,
  * 2 command/network, 3 destructive. */
 int perm_risk_level(const char *tool, const char *arg, int destructive);

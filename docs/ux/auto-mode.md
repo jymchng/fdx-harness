@@ -27,7 +27,9 @@ The first line that fits:
    already running, no rule of `--allowed-tools` saves the check.) With
    `autoMode.classifyAllShell` no rule for a command counts. The settings that
    allow all commands or the network do not count either.
-3. Reading, and changing a file of the project, runs.
+3. Reading, and changing a file of the project, runs. So do commands that only read
+   in it, such as `ls` or `git status`; in `fdx -p` with a folder that nobody has
+   trusted `git` goes to the classifier, since its settings can start programs.
 4. The classifier: every other command, also those in a skill, web access, tools
    and resources of MCP servers, files elsewhere, the start of a subagent, a message to one
    (unless a rule allows `SendMessage`) and what a subagent does, removing a
