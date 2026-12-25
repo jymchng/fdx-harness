@@ -363,7 +363,8 @@ const ProviderSet *provider_set_merge(const ProviderSet *under, const JVal *prov
         }
         j_obj_set(to, "\1own", j_bool(1));
     }
-    s->held = held.len ? held.s : NULL;
+    if (held.len) s->held = held.s;
+    else sb_free(&held);
     define(s);
     s->older = g_sets;
     g_sets = s;
